@@ -38,6 +38,19 @@ class AssetsCarTest(unittest.TestCase):
             changed[at] ^= 1
             self.assertFalse(equivalent("App.app/Assets.car", self.first, bytes(changed)), at)
 
+    def test_a_software_image_encoder_is_equivalent(self):
+        # The same catalog compiled on a machine without a hardware image
+        # encoder: only the flag in EXTENDED_METADATA differs.
+        self.assertIn(b"[IR-120(hw)]", self.second)
+        sw = self.second.replace(b"[IR-120(hw)]", b"[IR-120(sw)]")
+        self.assertTrue(equivalent("App.app/Assets.car", self.first, sw))
+        self.assertTrue(equivalent("App.app/Assets.car", sw, self.first))
+
+    def test_another_encoder_flag_is_not(self):
+        for flag in (b"[IR-120(xw)]", b"[IR-121(hw)]"):
+            changed = self.second.replace(b"[IR-120(hw)]", flag)
+            self.assertFalse(equivalent("App.app/Assets.car", self.first, changed), flag)
+
     def test_swapped_appearance_ids_are_not(self):
         blocks, variables, _ = _bom(self.second)
         _, _, entries = _appearance_blocks(self.second, blocks, variables)

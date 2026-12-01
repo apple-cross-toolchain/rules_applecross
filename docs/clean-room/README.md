@@ -117,7 +117,11 @@ Known variations:
   time, and gives the icon's facet part 220 or 245 at random; the
   comparison allows those too (and, accepting
   `--config=relax_actool_icon_composer` without a `Flattened/` folder,
-  those images' pixels).
+  those images' pixels). Between machines, `Assets.car`'s
+  `EXTENDED_METADATA` also records whether the Mac had a hardware image
+  encoder (`[IR-120(hw)]` or `(sw)`). The same catalog compiled both ways
+  stored the same renditions (PNG, JPEG, lossy and GPU-optimized images),
+  so the comparison reads both as `(hw)`, as ours writes it.
 - `docc` writes each JSON object of a DocC archive with its keys in a
   random order; ours sets `SWIFT_DETERMINISTIC_HASHING=1`, and the
   comparison sorts them ([docc.md](docc.md)).
