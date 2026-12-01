@@ -34,6 +34,12 @@ Known variations (docs/clean-room/README.md#determinism):
   (`NAME1024x1024_UIAppearanceAny_<UUID>-<pid>-<16 hex digits>.png`, cut to
   127 bytes), and gives the icon's facet in FACETKEYS the part of its icon
   images (220) or of its icon stacks (245), at random.
+- actool records in `Assets.car`'s EXTENDED_METADATA whether the Mac it ran
+  on had a hardware image encoder: `[IR-120(hw)]` or `[IR-120(sw)]` at the
+  end of its authoring tool. That depends on the machine, not the input
+  (the same catalog compiled where there is none stored the same PNG,
+  JPEG, lossy and GPU-optimized renditions), so both are compared as
+  `(hw)`.
 - ibtool varies the order of a nib's connections, among others
   (tools/nib_equivalence.py, which compares .nib
   files; with --document, the xib or storyboard they were compiled from,
@@ -250,6 +256,22 @@ def _appearance_blocks(data, blocks, variables):
         (ka, kl), (va, vl) = blocks[key], blocks[value]
         entries.append((data[ka:ka + kl], data[va:va + vl]))
     return leaf, owned, entries
+
+
+_ENCODER = re.compile(rb"\[IR-([0-9]+)\((?:hw|sw)\)\]")
+
+
+def _hardware_encoder(data):
+    """`data` with the image-encoder flag in its EXTENDED_METADATA's
+    authoring tool (`[IR-120(sw)]`, where the Mac that ran actool had no
+    hardware image encoder) read as `(hw)`: the same length, every other
+    byte unchanged."""
+    blocks, variables, _ = _bom(data)
+    header = variables.get(b"EXTENDED_METADATA")
+    if header is None:
+        return data
+    at, length = blocks[header]
+    return data[:at] + _ENCODER.sub(rb"[IR-\1(hw)]", data[at:at + length]) + data[at + length:]
 
 
 def _car_equivalent(xcode, ours):
@@ -696,7 +718,8 @@ def equivalent(path, xcode, ours, approximate_icon_rasters=False, document=None,
         return _PLIST_UUID.sub(b"UUID", xcode) == _PLIST_UUID.sub(b"UUID", ours)
     if os.path.basename(path) == "Assets.car":
         try:
-            if _car_equivalent(xcode, ours):
+            xcode, ours = _hardware_encoder(xcode), _hardware_encoder(ours)
+            if xcode == ours or _car_equivalent(xcode, ours):
                 return True
         except (ValueError, IndexError, struct.error):
             pass
