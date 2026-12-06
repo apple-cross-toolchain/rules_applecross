@@ -199,8 +199,7 @@ macro_rules! table {
 /// The captured macOS tables for one output size.
 pub struct MacTables {
     pub rims: [Table; 3],
-    /// The rounds' captured source fields where they have been captured (the 832 canvas so far); exact where the alpha
-    /// tables are not.
+    /// The rounds' captured source fields (every size); exact where the alpha tables are not.
     pub fields: Option<IosFields>,
     pub mask: Table,
     pub shadow: Table,
@@ -217,7 +216,15 @@ impl MacTables {
             1024 => (&[table!("mac-rim-832-r1"), table!("mac-rim-832-r2"), table!("mac-rim-832-r3")], table!("mac-mask-1024"), table!("mac-shadow-1024")),
             _ => panic!("no macOS tables for {out}"),
         };
-        let fields = (out == 1024).then(|| IosFields { rounds: [RimField::parse(table!("mac-rim-832-r1-fields")), RimField::parse(table!("mac-rim-832-r2-fields")), RimField::parse(table!("mac-rim-832-r3-fields"))] });
+        let fields: Option<[&[u8]; 3]> = match out {
+            64 => Some([table!("mac-rim-64-r1-fields"), table!("mac-rim-64-r2-fields"), table!("mac-rim-64-r3-fields")]),
+            128 => Some([table!("mac-rim-128-r1-fields"), table!("mac-rim-128-r2-fields"), table!("mac-rim-128-r3-fields")]),
+            256 => Some([table!("mac-rim-224-r1-fields"), table!("mac-rim-224-r2-fields"), table!("mac-rim-224-r3-fields")]),
+            512 => Some([table!("mac-rim-416-r1-fields"), table!("mac-rim-416-r2-fields"), table!("mac-rim-416-r3-fields")]),
+            1024 => Some([table!("mac-rim-832-r1-fields"), table!("mac-rim-832-r2-fields"), table!("mac-rim-832-r3-fields")]),
+            _ => None,
+        };
+        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])] });
         MacTables {
             rims: [Table::parse(rims[0], false), Table::parse(rims[1], false), Table::parse(rims[2], false)],
             fields,
