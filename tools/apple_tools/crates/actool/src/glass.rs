@@ -274,6 +274,10 @@ pub enum Appearance {
 /// The inputs of the one-layer glass composite of one canvas.
 pub struct Glass<'a> {
     pub appearance: Appearance,
+    /// The group's shadow opacity (0.5 when the document sets none): the shadow draw subtracts round(1024 F(H(0.1 o) H(a/255)))/1024.
+    pub shadow_opacity: f64,
+    /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
+    pub dark_takes_fill: bool,
     /// The canvas size S (the icon body) and the render target's size (S on iOS, S + 4..16 on macOS).
     pub canvas: usize,
     pub tex: usize,
@@ -383,7 +387,7 @@ impl Glass<'_> {
         };
         // shadow: plain subtraction of q from the R8 texel, no clamp
         let a = self.shadow[y * s + x] as f64;
-        let q = (f(h(0.05) * h(a / 255.0)) * 1024.0).round() / 1024.0;
+        let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round() / 1024.0;
         c = c.map(|v| h(v - q));
         let fw = self.field.width();
         let [rf, gf, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
@@ -395,11 +399,16 @@ impl Glass<'_> {
                 let dd = (rf - 0.5) * 410.0;
                 let e = edge_falloff(dd, 1.0 - 2.0 * bf);
                 let k = h(k_of_t(t) * e * cov);
-                // the body is white, or the layer colour in Dark
-                c = match self.appearance {
-                    Appearance::Dark => [0, 1, 2].map(|j| h(h(c[j] * (1.0 - k)) + h(k * self.stops[j]))),
-                    _ => c.map(|v| h(h(v * (1.0 - k)) + k)),
+                // the body takes the layer raster's colour (white gives k itself); in Dark a light layer takes the fill colour
+                let colour = match (self.appearance, self.dark_takes_fill) {
+                    (Appearance::Dark, true) => self.stops,
+                    _ => {
+                        // the raster is premultiplied; the body uses the straight colour
+                        let p = self.layer.px(x - lx, y - ly);
+                        [p[0] / p[3], p[1] / p[3], p[2] / p[3]]
+                    }
                 };
+                c = [0, 1, 2].map(|j| h(h(c[j] * (1.0 - k)) + if colour[j] == 1.0 { k } else { h(k * colour[j]) }));
             }
         }
         if rf > 0.5 && rf < 0.95 {
@@ -572,6 +581,8 @@ mod tests {
             let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
             let g = Glass {
                 appearance,
+                shadow_opacity: 0.5,
+                dark_takes_fill: true,
                 canvas: 1024,
                 tex: 1024,
                 layer: HalfImage { width: 600, height: 600, data: &layer },
@@ -615,6 +626,8 @@ mod tests {
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 rim: RimParams::mac(canvas),
                 appearance: Appearance::Any,
+                shadow_opacity: 0.5,
+                dark_takes_fill: true,
                 canvas_rims: CanvasRims::Tables(&tables.rims),
             };
             let (exact, within1, total) = score(&g, &HalfImage { width: tex, height: tex, data: &target }, step);
