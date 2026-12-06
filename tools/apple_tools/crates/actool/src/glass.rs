@@ -270,8 +270,9 @@ pub enum BodyWeight {
     Measured,
     /// The rule: 1 - k = smoothstep(v t), v the group's translucency (0.3 when disabled), t the row's position over the
     /// layer's document rect measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
-    /// Near the layer's edge t gains (1 - d/25.8)(0.8 - 0.5 t) (the measured edge falloff was this term at v = 0.3; the normal
-    /// only seemed to matter because it tracks t on a disc - a rectangle's straight edges separate the two).
+    /// Near the layer's edge the argument blends toward S = 0.8 v (1 - t) + 0.39 t: x = mix(v t, S, e), e = clamp(1 - d/25.8)
+    /// (measured over translucencies 0.1 to 1.0; at v = 0.3 this is the old edge falloff table, and the normal only seemed to
+    /// matter because it tracks t on a disc).
     /// k = (1 - x)^2 (1 + 2x) evaluated as x = f32(v T_h), a = H(1 - x), b = H(1 + 2x), k = H(H(a a) b).
     Formula { translucency: f64, y0_doc: f64, h_doc: f64 },
 }
@@ -434,8 +435,10 @@ impl Glass<'_> {
                         // and leans with the normal; 1 - k = smoothstep(v T)
                         let fw = (s + 2) as f64 / 1024.0;
                         let t = f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw));
+                        // the edge blends the argument toward S = 0.8 v (1 - t) + 0.39 t over 25.8 units: x = mix(v t, S, e)
                         let edge = (1.0 - dd / 25.8).clamp(0.0, 1.0);
-                        let tt = h(t + edge * (0.8 - 0.5 * t));
+                        let s_edge = 0.8 * translucency * (1.0 - t) + 0.39 * t;
+                        let tt = h(t + edge * (s_edge / translucency - t));
                         let x = f(translucency * tt);
                         let (a, b) = (h(1.0 - x), h(1.0 + 2.0 * x));
                         h(h(h(a * a) * b) * cov)
