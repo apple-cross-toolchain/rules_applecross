@@ -642,6 +642,35 @@ mod tests {
         }
     }
 
+    /// Visor's own document (three layers, cream and red, group shadow 0.22, translucency 0.35, a dark fill) against its iOS Any
+    /// capture when `GLASS_DUMPS_VISOR` names it: pass001 the union raster (616x624 at (204,204)), pass034 field, pass038 shadow,
+    /// pass039 composite.
+    #[test]
+    fn visor_matches_capture() {
+        let Ok(dir) = std::env::var("GLASS_DUMPS_VISOR") else { return };
+        let (layer, field, shadow, target) = (read(&dir, "pass001-"), read(&dir, "pass034-"), read(&dir, "pass038-"), read(&dir, "pass039-"));
+        let g = Glass {
+            appearance: Appearance::Any,
+            body: BodyWeight::Formula { translucency: 0.35, y0_doc: 204.0, h_doc: 624.0 },
+            shadow_opacity: 0.22,
+            dark_takes_fill: true,
+            dark_fill: true,
+            canvas: 1024,
+            tex: 1024,
+            layer: HalfImage { width: 616, height: 624, data: &layer },
+            layer_origin: (204, 204),
+            field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
+            shadow: &shadow,
+            stops: stop(["0.07059", "0.08235", "0.10588"]),
+            rim: RimParams::standard(1024),
+            canvas_rims: CanvasRims::Ios,
+        };
+        let (exact, within1, total) = score(&g, &HalfImage { width: 1024, height: 1024, data: &target }, 4);
+        // the Python model, 2026-12-06: exact half 57392/65536, within one level 97.33%
+        eprintln!("Visor iOS Any: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
+        assert!(exact >= 56500 && within1 >= 63000);
+    }
+
     /// Against Xcode's captured macOS passes when `GLASS_DUMPS_MAC` names the 1024 document's macOS capture folder:
     /// per output size the layer, field, shadow mask, composite and placed output passes.
     #[test]
