@@ -227,7 +227,7 @@ impl MacTables {
             _ => None,
         };
         let weights = if out <= 128 { [0.5, 0.3, 0.06] } else { [0.6, 0.4, 0.08] };
-        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])], mac_weights: Some(weights.map(h)) });
+        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])], hairline: None, mac_weights: Some(weights.map(h)) });
         MacTables {
             rims: [Table::parse(rims[0], false), Table::parse(rims[1], false), Table::parse(rims[2], false)],
             fields,
@@ -274,6 +274,10 @@ impl RimField {
 /// before the filter (iOS at 1024; macOS at its 832 texture).
 pub struct IosFields {
     pub rounds: [RimField; 3],
+    /// iOS: the hairline Xcode draws along the squircle edge over a dark fill (Any, in the pass after the rounds) and in Dark's
+    /// post pass: a white source with alpha 0.15 on the edge row, 0.0392 on the next, a ramp round the corners, blended at
+    /// weight 1 like a round (every straight-edge pixel of Visor's capture exact; 201 corner pixels of 329k a half ulp off).
+    pub hairline: Option<RimField>,
     /// macOS: the rounds' weights K per size (0.5, 0.3, 0.06 at the 64 and 128 textures; 0.6, 0.4, 0.08 above): the first two
     /// fitted exactly on the replay pairs of each round, the third at 64 likewise and above by the composite score (0.06 loses
     /// 4,000 pixels there); None on iOS, where they follow the appearance.
@@ -282,7 +286,7 @@ pub struct IosFields {
 
 impl IosFields {
     pub fn load() -> IosFields {
-        IosFields { rounds: [RimField::parse(table!("ios-rim-1024-r1")), RimField::parse(table!("ios-rim-1024-r2")), RimField::parse(table!("ios-rim-1024-r3"))], mac_weights: None }
+        IosFields { rounds: [RimField::parse(table!("ios-rim-1024-r1")), RimField::parse(table!("ios-rim-1024-r2")), RimField::parse(table!("ios-rim-1024-r3"))], hairline: Some(RimField::parse(table!("ios-hairline-1024"))), mac_weights: None }
     }
 
     /// The rounds' weights K: Any 0.6, 0.4, 0.08; Dark 0.4, 0.25, 0.05 (as halves).
@@ -601,9 +605,19 @@ impl Glass<'_> {
             CanvasRims::Ios => {}
         }
         if self.dark_fill && self.appearance == Appearance::Any {
-            let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
-            if al > 0.0 {
-                c = c.map(|w| h(w + al * (1.0 - w)));
+            match &self.canvas_rims {
+                CanvasRims::Fields(f) if f.hairline.is_some() => {
+                    if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
+                        let one = h(1.0 - src[3]);
+                        c = [0, 1, 2].map(|j| h(one * c[j] + src[j]));
+                    }
+                }
+                _ => {
+                    let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
+                    if al > 0.0 {
+                        c = c.map(|w| h(w + al * (1.0 - w)));
+                    }
+                }
             }
         }
         Some(c)
@@ -618,6 +632,12 @@ impl Glass<'_> {
                 if band > 0.0 {
                     let al = 0.078 * band;
                     m = m.map(|v| h(v + al * (1.0 - v)));
+                }
+            }
+            (CanvasRims::Fields(f), Appearance::Dark) if f.hairline.is_some() => {
+                if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
+                    let one = h(1.0 - src[3]);
+                    m = [0, 1, 2].map(|j| h(one * m[j] + src[j]));
                 }
             }
             (CanvasRims::Ios | CanvasRims::Fields(_), Appearance::Dark) => {
