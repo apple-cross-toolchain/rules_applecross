@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn half_rounding_matches_ieee() {
-        assert_eq!(h(0.05), 0.05000305175781250);
+        assert_eq!(h(0.05), 0.04998779296875);
         assert_eq!(to_half(2.0 / 255.0), 0x2004);
         assert_eq!(h(1.1), 1.099609375);
     }
@@ -323,7 +323,8 @@ mod tests {
                 }
             }
         }
+        // 2026-12-06, Xcode 27.2's capture of the 0.2/0.4/0.6 disc: exact half 58364/65536, within one level 64223/65536
         eprintln!("exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(within1 as f64 / total as f64 > 0.97);
+        assert!(exact >= 58000 && within1 >= 64000);
     }
 }
