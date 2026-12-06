@@ -178,3 +178,84 @@ Open rounding items, each with its structure known and its last ulp not:
 4. Dark and Tintable, multi-layer documents and the other layer effects
    (blur, specular, translucency) follow the same split; each is measured
    before it is written.
+
+## Landing status (2026-12-06)
+
+The landing rule asks for a real document's sidecar byte for byte. Nothing
+reaches it yet; this is what does and does not, so that a tolerance mode
+can be weighed against waiting.
+
+### Byte-exact today, per stage
+
+- The fill and its dither, the drop shadow's blend, the colour filter and
+  the output chain (RGBA16F → Display P3 16-bit PNG → sRGB 8-bit) were
+  byte-exact for the solid-fill document on 11-27 (0 of 3,145,728 bytes).
+- The canvas rims: the three rounds' source fields are captured constants,
+  byte-identical across documents (Visor's three fields equal the disc's),
+  for iOS at 1024 and for macOS at every texture size, with the rounds'
+  weights fitted exactly on the replay pairs (every changed pixel) for the
+  first two rounds at every size and the third at 64.
+- The hairline over a dark fill (Any) is a captured white field blended at
+  weight 1: every straight-edge pixel exact, 201 corner pixels of 329k one
+  half ulp off.
+- The layer raster for SVG paths: the one-partial-pixel rule, 384,322 of
+  384,384 pixels of Visor's union raster exact in alpha, the other 62 one
+  half ulp (the f32 order of the area formula). The triangle probe exact.
+- The body weight in the interior: 93% of rows exact, the rest one half
+  ulp; the GPU probe showed the arithmetic is reproduced bit for bit, so an
+  input is missing. Inside anti-aliased pixels exact.
+
+### Composite scores (every 4th pixel, exact in half / within one 8-bit level)
+
+| Document, appearance, size | exact half | within one level |
+|---|---|---|
+| disc, iOS Any 1024 (of 65,536) | 64,918 (99.1%) | 65,382 (99.8%) |
+| disc, iOS Dark 1024 | 61,417 (93.7%) | 65,404 (99.8%) |
+| disc, iOS Tintable 1024 | 65,048 (99.3%) | 65,367 (99.7%) |
+| Visor, iOS Any 1024, captured inputs | 64,093 (97.8%) | 65,082 (99.3%) |
+| Visor, iOS Any 1024, everything derived | 63,045 (96.2%) | 64,920 (99.1%) |
+| disc, macOS 1024 (of 42,436) | 41,849 (98.6%) | 42,290 (99.7%) |
+| disc, macOS 512 | 41,848 (98.6%) | 42,146 (99.3%) |
+| disc, macOS 256 (of 43,264) | 42,214 (97.6%) | 42,791 (98.9%) |
+| disc, macOS 128 (of 10,816) | 10,405 (96.2%) | 10,593 (97.9%) |
+| disc, macOS 64 (of 2,704) | 2,552 (94.4%) | 2,603 (96.3%) |
+
+A half-ulp error flips the 8-bit output level about one time in eight, so
+the half column bounds the byte-exact fraction and the within-one column
+bounds a tolerance mode.
+
+### What is missing, by pixel class
+
+1. Body rows (about 1% of the canvas, one half ulp): 7% of the interior
+   rows take a weight one ulp off the chain `x = F(v' H(t))`, `k = H(H(aa aa)
+   bb)`; no rounding placement, smoothstep arrangement, row-parameter
+   definition (half, f32, texture coordinates of the layer, canvas or field)
+   or translucency within ±0.2% fits every row, and the body draw's uniform
+   block holds no table. Needs an input we do not see.
+2. The edge zone (within 25.8 units of the boundary, about 2% of the
+   canvas): the edge factor read in half from the field value gives 80% of
+   those pixels exact, the rest one or two half ulps.
+3. Outside anti-aliased pixels (0.4% of the canvas, one to three levels):
+   the body weight exceeds coverage × law by 2–8%, growing with coverage and
+   with the distance outside; the structure is not found.
+4. Visor's shadow ring: a cluster of 461 pixels (0.2%) three levels off at
+   the right and bottom edges of its shapes, cause unknown (not the glow).
+5. Derived inputs: the field as exact geometry (94% of inside texels exact,
+   99.9% within a half ulp) against Xcode's jump flood with its seed rule;
+   the shadow within one level on 92.5% of its pixels (the downsample
+   filter is softer than a box). Together they cost Visor 1,048 exact
+   pixels of 65,536.
+6. Analytic primitives (`<circle>`, `<ellipse>`, `<rect>`): Xcode draws them
+   with a smoothstep of distance over fwidth plus a GPU vertex-snapping
+   shift; 28% exact. Curve flattening of paths is unmeasured.
+7. Dark's body (93.7% exact half) and the small macOS sizes, where the body
+   reads a 10-bit field.
+
+### A tolerance mode
+
+Shipping "every pixel within one 8-bit level" is blocked by items 3 and 4
+alone (the only misses above one level); everything else is already within
+one level on 99.3–99.8% of pixels for Any documents with path layers at
+1024. If that is the bar, the work is the two structural items, then the
+derived shadow's last level; byte-exactness additionally needs items 1, 2
+and 5, each a research item without a known next step today.
