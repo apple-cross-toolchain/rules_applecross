@@ -102,6 +102,7 @@ pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
 }
 
 /// A texture of RGBA16F texels.
+#[derive(Clone)]
 pub struct HalfImage<'a> {
     pub width: usize,
     pub height: usize,
@@ -116,6 +117,7 @@ impl HalfImage<'_> {
 }
 
 /// The layer's distance field: RGBA16F (iOS, and macOS canvases of 412 and 824) or RGB10A2 (smaller macOS canvases).
+#[derive(Clone)]
 pub enum Field<'a> {
     Half(HalfImage<'a>),
     Rgb10 { width: usize, data: &'a [u8] },
@@ -224,7 +226,8 @@ impl MacTables {
             1024 => Some([table!("mac-rim-832-r1-fields"), table!("mac-rim-832-r2-fields"), table!("mac-rim-832-r3-fields")]),
             _ => None,
         };
-        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])] });
+        let weights = if out <= 128 { [0.5, 0.3, 0.06] } else { [0.6, 0.4, 0.08] };
+        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])], mac_weights: Some(weights.map(h)) });
         MacTables {
             rims: [Table::parse(rims[0], false), Table::parse(rims[1], false), Table::parse(rims[2], false)],
             fields,
@@ -271,11 +274,14 @@ impl RimField {
 /// before the filter (iOS at 1024; macOS at its 832 texture).
 pub struct IosFields {
     pub rounds: [RimField; 3],
+    /// macOS: the rounds' weights K per size (0.5, 0.3, 0.06 at the 64 and 128 textures; 0.6, 0.4, 0.08 above), fitted exactly
+    /// on the replay pairs of each round; None on iOS, where they follow the appearance.
+    pub mac_weights: Option<[f64; 3]>,
 }
 
 impl IosFields {
     pub fn load() -> IosFields {
-        IosFields { rounds: [RimField::parse(table!("ios-rim-1024-r1")), RimField::parse(table!("ios-rim-1024-r2")), RimField::parse(table!("ios-rim-1024-r3"))] }
+        IosFields { rounds: [RimField::parse(table!("ios-rim-1024-r1")), RimField::parse(table!("ios-rim-1024-r2")), RimField::parse(table!("ios-rim-1024-r3"))], mac_weights: None }
     }
 
     /// The rounds' weights K: Any 0.6, 0.4, 0.08; Dark 0.4, 0.25, 0.05 (as halves).
@@ -322,6 +328,7 @@ impl RimParams {
 }
 
 /// How the canvas rims are drawn.
+#[derive(Clone)]
 pub enum CanvasRims<'a> {
     /// iOS: two rounds over 1.1 white from the ring geometry, and a white rim after the filter (the geometric model, 68% exact).
     Ios,
@@ -354,6 +361,7 @@ pub enum Appearance {
 }
 
 /// The inputs of the one-layer glass composite of one canvas.
+#[derive(Clone)]
 pub struct Glass<'a> {
     pub appearance: Appearance,
     pub body: BodyWeight,
@@ -558,7 +566,7 @@ impl Glass<'_> {
                 }
             }
             CanvasRims::Fields(f) if self.appearance != Appearance::Tintable => {
-                for (round, k) in f.rounds.iter().zip(IosFields::weights(self.appearance)) {
+                for (round, k) in f.rounds.iter().zip(f.mac_weights.unwrap_or(IosFields::weights(self.appearance))) {
                     if let Some(src) = round.at(x, y) {
                         let one = h(1.0 - src[3] * k);
                         c = [0, 1, 2].map(|j| h(one * c[j] + h(src[j] * k)));
@@ -804,6 +812,13 @@ mod tests {
                 },
             };
             let (exact, within1, total) = score(&g, &HalfImage { width: tex, height: tex, data: &target }, step);
+            // the third round's weight above 128 is scored, not fitted (the replay pair of its spill wasn't dumped): try 0.06 too
+            if let Some(f) = &tables.fields {
+                let alt = IosFields { rounds: [RimField { width: f.rounds[0].width, values: f.rounds[0].values.clone() }, RimField { width: f.rounds[1].width, values: f.rounds[1].values.clone() }, RimField { width: f.rounds[2].width, values: f.rounds[2].values.clone() }], mac_weights: f.mac_weights.map(|w| [w[0], w[1], h(0.06)]) };
+                let g2 = Glass { canvas_rims: CanvasRims::Fields(&alt), ..g.clone() };
+                let (e2, w2, _) = score(&g2, &HalfImage { width: tex, height: tex, data: &target }, step);
+                eprintln!("macOS {out}: with round 3 at 0.06: exact half {e2}/{total}, within one {w2}/{total}");
+            }
             let o = HalfImage { width: out, height: out, data: &output };
             let (mut same, mut n) = (0, 0);
             for y in (0..out).step_by(step * 2) {
