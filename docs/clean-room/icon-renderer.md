@@ -268,7 +268,16 @@ of pixels from captured inputs and on 99.2% everything derived (the shadow's
 last level and the field's seeds cost the rest). That mode ships behind the
 relaxed flag (Logan's decision). Byte-exactness additionally needs items 1,
 2 and 5, the rim band's last ulp (about 1,100 of Visor's pixels one ulp off
-in the rim light and rim draws), the glow's rounding inside (its half value
-against a float one: 96% of the full-glow pixels exact), and the dithered
-8-bit output (the 11-27 chain, an exact replay whose measured dither tile
-is not shipped yet).
+in the rim light and rim draws; the band model runs 0.1% low, growing with
+the lit angle), and the glow's last four field levels (its value per level
+is a single half, 913 of 917 levels reproduced by the chain d in half,
+(d/59.98)² in f32, exp rounded to half, times H(0.03)).
+
+The chain after the GPU ships (Logan's decision of 2026-12-06, like the rim
+source fields): the measured vImage linearisation tables and encode
+thresholds for both 16-bit conversions, the exact f32 matrices, ImageIO's
+rounding and the 127 x 127 ordered dither tile, LZFSE-compressed in
+`data/glass` (650 KB). From Visor's captured composite it gives Xcode's own
+8-bit image with 0 of 1,048,576 pixels differing; the relaxed rendering of
+Visor's document from its SVGs alone is byte-exact against that image on
+97.1% of pixels.
