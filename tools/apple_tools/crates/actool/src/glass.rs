@@ -566,8 +566,8 @@ mod tests {
     fn ios_composites_match_capture() {
         let Ok(dir) = std::env::var("GLASS_DUMPS") else { return };
         let (layer, field) = (read(&dir, "pass001-"), read(&dir, "pass018-"));
-        // Python model, 2026-12-05 (step 4): Any 58364 exact half / 64223 within one level of 65536; Tintable 98.9% / 99.6%; Dark 92.2% within-one 98.4%
-        let cases = [(Appearance::Any, "pass022-", "pass023-", 58000, 64000), (Appearance::Dark, "pass046-", "pass047-", 50000, 64000), (Appearance::Tintable, "pass070-", "pass071-", 63500, 65000)];
+        // measured 2026-12-06 (step 4, of 65536): Any 58364 exact half / 64223 within one level; Dark 56874 / 64455; Tintable 64785 / 65290
+        let cases = [(Appearance::Any, "pass022-", "pass023-", 58000, 64000), (Appearance::Dark, "pass046-", "pass047-", 56500, 64200), (Appearance::Tintable, "pass070-", "pass071-", 63500, 65000)];
         for (appearance, shadow_p, target_p, min_exact, min_within) in cases {
             let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
             let g = Glass {
