@@ -222,6 +222,59 @@ impl MacTables {
     }
 }
 
+/// A captured canvas-rim round's source: the premultiplied colour and alpha Xcode draws it from (its colour2 scratch
+/// target after the alpha effect), sparse over the canvas. The same three fields serve Any and Dark (byte-identical captures);
+/// only the rounds' weights differ. Stored as `data/glass/ios-rim-1024-r{1,2,3}.bin`: a u32 size, then an LZFSE stream of
+/// "GLS2", u16 w, u16 h, u32 n and n entries (u16 x, u16 y, u16 r, g, b, a as halves).
+pub struct RimField {
+    width: usize,
+    values: Vec<[u16; 4]>,
+}
+
+impl RimField {
+    pub fn parse(bytes: &[u8]) -> RimField {
+        let size = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+        let raw = lzfse::decode(&bytes[4..], size).expect("a GLS2 rim field");
+        assert_eq!(&raw[..4], b"GLS2");
+        let u16_at = |o: usize| u16::from_le_bytes([raw[o], raw[o + 1]]);
+        let (w, hgt) = (u16_at(4) as usize, u16_at(6) as usize);
+        let n = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]) as usize;
+        let mut values = vec![[0u16; 4]; w * hgt];
+        for i in 0..n {
+            let o = 12 + i * 12;
+            let (x, y) = (u16_at(o) as usize, u16_at(o + 2) as usize);
+            values[y * w + x] = [u16_at(o + 4), u16_at(o + 6), u16_at(o + 8), u16_at(o + 10)];
+        }
+        RimField { width: w, values }
+    }
+
+    /// The source's premultiplied (r, g, b, a) at a pixel, None where it draws nothing.
+    pub fn at(&self, x: usize, y: usize) -> Option<[f64; 4]> {
+        let v = self.values[y * self.width + x];
+        (v != [0; 4]).then(|| v.map(half_to_f64))
+    }
+}
+
+/// iOS's three canvas-rim rounds at 1024: two lit rims over 1.1 white and the white rim, drawn in the pass before the filter.
+pub struct IosFields {
+    pub rounds: [RimField; 3],
+}
+
+impl IosFields {
+    pub fn load() -> IosFields {
+        IosFields { rounds: [RimField::parse(table!("ios-rim-1024-r1")), RimField::parse(table!("ios-rim-1024-r2")), RimField::parse(table!("ios-rim-1024-r3"))] }
+    }
+
+    /// The rounds' weights K: Any 0.6, 0.4, 0.08; Dark 0.4, 0.25, 0.05 (as halves).
+    fn weights(appearance: Appearance) -> [f64; 3] {
+        match appearance {
+            Appearance::Dark => [0.4, 0.25, 0.05],
+            _ => [0.6, 0.4, 0.08],
+        }
+        .map(h)
+    }
+}
+
 /// The layer rims' band in canvas pixels, from the rim draws' uniform block.
 #[derive(Clone, Copy)]
 pub struct RimParams {
@@ -257,8 +310,10 @@ impl RimParams {
 
 /// How the canvas rims are drawn.
 pub enum CanvasRims<'a> {
-    /// iOS: two rounds over 1.1 white from the ring geometry, and a white rim after the filter.
+    /// iOS: two rounds over 1.1 white from the ring geometry, and a white rim after the filter (the geometric model, 68% exact).
     Ios,
+    /// iOS at 1024: the three rounds from their captured source fields, exact: one = H(1 - a K), out = H(one c + H(src K)).
+    Fields(&'a IosFields),
     /// macOS: three captured rounds (the third the white rim), before the filter.
     Tables(&'a [Table; 3]),
 }
@@ -484,6 +539,15 @@ impl Glass<'_> {
                     }
                 }
             }
+            CanvasRims::Fields(f) if self.appearance != Appearance::Tintable => {
+                for (round, k) in f.rounds.iter().zip(IosFields::weights(self.appearance)) {
+                    if let Some(src) = round.at(x, y) {
+                        let one = h(1.0 - src[3] * k);
+                        c = [0, 1, 2].map(|j| h(one * c[j] + h(src[j] * k)));
+                    }
+                }
+            }
+            CanvasRims::Fields(_) => {}
             CanvasRims::Ios if self.appearance != Appearance::Tintable => {
                 // two rounds of 1.1 white over the ring, alpha = op * clamp(u * band), u from the angle about the centre
                 let (xx, yy) = (x as f64 + 0.5, y as f64 + 0.5);
@@ -521,23 +585,21 @@ impl Glass<'_> {
     /// The flattened canvas pixel: the composite through the colour filter (and, on iOS, the post-pass white rim).
     pub fn pixel(&self, x: usize, y: usize) -> Option<[f64; 3]> {
         let mut m = filter_any(self.composite(x, y)?);
-        if let CanvasRims::Ios = self.canvas_rims {
-            match self.appearance {
-                Appearance::Any => {
-                    let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
-                    if band > 0.0 {
-                        let al = 0.078 * band;
-                        m = m.map(|v| h(v + al * (1.0 - v)));
-                    }
+        match (&self.canvas_rims, self.appearance) {
+            (CanvasRims::Ios, Appearance::Any) => {
+                let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
+                if band > 0.0 {
+                    let al = 0.078 * band;
+                    m = m.map(|v| h(v + al * (1.0 - v)));
                 }
-                Appearance::Dark => {
-                    let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
-                    if al > 0.0 {
-                        m = m.map(|v| h(v + al * (1.0 - v)));
-                    }
-                }
-                Appearance::Tintable => {}
             }
+            (CanvasRims::Ios | CanvasRims::Fields(_), Appearance::Dark) => {
+                let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
+                if al > 0.0 {
+                    m = m.map(|v| h(v + al * (1.0 - v)));
+                }
+            }
+            _ => {}
         }
         Some(m)
     }
@@ -615,8 +677,9 @@ mod tests {
     fn ios_composites_match_capture() {
         let Ok(dir) = std::env::var("GLASS_DUMPS") else { return };
         let (layer, field) = (read(&dir, "pass001-"), read(&dir, "pass018-"));
-        // measured 2026-12-06 (step 4, of 65536): Any 58364 exact half / 64223 within one level; Dark 56874 / 64455; Tintable 64785 / 65290
-        let cases = [(Appearance::Any, "pass022-", "pass023-", 55000, 63500), (Appearance::Dark, "pass046-", "pass047-", 53000, 63500), (Appearance::Tintable, "pass070-", "pass071-", 60000, 64500)];
+        let fields = IosFields::load();
+        // the Python model with the rim fields, 2026-12-06 (step 4, of 65536): Any 64355 exact half, 99.55% within one level
+        let cases = [(Appearance::Any, "pass022-", "pass023-", 63500, 65000), (Appearance::Dark, "pass046-", "pass047-", 60000, 64500), (Appearance::Tintable, "pass070-", "pass071-", 60000, 64500)];
         for (appearance, shadow_p, target_p, min_exact, min_within) in cases {
             let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
             let g = Glass {
@@ -633,7 +696,7 @@ mod tests {
                 shadow: &shadow,
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 rim: RimParams::standard(1024),
-                canvas_rims: CanvasRims::Ios,
+                canvas_rims: CanvasRims::Fields(&fields),
             };
             let (exact, within1, total) = score(&g, &HalfImage { width: 1024, height: 1024, data: &target }, 4);
             let name = match appearance { Appearance::Any => "Any", Appearance::Dark => "Dark", Appearance::Tintable => "Tintable" };
@@ -649,6 +712,7 @@ mod tests {
     fn visor_matches_capture() {
         let Ok(dir) = std::env::var("GLASS_DUMPS_VISOR") else { return };
         let (layer, field, shadow, target) = (read(&dir, "pass001-"), read(&dir, "pass034-"), read(&dir, "pass038-"), read(&dir, "pass039-"));
+        let fields = IosFields::load();
         let g = Glass {
             appearance: Appearance::Any,
             body: BodyWeight::Formula { translucency: 0.35, y0_doc: 204.0, h_doc: 624.0 },
@@ -663,27 +727,26 @@ mod tests {
             shadow: &shadow,
             stops: stop(["0.07059", "0.08235", "0.10588"]),
             rim: RimParams::standard(1024),
-            canvas_rims: CanvasRims::Ios,
+            canvas_rims: CanvasRims::Fields(&fields),
         };
         let target = HalfImage { width: 1024, height: 1024, data: &target };
         let (exact, within1, total) = score(&g, &target, 4);
-        // the Python model, 2026-12-06: exact half 57392/65536, within one level 97.33%
+        // the Python model with the rim fields, 2026-12-06: exact half 63517/65536, 97.65% exact in 8 bits, 99.30% within one level
         eprintln!("Visor iOS Any: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 56500 && within1 >= 63000);
+        assert!(exact >= 62500 && within1 >= 64500);
         // the same with this actool's raster of the three SVG layers in place of Xcode's pass 1
         let modelled = crate::pathraster::raster(&crate::pathraster::probe::visor(), (204, 204, 616, 624));
         let g = Glass { layer: HalfImage { width: 616, height: 624, data: &modelled }, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any from this actool's raster: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 56500 && within1 >= 63000);
+        assert!(exact >= 62500 && within1 >= 64500);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
         let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&polys, 1024));
         let g = Glass { field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
-        // the Python model, 2026-12-06: exact half 56394/65536, 8-bit exact 89.4%, within one level 97.1%
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 55500 && within1 >= 63000);
+        assert!(exact >= 61500 && within1 >= 64000);
     }
 
     /// Against Xcode's captured macOS passes when `GLASS_DUMPS_MAC` names the 1024 document's macOS capture folder:
