@@ -490,13 +490,16 @@ impl Glass<'_> {
                         // and leans with the normal; 1 - k = smoothstep(v T)
                         let fw = (s + 2) as f64 / 1024.0;
                         let t = f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw));
-                        // the edge blends the argument toward S = 0.8 v (1 - t) + 0.39 t over 25.8 units: x = mix(v t, S, e)
-                        let edge = (1.0 - dd / 25.8).clamp(0.0, 1.0);
-                        let s_edge = 0.8 * translucency * (1.0 - t) + 0.39 * t;
-                        let tt = h(t + edge * (s_edge / translucency - t));
                         // the shader's v is 1 - c29 with c29 = H(1 - v), the half tile constant: 501 of 536 measured rows exact
                         // against 436 with v itself
-                        let x = f((1.0 - h(1.0 - translucency)) * tt);
+                        let vp = 1.0 - h(1.0 - translucency);
+                        // the edge blends the argument toward S = 0.8 v (1 - t) + 0.39 t over 25.8 units: t' = t + e (S/v - t),
+                        // e in half straight from the field value, e = H((H(0.5 + 25.8/410) - R) H(410/25.8)): 80% of the measured
+                        // edge-zone pixels exact against 64% with e = 1 - d/25.8 in float
+                        let edge = h((h(0.5 + 25.8 / 410.0) - rf) * h(410.0 / 25.8)).clamp(0.0, 1.0);
+                        let s_edge = (h(0.8) * translucency * (1.0 - t) + h(0.39) * t) / vp;
+                        let tt = h(t + h(edge * (s_edge - t)));
+                        let x = f(vp * tt);
                         let (a, b) = (h(1.0 - x), h(1.0 + 2.0 * x));
                         h(h(h(a * a) * b) * cov)
                     }
