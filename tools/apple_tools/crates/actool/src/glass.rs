@@ -274,8 +274,9 @@ impl RimField {
 /// before the filter (iOS at 1024; macOS at its 832 texture).
 pub struct IosFields {
     pub rounds: [RimField; 3],
-    /// macOS: the rounds' weights K per size (0.5, 0.3, 0.06 at the 64 and 128 textures; 0.6, 0.4, 0.08 above), fitted exactly
-    /// on the replay pairs of each round; None on iOS, where they follow the appearance.
+    /// macOS: the rounds' weights K per size (0.5, 0.3, 0.06 at the 64 and 128 textures; 0.6, 0.4, 0.08 above): the first two
+    /// fitted exactly on the replay pairs of each round, the third at 64 likewise and above by the composite score (0.06 loses
+    /// 4,000 pixels there); None on iOS, where they follow the appearance.
     pub mac_weights: Option<[f64; 3]>,
 }
 
@@ -783,11 +784,11 @@ mod tests {
         let Ok(dir) = std::env::var("GLASS_DUMPS_MAC") else { return };
         // (output, canvas, target, layer size, layer origin, layer, field, field is RGB10A2, shadow, composite, output, step, min exact, min within one level)
         let cases = [
-            (1024, 824, 832, 484, 170, "pass096-", "pass113-", false, "pass117-", "pass118-", "pass119-", 4, 37500, 41500),
-            (512, 412, 416, 242, 85, "pass075-", "pass089-", false, "pass093-", "pass094-", "pass095-", 2, 37500, 41300),
-            (256, 208, 224, 122, 43, "pass055-", "pass068-", true, "pass072-", "pass073-", "pass074-", 1, 37000, 42000),
-            (128, 104, 128, 62, 21, "pass036-", "pass048-", true, "pass052-", "pass053-", "pass054-", 1, 9200, 10400),
-            (64, 52, 64, 32, 10, "pass018-", "pass029-", true, "pass033-", "pass034-", "pass035-", 1, 2200, 2520),
+            (1024, 824, 832, 484, 170, "pass096-", "pass113-", false, "pass117-", "pass118-", "pass119-", 4, 41000, 42000),
+            (512, 412, 416, 242, 85, "pass075-", "pass089-", false, "pass093-", "pass094-", "pass095-", 2, 41000, 41800),
+            (256, 208, 224, 122, 43, "pass055-", "pass068-", true, "pass072-", "pass073-", "pass074-", 1, 41500, 42500),
+            (128, 104, 128, 62, 21, "pass036-", "pass048-", true, "pass052-", "pass053-", "pass054-", 1, 10200, 10500),
+            (64, 52, 64, 32, 10, "pass018-", "pass029-", true, "pass033-", "pass034-", "pass035-", 1, 2500, 2580),
         ];
         for (out, canvas, tex, lsz, lo, layer_p, field_p, rgb10, shadow_p, comp_p, out_p, step, min_exact, min_within) in cases {
             let (layer, field, shadow, target, output) = (read(&dir, layer_p), read(&dir, field_p), read(&dir, shadow_p), read(&dir, comp_p), read(&dir, out_p));
@@ -812,13 +813,6 @@ mod tests {
                 },
             };
             let (exact, within1, total) = score(&g, &HalfImage { width: tex, height: tex, data: &target }, step);
-            // the third round's weight above 128 is scored, not fitted (the replay pair of its spill wasn't dumped): try 0.06 too
-            if let Some(f) = &tables.fields {
-                let alt = IosFields { rounds: [RimField { width: f.rounds[0].width, values: f.rounds[0].values.clone() }, RimField { width: f.rounds[1].width, values: f.rounds[1].values.clone() }, RimField { width: f.rounds[2].width, values: f.rounds[2].values.clone() }], mac_weights: f.mac_weights.map(|w| [w[0], w[1], h(0.06)]) };
-                let g2 = Glass { canvas_rims: CanvasRims::Fields(&alt), ..g.clone() };
-                let (e2, w2, _) = score(&g2, &HalfImage { width: tex, height: tex, data: &target }, step);
-                eprintln!("macOS {out}: with round 3 at 0.06: exact half {e2}/{total}, within one {w2}/{total}");
-            }
             let o = HalfImage { width: out, height: out, data: &output };
             let (mut same, mut n) = (0, 0);
             for y in (0..out).step_by(step * 2) {
@@ -829,8 +823,8 @@ mod tests {
                     }
                 }
             }
-            // Python model, 2026-12-06: 1024: 40008/42436 exact, 42133 within one; 512: 40352/42436, 42083; 256: 39903/43264, 42634;
-            // 128: 9940/10816, 10580; 64: 2363/2704, 2582
+            // with the rounds' source fields, 2026-12-06: 1024: 41849/42436 exact half, 42290 within one; 512: 41848, 42146;
+            // 256: 42214/43264, 42791; 128: 10405/10816, 10593; 64: 2552/2704, 2603
             eprintln!("macOS {out}: composite exact half {exact}/{total}, within one 8-bit level {within1}/{total}; output exact {same}/{n}");
             assert!(exact >= min_exact && within1 >= min_within, "macOS {out}");
             assert!(same as f64 / n as f64 > 0.85, "macOS {out} output");
