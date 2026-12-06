@@ -199,6 +199,9 @@ macro_rules! table {
 /// The captured macOS tables for one output size.
 pub struct MacTables {
     pub rims: [Table; 3],
+    /// The rounds' captured source fields where they have been captured (the 832 canvas so far); exact where the alpha
+    /// tables are not.
+    pub fields: Option<IosFields>,
     pub mask: Table,
     pub shadow: Table,
 }
@@ -214,8 +217,10 @@ impl MacTables {
             1024 => (&[table!("mac-rim-832-r1"), table!("mac-rim-832-r2"), table!("mac-rim-832-r3")], table!("mac-mask-1024"), table!("mac-shadow-1024")),
             _ => panic!("no macOS tables for {out}"),
         };
+        let fields = (out == 1024).then(|| IosFields { rounds: [RimField::parse(table!("mac-rim-832-r1-fields")), RimField::parse(table!("mac-rim-832-r2-fields")), RimField::parse(table!("mac-rim-832-r3-fields"))] });
         MacTables {
             rims: [Table::parse(rims[0], false), Table::parse(rims[1], false), Table::parse(rims[2], false)],
+            fields,
             mask: Table::parse(mask, true),
             shadow: Table::parse(shadow, false),
         }
@@ -255,7 +260,8 @@ impl RimField {
     }
 }
 
-/// iOS's three canvas-rim rounds at 1024: two lit rims over 1.1 white and the white rim, drawn in the pass before the filter.
+/// Three canvas-rim rounds from their captured source fields: two lit rims over 1.1 white and the white rim, drawn in the pass
+/// before the filter (iOS at 1024; macOS at its 832 texture).
 pub struct IosFields {
     pub rounds: [RimField; 3],
 }
@@ -785,7 +791,10 @@ mod tests {
                 shadow_opacity: 0.5,
                 dark_takes_fill: true,
                 dark_fill: false,
-                canvas_rims: CanvasRims::Tables(&tables.rims),
+                canvas_rims: match &tables.fields {
+                    Some(f) => CanvasRims::Fields(f),
+                    None => CanvasRims::Tables(&tables.rims),
+                },
             };
             let (exact, within1, total) = score(&g, &HalfImage { width: tex, height: tex, data: &target }, step);
             let o = HalfImage { width: out, height: out, data: &output };
