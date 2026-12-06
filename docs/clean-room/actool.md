@@ -232,8 +232,10 @@ flattened images' pixels. The flattened images (1024 px per appearance for
 iOS, 16 to 1024 px for macOS, the smallest packed together) are this actool's own.
 For iOS, a document of one group of SVG layers with a solid fill (Visor's)
 is drawn by the glass renderer (docs/clean-room/icon-renderer.md): Xcode's
-composite modelled draw by draw from the layers' polygons, within one 8-bit
-level of Xcode's on 99% of Visor's pixels and exact on 97%; the rest (several
+composite modelled draw by draw from the layers' polygons and made 8-bit by
+Xcode's own chain after the GPU (Display P3 and sRGB 16-bit conversions and
+the ordered dither, from measured tables); within one 8-bit level of Xcode's
+on 99% of Visor's pixels, byte-exact on most; the rest (several
 groups, PNG layers, layer fills, gradient fills, blur, blend modes) and every
 macOS size are rendered flat (the fill, then each group's layers back to
 front with a blurred, downward-offset shadow; no glass, specular or
@@ -315,8 +317,7 @@ the Any and Dark ones and the bundle PNGs matched: perhaps because the VM's
 graphics are virtualized, so which is "Xcode's" may depend on the machine.
 Reproducing them exactly is left for later: the glass renderer is within one
 8-bit level on 99% of Visor's pixels (docs/clean-room/icon-renderer.md
-names what keeps the rest, and the dithered 8-bit conversion it does not do
-yet). Until then a document's rasters are Xcode's only from its `Flattened/`
+names what keeps the rest; the chain after the GPU is exact). Until then a document's rasters are Xcode's only from its `Flattened/`
 folder, else this actool's own, which `--config=relax_actool_icon_composer`
 accepts.
 

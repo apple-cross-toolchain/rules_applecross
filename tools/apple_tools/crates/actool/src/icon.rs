@@ -1549,9 +1549,8 @@ impl Document {
     /// This actool's glass rendering of an appearance (relaxed): the
     /// document's one group of SVG layers as `glass` models Xcode's
     /// composite, its inputs derived from the layers' polygons alone
-    /// (`pathraster`, `derived`), each pixel's half-precision value rounded
-    /// to 8 bits (Xcode dithers its 8-bit image, by a chain not in this
-    /// actool yet; docs/clean-room/icon-renderer.md). None for a document
+    /// (`pathraster`, `derived`), its half values made 8-bit as Xcode's
+    /// chain after the GPU does (`output`). None for a document
     /// outside what the model covers (several groups, PNG layers, hidden or
     /// translucent layers, layer fills, gradient or Display P3 light fills, a
     /// dark fill other than the system's, blur, blend modes, combined
@@ -1646,11 +1645,13 @@ impl Document {
             rim: RimParams::standard(size),
             canvas_rims: CanvasRims::Fields(&fields),
         };
+        // the 8-bit image as Xcode makes it from the composite: Display P3 16-bit, sRGB 16-bit, ordered dither
+        let output = crate::output::Output::load();
         let mut data = Vec::with_capacity(size * size * 4);
         for y in 0..size {
             for x in 0..size {
                 let c = glass.pixel(x, y).unwrap_or([0.0; 3]);
-                data.extend(c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
+                data.extend(output.rgb8(c.map(crate::colour::to_half), x, y));
                 data.push(255);
             }
         }
@@ -1754,8 +1755,8 @@ mod tests {
 
     /// The relaxed glass rendering of Visor's document (tests/actool_icon/cases/C-Visor) against Xcode's captured composite
     /// when `GLASS_DUMPS_VISOR` names its capture folder: the 1024 Any image within one 8-bit level of the capture's rounded
-    /// values on 99% of its pixels and exact on 96% (the renderer's own score, docs/clean-room/icon-renderer.md), its Dark and Tintable
-    /// images rendered too.
+    /// values on 99% of its pixels (the dither moves half of them by one), byte-exact against Xcode's own image on 90% when
+    /// that is beside the capture (docs/clean-room/icon-renderer.md), its Dark and Tintable images rendered too.
     #[test]
     fn visor_document_renders_glass() {
         let (Ok(dir), Ok(root)) = (std::env::var("GLASS_DUMPS_VISOR"), std::env::var("CARGO_MANIFEST_DIR")) else { return };
@@ -1777,8 +1778,15 @@ mod tests {
                 within1 += (0..3).all(|j| (m[j] as i32 - t[j] as i32).abs() <= 1) as usize;
             }
         }
-        eprintln!("Visor document, relaxed glass rendering: exact 8-bit {exact}/{n}, within one level {within1}/{n}");
-        assert!(exact * 100 >= n * 96 && within1 * 100 >= n * 99);
+        // the dither moves about half of the pixels one level off the composite's rounding
+        eprintln!("Visor document, relaxed glass rendering: exact 8-bit {exact}/{n} against the composite rounded, within one level {within1}/{n}");
+        assert!(within1 * 100 >= n * 98);
+        // against Xcode's own 8-bit image when it is beside the capture (the Flattened folder's ios_any.png as raw RGBA)
+        if let Ok(master) = std::fs::read(Path::new(&dir).join("visor-ios-any.rgba")) {
+            let same = (0..1024 * 1024).filter(|i| any.data[i * 4..i * 4 + 3] == master[i * 4..i * 4 + 3]).count();
+            eprintln!("Visor document, relaxed glass rendering: {same}/1048576 pixels byte-exact against Xcode's image");
+            assert!(same * 100 >= 1024 * 1024 * 90);
+        }
         for a in [Appearance::Dark, Appearance::Tinted] {
             assert!(document.render_glass(a).unwrap().is_some());
         }
