@@ -564,7 +564,12 @@ impl Glass<'_> {
             let width = f(f(f(rpx - rf) * 410.0).abs() + f(f(rpy - rf) * 410.0).abs()).min(85.0);
             let u = if width > 0.0 { dist / width } else if dist > 0.0 { 1.0 } else { -1.0 };
             let aa = h(clamp01(f(0.5 + f(1.2 * u))));
-            let glow = h(h(f(0.03 * (-(f(f(f(rf - 0.5) * 409.5) / 59.9)).powi(2)).exp())) * aa);
+            // the glow's value per field level is a single half: d in half, the Gaussian's argument in f32 with sigma
+            // 59.98, exp rounded to half, times H(0.03): 913 of the 917 levels of the disc's and Visor's replays (99.6% of
+            // their pixels; the old f32 chain with 409.5 / 59.9 fitted 906 levels, 97.5%)
+            let dh = h(f(rf - 0.5) * 410.0);
+            let e = h((-f(f(dh * dh) / f(59.98 * 59.98))).exp());
+            let glow = h(h(h(0.03) * e) * aa);
             c = c.map(|v| h(v + glow));
         }
         if rf > 0.5 && rf < 0.95 {

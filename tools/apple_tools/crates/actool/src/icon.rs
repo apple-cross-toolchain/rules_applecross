@@ -1758,8 +1758,9 @@ mod tests {
     /// images rendered too.
     #[test]
     fn visor_document_renders_glass() {
-        let Ok(dir) = std::env::var("GLASS_DUMPS_VISOR") else { return };
-        let doc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../tests/actool_icon/cases/C-Visor/Visor.icon");
+        let (Ok(dir), Ok(root)) = (std::env::var("GLASS_DUMPS_VISOR"), std::env::var("CARGO_MANIFEST_DIR")) else { return };
+        // the crate's directory at run time (cargo sets it; Bazel's rust_test refuses it compiled in)
+        let doc = Path::new(&root).join("../../../../tests/actool_icon/cases/C-Visor/Visor.icon");
         let document = read(&doc, "Visor", Platform { mac: false }).unwrap();
         let any = document.render_glass(Appearance::Light).unwrap().expect("Visor's document is within the glass model");
         assert_eq!((any.width, any.height), (1024, 1024));
