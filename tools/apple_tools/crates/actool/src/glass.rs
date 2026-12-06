@@ -2,8 +2,9 @@
 //! Metal passes modelled in half precision, draw by draw
 //! (docs/clean-room/icon-renderer.md). Not yet used by the compiler: the
 //! strict path is the document's `Flattened/` folder. This module holds the
-//! iOS Any appearance of a one-layer document at 1024 px; its test compares
-//! it with captured pass dumps when `GLASS_DUMPS` names their folder.
+//! Any appearance of a one-layer document: iOS at 1024 px, and macOS at its
+//! six canvases with their captured per-size tables (`data/glass`). Its tests
+//! compare it with captured pass dumps when `GLASS_DUMPS` names their folder.
 #![allow(dead_code)]
 
 use crate::colour::{half_to_f64, to_half};
@@ -114,21 +115,171 @@ impl HalfImage<'_> {
     }
 }
 
-/// The inputs of the one-layer glass composite at 1024 px (iOS, Any).
+/// The layer's distance field: RGBA16F (iOS, and macOS canvases of 412 and 824) or RGB10A2 (smaller macOS canvases).
+pub enum Field<'a> {
+    Half(HalfImage<'a>),
+    Rgb10 { width: usize, data: &'a [u8] },
+}
+
+impl Field<'_> {
+    fn width(&self) -> usize {
+        match self {
+            Field::Half(i) => i.width,
+            Field::Rgb10 { width, .. } => *width,
+        }
+    }
+
+    /// (R, G, B) at a texel.
+    fn rgb(&self, x: usize, y: usize) -> [f64; 3] {
+        match self {
+            Field::Half(i) => {
+                let p = i.px(x, y);
+                [p[0], p[1], p[2]]
+            }
+            Field::Rgb10 { width, data } => {
+                let o = (y * width + x) * 4;
+                let w = u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+                [(w & 1023) as f64 / 1023.0, ((w >> 10) & 1023) as f64 / 1023.0, ((w >> 20) & 1023) as f64 / 1023.0]
+            }
+        }
+    }
+}
+
+/// A captured per-size table: sparse (x, y, half) entries over a w x h texture (`data/glass/*.bin`, "GLS1").
+pub struct Table {
+    pub width: usize,
+    pub height: usize,
+    pub values: Vec<u16>,
+    /// mask tables: the opaque canvas rect (x, y, size).
+    pub canvas: Option<(usize, usize, usize)>,
+}
+
+impl Table {
+    pub fn parse(bytes: &[u8], with_canvas: bool) -> Table {
+        assert_eq!(&bytes[..4], b"GLS1");
+        let u16_at = |o: usize| u16::from_le_bytes([bytes[o], bytes[o + 1]]) as usize;
+        let (w, hgt) = (u16_at(4), u16_at(6));
+        let n = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+        let mut o = 12;
+        let canvas = with_canvas.then(|| {
+            let c = (u16_at(o), u16_at(o + 2), u16_at(o + 4));
+            o += 6;
+            c
+        });
+        let mut values = vec![0u16; w * hgt];
+        for _ in 0..n {
+            let (x, y, v) = (u16_at(o), u16_at(o + 2), u16_at(o + 4) as u16);
+            values[y * w + x] = v;
+            o += 6;
+        }
+        Table { width: w, height: hgt, values, canvas }
+    }
+
+    pub fn at(&self, x: usize, y: usize) -> f64 {
+        half_to_f64(self.values[y * self.width + x])
+    }
+
+    /// The mask's value: 1 inside the canvas rect but for the stored partial pixels, 0 outside.
+    pub fn mask_at(&self, x: usize, y: usize) -> f64 {
+        let v = self.values[y * self.width + x];
+        if v != 0 {
+            return half_to_f64(v);
+        }
+        let (ox, oy, s) = self.canvas.expect("a mask table");
+        if x >= ox && x < ox + s && y >= oy && y < oy + s { 1.0 } else { 0.0 }
+    }
+}
+
+macro_rules! table {
+    ($name:literal) => {
+        include_bytes!(concat!("../data/glass/", $name, ".bin"))
+    };
+}
+
+/// The captured macOS tables for one output size.
+pub struct MacTables {
+    pub rims: [Table; 3],
+    pub mask: Table,
+    pub shadow: Table,
+}
+
+impl MacTables {
+    /// The tables of the macOS output size `out` (64 to 1024).
+    pub fn of(out: usize) -> MacTables {
+        let (rims, mask, shadow): (&[&[u8]; 3], &[u8], &[u8]) = match out {
+            64 => (&[table!("mac-rim-64-r1"), table!("mac-rim-64-r2"), table!("mac-rim-64-r3")], table!("mac-mask-64"), table!("mac-shadow-64")),
+            128 => (&[table!("mac-rim-128-r1"), table!("mac-rim-128-r2"), table!("mac-rim-128-r3")], table!("mac-mask-128"), table!("mac-shadow-128")),
+            256 => (&[table!("mac-rim-224-r1"), table!("mac-rim-224-r2"), table!("mac-rim-224-r3")], table!("mac-mask-256"), table!("mac-shadow-256")),
+            512 => (&[table!("mac-rim-416-r1"), table!("mac-rim-416-r2"), table!("mac-rim-416-r3")], table!("mac-mask-512"), table!("mac-shadow-512")),
+            1024 => (&[table!("mac-rim-832-r1"), table!("mac-rim-832-r2"), table!("mac-rim-832-r3")], table!("mac-mask-1024"), table!("mac-shadow-1024")),
+            _ => panic!("no macOS tables for {out}"),
+        };
+        MacTables {
+            rims: [Table::parse(rims[0], false), Table::parse(rims[1], false), Table::parse(rims[2], false)],
+            mask: Table::parse(mask, true),
+            shadow: Table::parse(shadow, false),
+        }
+    }
+}
+
+/// The layer rims' band in canvas pixels, from the rim draws' uniform block.
+#[derive(Clone, Copy)]
+pub struct RimParams {
+    /// Band width and start in pixels of the canvas.
+    pub width: f64,
+    pub start: f64,
+    /// The decay over the band (0.8 for outputs of 512 and up, 0 below).
+    pub decay: f64,
+    /// Amplitude factors of the rim light (0.3) and rim (0.08).
+    pub light: f64,
+    pub rim: f64,
+}
+
+impl RimParams {
+    /// iOS at 1024, and macOS 1024 and 512: 12 units wide from 6 units in, decay 0.8.
+    pub fn standard(canvas: usize) -> RimParams {
+        let u = canvas as f64 / 1024.0;
+        RimParams { width: 12.0 * u, start: 6.0 * u, decay: 0.8, light: 1.0, rim: 1.0 }
+    }
+
+    /// The macOS canvases' values as captured (28, 52, 104, 208, 412, 824).
+    pub fn mac(canvas: usize) -> RimParams {
+        match canvas {
+            824 | 412 => RimParams::standard(canvas),
+            208 => RimParams { width: 2.4375, start: 0.0, decay: 0.0, light: 0.6, rim: 0.625 },
+            104 => RimParams { width: 1.0156, start: 0.20312, decay: 0.0, light: 0.6, rim: 0.625 },
+            52 => RimParams { width: 0.50781, start: 0.10156, decay: 0.0, light: 0.6, rim: 0.625 },
+            28 => RimParams { width: 0.27344, start: 0.082031, decay: 0.0, light: 0.6, rim: 0.625 },
+            _ => panic!("no macOS rim parameters for a {canvas} canvas"),
+        }
+    }
+}
+
+/// How the canvas rims are drawn.
+pub enum CanvasRims<'a> {
+    /// iOS: two rounds over 1.1 white from the ring geometry, and a white rim after the filter.
+    Ios,
+    /// macOS: three captured rounds (the third the white rim), before the filter.
+    Tables(&'a [Table; 3]),
+}
+
+/// The inputs of the one-layer glass composite of one canvas.
 pub struct Glass<'a> {
-    /// The layer's raster (600 px for the 1024 document).
+    /// The canvas size S (the icon body) and the render target's size (S on iOS, S + 4..16 on macOS).
+    pub canvas: usize,
+    pub tex: usize,
     pub layer: HalfImage<'a>,
-    /// The layer rect's origin on the canvas.
+    /// The layer rect's origin on the target.
     pub layer_origin: (usize, usize),
-    /// The layer's distance field, 1026 texels: R = 0.5 + d/410, G, B the normal.
-    pub field: HalfImage<'a>,
-    /// The shadow mask, R8, 1024 x 1024.
+    /// The layer's distance field, S + 2 texels: R = 0.5 + d/410 (d in 1024-unit canvas space), G, B the normal.
+    pub field: Field<'a>,
+    /// The shadow mask, R8, S x S.
     pub shadow: &'a [u8],
     /// The fill's CPU stop colour.
     pub stops: [f64; 3],
+    pub rim: RimParams,
+    pub canvas_rims: CanvasRims<'a>,
 }
-
-const S: usize = 1024;
 
 /// k(t) over the layer's height from the 1024 document's rows (nearest sample); the cubic outside the sampled range.
 fn k_of_t(t: f64) -> f64 {
@@ -153,14 +304,14 @@ fn edge_falloff(dd: f64, ny: f64) -> f64 {
     1.0 - r * (0.1139 + 0.0564 * ny - 0.0492 * ny * ny) - r * r * (0.0754 - 0.0513 * ny + 0.0175 * ny * ny)
 }
 
-/// Corner-local coordinates and the one-pixel shift of the mirrored sides.
+/// Corner-local coordinates (1024-unit space) and the one-pixel shift of the mirrored sides.
 fn corner(xx: f64, yy: f64) -> (f64, f64, f64, f64) {
     let cx = if xx < 512.0 { xx } else { 1024.0 - xx };
     let cy = if yy < 512.0 { yy } else { 1024.0 - yy };
     (cx, cy, if xx < 512.0 { 0.0 } else { 1.0 }, if yy < 512.0 { 0.0 } else { 1.0 })
 }
 
-/// Distance from pixel centre (xx, yy) to the canvas ring's outer edge; negative in the cut corners.
+/// Distance from (xx, yy) to the canvas ring's outer edge; negative in the cut corners.
 fn canvas_edge_distance(xx: f64, yy: f64) -> f64 {
     let mut dist = xx.min(yy).min(1024.0 - xx).min(1024.0 - yy);
     let (cx, cy, sx, sy) = corner(xx, yy);
@@ -203,16 +354,21 @@ fn ring_band(xx: f64, yy: f64) -> f64 {
 }
 
 impl Glass<'_> {
-    /// The composite at pixel (x, y) before the colour filter.
-    pub fn composite(&self, x: usize, y: usize) -> [f64; 3] {
+    /// The composite at target pixel (x, y) of the canvas before the colour filter; None off the canvas.
+    pub fn composite(&self, x: usize, y: usize) -> Option<[f64; 3]> {
+        if x >= self.canvas || y >= self.canvas {
+            return None;
+        }
+        let s = self.canvas;
+        let scale = 1024.0 / s as f64;
         let n = noise(x, y);
         let mut c = [0, 1, 2].map(|j| dith(self.stops[j], n[j]));
         // shadow: plain subtraction of q from the R8 texel, no clamp
-        let a = self.shadow[y * S + x] as f64;
+        let a = self.shadow[y * s + x] as f64;
         let q = (f(h(0.05) * h(a / 255.0)) * 1024.0).round() / 1024.0;
         c = c.map(|v| h(v - q));
-        let fld = self.field.px((x + 1).min(1025), (y + 1).min(1025));
-        let (rf, gf, bf) = (fld[0], fld[1], fld[2]);
+        let fw = self.field.width();
+        let [rf, gf, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let (lx, ly) = self.layer_origin;
         if x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height {
             let cov = self.layer.px(x - lx, y - ly)[3];
@@ -230,10 +386,12 @@ impl Glass<'_> {
             c = c.map(|v| h(v + glow));
             let (nx, ny) = (1.0 - 2.0 * gf, 1.0 - 2.0 * bf);
             let ndl = nx * -0.7071 + ny * -0.7071;
-            for (amp, cut) in [(0.3, -0.309), (0.08, -1000.0)] {
-                let ri = clamp01(dist - 5.5);
-                let ro = clamp01(18.5 - dist);
-                let dec = 1.0 - 0.8 * (dist - 6.0) / 12.0;
+            let p = self.rim;
+            let dpx = dist / scale;
+            for (amp, cut) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)] {
+                let ri = clamp01(dpx - p.start + 0.5);
+                let ro = clamp01(p.start + p.width - dpx + 0.5);
+                let dec = 1.0 - p.decay * (dpx - p.start) / p.width;
                 let ang = clamp01((ndl - cut) / (1.0 - cut));
                 let add = h(h(amp) * h(f(ri * ro * dec * ang)));
                 if add != 0.0 {
@@ -241,32 +399,57 @@ impl Glass<'_> {
                 }
             }
         }
-        // canvas rims: two rounds of 1.1 white over the ring, alpha = op * clamp(u * band)
-        let (xx, yy) = (x as f64 + 0.5, y as f64 + 0.5);
-        let band = ring_band(xx, yy);
-        if band > 0.0 {
-            let th = (-(yy - 512.0)).atan2(xx - 512.0);
-            for (th_l, cut, op) in [(135.0f64, 0.21, 0.6), (-45.0, 0.425, 0.4)] {
-                let g = ((th - th_l.to_radians()).cos() - cut) / (1.0 - cut);
-                let al = op * clamp01(g.max(0.0) * band);
-                if al > 0.0 {
-                    c = c.map(|v| h(v + al * (1.1 - v)));
+        match &self.canvas_rims {
+            CanvasRims::Tables(rims) => {
+                for (r, w) in rims.iter().zip([1.1, 1.1, 1.0]) {
+                    let al = r.at(x, y);
+                    if al != 0.0 {
+                        c = c.map(|v| h(v + al * (w - v)));
+                    }
+                }
+            }
+            CanvasRims::Ios => {
+                // two rounds of 1.1 white over the ring, alpha = op * clamp(u * band), u from the angle about the centre
+                let (xx, yy) = (x as f64 + 0.5, y as f64 + 0.5);
+                let band = ring_band(xx, yy);
+                if band > 0.0 {
+                    let th = (-(yy - 512.0)).atan2(xx - 512.0);
+                    for (th_l, cut, op) in [(135.0f64, 0.21, 0.6), (-45.0, 0.425, 0.4)] {
+                        let g = ((th - th_l.to_radians()).cos() - cut) / (1.0 - cut);
+                        let al = op * clamp01(g.max(0.0) * band);
+                        if al > 0.0 {
+                            c = c.map(|v| h(v + al * (1.1 - v)));
+                        }
+                    }
                 }
             }
         }
-        c
+        Some(c)
     }
 
-    /// The flattened pixel: the composite through the colour filter and the post-pass white rim.
-    pub fn pixel(&self, x: usize, y: usize) -> [f64; 3] {
-        let mut m = filter_any(self.composite(x, y));
-        let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
-        if band > 0.0 {
-            let al = 0.078 * band;
-            m = m.map(|v| h(v + al * (1.0 - v)));
+    /// The flattened canvas pixel: the composite through the colour filter (and, on iOS, the post-pass white rim).
+    pub fn pixel(&self, x: usize, y: usize) -> Option<[f64; 3]> {
+        let mut m = filter_any(self.composite(x, y)?);
+        if let CanvasRims::Ios = self.canvas_rims {
+            let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
+            if band > 0.0 {
+                let al = 0.078 * band;
+                m = m.map(|v| h(v + al * (1.0 - v)));
+            }
         }
-        m
+        Some(m)
     }
+}
+
+/// macOS: the canvas placed in the output with the squircle mask and the drop shadow, premultiplied:
+/// (comp * m, m + s * (1 - m)).
+pub fn mac_final(glass: &Glass, tables: &MacTables, x: usize, y: usize) -> [f64; 4] {
+    let (ox, oy, s) = tables.mask.canvas.expect("a mask table");
+    let m = tables.mask.mask_at(x, y);
+    let sh = tables.shadow.at(x, y);
+    let comp = if x >= ox && x < ox + s && y >= oy && y < oy + s { glass.pixel(x - ox, y - oy) } else { None };
+    let c = comp.unwrap_or([0.0; 3]);
+    [h(c[0] * m), h(c[1] * m), h(c[2] * m), h(m + sh * (1.0 - m))]
 }
 
 #[cfg(test)]
@@ -282,7 +465,6 @@ mod tests {
 
     #[test]
     fn dither_and_filter_are_the_measured_ones() {
-        // the fill of the 0.2, 0.4, 0.6 document at pixel (0, 0): dithered stops, then the filter
         let s = stop(["0.20000", "0.40000", "0.60000"]);
         let n = noise(0, 0);
         let c = [0, 1, 2].map(|j| dith(s[j], n[j]));
@@ -290,29 +472,28 @@ mod tests {
         assert!(out.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
     }
 
-    /// Against Xcode's captured passes when `GLASS_DUMPS` names a capture folder of the 1024 iOS document
-    /// (pass001 layer, pass018 field, pass022 shadow, pass023 composite).
     #[test]
-    fn composite_matches_capture() {
-        let Ok(dir) = std::env::var("GLASS_DUMPS") else { return };
-        let read = |pat: &str| {
-            let p = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).map(|e| e.path()).find(|p| p.file_name().unwrap().to_str().unwrap().starts_with(pat)).unwrap();
-            std::fs::read(p).unwrap()
-        };
-        let (layer, field, shadow, target) = (read("pass001-"), read("pass018-"), read("pass022-"), read("pass023-"));
-        let g = Glass {
-            layer: HalfImage { width: 600, height: 600, data: &layer },
-            layer_origin: (212, 212),
-            field: HalfImage { width: 1026, height: 1026, data: &field },
-            shadow: &shadow,
-            stops: stop(["0.20000", "0.40000", "0.60000"]),
-        };
-        let tgt = HalfImage { width: 1024, height: 1024, data: &target };
-        let (mut exact, mut total, mut within1) = (0, 0, 0);
-        for y in (0..1024).step_by(4) {
-            for x in (0..1024).step_by(4) {
-                let m = g.pixel(x, y);
-                let t = tgt.px(x, y);
+    fn mac_tables_parse() {
+        let t = MacTables::of(1024);
+        assert_eq!((t.mask.width, t.mask.canvas), (1024, Some((100, 100, 824))));
+        assert_eq!(t.mask.mask_at(512, 512), 1.0);
+        assert_eq!(t.mask.mask_at(0, 0), 0.0);
+        assert!(t.shadow.at(512, 940) > 0.05);
+        assert_eq!(t.rims[0].width, 832);
+    }
+
+    fn read(dir: &str, pat: &str) -> Vec<u8> {
+        let p = std::fs::read_dir(dir).unwrap().filter_map(Result::ok).map(|e| e.path()).find(|p| p.file_name().unwrap().to_str().unwrap().starts_with(pat)).unwrap_or_else(|| panic!("{pat} in {dir}"));
+        std::fs::read(p).unwrap()
+    }
+
+    /// Counts (exact half, within one 8-bit level, total) of the model against a target texture, every `step` pixels of the canvas.
+    fn score(g: &Glass, target: &HalfImage, step: usize) -> (usize, usize, usize) {
+        let (mut exact, mut within1, mut total) = (0, 0, 0);
+        for y in (0..g.canvas).step_by(step) {
+            for x in (0..g.canvas).step_by(step) {
+                let m = g.pixel(x, y).unwrap();
+                let t = target.px(x, y);
                 total += 1;
                 if m == [t[0], t[1], t[2]] {
                     exact += 1;
@@ -323,8 +504,65 @@ mod tests {
                 }
             }
         }
+        (exact, within1, total)
+    }
+
+    /// Against Xcode's captured iOS passes when `GLASS_DUMPS` names the 1024 document's capture folder
+    /// (pass001 layer, pass018 field, pass022 shadow, pass023 composite).
+    #[test]
+    fn ios_composite_matches_capture() {
+        let Ok(dir) = std::env::var("GLASS_DUMPS") else { return };
+        let (layer, field, shadow, target) = (read(&dir, "pass001-"), read(&dir, "pass018-"), read(&dir, "pass022-"), read(&dir, "pass023-"));
+        let g = Glass {
+            canvas: 1024,
+            tex: 1024,
+            layer: HalfImage { width: 600, height: 600, data: &layer },
+            layer_origin: (212, 212),
+            field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
+            shadow: &shadow,
+            stops: stop(["0.20000", "0.40000", "0.60000"]),
+            rim: RimParams::standard(1024),
+            canvas_rims: CanvasRims::Ios,
+        };
+        let (exact, within1, total) = score(&g, &HalfImage { width: 1024, height: 1024, data: &target }, 4);
         // 2026-12-06, Xcode 27.2's capture of the 0.2/0.4/0.6 disc: exact half 58364/65536, within one level 64223/65536
-        eprintln!("exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
+        eprintln!("iOS 1024: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
         assert!(exact >= 58000 && within1 >= 64000);
+    }
+
+    /// Against Xcode's captured macOS passes when `GLASS_DUMPS_MAC` names the 1024 document's macOS capture folder
+    /// (the 824 canvas: pass096 layer, pass113 field, pass117 shadow, pass118 composite, pass119 output).
+    #[test]
+    fn mac_1024_matches_capture() {
+        let Ok(dir) = std::env::var("GLASS_DUMPS_MAC") else { return };
+        let (layer, field, shadow, target, output) = (read(&dir, "pass096-"), read(&dir, "pass113-"), read(&dir, "pass117-"), read(&dir, "pass118-"), read(&dir, "pass119-"));
+        let tables = MacTables::of(1024);
+        let g = Glass {
+            canvas: 824,
+            tex: 832,
+            layer: HalfImage { width: 484, height: 484, data: &layer },
+            layer_origin: (170, 170),
+            field: Field::Half(HalfImage { width: 826, height: 826, data: &field }),
+            shadow: &shadow,
+            stops: stop(["0.20000", "0.40000", "0.60000"]),
+            rim: RimParams::mac(824),
+            canvas_rims: CanvasRims::Tables(&tables.rims),
+        };
+        let (exact, within1, total) = score(&g, &HalfImage { width: 832, height: 832, data: &target }, 4);
+        // the Python model on the same capture: exact half 40008/42436, within one level 42133/42436
+        eprintln!("macOS 1024 composite: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
+        assert!(exact >= 39500 && within1 >= 41800);
+        let out = HalfImage { width: 1024, height: 1024, data: &output };
+        let (mut same, mut total) = (0, 0);
+        for y in (0..1024).step_by(8) {
+            for x in (0..1024).step_by(8) {
+                total += 1;
+                if mac_final(&g, &tables, x, y) == out.px(x, y) {
+                    same += 1;
+                }
+            }
+        }
+        eprintln!("macOS 1024 output: exact {same}/{total}");
+        assert!(same as f64 / total as f64 > 0.9);
     }
 }
