@@ -103,7 +103,7 @@ fn pixel_area(ring: &[(f64, f64)], x: f64, y: f64) -> f64 {
 }
 
 /// Whether the point is inside the rings, by the even-odd or the non-zero rule.
-fn inside(rings: &[Vec<(f64, f64)>], px: f64, py: f64, even_odd: bool) -> bool {
+pub(crate) fn inside(rings: &[Vec<(f64, f64)>], px: f64, py: f64, even_odd: bool) -> bool {
     let (mut crossings, mut winding) = (0u32, 0i32);
     for ring in rings {
         let n = ring.len();

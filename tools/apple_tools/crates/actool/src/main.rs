@@ -11,6 +11,7 @@ mod colorset;
 mod colour;
 mod data_utis;
 mod dataset;
+mod derived;
 mod directions;
 mod dmp2;
 mod flattened;

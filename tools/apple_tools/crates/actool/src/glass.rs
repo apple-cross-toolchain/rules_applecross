@@ -676,6 +676,14 @@ mod tests {
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any from this actool's raster: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
         assert!(exact >= 56500 && within1 >= 63000);
+        // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
+        let polys = crate::pathraster::probe::visor();
+        let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&polys, 1024));
+        let g = Glass { field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
+        let (exact, within1, total) = score(&g, &target, 4);
+        // the Python model, 2026-12-06: exact half 56394/65536, 8-bit exact 89.4%, within one level 97.1%
+        eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
+        assert!(exact >= 55500 && within1 >= 63000);
     }
 
     /// Against Xcode's captured macOS passes when `GLASS_DUMPS_MAC` names the 1024 document's macOS capture folder:
