@@ -61,7 +61,8 @@ can see the evidence for what each tool writes.
 
 The tools are strict by default: their output is byte-identical to Xcode's,
 or the build fails on the input. Known gaps are on each page; the largest are
-tvOS's radiosity image and Icon Composer documents ([actool.md](actool.md)).
+tvOS's radiosity image and Icon Composer documents ([actool.md](actool.md);
+the design for drawing them in actool: [icon-renderer.md](icon-renderer.md)).
 Each deviation from Xcode's output that a tool can make instead is accepted
 on its own, by a `--config=relax_*` in `.bazelrc` (an `--action_env` of
 `RULES_APPLECROSS_RELAX_<DEVIATION>=1`), so a project accepts only the ones
