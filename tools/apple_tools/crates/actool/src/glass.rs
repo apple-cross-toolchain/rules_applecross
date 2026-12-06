@@ -291,6 +291,8 @@ pub struct Glass<'a> {
     pub shadow_opacity: f64,
     /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
     pub dark_takes_fill: bool,
+    /// Any over a dark fill: Xcode adds a fourth canvas-rim round drawing Dark's hairline in the pass, before the filter.
+    pub dark_fill: bool,
     /// The canvas size S (the icon body) and the render target's size (S on iOS, S + 4..16 on macOS).
     pub canvas: usize,
     pub tex: usize,
@@ -377,6 +379,21 @@ fn ring_band(xx: f64, yy: f64) -> f64 {
         }
     }
     clamp01(din / 21.75)
+}
+
+/// Dark's white hairline along the icon mask: the measured top-left corner, mirrored; 0.1508 / 0.0392 on the straight edges.
+fn hairline_alpha(u: f64, v: f64) -> f64 {
+    let (cx, cy, _, _) = corner(u, v);
+    let (ix, iy) = (cx as u16, cy as u16);
+    if ix < 320 && iy < 320 {
+        d::DARK_HAIRLINE.iter().filter(|c| (c.0, c.1) == (iy, ix) || (c.0, c.1) == (ix, iy)).map(|c| c.2 as f64).fold(0.0, f64::max)
+    } else {
+        match ix.min(iy) {
+            0 => 0.1508,
+            1 => 0.0392,
+            _ => 0.0,
+        }
+    }
 }
 
 impl Glass<'_> {
@@ -489,6 +506,12 @@ impl Glass<'_> {
             }
             CanvasRims::Ios => {}
         }
+        if self.dark_fill && self.appearance == Appearance::Any {
+            let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
+            if al > 0.0 {
+                c = c.map(|w| h(w + al * (1.0 - w)));
+            }
+        }
         Some(c)
     }
 
@@ -505,18 +528,7 @@ impl Glass<'_> {
                     }
                 }
                 Appearance::Dark => {
-                    // the white hairline along the icon mask: the measured top-left corner, mirrored; 0.1508 / 0.0392 on the straight edges
-                    let (cx, cy, _, _) = corner(x as f64 + 0.5, y as f64 + 0.5);
-                    let (ix, iy) = (cx as u16, cy as u16);
-                    let al = if ix < 320 && iy < 320 {
-                        d::DARK_HAIRLINE.iter().filter(|c| (c.0, c.1) == (iy, ix) || (c.0, c.1) == (ix, iy)).map(|c| c.2 as f64).fold(0.0, f64::max)
-                    } else {
-                        match ix.min(iy) {
-                            0 => 0.1508,
-                            1 => 0.0392,
-                            _ => 0.0,
-                        }
-                    };
+                    let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
                     if al > 0.0 {
                         m = m.map(|v| h(v + al * (1.0 - v)));
                     }
@@ -609,6 +621,7 @@ mod tests {
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
                 dark_takes_fill: true,
+                dark_fill: false,
                 canvas: 1024,
                 tex: 1024,
                 layer: HalfImage { width: 600, height: 600, data: &layer },
@@ -655,6 +668,7 @@ mod tests {
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
                 dark_takes_fill: true,
+                dark_fill: false,
                 canvas_rims: CanvasRims::Tables(&tables.rims),
             };
             let (exact, within1, total) = score(&g, &HalfImage { width: tex, height: tex, data: &target }, step);
