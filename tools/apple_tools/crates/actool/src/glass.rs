@@ -263,8 +263,17 @@ pub enum CanvasRims<'a> {
     Tables(&'a [Table; 3]),
 }
 
+/// The appearance drawn: Any (light), Dark or Tintable.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Appearance {
+    Any,
+    Dark,
+    Tintable,
+}
+
 /// The inputs of the one-layer glass composite of one canvas.
 pub struct Glass<'a> {
+    pub appearance: Appearance,
     /// The canvas size S (the icon body) and the render target's size (S on iOS, S + 4..16 on macOS).
     pub canvas: usize,
     pub tex: usize,
@@ -362,7 +371,16 @@ impl Glass<'_> {
         let s = self.canvas;
         let scale = 1024.0 / s as f64;
         let n = noise(x, y);
-        let mut c = [0, 1, 2].map(|j| dith(self.stops[j], n[j]));
+        let mut c = match self.appearance {
+            Appearance::Any => [0, 1, 2].map(|j| dith(self.stops[j], n[j])),
+            // Dark: a vertical grey gradient 0.1921 -> 0.078 over 102.5..921.6 of the canvas, then the dither
+            Appearance::Dark => {
+                let t = clamp01(h(((y as f64 + 0.5) * scale - 102.5) / (921.6 - 102.5)));
+                let g = h(h(h(0.1921) * (1.0 - t)) + h(h(0.078) * t));
+                [0, 1, 2].map(|j| dith(g, n[j]))
+            }
+            Appearance::Tintable => [0, 1, 2].map(|j| dith(0.0, n[j])),
+        };
         // shadow: plain subtraction of q from the R8 texel, no clamp
         let a = self.shadow[y * s + x] as f64;
         let q = (f(h(0.05) * h(a / 255.0)) * 1024.0).round() / 1024.0;
@@ -377,7 +395,11 @@ impl Glass<'_> {
                 let dd = (rf - 0.5) * 410.0;
                 let e = edge_falloff(dd, 1.0 - 2.0 * bf);
                 let k = h(k_of_t(t) * e * cov);
-                c = c.map(|v| h(h(v * (1.0 - k)) + k));
+                // the body is white, or the layer colour in Dark
+                c = match self.appearance {
+                    Appearance::Dark => [0, 1, 2].map(|j| h(h(c[j] * (1.0 - k)) + h(k * self.stops[j]))),
+                    _ => c.map(|v| h(h(v * (1.0 - k)) + k)),
+                };
             }
         }
         if rf > 0.5 && rf < 0.95 {
@@ -408,21 +430,30 @@ impl Glass<'_> {
                     }
                 }
             }
-            CanvasRims::Ios => {
+            CanvasRims::Ios if self.appearance != Appearance::Tintable => {
                 // two rounds of 1.1 white over the ring, alpha = op * clamp(u * band), u from the angle about the centre
                 let (xx, yy) = (x as f64 + 0.5, y as f64 + 0.5);
                 let band = ring_band(xx, yy);
                 if band > 0.0 {
                     let th = (-(yy - 512.0)).atan2(xx - 512.0);
-                    for (th_l, cut, op) in [(135.0f64, 0.21, 0.6), (-45.0, 0.425, 0.4)] {
+                    let rounds = match self.appearance {
+                        Appearance::Dark => [(135.0f64, 0.21, 0.4), (-45.0, 0.42, 0.25)],
+                        _ => [(135.0f64, 0.21, 0.6), (-45.0, 0.425, 0.4)],
+                    };
+                    for (th_l, cut, op) in rounds {
                         let g = ((th - th_l.to_radians()).cos() - cut) / (1.0 - cut);
                         let al = op * clamp01(g.max(0.0) * band);
                         if al > 0.0 {
                             c = c.map(|v| h(v + al * (1.1 - v)));
                         }
                     }
+                    // Dark draws its white ring in the pass: alpha 0.05 * band over 1.0
+                    if self.appearance == Appearance::Dark {
+                        c = c.map(|v| h(v + 0.05 * band * (1.0 - v)));
+                    }
                 }
             }
+            CanvasRims::Ios => {}
         }
         Some(c)
     }
@@ -431,10 +462,32 @@ impl Glass<'_> {
     pub fn pixel(&self, x: usize, y: usize) -> Option<[f64; 3]> {
         let mut m = filter_any(self.composite(x, y)?);
         if let CanvasRims::Ios = self.canvas_rims {
-            let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
-            if band > 0.0 {
-                let al = 0.078 * band;
-                m = m.map(|v| h(v + al * (1.0 - v)));
+            match self.appearance {
+                Appearance::Any => {
+                    let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
+                    if band > 0.0 {
+                        let al = 0.078 * band;
+                        m = m.map(|v| h(v + al * (1.0 - v)));
+                    }
+                }
+                Appearance::Dark => {
+                    // the white hairline along the icon mask: the measured top-left corner, mirrored; 0.1508 / 0.0392 on the straight edges
+                    let (cx, cy, _, _) = corner(x as f64 + 0.5, y as f64 + 0.5);
+                    let (ix, iy) = (cx as u16, cy as u16);
+                    let al = if ix < 320 && iy < 320 {
+                        d::DARK_HAIRLINE.iter().filter(|c| (c.0, c.1) == (iy, ix) || (c.0, c.1) == (ix, iy)).map(|c| c.2 as f64).fold(0.0, f64::max)
+                    } else {
+                        match ix.min(iy) {
+                            0 => 0.1508,
+                            1 => 0.0392,
+                            _ => 0.0,
+                        }
+                    };
+                    if al > 0.0 {
+                        m = m.map(|v| h(v + al * (1.0 - v)));
+                    }
+                }
+                Appearance::Tintable => {}
             }
         }
         Some(m)
@@ -507,27 +560,33 @@ mod tests {
         (exact, within1, total)
     }
 
-    /// Against Xcode's captured iOS passes when `GLASS_DUMPS` names the 1024 document's capture folder
-    /// (pass001 layer, pass018 field, pass022 shadow, pass023 composite).
+    /// Against Xcode's captured iOS passes when `GLASS_DUMPS` names the 1024 document's capture folder:
+    /// pass001 layer, pass018 field; Any: pass022 shadow, pass023 composite; Dark: pass046, pass047; Tintable: pass070, pass071.
     #[test]
-    fn ios_composite_matches_capture() {
+    fn ios_composites_match_capture() {
         let Ok(dir) = std::env::var("GLASS_DUMPS") else { return };
-        let (layer, field, shadow, target) = (read(&dir, "pass001-"), read(&dir, "pass018-"), read(&dir, "pass022-"), read(&dir, "pass023-"));
-        let g = Glass {
-            canvas: 1024,
-            tex: 1024,
-            layer: HalfImage { width: 600, height: 600, data: &layer },
-            layer_origin: (212, 212),
-            field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
-            shadow: &shadow,
-            stops: stop(["0.20000", "0.40000", "0.60000"]),
-            rim: RimParams::standard(1024),
-            canvas_rims: CanvasRims::Ios,
-        };
-        let (exact, within1, total) = score(&g, &HalfImage { width: 1024, height: 1024, data: &target }, 4);
-        // 2026-12-06, Xcode 27.2's capture of the 0.2/0.4/0.6 disc: exact half 58364/65536, within one level 64223/65536
-        eprintln!("iOS 1024: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 58000 && within1 >= 64000);
+        let (layer, field) = (read(&dir, "pass001-"), read(&dir, "pass018-"));
+        // Python model, 2026-12-05 (step 4): Any 58364 exact half / 64223 within one level of 65536; Tintable 98.9% / 99.6%; Dark 92.2% within-one 98.4%
+        let cases = [(Appearance::Any, "pass022-", "pass023-", 58000, 64000), (Appearance::Dark, "pass046-", "pass047-", 50000, 64000), (Appearance::Tintable, "pass070-", "pass071-", 63500, 65000)];
+        for (appearance, shadow_p, target_p, min_exact, min_within) in cases {
+            let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
+            let g = Glass {
+                appearance,
+                canvas: 1024,
+                tex: 1024,
+                layer: HalfImage { width: 600, height: 600, data: &layer },
+                layer_origin: (212, 212),
+                field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
+                shadow: &shadow,
+                stops: stop(["0.20000", "0.40000", "0.60000"]),
+                rim: RimParams::standard(1024),
+                canvas_rims: CanvasRims::Ios,
+            };
+            let (exact, within1, total) = score(&g, &HalfImage { width: 1024, height: 1024, data: &target }, 4);
+            let name = match appearance { Appearance::Any => "Any", Appearance::Dark => "Dark", Appearance::Tintable => "Tintable" };
+            eprintln!("iOS 1024 {name}: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
+            assert!(exact >= min_exact && within1 >= min_within, "iOS {name}");
+        }
     }
 
     /// Against Xcode's captured macOS passes when `GLASS_DUMPS_MAC` names the 1024 document's macOS capture folder:
@@ -555,6 +614,7 @@ mod tests {
                 shadow: &shadow,
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 rim: RimParams::mac(canvas),
+                appearance: Appearance::Any,
                 canvas_rims: CanvasRims::Tables(&tables.rims),
             };
             let (exact, within1, total) = score(&g, &HalfImage { width: tex, height: tex, data: &target }, step);
