@@ -14,6 +14,8 @@ mod dataset;
 mod directions;
 mod dmp2;
 mod flattened;
+mod glass;
+mod glass_data;
 mod icon;
 mod iconset;
 mod md5;
