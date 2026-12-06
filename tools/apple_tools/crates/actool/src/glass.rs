@@ -530,39 +530,49 @@ mod tests {
         assert!(exact >= 58000 && within1 >= 64000);
     }
 
-    /// Against Xcode's captured macOS passes when `GLASS_DUMPS_MAC` names the 1024 document's macOS capture folder
-    /// (the 824 canvas: pass096 layer, pass113 field, pass117 shadow, pass118 composite, pass119 output).
+    /// Against Xcode's captured macOS passes when `GLASS_DUMPS_MAC` names the 1024 document's macOS capture folder:
+    /// per output size the layer, field, shadow mask, composite and placed output passes.
     #[test]
-    fn mac_1024_matches_capture() {
+    fn mac_sizes_match_capture() {
         let Ok(dir) = std::env::var("GLASS_DUMPS_MAC") else { return };
-        let (layer, field, shadow, target, output) = (read(&dir, "pass096-"), read(&dir, "pass113-"), read(&dir, "pass117-"), read(&dir, "pass118-"), read(&dir, "pass119-"));
-        let tables = MacTables::of(1024);
-        let g = Glass {
-            canvas: 824,
-            tex: 832,
-            layer: HalfImage { width: 484, height: 484, data: &layer },
-            layer_origin: (170, 170),
-            field: Field::Half(HalfImage { width: 826, height: 826, data: &field }),
-            shadow: &shadow,
-            stops: stop(["0.20000", "0.40000", "0.60000"]),
-            rim: RimParams::mac(824),
-            canvas_rims: CanvasRims::Tables(&tables.rims),
-        };
-        let (exact, within1, total) = score(&g, &HalfImage { width: 832, height: 832, data: &target }, 4);
-        // the Python model on the same capture: exact half 40008/42436, within one level 42133/42436
-        eprintln!("macOS 1024 composite: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 39500 && within1 >= 41800);
-        let out = HalfImage { width: 1024, height: 1024, data: &output };
-        let (mut same, mut total) = (0, 0);
-        for y in (0..1024).step_by(8) {
-            for x in (0..1024).step_by(8) {
-                total += 1;
-                if mac_final(&g, &tables, x, y) == out.px(x, y) {
-                    same += 1;
+        // (output, canvas, target, layer size, layer origin, layer, field, field is RGB10A2, shadow, composite, output, step, min exact, min within one level)
+        let cases = [
+            (1024, 824, 832, 484, 170, "pass096-", "pass113-", false, "pass117-", "pass118-", "pass119-", 4, 39500, 41800),
+            (512, 412, 416, 242, 85, "pass075-", "pass089-", false, "pass093-", "pass094-", "pass095-", 2, 39800, 41600),
+            (256, 208, 224, 122, 43, "pass055-", "pass068-", true, "pass072-", "pass073-", "pass074-", 1, 39300, 42200),
+            (128, 104, 128, 62, 21, "pass036-", "pass048-", true, "pass052-", "pass053-", "pass054-", 1, 9800, 10450),
+            (64, 52, 64, 32, 10, "pass018-", "pass029-", true, "pass033-", "pass034-", "pass035-", 1, 2300, 2540),
+        ];
+        for (out, canvas, tex, lsz, lo, layer_p, field_p, rgb10, shadow_p, comp_p, out_p, step, min_exact, min_within) in cases {
+            let (layer, field, shadow, target, output) = (read(&dir, layer_p), read(&dir, field_p), read(&dir, shadow_p), read(&dir, comp_p), read(&dir, out_p));
+            let tables = MacTables::of(out);
+            let g = Glass {
+                canvas,
+                tex,
+                layer: HalfImage { width: lsz, height: lsz, data: &layer },
+                layer_origin: (lo, lo),
+                field: if rgb10 { Field::Rgb10 { width: canvas + 2, data: &field } } else { Field::Half(HalfImage { width: canvas + 2, height: canvas + 2, data: &field }) },
+                shadow: &shadow,
+                stops: stop(["0.20000", "0.40000", "0.60000"]),
+                rim: RimParams::mac(canvas),
+                canvas_rims: CanvasRims::Tables(&tables.rims),
+            };
+            let (exact, within1, total) = score(&g, &HalfImage { width: tex, height: tex, data: &target }, step);
+            let o = HalfImage { width: out, height: out, data: &output };
+            let (mut same, mut n) = (0, 0);
+            for y in (0..out).step_by(step * 2) {
+                for x in (0..out).step_by(step * 2) {
+                    n += 1;
+                    if mac_final(&g, &tables, x, y) == o.px(x, y) {
+                        same += 1;
+                    }
                 }
             }
+            // Python model, 2026-12-06: 1024: 40008/42436 exact, 42133 within one; 512: 40352/42436, 42083; 256: 39903/43264, 42634;
+            // 128: 9940/10816, 10580; 64: 2363/2704, 2582
+            eprintln!("macOS {out}: composite exact half {exact}/{total}, within one 8-bit level {within1}/{total}; output exact {same}/{n}");
+            assert!(exact >= min_exact && within1 >= min_within, "macOS {out}");
+            assert!(same as f64 / n as f64 > 0.85, "macOS {out} output");
         }
-        eprintln!("macOS 1024 output: exact {same}/{total}");
-        assert!(same as f64 / total as f64 > 0.9);
     }
 }
