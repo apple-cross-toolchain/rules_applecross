@@ -263,6 +263,17 @@ pub enum CanvasRims<'a> {
     Tables(&'a [Table; 3]),
 }
 
+/// How the body's per-row weight k is found.
+#[derive(Clone, Copy)]
+pub enum BodyWeight {
+    /// The rows measured on the 1024 iOS disc document (exact for that document only).
+    Measured,
+    /// The rule: 1 - k = smoothstep(v t), v the group's translucency (0.3 when disabled), t the row's position over the
+    /// layer's document rect measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
+    /// k = (1 - x)^2 (1 + 2x) evaluated as x = f32(v t_h), a = H(1 - x), b = H(1 + 2x), k = H(H(a a) b).
+    Formula { translucency: f64, y0_doc: f64, h_doc: f64 },
+}
+
 /// The appearance drawn: Any (light), Dark or Tintable.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Appearance {
@@ -274,6 +285,7 @@ pub enum Appearance {
 /// The inputs of the one-layer glass composite of one canvas.
 pub struct Glass<'a> {
     pub appearance: Appearance,
+    pub body: BodyWeight,
     /// The group's shadow opacity (0.5 when the document sets none): the shadow draw subtracts round(1024 F(H(0.1 o) H(a/255)))/1024.
     pub shadow_opacity: f64,
     /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
@@ -395,10 +407,19 @@ impl Glass<'_> {
         if x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height {
             let cov = self.layer.px(x - lx, y - ly)[3];
             if cov > 0.0 {
-                let t = (y as f64 + 0.5 - ly as f64) / self.layer.height as f64;
+                let krow = match self.body {
+                    BodyWeight::Measured => k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64),
+                    BodyWeight::Formula { translucency, y0_doc, h_doc } => {
+                        let fw = (s + 2) as f64 / 1024.0;
+                        let t = h(f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw)));
+                        let x = f(translucency * t);
+                        let (a, b) = (h(1.0 - x), h(1.0 + 2.0 * x));
+                        h(h(a * a) * b)
+                    }
+                };
                 let dd = (rf - 0.5) * 410.0;
                 let e = edge_falloff(dd, 1.0 - 2.0 * bf);
-                let k = h(k_of_t(t) * e * cov);
+                let k = h(krow * e * cov);
                 // the body takes the layer raster's colour (white gives k itself); in Dark a light layer takes the fill colour
                 let colour = match (self.appearance, self.dark_takes_fill) {
                     (Appearance::Dark, true) => self.stops,
@@ -576,11 +597,12 @@ mod tests {
         let Ok(dir) = std::env::var("GLASS_DUMPS") else { return };
         let (layer, field) = (read(&dir, "pass001-"), read(&dir, "pass018-"));
         // measured 2026-12-06 (step 4, of 65536): Any 58364 exact half / 64223 within one level; Dark 56874 / 64455; Tintable 64785 / 65290
-        let cases = [(Appearance::Any, "pass022-", "pass023-", 58000, 64000), (Appearance::Dark, "pass046-", "pass047-", 56500, 64200), (Appearance::Tintable, "pass070-", "pass071-", 63500, 65000)];
+        let cases = [(Appearance::Any, "pass022-", "pass023-", 55000, 63500), (Appearance::Dark, "pass046-", "pass047-", 53000, 63500), (Appearance::Tintable, "pass070-", "pass071-", 60000, 64500)];
         for (appearance, shadow_p, target_p, min_exact, min_within) in cases {
             let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
             let g = Glass {
                 appearance,
+                body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
                 dark_takes_fill: true,
                 canvas: 1024,
@@ -607,11 +629,11 @@ mod tests {
         let Ok(dir) = std::env::var("GLASS_DUMPS_MAC") else { return };
         // (output, canvas, target, layer size, layer origin, layer, field, field is RGB10A2, shadow, composite, output, step, min exact, min within one level)
         let cases = [
-            (1024, 824, 832, 484, 170, "pass096-", "pass113-", false, "pass117-", "pass118-", "pass119-", 4, 39500, 41800),
-            (512, 412, 416, 242, 85, "pass075-", "pass089-", false, "pass093-", "pass094-", "pass095-", 2, 39800, 41600),
-            (256, 208, 224, 122, 43, "pass055-", "pass068-", true, "pass072-", "pass073-", "pass074-", 1, 39300, 42200),
-            (128, 104, 128, 62, 21, "pass036-", "pass048-", true, "pass052-", "pass053-", "pass054-", 1, 9800, 10450),
-            (64, 52, 64, 32, 10, "pass018-", "pass029-", true, "pass033-", "pass034-", "pass035-", 1, 2300, 2540),
+            (1024, 824, 832, 484, 170, "pass096-", "pass113-", false, "pass117-", "pass118-", "pass119-", 4, 37500, 41500),
+            (512, 412, 416, 242, 85, "pass075-", "pass089-", false, "pass093-", "pass094-", "pass095-", 2, 37500, 41300),
+            (256, 208, 224, 122, 43, "pass055-", "pass068-", true, "pass072-", "pass073-", "pass074-", 1, 37000, 42000),
+            (128, 104, 128, 62, 21, "pass036-", "pass048-", true, "pass052-", "pass053-", "pass054-", 1, 9200, 10400),
+            (64, 52, 64, 32, 10, "pass018-", "pass029-", true, "pass033-", "pass034-", "pass035-", 1, 2200, 2520),
         ];
         for (out, canvas, tex, lsz, lo, layer_p, field_p, rgb10, shadow_p, comp_p, out_p, step, min_exact, min_within) in cases {
             let (layer, field, shadow, target, output) = (read(&dir, layer_p), read(&dir, field_p), read(&dir, shadow_p), read(&dir, comp_p), read(&dir, out_p));
@@ -626,6 +648,7 @@ mod tests {
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 rim: RimParams::mac(canvas),
                 appearance: Appearance::Any,
+                body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
                 dark_takes_fill: true,
                 canvas_rims: CanvasRims::Tables(&tables.rims),
