@@ -494,7 +494,9 @@ impl Glass<'_> {
                         let edge = (1.0 - dd / 25.8).clamp(0.0, 1.0);
                         let s_edge = 0.8 * translucency * (1.0 - t) + 0.39 * t;
                         let tt = h(t + edge * (s_edge / translucency - t));
-                        let x = f(translucency * tt);
+                        // the shader's v is 1 - c29 with c29 = H(1 - v), the half tile constant: 501 of 536 measured rows exact
+                        // against 436 with v itself
+                        let x = f((1.0 - h(1.0 - translucency)) * tt);
                         let (a, b) = (h(1.0 - x), h(1.0 + 2.0 * x));
                         h(h(h(a * a) * b) * cov)
                     }
@@ -679,7 +681,8 @@ mod tests {
         let (layer, field) = (read(&dir, "pass001-"), read(&dir, "pass018-"));
         let fields = IosFields::load();
         // the Python model with the rim fields, 2026-12-06 (step 4, of 65536): Any 64355 exact half, 99.55% within one level
-        let cases = [(Appearance::Any, "pass022-", "pass023-", 63500, 65000), (Appearance::Dark, "pass046-", "pass047-", 60000, 64500), (Appearance::Tintable, "pass070-", "pass071-", 60000, 64500)];
+        // the Python model, 2026-12-06: Any 64841 exact half, 99.02% exact in 8 bits, 99.75% within one level
+        let cases = [(Appearance::Any, "pass022-", "pass023-", 64000, 65300), (Appearance::Dark, "pass046-", "pass047-", 60000, 64500), (Appearance::Tintable, "pass070-", "pass071-", 60000, 64500)];
         for (appearance, shadow_p, target_p, min_exact, min_within) in cases {
             let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
             let g = Glass {
@@ -731,9 +734,9 @@ mod tests {
         };
         let target = HalfImage { width: 1024, height: 1024, data: &target };
         let (exact, within1, total) = score(&g, &target, 4);
-        // the Python model with the rim fields, 2026-12-06: exact half 63517/65536, 97.65% exact in 8 bits, 99.30% within one level
+        // the Python model, 2026-12-06: exact half 63780/65536, 97.89% exact in 8 bits, 99.31% within one level
         eprintln!("Visor iOS Any: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 62500 && within1 >= 64500);
+        assert!(exact >= 63000 && within1 >= 64500);
         // the same with this actool's raster of the three SVG layers in place of Xcode's pass 1
         let modelled = crate::pathraster::raster(&crate::pathraster::probe::visor(), (204, 204, 616, 624));
         let g = Glass { layer: HalfImage { width: 616, height: 624, data: &modelled }, ..g };
