@@ -270,7 +270,8 @@ pub enum BodyWeight {
     Measured,
     /// The rule: 1 - k = smoothstep(v t), v the group's translucency (0.3 when disabled), t the row's position over the
     /// layer's document rect measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
-    /// k = (1 - x)^2 (1 + 2x) evaluated as x = f32(v t_h), a = H(1 - x), b = H(1 + 2x), k = H(H(a a) b).
+    /// Near the layer's edge t gains (1 - d/25.8)(0.5507 - 0.2443 n_y) (the measured edge falloff is this term at v = 0.3).
+    /// k = (1 - x)^2 (1 + 2x) evaluated as x = f32(v T_h), a = H(1 - x), b = H(1 + 2x), k = H(H(a a) b).
     Formula { translucency: f64, y0_doc: f64, h_doc: f64 },
 }
 
@@ -407,19 +408,22 @@ impl Glass<'_> {
         if x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height {
             let cov = self.layer.px(x - lx, y - ly)[3];
             if cov > 0.0 {
-                let krow = match self.body {
-                    BodyWeight::Measured => k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64),
+                let dd = (rf - 0.5) * 410.0;
+                let ny = 1.0 - 2.0 * bf;
+                let k = match self.body {
+                    BodyWeight::Measured => h(k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64) * edge_falloff(dd, ny) * cov),
                     BodyWeight::Formula { translucency, y0_doc, h_doc } => {
+                        // one coordinate: the row over the layer rect (in field texels) plus an edge term that fades over 25.8 units
+                        // and leans with the normal; 1 - k = smoothstep(v T)
                         let fw = (s + 2) as f64 / 1024.0;
-                        let t = h(f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw)));
-                        let x = f(translucency * t);
+                        let t = f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw));
+                        let edge = (1.0 - dd / 25.8).max(0.0);
+                        let tt = h(t + edge * (0.5507 - 0.2443 * ny));
+                        let x = f(translucency * tt);
                         let (a, b) = (h(1.0 - x), h(1.0 + 2.0 * x));
-                        h(h(a * a) * b)
+                        h(h(h(a * a) * b) * cov)
                     }
                 };
-                let dd = (rf - 0.5) * 410.0;
-                let e = edge_falloff(dd, 1.0 - 2.0 * bf);
-                let k = h(krow * e * cov);
                 // the body takes the layer raster's colour (white gives k itself); in Dark a light layer takes the fill colour
                 let colour = match (self.appearance, self.dark_takes_fill) {
                     (Appearance::Dark, true) => self.stops,
