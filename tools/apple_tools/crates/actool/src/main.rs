@@ -1264,7 +1264,11 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
     let raster = |label: &str, appearance: icon::Appearance| -> Result<image::Rgba, String> {
         match flat {
             Some(f) => Ok(f.get(&format!("ios/{label}"))?.clone()),
-            None => document.render(appearance),
+            // the glass rendering where the model covers the document, else the flat one
+            None => match document.render_glass(appearance)? {
+                Some(r) => Ok(r),
+                None => document.render(appearance),
+            },
         }
     };
     let any = raster("any", icon::Appearance::Light)?;
