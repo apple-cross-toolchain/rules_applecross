@@ -1,0 +1,341 @@
+//! Icon Composer's raster of a layer's SVG paths, its first Metal pass
+//! (`pass001` of the captures, the input of the glass passes), modelled
+//! black-box from Visor's own document and the triangle probe
+//! (docs/clean-room/icon-renderer.md), in half precision:
+//!
+//! - The texture spans the layers' bounds rounded out to whole pixels:
+//!   origin floor(min), size ceil(max) - floor(min).
+//! - Every polygon edge selects one pixel per row (steep edges, |dy| >= |dx|):
+//!   the one whose centre x lies in [xe - 0.5, xe + 0.5), xe the edge's x at
+//!   the row's centre; or one pixel per column (shallow edges): the one whose
+//!   centre y lies in (ye - 0.5, ye + 0.5] when dy/dx > 0 and in
+//!   [ye - 0.5, ye + 0.5) when dy/dx < 0 (a GPU's top-left rule on a
+//!   one-pixel strip along the edge, NDC y up).
+//! - A selected pixel takes the exact area of polygon ∩ pixel; every other
+//!   pixel is 1 where its centre is inside the polygon and 0 elsewhere. So
+//!   the sliver an edge leaves in the neighbouring pixel vanishes and a row's
+//!   coverage is not conserved (which is where exact area coverage missed
+//!   518 of Visor's 2059 edge pixels).
+//! - Premultiplied colour rgb = H(H(c) · H(a)), alpha H(a), c the fill's
+//!   components k/255.
+//!
+//! Visor's 616x624 union raster: 226224 of its 226286 non-zero pixels exact
+//! in alpha, the other 62 one half ulp off (the f32 order of the area
+//! formula is not established); the triangle probe 180600 of 180600. Not
+//! modelled: Xcode draws `<circle>`, `<ellipse>` and `<rect>` as analytic
+//! primitives (a smoothstep of the distance over its fwidth; the fractional
+//! rectangle probes also show a sub-1/500 px placement shift of a GPU's
+//! vertex snapping), not by this rule; curves are flattened here by a fixed
+//! subdivision whose match to Xcode's flattening is not measured; layers
+//! drawn over one another blend in a rounding order not measured (Visor's
+//! don't overlap).
+#![allow(dead_code)]
+
+use crate::colour::to_half;
+use crate::glass::h;
+use std::collections::HashSet;
+
+/// A filled path: its rings in canvas coordinates (pixels of the 1024 canvas), colour components in 0..1.
+pub struct Polygon {
+    pub colour: [f64; 3],
+    pub rings: Vec<Vec<(f64, f64)>>,
+    pub even_odd: bool,
+}
+
+/// The texture rectangle of these polygons: (x, y, width, height), their bounds rounded out to whole pixels.
+pub fn bounds(polys: &[Polygon]) -> (i32, i32, usize, usize) {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for &(x, y) in polys.iter().flat_map(|p| p.rings.iter()).flatten() {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    let (fx, fy) = (x0.floor(), y0.floor());
+    (fx as i32, fy as i32, (x1.ceil() - fx) as usize, (y1.ceil() - fy) as usize)
+}
+
+/// Sutherland-Hodgman: the part of `poly` on the `keep_ge` side of `axis = lo`.
+fn clip(poly: &[(f64, f64)], axis: usize, lo: f64, keep_ge: bool) -> Vec<(f64, f64)> {
+    let coord = |p: (f64, f64)| if axis == 0 { p.0 } else { p.1 };
+    let inside = |p: (f64, f64)| if keep_ge { coord(p) >= lo } else { coord(p) <= lo };
+    let mut out = Vec::with_capacity(poly.len() + 4);
+    let n = poly.len();
+    for i in 0..n {
+        let (p, q) = (poly[i], poly[(i + 1) % n]);
+        let (pin, qin) = (inside(p), inside(q));
+        if pin {
+            out.push(p);
+        }
+        if pin != qin {
+            let t = (lo - coord(p)) / (coord(q) - coord(p));
+            out.push((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+        }
+    }
+    out
+}
+
+fn area(poly: &[(f64, f64)]) -> f64 {
+    let n = poly.len();
+    let s: f64 = (0..n)
+        .map(|i| {
+            let ((x0, y0), (x1, y1)) = (poly[i], poly[(i + 1) % n]);
+            x0 * y1 - x1 * y0
+        })
+        .sum();
+    s.abs() / 2.0
+}
+
+/// The area of `ring` inside the unit pixel whose corner is (x, y).
+fn pixel_area(ring: &[(f64, f64)], x: f64, y: f64) -> f64 {
+    let mut p = clip(ring, 0, x, true);
+    for (axis, lo, ge) in [(0, x + 1.0, false), (1, y, true), (1, y + 1.0, false)] {
+        if p.len() < 3 {
+            return 0.0;
+        }
+        p = clip(&p, axis, lo, ge);
+    }
+    if p.len() < 3 {
+        0.0
+    } else {
+        area(&p)
+    }
+}
+
+/// Whether the point is inside the rings, by the even-odd or the non-zero rule.
+fn inside(rings: &[Vec<(f64, f64)>], px: f64, py: f64, even_odd: bool) -> bool {
+    let (mut crossings, mut winding) = (0u32, 0i32);
+    for ring in rings {
+        let n = ring.len();
+        for i in 0..n {
+            let ((x0, y0), (x1, y1)) = (ring[i], ring[(i + 1) % n]);
+            if (y0 > py) != (y1 > py) && px < x0 + (py - y0) * (x1 - x0) / (y1 - y0) {
+                crossings += 1;
+                winding += if y1 > y0 { 1 } else { -1 };
+            }
+        }
+    }
+    if even_odd {
+        crossings % 2 == 1
+    } else {
+        winding != 0
+    }
+}
+
+/// The pixels the rings' edges select for exact coverage (texture coordinates).
+fn selected(rings: &[Vec<(f64, f64)>], ox: i32, oy: i32, w: usize, h: usize) -> HashSet<(usize, usize)> {
+    let mut sel = HashSet::new();
+    let mut take = |col: i64, row: i64| {
+        let (col, row) = (col - ox as i64, row - oy as i64);
+        if (0..w as i64).contains(&col) && (0..h as i64).contains(&row) {
+            sel.insert((col as usize, row as usize));
+        }
+    };
+    for ring in rings {
+        let n = ring.len();
+        for i in 0..n {
+            let ((x0, y0), (x1, y1)) = (ring[i], ring[(i + 1) % n]);
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            if dy.abs() >= dx.abs() && dy != 0.0 {
+                let (ya, yb) = (y0.min(y1), y0.max(y1));
+                for row in ya.floor() as i64..yb.ceil() as i64 {
+                    let yc = row as f64 + 0.5;
+                    if yc < ya || yc > yb {
+                        continue;
+                    }
+                    let xe = x0 + (yc - y0) * dx / dy;
+                    take(xe.ceil() as i64 - 1, row);
+                }
+            } else if dx != 0.0 {
+                let (xa, xb) = (x0.min(x1), x0.max(x1));
+                for col in xa.floor() as i64..xb.ceil() as i64 {
+                    let xc = col as f64 + 0.5;
+                    if xc < xa || xc > xb {
+                        continue;
+                    }
+                    let ye = y0 + (xc - x0) * dy / dx;
+                    take(col, if dy / dx > 0.0 { ye.floor() as i64 } else { ye.ceil() as i64 - 1 });
+                }
+            }
+        }
+    }
+    sel
+}
+
+/// The raster of the polygons, drawn in order, as RGBA16F premultiplied texels of the texture rectangle `rect`.
+pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<u8> {
+    let (ox, oy, w, hh) = rect;
+    let mut out = vec![0.0f64; w * hh * 4];
+    for p in polys {
+        let sel = selected(&p.rings, ox, oy, w, hh);
+        let c = p.colour.map(h);
+        let (bx, by, bw, bh) = bounds(std::slice::from_ref(p));
+        let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
+        let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
+                let a = if sel.contains(&(x, y)) {
+                    p.rings.iter().map(|r| pixel_area(r, px, py)).sum::<f64>().min(1.0)
+                } else if inside(&p.rings, px + 0.5, py + 0.5, p.even_odd) {
+                    1.0
+                } else {
+                    0.0
+                };
+                if a <= 0.0 {
+                    continue;
+                }
+                let a = h(a);
+                let src = [h(c[0] * a), h(c[1] * a), h(c[2] * a), a];
+                let o = (y * w + x) * 4;
+                for k in 0..4 {
+                    out[o + k] = h(src[k] + out[o + k] * (1.0 - a));
+                }
+            }
+        }
+    }
+    out.iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
+}
+
+/// The polygons of an SVG of plain fills (as `vector::svg_fills` reads them), each point placed by `at` from the SVG's user
+/// units onto the canvas; curves flattened into 16 segments each. An error names what this model doesn't cover.
+pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
+    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    collect(tree.root(), at, &mut out)?;
+    Ok(out)
+}
+
+fn collect(group: &usvg::Group, at: &dyn Fn(f64, f64) -> (f64, f64), out: &mut Vec<Polygon>) -> Result<(), String> {
+    if group.opacity().get() != 1.0 || group.clip_path().is_some() || group.mask().is_some() || !group.filters().is_empty() || group.blend_mode() != usvg::BlendMode::Normal {
+        return Err("an SVG group with opacity, a clip, a mask, a filter or a blend mode".into());
+    }
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(g) => collect(g, at, out)?,
+            usvg::Node::Path(p) if !p.is_visible() => {}
+            usvg::Node::Path(p) => {
+                let fill = p.fill().ok_or("an SVG path without a fill")?;
+                let usvg::Paint::Color(c) = fill.paint() else { return Err("an SVG fill that is not a plain colour".into()) };
+                if p.stroke().is_some() || fill.opacity().get() != 1.0 {
+                    return Err("an SVG stroke or fill opacity".into());
+                }
+                let t = p.abs_transform();
+                let map = |q: usvg::tiny_skia_path::Point| {
+                    let (x, y) = (q.x as f64, q.y as f64);
+                    at(t.sx as f64 * x + t.kx as f64 * y + t.tx as f64, t.ky as f64 * x + t.sy as f64 * y + t.ty as f64)
+                };
+                let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
+                let mut cur: Vec<(f64, f64)> = Vec::new();
+                let mut last = (0.0, 0.0);
+                let mut finish = |cur: &mut Vec<(f64, f64)>| {
+                    if cur.len() >= 3 {
+                        rings.push(std::mem::take(cur));
+                    } else {
+                        cur.clear();
+                    }
+                };
+                for s in p.data().segments() {
+                    use usvg::tiny_skia_path::PathSegment;
+                    match s {
+                        PathSegment::MoveTo(a) => {
+                            finish(&mut cur);
+                            last = map(a);
+                            cur.push(last);
+                        }
+                        PathSegment::LineTo(a) => {
+                            last = map(a);
+                            cur.push(last);
+                        }
+                        PathSegment::QuadTo(b, a) => {
+                            let (b, a) = (map(b), map(a));
+                            for i in 1..=16 {
+                                let t = i as f64 / 16.0;
+                                let m = 1.0 - t;
+                                cur.push((m * m * last.0 + 2.0 * m * t * b.0 + t * t * a.0, m * m * last.1 + 2.0 * m * t * b.1 + t * t * a.1));
+                            }
+                            last = a;
+                        }
+                        PathSegment::CubicTo(b, c2, a) => {
+                            let (b, c2, a) = (map(b), map(c2), map(a));
+                            for i in 1..=16 {
+                                let t = i as f64 / 16.0;
+                                let m = 1.0 - t;
+                                let w = [m * m * m, 3.0 * m * m * t, 3.0 * m * t * t, t * t * t];
+                                cur.push((w[0] * last.0 + w[1] * b.0 + w[2] * c2.0 + w[3] * a.0, w[0] * last.1 + w[1] * b.1 + w[2] * c2.1 + w[3] * a.1));
+                            }
+                            last = a;
+                        }
+                        PathSegment::Close => finish(&mut cur),
+                    }
+                }
+                finish(&mut cur);
+                out.push(Polygon { colour: [c.red, c.green, c.blue].map(|k| k as f64 / 255.0), rings, even_odd: fill.rule() == usvg::FillRule::EvenOdd });
+            }
+            _ => return Err("an SVG element other than a path".into()),
+        }
+    }
+    Ok(())
+}
+
+/// Visor's own document's layers, as probe data for the capture tests: drawn in Icon Composer's order (the last listed first).
+#[cfg(test)]
+pub(crate) mod probe {
+    use super::*;
+
+    const VISOR: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#FF343B" d="M 232 456 H 792 L 820 484 V 540 L 792 568 H 232 L 204 540 V 484 Z"/></svg>"#;
+    const JAW: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#F4F1E9" d="M 264 594 L 438 634 L 462 828 H 426 L 282 680 Z M 760 594 L 586 634 L 562 828 H 598 L 742 680 Z"/></svg>"#;
+    const FOREHEAD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#F4F1E9" d="M 360 204 H 664 L 784 324 V 414 L 760 428 H 264 L 240 414 V 324 Z"/></svg>"#;
+
+    pub fn visor() -> Vec<Polygon> {
+        let id = |x: f64, y: f64| (x, y);
+        [FOREHEAD, JAW, VISOR].iter().flat_map(|svg| svg_polygons(svg, &id).unwrap()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(dir: &str, pat: &str) -> Vec<u8> {
+        let p = std::fs::read_dir(dir).unwrap().filter_map(Result::ok).map(|e| e.path()).find(|p| p.file_name().unwrap().to_str().unwrap().starts_with(pat)).unwrap_or_else(|| panic!("{pat} in {dir}"));
+        std::fs::read(p).unwrap()
+    }
+
+    /// A 45 degree edge through pixel corners: every edge pixel exactly half, and a shallow edge's integer crossing goes below
+    /// for a positive slope, above for a negative one.
+    #[test]
+    fn edge_rules() {
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false };
+        let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600));
+        let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
+        assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
+        assert_eq!((at(149, 300), at(150, 300), at(149, 301)), (0.25, 1.0, 0.75));
+        // the Jaw's top edges: (264,594)->(438,634) crosses y = 604 at x = 307.5; its mirror crosses it at 716.5
+        let jaw = probe::visor();
+        let b = bounds(&jaw);
+        assert_eq!(b, (204, 204, 616, 624));
+        let out = raster(&jaw, b);
+        let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 616 + x) * 8 + 6], out[(y * 616 + x) * 8 + 7]]));
+        assert_eq!(at(103, 399), 0.0);
+        assert!((at(103, 400) - 0.97126).abs() < 2e-4, "{}", at(103, 400));
+        assert!((at(512, 399) - 0.02873).abs() < 2e-5, "{}", at(512, 399));
+        assert_eq!(at(512, 400), 1.0);
+    }
+
+    /// Visor's union raster against Xcode's when `GLASS_DUMPS_VISOR` names the capture folder (pass001, 616x624).
+    #[test]
+    fn visor_union_raster_matches_capture() {
+        let Ok(dir) = std::env::var("GLASS_DUMPS_VISOR") else { return };
+        let target = read(&dir, "pass001-");
+        let polys = probe::visor();
+        let got = raster(&polys, bounds(&polys));
+        assert_eq!(got.len(), target.len());
+        let total = got.len() / 2;
+        let exact = got.chunks_exact(2).zip(target.chunks_exact(2)).filter(|(a, b)| a == b).count();
+        let alpha_exact = got.chunks_exact(8).zip(target.chunks_exact(8)).filter(|(a, b)| a[6..] == b[6..]).count();
+        eprintln!("Visor union raster: {exact}/{total} channels exact, alpha {alpha_exact}/{} pixels", total / 4);
+        // the Python model: 62 alpha misses of 226286 non-zero pixels, every one a half ulp; rgb follows alpha
+        assert!(total - exact <= 400 && total / 4 - alpha_exact <= 80);
+    }
+}

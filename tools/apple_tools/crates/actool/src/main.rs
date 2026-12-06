@@ -20,6 +20,7 @@ mod icon;
 mod iconset;
 mod md5;
 mod image;
+mod pathraster;
 mod imageset;
 mod launchimage;
 mod pdf;

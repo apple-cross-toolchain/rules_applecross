@@ -665,9 +665,16 @@ mod tests {
             rim: RimParams::standard(1024),
             canvas_rims: CanvasRims::Ios,
         };
-        let (exact, within1, total) = score(&g, &HalfImage { width: 1024, height: 1024, data: &target }, 4);
+        let target = HalfImage { width: 1024, height: 1024, data: &target };
+        let (exact, within1, total) = score(&g, &target, 4);
         // the Python model, 2026-12-06: exact half 57392/65536, within one level 97.33%
         eprintln!("Visor iOS Any: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
+        assert!(exact >= 56500 && within1 >= 63000);
+        // the same with this actool's raster of the three SVG layers in place of Xcode's pass 1
+        let modelled = crate::pathraster::raster(&crate::pathraster::probe::visor(), (204, 204, 616, 624));
+        let g = Glass { layer: HalfImage { width: 616, height: 624, data: &modelled }, ..g };
+        let (exact, within1, total) = score(&g, &target, 4);
+        eprintln!("Visor iOS Any from this actool's raster: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
         assert!(exact >= 56500 && within1 >= 63000);
     }
 
