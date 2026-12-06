@@ -283,9 +283,9 @@ fn collect(group: &usvg::Group, at: &dyn Fn(f64, f64) -> (f64, f64), out: &mut V
 pub(crate) mod probe {
     use super::*;
 
-    const VISOR: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#FF343B" d="M 232 456 H 792 L 820 484 V 540 L 792 568 H 232 L 204 540 V 484 Z"/></svg>"#;
-    const JAW: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#F4F1E9" d="M 264 594 L 438 634 L 462 828 H 426 L 282 680 Z M 760 594 L 586 634 L 562 828 H 598 L 742 680 Z"/></svg>"#;
-    const FOREHEAD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#F4F1E9" d="M 360 204 H 664 L 784 324 V 414 L 760 428 H 264 L 240 414 V 324 Z"/></svg>"#;
+    const VISOR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#FF343B" d="M 232 456 H 792 L 820 484 V 540 L 792 568 H 232 L 204 540 V 484 Z"/></svg>"##;
+    const JAW: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#F4F1E9" d="M 264 594 L 438 634 L 462 828 H 426 L 282 680 Z M 760 594 L 586 634 L 562 828 H 598 L 742 680 Z"/></svg>"##;
+    const FOREHEAD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#F4F1E9" d="M 360 204 H 664 L 784 324 V 414 L 760 428 H 264 L 240 414 V 324 Z"/></svg>"##;
 
     pub fn visor() -> Vec<Polygon> {
         let id = |x: f64, y: f64| (x, y);
