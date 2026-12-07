@@ -114,16 +114,65 @@ fn parse(args: Vec<String>) -> Result<Options, String> {
     Ok(o)
 }
 
-/// CoreUI's 16-bit name identifier for an asset name (docs/clean-room/actool.md):
-/// a 64-bit djb2 with seed 100823, folded by evaluating its four 16-bit
-/// limbs, low first, as a base-33 polynomial.
-fn name_identifier(name: &str) -> u16 {
+/// CoreUI's 64-bit hash state for an asset name: a djb2 with seed 100823.
+fn name_hash(name: &str) -> u64 {
     let mut h: u64 = 100_823;
     for &c in name.as_bytes() {
         h = h.wrapping_mul(33).wrapping_add(c as u64);
     }
+    h
+}
+
+/// CoreUI's 16-bit name identifier for an asset name (docs/clean-room/actool.md):
+/// the hash state folded by evaluating its four 16-bit limbs, low first,
+/// as a base-33 polynomial.
+fn hashed_identifier(name: &str) -> u16 {
+    let h = name_hash(name);
     let limb = |k: u32| (h >> (16 * k)) & 0xffff;
     (limb(0).wrapping_mul(35937).wrapping_add(limb(1) * 1089).wrapping_add(limb(2) * 33).wrapping_add(limb(3)) & 0xffff) as u16
+}
+
+thread_local! {
+    /// The identifiers `assign_identifiers` gave names whose hashed
+    /// identifier was taken.
+    static REPLACED_IDENTIFIERS: std::cell::RefCell<std::collections::HashMap<String, u16>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// An asset name's identifier: the hashed one, or the one it was given
+/// instead when that was taken (`assign_identifiers`).
+fn name_identifier(name: &str) -> u16 {
+    REPLACED_IDENTIFIERS.with(|m| m.borrow().get(name).copied()).unwrap_or_else(|| hashed_identifier(name))
+}
+
+/// Gives a catalog's names their identifiers as Xcode does when hashed
+/// identifiers collide (docs/clean-room/actool.md "Names whose identifiers
+/// ... are alike"): names in byte order; a name whose hashed identifier is
+/// taken, by an earlier name's identifier or replacement, gets the hash
+/// state's four 16-bit limbs XORed together plus one, and one more for each
+/// time that is taken too. Established over 257 colliding names (probes of
+/// 2026-12-07 and Xcode's compile of a 3,000-image sprite atlas).
+fn assign_identifiers(names: &[String]) {
+    let mut sorted: Vec<&String> = names.iter().collect();
+    sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    sorted.dedup();
+    let mut taken = std::collections::HashSet::new();
+    let mut replaced = std::collections::HashMap::new();
+    for name in sorted {
+        let hashed = hashed_identifier(name);
+        let mut id = hashed;
+        if !taken.insert(id) {
+            let h = name_hash(name);
+            id = ((h ^ (h >> 16) ^ (h >> 32) ^ (h >> 48)) & 0xffff) as u16;
+            id = id.wrapping_add(1);
+            while !taken.insert(id) {
+                id = id.wrapping_add(1);
+            }
+        }
+        if id != hashed {
+            replaced.insert(name.clone(), id);
+        }
+    }
+    REPLACED_IDENTIFIERS.with(|m| *m.borrow_mut() = replaced);
 }
 
 struct IconImage {
@@ -561,6 +610,18 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     let is_document = |p: &PathBuf| p.extension().is_some_and(|e| e == "icon");
     let catalogs: Vec<PathBuf> = o.inputs.iter().filter(|p| !is_document(p)).cloned().collect();
     let mut scan = scan(&catalogs)?;
+    {
+        // Every named asset the catalog compiles, for identifiers that collide.
+        let mut names: Vec<String> = Vec::new();
+        for list in [&scan.icon_sets, &scan.brand_assets, &scan.solid_stacks, &scan.image_sets, &scan.color_sets, &scan.data_sets, &scan.launch_images, &scan.sticker_icons, &scan.symbol_sets, &scan.texture_sets] {
+            names.extend(list.iter().map(|(n, _)| n.clone()));
+        }
+        for atlas in &scan.atlases {
+            names.push(atlas.name.clone());
+            names.extend(atlas.members.iter().map(|(n, _)| n.clone()));
+        }
+        assign_identifiers(&names);
+    }
     stack_layers(&scan)?;
     one_image_set_per_name(&catalogs, &mut scan.image_sets, &mut o.warnings.borrow_mut())?;
     // Below 2019's systems Xcode stores each image twice, a legacy rendition
@@ -1354,4 +1415,36 @@ fn refuse(args: &[String], reason: &str) -> ExitCode {
     }
     eprintln!("note: {reason}; compiling with xcbuild's actool instead");
     ExitCode::from(xcbuild_acdriver::run(args).clamp(0, 255) as u8)
+}
+
+#[cfg(test)]
+mod identifier_tests {
+    use super::{assign_identifiers, hashed_identifier, name_identifier};
+
+    #[test]
+    fn colliding_names_get_xcodes_identifiers() {
+        // Probes of 2026-12-07 (Xcode 27.2): pairs of names whose hashed
+        // identifiers collide, the later in byte order replaced.
+        let cases: &[(&[&str], &[(&str, u16)])] = &[
+            (&["s01404", "s02060"], &[("s01404", 23454), ("s02060", 52897)]),
+            (&["a", "0cWb"], &[("a", 50475)]),
+            (&["Bq", "aRPuusR"], &[("Bq", 26005), ("aRPuusR", 8988)]),
+            // A replacement that is taken (by 0xuKFfu's hashed identifier): one more.
+            (&["nTarget", "0uulT44", "0xuKFfu"], &[("0xuKFfu", 11490), ("nTarget", 11491)]),
+            // A name whose hashed identifier is an earlier name's replacement.
+            (&["nTarget", "0uulT44", "zvBI"], &[("nTarget", 11490), ("zvBI", 21853)]),
+            // Three alike.
+            (&["09czlKu", "mTriple", "zvDFry"], &[("09czlKu", 57097), ("mTriple", 34062), ("zvDFry", 64786)]),
+            (&["oCAyLR", "FAxCzY", "kWx", "eSbuV", "NjO", "Kp6Ibm"], &[("oCAyLR", 43889), ("kWx", 30378), ("NjO", 65479)]),
+        ];
+        for (names, want) in cases {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            assign_identifiers(&names);
+            for (name, id) in *want {
+                assert_eq!(name_identifier(name), *id, "{name}");
+            }
+        }
+        assign_identifiers(&[]);
+        assert_eq!(name_identifier("s02060"), hashed_identifier("s02060"));
+    }
 }

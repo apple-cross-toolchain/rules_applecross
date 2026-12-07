@@ -555,10 +555,17 @@ probe catalogs of 127 to 1,000 colour sets (`RENDITIONS` and `FACETKEYS`
 paged from 511 entries, `BITMAPKEYS` from 127). More than one index page
 isn't established and is refused.
 
-Names whose identifiers (CoreUI's hash, above) are alike: Xcode gives the
-later in byte order another identifier (45 such pairs in random catalogs;
-`dv` keeps its own, `f4` doesn't), by a rule not yet established. Such a
-catalog is refused, rather than written with both identifiers alike.
+Names whose identifiers (CoreUI's hash, above) are alike: Xcode takes the
+names in byte order (`compare:`, uppercase before lowercase) and gives a
+name whose identifier is taken, by an earlier name's identifier or by the
+identifier it was given instead, another: the 64-bit hash state's four
+16-bit limbs XORed together, plus one, and one more for each time that is
+taken too. Established over 257 colliding names (chosen names of one to
+eight characters, random pairs, Xcode's own 3,000-image sprite atlas with
+144 collisions, a chain where a name's identifier was another's
+replacement, a replacement that was taken, three names alike, and a case
+pair), every one as Xcode's. A collision among names this actool doesn't
+pre-assign (an Icon Composer document's layer names) is still refused.
 
 ## Sprite atlases
 
