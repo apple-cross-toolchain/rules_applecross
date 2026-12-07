@@ -69,14 +69,18 @@ fn is_tolerant() -> bool {
 
 /// The stream to store: the smallest compressed one, or mode 1 when Xcode's
 /// compressor runs out of room. It compresses into a buffer 4 bytes smaller
-/// than the raw pixels, and LZVN's encoder gives up 9 or 10 bytes short of
-/// its buffer's end (Xcode stored 194 of 194 small images near the margin as
-/// that predicts), so `lzvn_input`, the data of a single-strip mode 2 or 3
-/// stream, decides. For other streams near the margin it isn't established.
+/// than the raw pixels, and the encoders give up short of its end: LZVN 9 or
+/// 10 bytes short (Xcode stored 194 of 194 small images near the margin as
+/// that predicts), LZFSE where a block won't fit, 8 to 10 bytes short (373 of
+/// 373 images of 4,096 to 16,384 bytes near the margin, mixed at 9 short, as
+/// the reference encoder given that buffer predicts), so `lzvn_input`, the
+/// data of a single-strip mode 2 or 3 stream, decides. For streams in strips
+/// near the margin it isn't established.
 fn smallest_or_raw(width: usize, height: usize, data: &[u8], bpp: u8, chosen: Vec<u8>, lzvn_input: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
     let raw_len = 12 + data.len();
     let keep = match lzvn_input {
         Some(input) if input.len() < 4096 => lzfse::encode_lzvn(&input, data.len() - 4).is_some(),
+        Some(input) => lzfse::encode_within(&input, data.len() - 4).is_some(),
         _ if chosen.len() + 32 <= raw_len => true,
         _ if chosen.len() >= raw_len => false,
         _ if is_tolerant() => true,

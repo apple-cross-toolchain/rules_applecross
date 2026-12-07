@@ -523,9 +523,9 @@ and every icon set in the examples:
 accepts, for every image, the storage this actool chooses where the rules
 for Xcode's aren't established, rather than refusing the catalog:
 
-- **dmp2:** streams near mode 1's margin, ties between modes, palettes and
-  16-bit images in strips, each taken as for a bitmap this actool draws
-  from a vector image.
+- **dmp2:** a palette's stream near mode 1's margin, mode 1 in strips,
+  ties between modes, palettes and 16-bit images in strips, each taken as
+  for a bitmap this actool draws from a vector image.
 - **Bitmap keys:** bitmap keys in CoreFoundation's order for an identifier
   count whose table growth isn't pinned.
 
@@ -732,11 +732,15 @@ either way, and the test is the encoder's own: mode 1 when
 1,355 small random images (gradients with noise and with copied pixels,
 4 to 16 pixels a side) compiled byte-identical; 245 more were refused for
 their row predictors before their rule above was found, and were not
-compiled again. Whether that holds for a stream compressed with LZFSE
-(4096 bytes of data on) or a palette's is not established: one within 32
-bytes of mode 1 is refused, as is an image that would be stored that way
-in strips. Greyscale images are given the same test, unprobed near the
-margin.
+compiled again. A stream compressed with LZFSE (4096 bytes of data on)
+gets the same test with `lzfse_encode_buffer`, which gives up where a
+block won't fit, 8 to 10 bytes short of the buffer's end: 373 of 373
+random images of 4,096 to 16,384 bytes within 70 bytes of mode 1 compiled
+byte-identical (the encoder stored 79 of them as mode 1, and at 9 bytes
+short went either way, as the test predicts). A palette's stream near the
+margin, and an image that would be stored as mode 1 in strips, are not
+established and are refused. Greyscale images are given the same test,
+unprobed near the margin.
 
 ## Colour-managed PNGs
 

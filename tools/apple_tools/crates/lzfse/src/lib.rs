@@ -44,6 +44,20 @@ pub fn encode_lzvn(src: &[u8], capacity: usize) -> Option<Vec<u8>> {
     })
 }
 
+/// LZFSE's encoding of `src`, if the buffer encoder fits it into `capacity`
+/// bytes: it gives up where its output would pass its buffer, which can be
+/// short of the end (a block that won't fit), so this can be `None` for an
+/// output of at most `capacity` bytes.
+pub fn encode_within(src: &[u8], capacity: usize) -> Option<Vec<u8>> {
+    let mut dst = vec![0u8; capacity];
+    let mut scratch = vec![0u8; unsafe { lzfse_encode_scratch_size() } + 1];
+    let n = unsafe { lzfse_encode_buffer(dst.as_mut_ptr(), dst.len(), src.as_ptr(), src.len(), scratch.as_mut_ptr().cast()) };
+    (n > 0).then(|| {
+        dst.truncate(n);
+        dst
+    })
+}
+
 /// libcompression's streaming encoder's output for `src` given in one piece.
 pub fn encode_stream(src: &[u8]) -> Vec<u8> {
     run(lzfse_encode_stream_buffer, src)
