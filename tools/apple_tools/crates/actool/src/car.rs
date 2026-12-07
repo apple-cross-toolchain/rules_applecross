@@ -195,10 +195,10 @@ impl Catalog {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
-        // Two names whose identifiers (name_identifier's hash) are alike:
-        // Xcode gives the later in byte order another identifier, by a rule
-        // not established (45 such pairs in random catalogs); refused rather
-        // than written with the hash.
+        // Two names whose identifiers are alike: the catalog's named sets
+        // get Xcode's replacements up front (main.rs assign_identifiers);
+        // names outside that pass (an Icon Composer document's layers) are
+        // refused rather than written with both alike.
         let mut seen: Vec<(u16, &str)> = Vec::new();
         for f in &self.facets {
             if let Some(id) = f.attrs.iter().find(|a| a.0 == ATTR_IDENTIFIER).map(|a| a.1) {
