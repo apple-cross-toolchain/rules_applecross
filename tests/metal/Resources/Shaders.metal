@@ -17,7 +17,7 @@ struct VertexOut {
     float2 uv;
 };
 
-vertex VertexOut quad(VertexIn in [[stage_in]]) {
+vertex VertexOut quadVertex(VertexIn in [[stage_in]]) {
     VertexOut out;
     out.position = float4(in.position, 0, 1);
     out.uv = in.uv;
