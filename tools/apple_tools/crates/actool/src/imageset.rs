@@ -132,41 +132,21 @@ pub fn compile_all(
                 if packable.windows(2).any(|w| w[0].image.width * w[0].image.height == w[1].image.width * w[1].image.height && w[0].identifier == w[1].identifier && w[0].deployment == 0) {
                     return Err(format!("image sets with equal identifiers and areas in one {scale}x atlas are not supported by this actool"));
                 }
-                // Next-fit atlases: one is closed once its area reaches the
-                // cap, the next taking the following index at this scale.
-                // When the next image would fit in the closed atlas without
-                // growing it, Xcode sometimes keeps adding a few more, in a
-                // way not established: refused. Next-fit gives Xcode's atlases
-                // in 296 of 300 catalogs of equal images, 1x to 3x, the four
-                // others tall ones at 1x, and 158 of 200 of mixed sizes at
-                // 1x. Where it would grow the atlas, Xcode closes it as
-                // next-fit does. An atlas with bitmaps drawn from vector
-                // images, which aren't Xcode's anyway, is packed next-fit,
-                // as every atlas is with --config=relax_actool_storage.
-                let mut total = 0;
-                for i in packable {
-                    if planned.last().is_none_or(|a| (a.0, a.1, a.2) != (gamut, opaque, gray)) || total >= cap {
-                        if let Some(last) = planned.last().filter(|a| (a.0, a.1, a.2) == (gamut, opaque, gray)) {
-                            let mut blocks: Vec<(u32, u32)> = last.3.iter().map(|i| (i.image.width as u32, i.image.height as u32)).collect();
-                            let closed = crate::iconset::pack::pack(&blocks).1;
-                            blocks.push((i.image.width as u32, i.image.height as u32));
-                            // With an icon set's icons, Xcode packs next-fit, as
-                            // the icon set's own atlases (two probes at 3x).
-                            let icons = i.attrs.is_some() || last.3.iter().any(|j| j.attrs.is_some());
-                            if crate::iconset::pack::pack(&blocks).1 == closed
-                                && !drawn(i)
-                                && !last.3.iter().any(|j| drawn(j))
-                                && !icons
-                                && !crate::dmp2::storage_relaxed()
-                            {
-                                return Err(format!("{scale}x images filling more than one atlas, where the next image fits in the one before, are not supported by this actool"));
-                            }
-                        }
-                        planned.push((gamut, opaque, gray, Vec::new()));
-                        total = 0;
-                    }
-                    total += i.image.width * i.image.height;
-                    planned.last_mut().unwrap().3.push(i);
+                // Atlases as Xcode splits them (docs/clean-room/actool.md,
+                // "Packed images"; traced from its packer): each atlas takes
+                // the images whose area stays below the cap, asks the packer
+                // how many empty nodes it has, and if more images than that
+                // remain packs them too: when that doesn't grow the atlas it
+                // takes them and one more, else just one more (next-fit).
+                // An icon set's icons are packed next-fit (two probes at 3x).
+                let mut at = 0;
+                while at < packable.len() {
+                    let rest = &packable[at..];
+                    let blocks: Vec<(u32, u32)> = rest.iter().map(|i| (i.image.width as u32, i.image.height as u32)).collect();
+                    let icons = rest.iter().any(|j| j.attrs.is_some());
+                    let take = if icons { next_fit_take(&blocks, cap) } else { xcode_atlas_take(&blocks, cap) };
+                    planned.push((gamut, opaque, gray, rest[..take].to_vec()));
+                    at += take;
                 }
             }
             if standalone.iter().any(|i| i.attrs.is_some() && i.deployment == 0) {
@@ -1258,6 +1238,39 @@ fn standalone_rendition(i: &SetImage) -> Result<Rendition, String> {
 }
 
 /// Whether the image is a bitmap drawn from a vector image (vector_set).
+/// The images a next-fit atlas takes: those whose cumulative area stays
+/// below `cap`, and one more.
+fn next_fit_take(blocks: &[(u32, u32)], cap: usize) -> usize {
+    let mut area = 0;
+    let mut k = 0;
+    while k < blocks.len() && area + (blocks[k].0 as usize) * (blocks[k].1 as usize) < cap {
+        area += (blocks[k].0 as usize) * (blocks[k].1 as usize);
+        k += 1;
+    }
+    (k + 1).min(blocks.len())
+}
+
+/// The images Xcode's atlas takes (traced from CoreThemeDefinition's packer):
+/// the k whose cumulative area stays below the cap are packed; with E the
+/// packer's count of empty nodes, if more than E images remain beyond them,
+/// k + E are packed too, and if that leaves the enclosing size unchanged the
+/// atlas takes k + E + 1; otherwise, as when at most E remain, it takes
+/// k + 1. 162 equal-image and 70 random mixed-size probe catalogs exact.
+fn xcode_atlas_take(blocks: &[(u32, u32)], cap: usize) -> usize {
+    let mut area = 0;
+    let mut k = 0;
+    while k < blocks.len() && area + (blocks[k].0 as usize) * (blocks[k].1 as usize) < cap {
+        area += (blocks[k].0 as usize) * (blocks[k].1 as usize);
+        k += 1;
+    }
+    if k >= blocks.len() {
+        return blocks.len();
+    }
+    let (size, empty) = crate::iconset::pack::probe(&blocks[..k]);
+    let take = if blocks.len() - k > empty && crate::iconset::pack::probe(&blocks[..k + empty]).0 == size { k + empty + 1 } else { k + 1 };
+    take.min(blocks.len())
+}
+
 fn drawn(i: &SetImage) -> bool {
     i.flags & 4 != 0
 }
@@ -1480,50 +1493,36 @@ fn explicit_layout(blocks: &[(u32, u32)]) -> (Vec<(u32, u32)>, (u32, u32)) {
     (positions, ((rw + 1).div_ceil(2) * 2, (rh + 1).div_ceil(2) * 2))
 }
 
-/// The runs of `blocks` (in order) each atlas holds when they don't fit in
-/// one: each the longest that packs within 2048 pixels a side.
-fn atlas_runs(blocks: &[(u32, u32)]) -> Result<Vec<std::ops::Range<usize>>, String> {
-    let fits = |run: &[(u32, u32)]| {
-        let (_, (aw, ah)) = explicit_layout(run);
-        aw <= 2048 && ah <= 2048
-    };
+/// The area of trimmed images an explicit atlas holds before it closes:
+/// 0.85 of 2048 by 2048 (between 3,564,800 and 3,566,400 from probes of
+/// 40 by 40 to 512 by 512 images, Xcode's grid tile set template, and 2x
+/// images, whose cap is the same).
+const EXPLICIT_AREA: usize = 3_565_159;
+
+/// The runs of `blocks` (trimmed sizes, in order) each explicit atlas
+/// holds: as Xcode's packer is asked, each atlas takes the images whose
+/// cumulative area stays below `EXPLICIT_AREA` and then as many more as
+/// the packer's empty nodes allow (`xcode_atlas_take`, the image-set
+/// rule; probes of 12 catalogs of 20 to 3000 images, of one to three
+/// atlases, equal, trimmed, mixed and random sizes, every packer call as
+/// Xcode's). An atlas's size isn't capped: 17 images of 512 by 512 pack
+/// to 2570 by 2056.
+fn atlas_runs(blocks: &[(u32, u32)]) -> Vec<std::ops::Range<usize>> {
     let mut runs = Vec::new();
     let mut start = 0;
     while start < blocks.len() {
-        if !fits(&blocks[start..start + 1]) {
-            let (w, h) = blocks[start];
-            return Err(format!("a sprite atlas image of {w} by {h} pixels, past 2048 a side with its border, is not supported by this actool"));
-        }
-        let mut end = start + 1;
-        while end < blocks.len() && fits(&blocks[start..end + 1]) {
-            end += 1;
-        }
+        let end = start + xcode_atlas_take(&blocks[start..], EXPLICIT_AREA);
         runs.push(start..end);
         start = end;
     }
-    Ok(runs)
+    runs
 }
 
-/// One scale's images packed into its explicit atlases and their links.
+/// One scale's images packed into its explicit atlases (dimension1 1, 2,
+/// ... after the first) and their links.
 fn explicit_packs(scale: u32, id: u16, group: &[(&SetImage, Trim)], renditions: &mut Vec<Rendition>) -> Result<(), String> {
     let blocks: Vec<(u32, u32)> = group.iter().map(|(_, t)| (t.w as u32, t.h as u32)).collect();
-    let (positions, (aw, ah)) = explicit_layout(&blocks);
-    if aw <= 2048 && ah <= 2048 {
-        // Within 2048 a side, one atlas always (every probe).
-        return explicit_pack(scale, id, 0, group, &positions, (aw, ah), renditions);
-    }
-    // Past it Xcode splits the atlas into several (dimension1 1, 2, ...),
-    // each holding a run of the images in order, laid out as one atlas
-    // would be (Xcode's grid tile set template: its largest 291 tiles at
-    // the places this packer gives them, then its other 109), but where it
-    // cuts isn't established: not at the longest run that fits (316
-    // tiles), nor at an area; 15 and 16 images of 512 by 512 split, 17
-    // didn't (probes). With --config=relax_actool_storage each atlas takes
-    // the longest run that fits.
-    if !dmp2::storage_relaxed() {
-        return Err(format!("a sprite atlas whose {scale}x images pack to more than 2048 pixels a side ({aw} by {ah}), where Xcode splits it where it isn't established, is not supported by this actool (--config=relax_actool_storage splits it as this actool chooses)"));
-    }
-    for (index, run) in atlas_runs(&blocks)?.into_iter().enumerate() {
+    for (index, run) in atlas_runs(&blocks).into_iter().enumerate() {
         let (positions, dims) = explicit_layout(&blocks[run.clone()]);
         explicit_pack(scale, id, index as u16, &group[run], &positions, dims, renditions)?;
     }
@@ -1574,10 +1573,34 @@ mod tests {
     use super::atlas_runs;
 
     #[test]
-    fn atlases_split_into_runs_that_fit() {
-        // 1000 by 1000 with their borders: two a side, four an atlas.
-        assert_eq!(atlas_runs(&[(1000, 1000); 9]).unwrap(), vec![0..4, 4..8, 8..9]);
-        assert_eq!(atlas_runs(&[(10, 10); 3]).unwrap(), vec![0..3]);
-        assert!(atlas_runs(&[(10, 10), (2047, 10)]).is_err());
+    fn explicit_atlases_split_as_xcodes_do() {
+        // Xcode's packer calls on sprite atlases of equal images (probes of
+        // 2026-12-07): 80 of 256 by 256 pack 55 then 25; 150 of them 55,
+        // 55, 40; 20 of 512 by 512 pack 17 then 3; 45 of them 17, 17, 11;
+        // 60 of 300 by 300 40 then 20; 480 of 100 by 100 357 then 123;
+        // 1150 of 64 by 64 871 then 279; 3000 of 40 by 40 2250 then 750;
+        // 70 of 282 by 292 (trimmed) 47 then 23.
+        for (w, h, n, want) in [(256, 256, 80, vec![0..55, 55..80]), (256, 256, 150, vec![0..55, 55..110, 110..150]), (512, 512, 20, vec![0..17, 17..20]), (512, 512, 45, vec![0..17, 17..34, 34..45]), (300, 300, 60, vec![0..40, 40..60]), (100, 100, 480, vec![0..357, 357..480]), (64, 64, 1150, vec![0..871, 871..1150]), (40, 40, 3000, vec![0..2250, 2250..3000]), (282, 292, 70, vec![0..47, 47..70])] {
+            assert_eq!(atlas_runs(&vec![(w, h); n]), want, "{n} of {w}x{h}");
+        }
+        assert_eq!(atlas_runs(&[(10, 10); 3]), vec![0..3]);
+    }
+
+    #[test]
+    fn atlases_take_what_xcodes_do() {
+        // Equal images (w, h) at a scale, N of them: Xcode's first atlas (probes of 2026-12-07).
+        for (w, h, scale, n, want) in [(20, 90, 1, 14, 14), (20, 90, 1, 13, 11), (20, 90, 1, 15, 14), (20, 90, 1, 11, 11), (10, 90, 1, 27, 27), (10, 90, 1, 26, 21), (54, 60, 3, 20, 20), (54, 60, 3, 19, 17), (45, 60, 3, 25, 25), (45, 60, 3, 24, 21), (60, 54, 3, 29, 17), (50, 30, 1, 25, 13), (30, 45, 1, 26, 14), (45, 45, 2, 30, 21), (10, 20, 1, 103, 91)] {
+            let blocks = vec![(w, h); n];
+            assert_eq!(super::xcode_atlas_take(&blocks, 18_050 * scale), want, "{w}x{h}@{scale} x{n}");
+        }
+        // The packer's empty-node count (padded blocks), from the direct probe.
+        for (blocks, want) in [(vec![(20u32, 90u32); 1], 2usize), (vec![(20, 90); 2], 4), (vec![(20, 90); 3], 3), (vec![(20, 90); 10], 3), (vec![(20, 90); 14], 7), (vec![(20, 90); 19], 3)] {
+            assert_eq!(crate::iconset::pack::probe(&blocks).1, want, "{blocks:?}");
+        }
+        let mixed: Vec<(u32, u32)> = (0..16).map(|i| if i % 2 == 0 { (60, 54) } else { (20, 90) }).collect();
+        assert_eq!(crate::iconset::pack::probe(&mixed[..9]).1, 3);
+        assert_eq!(crate::iconset::pack::probe(&mixed[..10]).1, 3);
+        assert_eq!(crate::iconset::pack::probe(&mixed[..11]).1, 4);
+        assert_eq!(crate::iconset::pack::probe(&mixed[..16]).1, 6);
     }
 }
