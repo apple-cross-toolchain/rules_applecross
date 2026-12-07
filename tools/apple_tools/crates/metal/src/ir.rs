@@ -1230,7 +1230,8 @@ fn retype_pointer_array(f: &str, var: &str, elem: &str, new: &str) -> Option<Str
                 if crate::abi::parts(&c[2]).2 != v {
                     return None;
                 }
-                lines[i] = retype(line);
+                // (the source only: the i8* a lifetime marker takes stays flat)
+                lines[i] = format!("{indent}{} = bitcast {} to i8*", &c[1], retype(&c[2]));
             } else if let Some(c) = regex!(r"^(%[\w.]+) = load (.*)$").captures(body) {
                 let args = split_args(&c[2]);
                 if args.len() < 2 || args[0].trim() != elem || crate::abi::parts(&args[1]).2 != v {
