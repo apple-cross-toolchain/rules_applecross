@@ -1,8 +1,7 @@
 //! Clean-room `actool` for Linux; see docs/clean-room/actool.md. Strict by
 //! default: its output is Xcode's byte for byte, or the build fails. Each
 //! deviation can be accepted on its own (see [`relaxed`]): Icon Composer
-//! documents rendered flat, tvOS radiosity images that may round apart from
-//! Xcode's, and catalogs handed to xcbuild's actool.
+//! documents rendered flat, and catalogs handed to xcbuild's actool.
 
 mod bom;
 mod car;
@@ -46,8 +45,6 @@ struct Options {
     compress_pngs: bool,
     /// Icon Composer documents rendered flat; see [`relaxed`].
     relax_icon_composer: bool,
-    /// tvOS radiosity images whose rounding may differ; see [`relaxed`].
-    relax_tvos_radiosity: bool,
     /// Vector images' bitmaps drawn by this actool; see [`relaxed`].
     relax_vector: bool,
     /// Texture sets' smaller levels and ASTC by this actool; see [`relaxed`].
@@ -77,7 +74,6 @@ fn parse(args: Vec<String>) -> Result<Options, String> {
     let mut o = Options {
         output_format: "xml1".into(),
         relax_icon_composer: relaxed("ACTOOL_ICON_COMPOSER"),
-        relax_tvos_radiosity: relaxed("ACTOOL_TVOS_RADIOSITY"),
         relax_vector: relaxed("ACTOOL_VECTOR"),
         relax_texture: relaxed("ACTOOL_TEXTURE"),
         ..Default::default()
@@ -856,7 +852,7 @@ fn stack_icon(o: &Options, out_dir: &Path, platform: &str, scan: &Scan, outputs:
         let size = asset["size"].as_str().unwrap_or("");
         let (w, h) = size.split_once('x').and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?))).ok_or_else(|| format!("{}: size {size:?}", dir.display()))?;
         let stack = stack::read(&dir.join(file), "imagestacklayer", "tv", "1x")?;
-        let renditions = stack::tv(&stack, w, h, !o.relax_tvos_radiosity)?;
+        let renditions = stack::tv(&stack, w, h)?;
         (stack, renditions, true)
     } else if let Some(dir) = wanted(&scan.solid_stacks) {
         if platform != "vision" || !devices("vision") {
