@@ -13,9 +13,12 @@ on:
   # pull_request run for, and main after merging one (see merge_pin).
   workflow_dispatch:
 
+# One run per pull request and one per branch: a newer push cancels the
+# superseded run (main's large hosted-macOS matrix waits in GitHub's
+# concurrency queue otherwise, one run per commit, for hours).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   # Pinned rather than left to the runner default because MODULE.bazel pins the
