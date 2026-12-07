@@ -471,12 +471,13 @@ __MSL_MATRIX(2, __column<T __MSL_COMMA R> c0 __MSL_COMMA __column<T __MSL_COMMA 
 __MSL_MATRIX(3, __column<T __MSL_COMMA R> c0 __MSL_COMMA __column<T __MSL_COMMA R> c1 __MSL_COMMA __column<T __MSL_COMMA R> c2, c0.v __MSL_COMMA c1.v __MSL_COMMA c2.v)
 __MSL_MATRIX(4, __column<T __MSL_COMMA R> c0 __MSL_COMMA __column<T __MSL_COMMA R> c1 __MSL_COMMA __column<T __MSL_COMMA R> c2 __MSL_COMMA __column<T __MSL_COMMA R> c3, c0.v __MSL_COMMA c1.v __MSL_COMMA c2.v __MSL_COMMA c3.v)
 template <class T, int C, int R> struct __elem<matrix<T, C, R>> { typedef T type; static constexpr int n = -1; };
-// M * v as Xcode's header builds it: from a zero vector, one level per column
-// adding that column's product before going on to the next
+// M * v as Xcode's output has it (q5 of 2026-12-07, float3x3 and half3x3): the
+// second column's product plus the first's, then the sum plus each next
+// column's product
 template <class T, int C, int R, int I0, int... I> __attribute__((always_inline)) inline __vector<T, R> __mul(__vector<T, R> acc, const matrix<T, C, R> &m, __vector<T, C> v, __seq<I0, I...> *) {
   constexpr int k = C - 1 - int(sizeof...(I));
-  if constexpr (sizeof...(I) == 0) return acc + m[k] * v[k];
-  else return __mul(acc + m[k] * v[k], m, v, (typename __mkseq<int(sizeof...(I))>::type *)0);
+  if constexpr (sizeof...(I) == 0) return k == 1 ? m[k] * v[k] + acc : acc + m[k] * v[k];
+  else return __mul(k == 1 ? m[k] * v[k] + acc : acc + m[k] * v[k], m, v, (typename __mkseq<int(sizeof...(I))>::type *)0);
 }
 template <class T, int C, int R> __attribute__((always_inline)) inline __vector<T, R> operator*(const matrix<T, C, R> &m, __vector<T, C> v) { return __mul(__vector<T, R>(0), m, v, (typename __mkseq<C>::type *)0); }
 template <class T, int C, int R, int... I> __attribute__((always_inline)) constexpr __vector<T, C> __mul(__vector<T, R> v, const matrix<T, C, R> &m, __seq<I...> *) {

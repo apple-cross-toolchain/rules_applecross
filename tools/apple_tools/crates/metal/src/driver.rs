@@ -234,7 +234,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
             let Some(name) = regex::Regex::new(r#"^define [^@\n]*@("?[\w.$]+"?)\("#).unwrap().captures(body).map(|c| c[1].to_string()) else { continue };
             let Some(entry) = home.get(&name) else { continue };
             for c in regex::Regex::new(r"\bcall [^\n]*@_ZN5metal\d+__metal_(\w+?)I[\w.]*\(").unwrap().captures_iter(body) {
-                if !d.iter().any(|x| x.1 == c[1]) {
+                if !d.iter().any(|x| x.0 == *entry && x.1 == c[1]) {
                     d.push((entry.clone(), c[1].to_string()));
                 }
             }
