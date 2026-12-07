@@ -56,14 +56,14 @@ class MetalTest(unittest.TestCase):
 
     def test_functions(self):
         # kernels, then vertex, then fragment functions, as Xcode orders them
-        self.assertEqual([(f["name"], f["type"]) for f in self.functions], [("scale", 2), ("quad", 0), ("textured", 1)])
+        self.assertEqual([(f["name"], f["type"]) for f in self.functions], [("scale", 2), ("quadVertex", 0), ("textured", 1)])
         for f in self.functions:
             self.assertEqual(f["vers"], (2, 6, 3, 1))  # AIR 2.6, Metal 3.1 for iOS 17
             self.assertEqual(f["module"][:4], bytes.fromhex("dec0170b"))
             self.assertEqual(f["hash"], hashlib.sha256(f["module"]).digest())
 
     def test_public_metadata(self):
-        quad = next(f for f in self.functions if f["name"] == "quad")
+        quad = next(f for f in self.functions if f["name"] == "quadVertex")
         # both attributes, used, as float2 (MTLDataType 4)
         self.assertEqual(quad["public"]["VATT"], b"\x02\x00position\x00\x00\x80uv\x00\x01\x80")
         self.assertEqual(quad["public"]["VATY"], b"\x02\x00\x04\x04")
