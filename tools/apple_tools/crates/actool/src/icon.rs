@@ -1567,6 +1567,7 @@ impl Document {
         let swaps = self.swaps_light_layers()?;
         let mut polys = Vec::new();
         let mut takes_fill: Option<bool> = None;
+        let mut scaled = false;
         for l in &g.layers {
             let ll = &l.looks[k];
             let image = self.images.iter().find(|i| i.file == l.image).unwrap();
@@ -1580,13 +1581,17 @@ impl Document {
             }
             takes_fill = Some(takes);
             let r = rect(image.width, image.height, look.position, ll.position)?;
+            scaled |= look.position.scale * ll.position.scale != 1.0;
             let tree = usvg::Tree::from_data(&image.data, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
             let (tw, th) = (tree.size().width() as f64, tree.size().height() as f64);
             let at = |x: f64, y: f64| (r.0 as f64 + x * r.2 as f64 / tw, r.1 as f64 + y * r.3 as f64 / th);
             let Ok(layer) = crate::pathraster::svg_polygons(&image.data, &at) else { return Ok(None) };
             polys.extend(layer);
         }
-        // the layer rect Xcode draws the group's raster in: the union's bounds on whole pixels (Visor's 204,204,616,624)
+        // the layer rect Xcode draws the group's raster in: the union's bounds on whole pixels (Visor's 204,204,616,624).
+        // A scaled layer gets one pixel more on each axis, placed about a centre half a pixel up and left (the 600-px disc
+        // at 0.6, 0.8 and 1.2: rasters of 361, 481 and 721 px at 331..692 x 451..812, 271..752, 151..872; the body draw's
+        // uniforms carry 512/361 and the centre 511.5); measured with content edges on whole pixels only.
         let pts = polys.iter().flat_map(|p| p.rings.iter().flatten());
         let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
         for &(x, y) in pts {
@@ -1595,7 +1600,17 @@ impl Document {
         if polys.is_empty() || x0 < 0.0 || y0 < 0.0 || x1 > CANVAS as f64 || y1 > CANVAS as f64 {
             return Ok(None);
         }
-        let (x0, y0, x1, y1) = (x0.floor() as i32, y0.floor() as i32, x1.ceil() as i32, y1.ceil() as i32);
+        let (x0, y0, x1, y1) = if scaled {
+            let (w, h) = ((x1.ceil() - x0.floor()) as i32 + 1, (y1.ceil() - y0.floor()) as i32 + 1);
+            let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            let (ox, oy) = ((cx - w as f64 / 2.0).floor() as i32, (cy - h as f64 / 2.0).floor() as i32);
+            (ox, oy, ox + w, oy + h)
+        } else {
+            (x0.floor() as i32, y0.floor() as i32, x1.ceil() as i32, y1.ceil() as i32)
+        };
+        if x0 < 0 || y0 < 0 || x1 > CANVAS as i32 || y1 > CANVAS as i32 {
+            return Ok(None);
+        }
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black

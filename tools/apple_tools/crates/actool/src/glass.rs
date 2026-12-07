@@ -490,9 +490,10 @@ impl Glass<'_> {
         let n = noise(x, y);
         let mut c = match self.appearance {
             Appearance::Any => [0, 1, 2].map(|j| dith(self.stops[j], n[j])),
-            // Dark: a vertical grey gradient 0.1921 -> 0.078 over 102.5..921.6 of the canvas, then the dither
+            // Dark: a vertical grey gradient 0.1921 -> 0.078 from 102.4 over 819.3 units of the canvas, then the dither (the
+            // ramp pinned on the disc's Dark replay: 628 of its 686 pinned rows, against 587 with 102.5 and 819.1)
             Appearance::Dark => {
-                let t = clamp01(h(((y as f64 + 0.5) * scale - 102.5) / (921.6 - 102.5)));
+                let t = clamp01(h(((y as f64 + 0.5) * scale - 102.4) / 819.3));
                 let g = h(h(h(0.1921) * (1.0 - t)) + h(h(0.078) * t));
                 [0, 1, 2].map(|j| dith(g, n[j]))
             }
@@ -755,7 +756,7 @@ mod tests {
         let fields = IosFields::load();
         // the Python model with the rim fields, 2026-12-06 (step 4, of 65536): Any 64355 exact half, 99.55% within one level
         // the Python model, 2026-12-06: Any 64841 exact half, 99.02% exact in 8 bits, 99.75% within one level
-        let cases = [(Appearance::Any, "pass022-", "pass023-", 64900, 65400), (Appearance::Dark, "pass046-", "pass047-", 61400, 65400), (Appearance::Tintable, "pass070-", "pass071-", 65000, 65400)];
+        let cases = [(Appearance::Any, "pass022-", "pass023-", 64900, 65400), (Appearance::Dark, "pass046-", "pass047-", 62300, 65400), (Appearance::Tintable, "pass070-", "pass071-", 65000, 65400)];
         for (appearance, shadow_p, target_p, min_exact, min_within) in cases {
             let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
             let g = Glass {
