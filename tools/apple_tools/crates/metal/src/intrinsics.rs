@@ -101,7 +101,9 @@ pub fn apply(ir: &str) -> String {
             let a = a.trim();
             let Some(rest) = a.strip_prefix(t.as_str()) else { return c[0].to_string() };
             let v = strip_attrs(rest).trim().to_string();
-            out.push(with_attrs(t, at, Some(&v)));
+            // opt's nonnull on a pointer argument stays beside the declared attributes (sincos's cosine, a probe)
+            let at = if rest.contains(" nonnull ") && !at.contains("nonnull") { format!("{at} nonnull").trim().to_string() } else { at.to_string() };
+            out.push(with_attrs(t, &at, Some(&v)));
         }
         let head = regex!(r"\b(?:noundef|zeroext|signext) ").replace_all(head, "");
         // the call site carries the declaration's attributes but those opt infers; nothing in Metal unwinds

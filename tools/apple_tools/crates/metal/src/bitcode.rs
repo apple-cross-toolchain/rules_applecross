@@ -481,6 +481,20 @@ fn blob(items: &mut [Item]) -> Option<&mut Vec<u8>> {
 
 /// The module's metadata kinds as Xcode's LLVM numbers them.
 fn edit_module(items: &mut [Item], writer: Writer) -> Result<(), String> {
+    // PARAMATTR_GROUP entries: Xcode's LLVM gives the lifetime intrinsics
+    // `mustprogress` (kind 70) with `argmemonly nocallback nofree nosync nounwind
+    // willreturn`; LLVM 15's writer re-derives an intrinsic's attributes, so
+    // the text can't carry it (a probe: byte-identical but for this record).
+    for it in items.iter_mut() {
+        let Item::Block { id: 10, items: groups, .. } = it else { continue };
+        for g in groups.iter_mut() {
+            if let Item::Record { code: 3, ops, .. } = g {
+                if ops.len() >= 2 && ops[1] == 0xffff_ffff && ops[2..] == [0, 45, 0, 71, 0, 62, 0, 63, 0, 18, 0, 61] {
+                    ops.splice(4..4, [0, 70]);
+                }
+            }
+        }
+    }
     // MODULE_CODE_GLOBALVAR: LLVM 15 appends the sanitizer metadata field Xcode's LLVM doesn't write
     for it in items.iter_mut() {
         if let Item::Record { abbrev: None, code: 7, ops, .. } = it {

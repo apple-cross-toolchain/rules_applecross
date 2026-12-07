@@ -263,7 +263,13 @@ impl<'a, 'b> Descriptors<'a, 'b> {
         Ok(self.md.list(&f))
     }
 
+    /// A stage field's key between vertex output and fragment input: its
+    /// `[[user(name)]]` as `user(name)`, else `generated(<mangled name and type>)`
+    /// (probes of 2026-12-07: user(texturecoord), user(colour)).
     fn generated_key(&self, fld: &Param) -> String {
+        if let Some(c) = fld.attrs.iter().find_map(|a| regex!(r"^user\((\w+)\)$").captures(a)) {
+            return format!("user({})", &c[1]);
+        }
         format!("generated({}{}{})", fld.name.len(), fld.name, itanium(&self.types.msl_name(&fld.ty)))
     }
 

@@ -15,13 +15,15 @@ pub struct Target {
 pub type Versions = ((u32, u32), (u32, u32));
 
 impl Target {
-    /// `air64-apple-ios27.2[-simulator]` (as rules_apple passes to `metal -target`).
+    /// `air64-apple-ios27.2[-simulator]` (as rules_apple passes to `metal -target`);
+    /// `macos` as rules_apple spells it and `macosx` as the AIR triple does.
     pub fn parse(t: &str) -> Result<Target, String> {
         static RE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^air64-apple-(ios|macosx|tvos|xros)(\d+)(?:\.(\d+))?(?:\.(\d+))?(-simulator)?$").unwrap());
+            LazyLock::new(|| Regex::new(r"^air64-apple-(ios|macosx|macos|tvos|xros)(\d+)(?:\.(\d+))?(?:\.(\d+))?(-simulator)?$").unwrap());
         let c = RE.captures(t).ok_or_else(|| format!("unsupported target {t}"))?;
         let n = |i: usize| c.get(i).map(|m| m.as_str().parse().unwrap()).unwrap_or(0);
-        Ok(Target { os: c[1].to_string(), version: (n(2), n(3), n(4)), simulator: c.get(5).is_some() })
+        let os = if &c[1] == "macos" { "macosx" } else { &c[1] };
+        Ok(Target { os: os.to_string(), version: (n(2), n(3), n(4)), simulator: c.get(5).is_some() })
     }
 
     /// From an AIR triple: `air64_v29-apple-ios27.2.0[-simulator]`.
@@ -130,6 +132,7 @@ mod tests {
         assert_eq!(t.header(), [1, 2, 9, 0x8200, 27, 2]);
         assert_eq!(Target::parse("air64-apple-ios12.0").unwrap().header(), [1, 2, 3, 0, 0, 0]);
         assert_eq!(Target::parse("air64-apple-macosx11.0").unwrap().header(), [0x8001, 2, 5, 0, 0, 0]);
+        assert_eq!(Target::parse("air64-apple-macos14.0").unwrap(), Target::parse("air64-apple-macosx14.0").unwrap());
         assert_eq!(Target::parse("air64-apple-ios17.0-simulator").unwrap().header(), [1, 2, 7, 0x8700, 17, 0]);
         assert_eq!(Target::parse("air64-apple-xros2.0").unwrap().header(), [1, 2, 8, 0x8b00, 2, 0]);
         assert_eq!(Target::from_triple("air64_v29-apple-ios27.2.0").unwrap(), t);
