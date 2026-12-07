@@ -1493,50 +1493,36 @@ fn explicit_layout(blocks: &[(u32, u32)]) -> (Vec<(u32, u32)>, (u32, u32)) {
     (positions, ((rw + 1).div_ceil(2) * 2, (rh + 1).div_ceil(2) * 2))
 }
 
-/// The runs of `blocks` (in order) each atlas holds when they don't fit in
-/// one: each the longest that packs within 2048 pixels a side.
-fn atlas_runs(blocks: &[(u32, u32)]) -> Result<Vec<std::ops::Range<usize>>, String> {
-    let fits = |run: &[(u32, u32)]| {
-        let (_, (aw, ah)) = explicit_layout(run);
-        aw <= 2048 && ah <= 2048
-    };
+/// The area of trimmed images an explicit atlas holds before it closes:
+/// 0.85 of 2048 by 2048 (between 3,564,800 and 3,566,400 from probes of
+/// 40 by 40 to 512 by 512 images, Xcode's grid tile set template, and 2x
+/// images, whose cap is the same).
+const EXPLICIT_AREA: usize = 3_565_159;
+
+/// The runs of `blocks` (trimmed sizes, in order) each explicit atlas
+/// holds: as Xcode's packer is asked, each atlas takes the images whose
+/// cumulative area stays below `EXPLICIT_AREA` and then as many more as
+/// the packer's empty nodes allow (`xcode_atlas_take`, the image-set
+/// rule; probes of 12 catalogs of 20 to 3000 images, of one to three
+/// atlases, equal, trimmed, mixed and random sizes, every packer call as
+/// Xcode's). An atlas's size isn't capped: 17 images of 512 by 512 pack
+/// to 2570 by 2056.
+fn atlas_runs(blocks: &[(u32, u32)]) -> Vec<std::ops::Range<usize>> {
     let mut runs = Vec::new();
     let mut start = 0;
     while start < blocks.len() {
-        if !fits(&blocks[start..start + 1]) {
-            let (w, h) = blocks[start];
-            return Err(format!("a sprite atlas image of {w} by {h} pixels, past 2048 a side with its border, is not supported by this actool"));
-        }
-        let mut end = start + 1;
-        while end < blocks.len() && fits(&blocks[start..end + 1]) {
-            end += 1;
-        }
+        let end = start + xcode_atlas_take(&blocks[start..], EXPLICIT_AREA);
         runs.push(start..end);
         start = end;
     }
-    Ok(runs)
+    runs
 }
 
-/// One scale's images packed into its explicit atlases and their links.
+/// One scale's images packed into its explicit atlases (dimension1 1, 2,
+/// ... after the first) and their links.
 fn explicit_packs(scale: u32, id: u16, group: &[(&SetImage, Trim)], renditions: &mut Vec<Rendition>) -> Result<(), String> {
     let blocks: Vec<(u32, u32)> = group.iter().map(|(_, t)| (t.w as u32, t.h as u32)).collect();
-    let (positions, (aw, ah)) = explicit_layout(&blocks);
-    if aw <= 2048 && ah <= 2048 {
-        // Within 2048 a side, one atlas always (every probe).
-        return explicit_pack(scale, id, 0, group, &positions, (aw, ah), renditions);
-    }
-    // Past it Xcode splits the atlas into several (dimension1 1, 2, ...),
-    // each holding a run of the images in order, laid out as one atlas
-    // would be (Xcode's grid tile set template: its largest 291 tiles at
-    // the places this packer gives them, then its other 109), but where it
-    // cuts isn't established: not at the longest run that fits (316
-    // tiles), nor at an area; 15 and 16 images of 512 by 512 split, 17
-    // didn't (probes). With --config=relax_actool_storage each atlas takes
-    // the longest run that fits.
-    if !dmp2::storage_relaxed() {
-        return Err(format!("a sprite atlas whose {scale}x images pack to more than 2048 pixels a side ({aw} by {ah}), where Xcode splits it where it isn't established, is not supported by this actool (--config=relax_actool_storage splits it as this actool chooses)"));
-    }
-    for (index, run) in atlas_runs(&blocks)?.into_iter().enumerate() {
+    for (index, run) in atlas_runs(&blocks).into_iter().enumerate() {
         let (positions, dims) = explicit_layout(&blocks[run.clone()]);
         explicit_pack(scale, id, index as u16, &group[run], &positions, dims, renditions)?;
     }
@@ -1587,11 +1573,17 @@ mod tests {
     use super::atlas_runs;
 
     #[test]
-    fn atlases_split_into_runs_that_fit() {
-        // 1000 by 1000 with their borders: two a side, four an atlas.
-        assert_eq!(atlas_runs(&[(1000, 1000); 9]).unwrap(), vec![0..4, 4..8, 8..9]);
-        assert_eq!(atlas_runs(&[(10, 10); 3]).unwrap(), vec![0..3]);
-        assert!(atlas_runs(&[(10, 10), (2047, 10)]).is_err());
+    fn explicit_atlases_split_as_xcodes_do() {
+        // Xcode's packer calls on sprite atlases of equal images (probes of
+        // 2026-12-07): 80 of 256 by 256 pack 55 then 25; 150 of them 55,
+        // 55, 40; 20 of 512 by 512 pack 17 then 3; 45 of them 17, 17, 11;
+        // 60 of 300 by 300 40 then 20; 480 of 100 by 100 357 then 123;
+        // 1150 of 64 by 64 871 then 279; 3000 of 40 by 40 2250 then 750;
+        // 70 of 282 by 292 (trimmed) 47 then 23.
+        for (w, h, n, want) in [(256, 256, 80, vec![0..55, 55..80]), (256, 256, 150, vec![0..55, 55..110, 110..150]), (512, 512, 20, vec![0..17, 17..20]), (512, 512, 45, vec![0..17, 17..34, 34..45]), (300, 300, 60, vec![0..40, 40..60]), (100, 100, 480, vec![0..357, 357..480]), (64, 64, 1150, vec![0..871, 871..1150]), (40, 40, 3000, vec![0..2250, 2250..3000]), (282, 292, 70, vec![0..47, 47..70])] {
+            assert_eq!(atlas_runs(&vec![(w, h); n]), want, "{n} of {w}x{h}");
+        }
+        assert_eq!(atlas_runs(&[(10, 10); 3]), vec![0..3]);
     }
 
     #[test]

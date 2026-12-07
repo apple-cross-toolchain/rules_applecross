@@ -523,9 +523,6 @@ and every icon set in the examples:
 accepts, for every image, the storage this actool chooses where the rules
 for Xcode's aren't established, rather than refusing the catalog:
 
-- **Atlas splits:** none any more for image sets (their split is Xcode's,
-  above); a sprite atlas past 2048 px a side is still cut after the longest
-  run that fits (below).
 - **dmp2:** streams near mode 1's margin, ties between modes, palettes and
   16-bit images in strips, each taken as for a bitmap this actool draws
   from a vector image.
@@ -569,7 +566,7 @@ A sprite atlas (`.spriteatlas`, SpriteKit's texture atlas in a catalog)
 packs its image sets' images into atlases of its own, explicitly, whatever
 their size. Established over 44 probe catalogs (trimming from each side, a
 clear image, grey, colour and opaque images, one to three scales, 40 images
-of 300 by 300 and one of 3,000 by 10 (both refused now, being past 2048 a side: below), atlases in plain and namespacing folders,
+of 300 by 300 and one of 3,000 by 10, atlases in plain and namespacing folders,
 beside plain image sets, and 30 random atlases) and Xcode's four SpriteKit
 templates, byte-identical for iOS, macOS, tvOS and watchOS:
 
@@ -588,8 +585,16 @@ templates, byte-identical for iOS, macOS, tvOS and watchOS:
   every image, grey and opaque ones too, the opacity and greyness in its
   name always 0. Images are taken largest trimmed area first, equal areas
   by identifier, and packed as image sets' atlases are (the binary-tree
-  packer, 2 px in, each side the root's plus one, rounded up to even), into
-  one atlas (up to 2048 pixels a side; below). After `0x3e9` it lists its images as an icon
+  packer, 2 px in, each side the root's plus one, rounded up to even). An
+  atlas holds the images whose cumulative trimmed area stays below 0.85 of
+  2048 by 2048 (between 3,564,800 and 3,566,400 from probes of 40 by 40 to
+  512 by 512 images and Xcode's grid tile set template; the same at 2x),
+  then as many more as the packer's empty nodes allow, as an image set's
+  atlas does (above); the next atlas (`dimension1` 1, 2, ...) takes the
+  rest the same way, each laid out as an atlas of its run alone (probes of
+  12 catalogs of 20 to 3,000 images, one to three atlases, equal, trimmed,
+  mixed and random sizes: every packer call Xcode's). An atlas's size isn't
+  capped: 17 images of 512 by 512 pack to 2572 by 2058. After `0x3e9` it lists its images as an icon
   stack lists its layers (`0x3f4`, `0x3fc` to `0x3fe`), by identifier: an
   empty rectangle, blend 0, opacity 1 and the image's key; no flag, blur or
   fill; no effects.
@@ -606,17 +611,7 @@ templates, byte-identical for iOS, macOS, tvOS and watchOS:
 Refused, not established: images other than PNGs, images for an
 appearance or an idiom, resizable images, colours beyond sRGB, image set
 names other than ASCII, anything but image sets in a sprite atlas, keys in
-its `Contents.json` but `info`, an atlas without images, and an atlas that
-packs to more than 2048 pixels a side. Past that Xcode splits it into
-several atlases (`dimension1` 1, 2, ...), each holding a run of the images
-in their order, laid out as an atlas of that run alone would be (Xcode's
-grid tile set template: its largest 291 tiles at the places this packer
-gives them, then its other 109). Where it cuts isn't established: not after
-the longest run that fits (316 tiles there), nor at an area of the tiles,
-trimmed or whole; 15 and 16 images of 512 by 512 split, 17 didn't. With
-`--config=relax_actool_storage` this actool cuts after the longest run that
-fits, so such an atlas compiles, its images packed perhaps otherwise than
-Xcode's.
+its `Contents.json` but `info`, and an atlas without images.
 
 ## dmp2
 

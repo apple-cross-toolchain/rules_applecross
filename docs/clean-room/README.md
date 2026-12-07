@@ -71,7 +71,7 @@ top-level [README.md](../../README.md#byte-identical-output):
 - `actool`: Icon Composer documents' flattened images (their layers are
   Xcode's); vector images' bitmaps, drawn by resvg and hayro, and PDFs
   stored as they are; images stored as it chooses where
-  Xcode's choice isn't established (sprite atlases past 2048 px, dmp2 streams, bitmap key
+  Xcode's choice isn't established (dmp2 streams, bitmap key
   order: [actool.md](actool.md#storage-xcodes-choice-isnt-established-for));
   catalogs it can't reproduce handed to xcbuild's actool
   (`tools/apple_tools/xcbuild`);
