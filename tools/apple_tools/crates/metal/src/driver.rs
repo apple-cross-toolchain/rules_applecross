@@ -230,6 +230,11 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         let i = tmp.0.join(format!("{name}.in.ll"));
         let out = tmp.0.join(format!("{name}.ll"));
         std::fs::write(&i, input).map_err(|e| e.to_string())?;
+        if let Some(k) = &o.keep {
+            // the step's input, kept before it runs: what a failing step saw
+            let _ = std::fs::create_dir_all(k);
+            let _ = std::fs::copy(&i, k.join(format!("{name}.in.ll")));
+        }
         run(Command::new(tool(o, "opt")).args(passes).args(["-S", "-o"]).arg(&out).arg(&i))?;
         std::fs::read_to_string(&out).map_err(|e| e.to_string())
     };

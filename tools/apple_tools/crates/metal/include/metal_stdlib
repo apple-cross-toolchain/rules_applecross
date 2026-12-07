@@ -451,8 +451,8 @@ template <class V> __attribute__((always_inline)) constexpr void __set_column(V 
     constexpr matrix(PARAMS) : columns{ARGS} {} \
     template <int... I> matrix(const __column_list<__vector<T, R>> &l, __seq<I...> *) { ((columns[I] = I < l.n ? l.p[I] : __vector<T, R>(0)), ...); } \
     template <class U> explicit matrix(const matrix<U, C, R> &m) { __mat_convert(*this, m, (typename __mkseq<C>::type *)0); } \
-    __attribute__((always_inline)) __vector<T, R> &operator[](int c) { return columns[c]; } \
-    __attribute__((always_inline)) const __vector<T, R> &operator[](int c) const { return columns[c]; } \
+    __attribute__((always_inline)) constexpr __vector<T, R> &operator[](int c) { return columns[c]; } \
+    __attribute__((always_inline)) constexpr const __vector<T, R> &operator[](int c) const { return columns[c]; } \
   };
 #define __MSL_COMMA ,
 __MSL_MATRIX(2, __column<T __MSL_COMMA R> c0 __MSL_COMMA __column<T __MSL_COMMA R> c1, c0.v __MSL_COMMA c1.v)
@@ -537,7 +537,7 @@ template <class T> __attribute__((always_inline)) inline T determinant(const mat
 }
 // T CxR(...) constructors, rewritten by the driver to __mat: C columns, one
 // scalar for the diagonal, or C*R scalars in column order.
-template <class X, class... R> __attribute__((always_inline)) inline X __first(X x, R...) { return x; }
+template <class X, class... R> __attribute__((always_inline)) constexpr X __first(X x, R...) { return x; }
 template <class M> struct __mat_traits;
 template <class T, int C, int R> struct __mat_traits<matrix<T, C, R>> { typedef T E; static constexpr int c = C, r = R; };
 template <class C, int... J, class E> constexpr C __col(const E *v, int base, __seq<J...> *) { return C{v[base + J]...}; }
@@ -546,8 +546,13 @@ template <class M, int... I, class... A> constexpr M __mat_scalars(__seq<I...> *
   E v[] = {(E)a...};
   return M{__col<C>(v, I * tr::r, (typename __mkseq<tr::r>::type *)0)...};
 }
-template <int I, class M, class E> constexpr void __mat_diagonal_column(M &m, E d) { m[I] = (E)0; if constexpr (I < __mat_traits<M>::r) m[I][I] = d; }
-template <class M, class E, int... I> constexpr void __mat_diagonal(M &m, E d, __seq<I...> *) { (__mat_diagonal_column<I>(m, d), ...); }
+// a diagonal matrix built from braced columns (vector element assignment isn't a
+// constant expression in clang 15, and a `constant` matrix must fold)
+template <class C, class E, int I, int... J> constexpr C __mat_diagonal_column(E d, __seq<J...> *) { return C{(J == I ? d : (E)0)...}; }
+template <class M, class E, int... I> constexpr M __mat_diagonal(E d, __seq<I...> *) {
+  typedef __mat_traits<M> tr;
+  return M{__mat_diagonal_column<__vector<typename tr::E, tr::r>, E, I>(d, (typename __mkseq<tr::r>::type *)0)...};
+}
 // each column converted as a vector (one air.convert per column) into its place, as Xcode's
 // conversion constructor does, which has no vector width of its own (probes/p48 m_conv)
 template <class M, class S, int... I> constexpr void __mat_convert(M &m, const S &s, __seq<I...> *) {
@@ -584,9 +589,7 @@ template <class M, class... A> constexpr M __mat(A... a) {
   if constexpr (sizeof...(A) == tr::c && (... && (__elem<A>::n == tr::r))) {
     return M{C(a)...};
   } else if constexpr (sizeof...(A) == 1 && (... && (__elem<A>::n == 1))) {
-    M m{}; typename tr::E d = (typename tr::E)__first(a...);
-    __mat_diagonal(m, d, (typename __mkseq<tr::c>::type *)0);
-    return m;
+    return __mat_diagonal<M>((typename tr::E)__first(a...), (typename __mkseq<tr::c>::type *)0);
   } else if constexpr (sizeof...(A) == 1) {
     M m{}; auto s = __first(a...);   // another matrix: convert column by column
     __mat_convert(m, s, (typename __mkseq<tr::c>::type *)0);
