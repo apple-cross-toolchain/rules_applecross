@@ -11,6 +11,7 @@ cc_library(
 rust_binary(
     name = "actool",
     srcs = glob(["src/**/*.rs"]),
+    compile_data = glob(["data/**"]),
     visibility = ["//visibility:public"],
     deps = [
         ":deflate_parts",
@@ -32,5 +33,6 @@ rust_binary(
 
 rust_test(
     name = "test",
+    compile_data = glob(["data/**"]),
     crate = ":actool",
 )

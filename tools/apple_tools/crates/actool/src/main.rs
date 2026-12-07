@@ -11,13 +11,18 @@ mod colorset;
 mod colour;
 mod data_utis;
 mod dataset;
+mod derived;
 mod directions;
 mod dmp2;
 mod flattened;
+mod glass;
+mod glass_data;
 mod icon;
 mod iconset;
 mod md5;
 mod image;
+mod output;
+mod pathraster;
 mod imageset;
 mod launchimage;
 mod pdf;
@@ -1260,7 +1265,11 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
     let raster = |label: &str, appearance: icon::Appearance| -> Result<image::Rgba, String> {
         match flat {
             Some(f) => Ok(f.get(&format!("ios/{label}"))?.clone()),
-            None => document.render(appearance),
+            // the glass rendering where the model covers the document, else the flat one
+            None => match document.render_glass(appearance)? {
+                Some(r) => Ok(r),
+                None => document.render(appearance),
+            },
         }
     };
     let any = raster("any", icon::Appearance::Light)?;

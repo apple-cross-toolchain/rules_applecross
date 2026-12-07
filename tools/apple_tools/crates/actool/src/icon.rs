@@ -1546,6 +1546,133 @@ impl Document {
         Ok(Rgba { width: CANVAS as usize, height: CANVAS as usize, data })
     }
 
+    /// This actool's glass rendering of an appearance (relaxed): the
+    /// document's one group of SVG layers as `glass` models Xcode's
+    /// composite, its inputs derived from the layers' polygons alone
+    /// (`pathraster`, `derived`), its half values made 8-bit as Xcode's
+    /// chain after the GPU does (`output`). None for a document
+    /// outside what the model covers (several groups, PNG layers, hidden or
+    /// translucent layers, layer fills, gradient or Display P3 light fills, a
+    /// dark fill other than the system's, blur, blend modes, combined
+    /// lighting, no specular, a layer-colour shadow, layers beyond the
+    /// canvas), which keeps the flat rendering.
+    pub fn render_glass(&self, appearance: Appearance) -> Result<Option<Rgba>, String> {
+        use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        let [g] = self.groups.as_slice() else { return Ok(None) };
+        let look = &g.looks[k];
+        if look.hidden || look.opacity != 1.0 || look.blur != 0.0 || look.lighting != 2 || !look.specular || g.blend != 0 || !matches!(look.shadow_kind, 0 | 3) {
+            return Ok(None);
+        }
+        let swaps = self.swaps_light_layers()?;
+        let mut polys = Vec::new();
+        let mut takes_fill: Option<bool> = None;
+        let mut scaled = false;
+        for l in &g.layers {
+            let ll = &l.looks[k];
+            let image = self.images.iter().find(|i| i.file == l.image).unwrap();
+            if ll.hidden || ll.opacity != 1.0 || !ll.glass || ll.fill.is_some() || l.blend != 0 || !image.svg {
+                return Ok(None);
+            }
+            // in dark, a light layer takes the fill's colour (`layered`); the model holds one answer for the group
+            let takes = appearance == Appearance::Dark && image.light && swaps && !ll.opacity_for_appearance;
+            if takes_fill.is_some_and(|t| t != takes) {
+                return Ok(None);
+            }
+            takes_fill = Some(takes);
+            let r = rect(image.width, image.height, look.position, ll.position)?;
+            scaled |= look.position.scale * ll.position.scale != 1.0;
+            let tree = usvg::Tree::from_data(&image.data, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
+            let (tw, th) = (tree.size().width() as f64, tree.size().height() as f64);
+            let at = |x: f64, y: f64| (r.0 as f64 + x * r.2 as f64 / tw, r.1 as f64 + y * r.3 as f64 / th);
+            let Ok(layer) = crate::pathraster::svg_polygons(&image.data, &at) else { return Ok(None) };
+            polys.extend(layer);
+        }
+        // the layer rect Xcode draws the group's raster in: the union's bounds on whole pixels (Visor's 204,204,616,624).
+        // A scaled layer gets one pixel more on each axis, placed about a centre half a pixel up and left (the 600-px disc
+        // at 0.6, 0.8 and 1.2: rasters of 361, 481 and 721 px at 331..692 x 451..812, 271..752, 151..872; the body draw's
+        // uniforms carry 512/361 and the centre 511.5); measured with content edges on whole pixels only.
+        let pts = polys.iter().flat_map(|p| p.rings.iter().flatten());
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for &(x, y) in pts {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        if polys.is_empty() || x0 < 0.0 || y0 < 0.0 || x1 > CANVAS as f64 || y1 > CANVAS as f64 {
+            return Ok(None);
+        }
+        let (x0, y0, x1, y1) = if scaled {
+            let (w, h) = ((x1.ceil() - x0.floor()) as i32 + 1, (y1.ceil() - y0.floor()) as i32 + 1);
+            let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            let (ox, oy) = ((cx - w as f64 / 2.0).floor() as i32, (cy - h as f64 / 2.0).floor() as i32);
+            (ox, oy, ox + w, oy + h)
+        } else {
+            (x0.floor() as i32, y0.floor() as i32, x1.ceil() as i32, y1.ceil() as i32)
+        };
+        if x0 < 0 || y0 < 0 || x1 > CANVAS as i32 || y1 > CANVAS as i32 {
+            return Ok(None);
+        }
+        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
+        // background is the system-dark gradient, its tintable one black
+        let light_stops = match &self.fill {
+            Fill::Solid(c) if c.space != 3 => {
+                let srgb = c.rgb().1.map(|v| format!("{v:.5}"));
+                Some(glass::stop([srgb[0].as_str(), srgb[1].as_str(), srgb[2].as_str()]))
+            }
+            _ => None,
+        };
+        let stops = match appearance {
+            Appearance::Light => match light_stops {
+                Some(s) => s,
+                None => return Ok(None),
+            },
+            Appearance::Dark => match (&self.dark_fill, takes_fill, light_stops) {
+                (Fill::SystemDark, Some(true), None) | (Fill::SystemDark, None, _) => return Ok(None),
+                (Fill::SystemDark, _, s) => s.unwrap_or([0.0; 3]),
+                _ => return Ok(None),
+            },
+            Appearance::Tinted => [0.0; 3],
+        };
+        let size = CANVAS as usize;
+        let raster = crate::pathraster::raster(&polys, (x0, y0, w, h));
+        let field = crate::derived::field(&polys, size);
+        let shadow = crate::derived::shadow(&polys, size);
+        let fields = IosFields::load();
+        let glass = Glass {
+            appearance: match appearance {
+                Appearance::Light => glass::Appearance::Any,
+                Appearance::Dark => glass::Appearance::Dark,
+                Appearance::Tinted => glass::Appearance::Tintable,
+            },
+            // disabled, translucency draws as 0.3 (the tile constants of a disabled group are those of 0.3)
+            body: BodyWeight::Formula { translucency: if look.translucency > 0.0 { look.translucency as f64 } else { 0.3 }, y0_doc: y0 as f64, h_doc: h as f64 },
+            shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
+            dark_takes_fill: takes_fill.unwrap_or(false),
+            // Any over a dark fill draws Dark's hairline in the pass: dark by the background rule of `layered`
+            dark_fill: appearance == Appearance::Light && !self.fill.is_light_background()?,
+            canvas: size,
+            tex: size,
+            layer: HalfImage { width: w, height: h, data: &raster },
+            layer_origin: (x0 as usize, y0 as usize),
+            field: Field::Half(HalfImage { width: size + 2, height: size + 2, data: &field }),
+            shadow: &shadow,
+            stops,
+            rim: RimParams::standard(size),
+            canvas_rims: CanvasRims::Fields(&fields),
+        };
+        // the 8-bit image as Xcode makes it from the composite: Display P3 16-bit, sRGB 16-bit, ordered dither
+        let output = crate::output::Output::load();
+        let mut data = Vec::with_capacity(size * size * 4);
+        for y in 0..size {
+            for x in 0..size {
+                let c = glass.pixel(x, y).unwrap_or([0.0; 3]);
+                data.extend(output.rgb8(c.map(crate::colour::to_half), x, y));
+                data.push(255);
+            }
+        }
+        Ok(Some(Rgba { width: size, height: size, data }))
+    }
+
     /// This actool's macOS rendering: the light one inside macOS's rounded
     /// square (824 pt on the 1024 pt canvas), transparent around it.
     pub fn render_mac(&self) -> Result<Rgba, String> {
@@ -1639,6 +1766,45 @@ mod tests {
         assert_eq!(rect(401.0, 301.0, p, Position { scale: 1.5, tx: 0.5, ty: 0.5 }).unwrap(), (211, 286, 602, 452));
         assert_eq!(rect(1024.0, 1024.0, Position { scale: 0.5, tx: 0.0, ty: 100.0 }, Position { scale: 0.5, tx: 100.0, ty: 0.0 }).unwrap(), (434, 484, 256, 256));
         assert_eq!(rect(1024.0, 1024.0, p, Position { scale: 2.0, tx: 0.0, ty: 0.0 }).unwrap(), (-512, -512, 2048, 2048));
+    }
+
+    /// The relaxed glass rendering of Visor's document (tests/actool_icon/cases/C-Visor) against Xcode's captured composite
+    /// when `GLASS_DUMPS_VISOR` names its capture folder: the 1024 Any image within one 8-bit level of the capture's rounded
+    /// values on 99% of its pixels (the dither moves half of them by one), byte-exact against Xcode's own image on 90% when
+    /// that is beside the capture (docs/clean-room/icon-renderer.md), its Dark and Tintable images rendered too.
+    #[test]
+    fn visor_document_renders_glass() {
+        let (Ok(dir), Ok(root)) = (std::env::var("GLASS_DUMPS_VISOR"), std::env::var("CARGO_MANIFEST_DIR")) else { return };
+        // the crate's directory at run time (cargo sets it; Bazel's rust_test refuses it compiled in)
+        let doc = Path::new(&root).join("../../../../tests/actool_icon/cases/C-Visor/Visor.icon");
+        let document = read(&doc, "Visor", Platform { mac: false }).unwrap();
+        let any = document.render_glass(Appearance::Light).unwrap().expect("Visor's document is within the glass model");
+        assert_eq!((any.width, any.height), (1024, 1024));
+        let target = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).map(|e| e.path()).find(|p| p.file_name().unwrap().to_str().unwrap().starts_with("pass039-")).unwrap();
+        let target = std::fs::read(target).unwrap();
+        let (mut exact, mut within1, mut n) = (0, 0, 0);
+        for y in (0..1024).step_by(4) {
+            for x in (0..1024).step_by(4) {
+                let o = (y * 1024 + x) * 8;
+                let t: Vec<u8> = (0..3).map(|j| (crate::colour::half_to_f64(u16::from_le_bytes([target[o + j * 2], target[o + j * 2 + 1]])).clamp(0.0, 1.0) * 255.0).round() as u8).collect();
+                let m = &any.data[(y * 1024 + x) * 4..][..3];
+                n += 1;
+                exact += (m == t.as_slice()) as usize;
+                within1 += (0..3).all(|j| (m[j] as i32 - t[j] as i32).abs() <= 1) as usize;
+            }
+        }
+        // the dither moves about half of the pixels one level off the composite's rounding
+        eprintln!("Visor document, relaxed glass rendering: exact 8-bit {exact}/{n} against the composite rounded, within one level {within1}/{n}");
+        assert!(within1 * 100 >= n * 98);
+        // against Xcode's own 8-bit image when it is beside the capture (the Flattened folder's ios_any.png as raw RGBA)
+        if let Ok(master) = std::fs::read(Path::new(&dir).join("visor-ios-any.rgba")) {
+            let same = (0..1024 * 1024).filter(|i| any.data[i * 4..i * 4 + 3] == master[i * 4..i * 4 + 3]).count();
+            eprintln!("Visor document, relaxed glass rendering: {same}/1048576 pixels byte-exact against Xcode's image");
+            assert!(same * 100 >= 1024 * 1024 * 90);
+        }
+        for a in [Appearance::Dark, Appearance::Tinted] {
+            assert!(document.render_glass(a).unwrap().is_some());
+        }
     }
 
     #[test]
