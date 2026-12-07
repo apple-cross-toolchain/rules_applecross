@@ -574,7 +574,9 @@ impl Glass<'_> {
             c = c.map(|v| h(v + glow));
         }
         if rf > 0.5 && rf < 0.95 {
-            let dist = f(f(rf - 0.5) * 410.0);
+            // the rim light and rim read the field's distance at 409.6 units (0.4 x 1024), not the glow's 410: 32436 of
+            // 36101 pinned (R, normal) groups of the disc's and Visor's rim-light replays, against 27880 with 410
+            let dist = f(f(rf - 0.5) * 409.6);
             let (nx, ny) = (1.0 - 2.0 * gf, 1.0 - 2.0 * bf);
             let ndl = nx * -0.7071 + ny * -0.7071;
             let p = self.rim;
@@ -756,7 +758,7 @@ mod tests {
         let fields = IosFields::load();
         // the Python model with the rim fields, 2026-12-06 (step 4, of 65536): Any 64355 exact half, 99.55% within one level
         // the Python model, 2026-12-06: Any 64841 exact half, 99.02% exact in 8 bits, 99.75% within one level
-        let cases = [(Appearance::Any, "pass022-", "pass023-", 64900, 65400), (Appearance::Dark, "pass046-", "pass047-", 62300, 65400), (Appearance::Tintable, "pass070-", "pass071-", 65000, 65400)];
+        let cases = [(Appearance::Any, "pass022-", "pass023-", 65000, 65400), (Appearance::Dark, "pass046-", "pass047-", 62500, 65400), (Appearance::Tintable, "pass070-", "pass071-", 65000, 65400)];
         for (appearance, shadow_p, target_p, min_exact, min_within) in cases {
             let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
             let g = Glass {
@@ -810,13 +812,13 @@ mod tests {
         let (exact, within1, total) = score(&g, &target, 4);
         // the Python model, 2026-12-06: exact half 63780/65536, 97.89% exact in 8 bits, 99.31% within one level
         eprintln!("Visor iOS Any: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 64300 && within1 >= 65300);
+        assert!(exact >= 64600 && within1 >= 65300);
         // the same with this actool's raster of the three SVG layers in place of Xcode's pass 1
         let modelled = crate::pathraster::raster(&crate::pathraster::probe::visor(), (204, 204, 616, 624));
         let g = Glass { layer: HalfImage { width: 616, height: 624, data: &modelled }, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any from this actool's raster: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 64300 && within1 >= 65300);
+        assert!(exact >= 64600 && within1 >= 65300);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
         let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&polys, 1024));
