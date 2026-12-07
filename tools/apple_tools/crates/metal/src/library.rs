@@ -87,7 +87,10 @@ fn public(ir: &str, m: &Module, name: &str, stage: &str, descs: &[String]) -> Ve
         let init = regex!(r"@([\w.]+)").captures(&items[0]).map(|c| c[1].to_string()).unwrap_or_default();
         let (ty, cname) = (unquote(&items[1]).to_string(), unquote(&items[2]).to_string());
         let idx: u16 = items[3].trim_start_matches("i32 ").parse().unwrap_or(0);
-        let copy = Regex::new(&format!(r"@_ZL{}{}\b", cname.len(), regex::escape(&cname))).unwrap();
+        // the constant's global: `_ZL<n><name>`, or `_ZN<ns parts…>L<n><name>E` for `ns::name` (MetalPetal's)
+        let parts: Vec<&str> = cname.split("::").collect();
+        let mangled = if parts.len() == 1 { format!("_ZL{}{}", cname.len(), cname) } else { format!("_ZN{}L{}{}E", parts[..parts.len() - 1].iter().map(|p| format!("{}{}", p.len(), p)).collect::<String>(), parts[parts.len() - 1].len(), parts[parts.len() - 1]) };
+        let copy = Regex::new(&format!(r"@{}\b", regex::escape(&mangled))).unwrap();
         if !copy.is_match(body) {
             continue;
         }
@@ -141,7 +144,7 @@ pub fn extract(ir: &str, name: &str) -> String {
         } else if l.starts_with('!') || l.starts_with("attributes ") {
             rest.push(l.to_string());
         } else if l.starts_with("source_filename") {
-            header.push(format!("source_filename = \"{name}\""));
+            header.push(format!("source_filename = \"{}\"", name.trim_matches('"')));
         } else if !l.starts_with("; ModuleID") {
             header.push(l.to_string());
         }
@@ -154,7 +157,7 @@ pub fn extract(ir: &str, name: &str) -> String {
     }
     for stage in ["kernel", "vertex", "fragment"] {
         for r in m.named.get(&format!("air.{stage}")).into_iter().flatten() {
-            if regex!(r"@([\w.$]+)").captures(m.node(r)).map(|c| c[1] == *name).unwrap_or(false) {
+            if regex!(r"@([-\w.$]+|\x22[^\x22]*\x22)").captures(m.node(r)).map(|c| c[1] == *name).unwrap_or(false) {
                 keep_named.push(format!("!air.{stage} = !{{{r}}}"));
             }
         }
@@ -166,7 +169,7 @@ pub fn extract(ir: &str, name: &str) -> String {
         }
     }
     // other entry points go, then whatever nothing kept refers to
-    let entries: Vec<String> = ["kernel", "vertex", "fragment"].iter().flat_map(|st| m.named.get(&format!("air.{st}")).cloned().unwrap_or_default()).filter_map(|r| regex!(r"@([\w.$]+)").captures(m.node(&r)).map(|c| c[1].to_string())).collect();
+    let entries: Vec<String> = ["kernel", "vertex", "fragment"].iter().flat_map(|st| m.named.get(&format!("air.{st}")).cloned().unwrap_or_default()).filter_map(|r| regex!(r"@([-\w.$]+|\x22[^\x22]*\x22)").captures(m.node(&r)).map(|c| c[1].to_string())).collect();
     let mut kept: Vec<bool> = entities.iter().map(|(sym, _)| sym.as_deref().map(|s| s == name || !entries.iter().any(|e| e == s)).unwrap_or(true)).collect();
     // what the code kept refers to (metadata naming a global doesn't keep it)
     loop {
@@ -348,11 +351,13 @@ pub fn link(modules: &[String], assemble: &dyn Fn(&str) -> Result<Vec<u8>, Strin
         for (stage, kind) in [("kernel", 2u8), ("vertex", 0), ("fragment", 1)] {
             for r in m.named.get(&format!("air.{stage}")).into_iter().flatten() {
                 let items = m.items(r);
-                let name = regex!(r"@([\w.]+)").captures(items.first().map(String::as_str).unwrap_or("")).map(|c| c[1].to_string()).ok_or("a stage function without a name")?;
+                // `@f`, or `@"ns::f"` for one in a namespace (its name in the metallib is ns::f)
+                let name = regex!(r#"@"?([\w.:]+)"?"#).captures(items.first().map(String::as_str).unwrap_or("")).map(|c| c[1].to_string()).ok_or("a stage function without a name")?;
                 let descs = items.get(2).map(|d| m.items(d)).unwrap_or_default();
                 // each function gets a module of its own
-                lib.modules.push(wrap(&assemble(&extract(ir, &name))?));
-                lib.functions.push(Function { name: name.clone(), kind, module: lib.modules.len() - 1, air, lang, public: public(ir, &m, &name, stage, &descs) });
+                let sym = if name.contains("::") { format!("\"{name}\"") } else { name.clone() };
+                lib.modules.push(wrap(&assemble(&extract(ir, &sym))?));
+                lib.functions.push(Function { name: name.clone(), kind, module: lib.modules.len() - 1, air, lang, public: public(ir, &m, &sym, stage, &descs) });
             }
         }
     }

@@ -222,7 +222,8 @@ pub fn function_constants(ir: &str) -> (String, Vec<ConstantEntry>) {
     if !entries.is_empty() {
         ir = replace_all(&ir, regex!(r"(?m)^(define internal (?:spir_func )?void @_GLOBAL__sub_I_[^{]*?)(\s*\{)$"), |c| format!("{} section \"air.static_init\"{}", &c[1], &c[2]));
         for (_, name, _) in &entries {
-            let re = Regex::new(&format!(r"(?m)^(@_ZL{}{} = internal (?:unnamed_addr )?addrspace\(2\) global (?:<[^>]*>|\[[^\]]*\]|\S+)) .*?(, align \d+)$", name.len(), regex::escape(name))).unwrap();
+            // `_ZL<n><name>` at file scope, `_ZN…L<n><name>E` in a namespace (MetalPetal's)
+            let re = Regex::new(&format!(r"(?m)^(@_Z(?:L{0}{1}|N\w*?L{0}{1}E) = internal (?:unnamed_addr )?addrspace\(2\) global (?:<[^>]*>|\[[^\]]*\]|\S+)) .*?(, align \d+)$", name.len(), regex::escape(name))).unwrap();
             ir = replace_all(&ir, &re, |c| format!("{} undef{}", &c[1], &c[2]));
         }
     }
@@ -241,9 +242,10 @@ pub fn order_constants(ir: &str, order: &[String]) -> String {
         .collect();
     let mut block = Vec::new();
     for name in order {
-        let own = format!("_ZL{}{}", name.len(), name);
+        // its global: `_ZL<n><name>`, or `_ZN…L<n><name>E` in a namespace
+        let own = Regex::new(&format!(r"^_Z(?:L{0}{1}|N\w*?L{0}{1}E)$", name.len(), regex::escape(name))).unwrap();
         for l in &lines {
-            if global(l).as_deref() == Some(own.as_str()) {
+            if global(l).is_some_and(|g| own.is_match(&g)) {
                 block.push(*l);
             }
         }
@@ -1736,14 +1738,64 @@ fn convert(ir: &str, user_scalars: bool) -> String {
     let mut ir = lines.join("\n") + "\n";
     let existing: BTreeSet<String> = regex!(r"(?m)^declare .*? @([\w.]+)\(").captures_iter(&ir).map(|c| c[1].to_string()).collect();
     let mut new: Vec<&String> = decls.iter().filter(|d| !existing.contains(regex!(r"@([\w.]+)\(").captures(d).unwrap().get(1).unwrap().as_str())).collect();
-    // Xcode's front end converts scalars itself; vectors come later
-    new.sort_by_key(|d| d.starts_with("declare <"));
-    if !new.is_empty() {
-        // after the last function
-        let at = ir.rfind("\n}\n").map(|i| i + 3).into_iter().chain(ir.rfind("\ndeclare ").map(|i| i + 1 + ir[i + 1..].find('\n').unwrap() + 1)).max().unwrap_or(ir.len());
-        let text: String = new.iter().map(|d| format!("\n{d}\n")).collect();
-        ir.insert_str(at, &text);
+    // Xcode's front end converts scalars itself; vectors come later; among
+    // each, in the order their first calls come (a probe with both half3
+    // conversions in one function)
+    let first = |d: &String| {
+        let name = regex!(r"@([\w.]+)\(").captures(d).unwrap()[1].to_string();
+        Regex::new(&format!(r"(?m)^\s.*\bcall .*@{}\(", regex::escape(&name))).unwrap().find(&ir).map_or(usize::MAX, |m| m.start())
+    };
+    new.sort_by_key(|d| (d.starts_with("declare <"), first(d)));
+    // Each after the first function that calls it, as Xcode's front end
+    // declares a conversion when it first emits one (probes of 2026-12-07:
+    // a half3 conversion declared between the fragment functions using and
+    // not using it); one no function calls, after the last function.
+    let mut places: Vec<(usize, &String)> = Vec::new();
+    for d in new {
+        let name = regex!(r"@([\w.]+)\(").captures(d).unwrap()[1].to_string();
+        let call = Regex::new(&format!(r"(?m)^\s.*\bcall .*@{}\(", regex::escape(&name))).unwrap();
+        let at = match call.find(&ir) {
+            Some(m) => ir[m.end()..].find("\n}\n").map(|i| m.end() + i + 3).unwrap_or(ir.len()),
+            None => ir.rfind("\n}\n").map(|i| i + 3).into_iter().chain(ir.rfind("\ndeclare ").map(|i| i + 1 + ir[i + 1..].find('\n').unwrap() + 1)).max().unwrap_or(ir.len()),
+        };
+        places.push((at, d));
     }
+    // from the back, so earlier insertions keep their places; declares sharing a place keep their order
+    places.sort_by_key(|p| std::cmp::Reverse(p.0));
+    let mut i = 0;
+    while i < places.len() {
+        let at = places[i].0;
+        let mut j = i;
+        while j < places.len() && places[j].0 == at {
+            j += 1;
+        }
+        let text: String = places[i..j].iter().map(|p| format!("\n{}\n", p.1)).collect();
+        ir.insert_str(at, &text);
+        i = j;
+    }
+    ir
+}
+
+/// Loads and stores of vectors tagged as Xcode tags them: with the
+/// `omnipotent char` access tag, whatever the element (probes of 2026-12-07:
+/// float4 and int4 buffers and a thread int4; clang 15 tags them by their
+/// element).
+pub fn vector_access_tbaa(ir: &str) -> String {
+    let Some(c) = regex!(r#"(?m)^(!\d+) = !\{!"omnipotent char", !\d+, i64 0\}$"#).captures(ir) else { return ir.to_string() };
+    let char_node = c[1].to_string();
+    let access = Regex::new(&format!(r"(?m)^(!\d+) = !\{{{0}, {0}, i64 0\}}$", regex::escape(&char_node))).unwrap().captures(ir).map(|c| c[1].to_string());
+    let (access, mut ir) = match access {
+        Some(a) => (a, ir.to_string()),
+        None => {
+            let next = regex!(r"(?m)^!(\d+) = ").captures_iter(ir).map(|c| c[1].parse::<usize>().unwrap()).max().map_or(0, |n| n + 1);
+            let at = ir.rfind("\n!").map(|i| i + 1 + ir[i + 1..].find('\n').map_or(ir.len() - i - 1, |j| j + 1)).unwrap_or(ir.len());
+            let mut s = ir.to_string();
+            s.insert_str(at, &format!("!{next} = !{{{char_node}, {char_node}, i64 0}}\n"));
+            (format!("!{next}"), s)
+        }
+    };
+    let vector = regex!(r"(?m)^(\s+(?:%[\w.]+ = )?(?:load|store) (?:volatile )?<\d+ x [^>]+>.*?), !tbaa !\d+");
+    ir = vector.replace_all(&ir, |c: &regex::Captures| format!("{}, !tbaa {access}", &c[1])).to_string();
     ir
 }
 
@@ -2297,4 +2349,55 @@ pub fn unwrap_packed(ir: &str) -> String {
         out = out.replace(n.as_str(), &packed[n]);
     }
     out
+}
+
+/// Xcode's front end initialises a `constant` matrix global at run time (a
+/// constructor call), which its optimiser then evaluates: the module keeps an
+/// empty `@llvm.global_ctors` after its globals, and a function that read the
+/// matrix stays `readonly` where it would be `readnone` (probes of 2026-12-07:
+/// float3x3, half3x3, float2x2 and float4x4 globals; a float3, an array and a
+/// struct are folded at compile time). Our front end folds the matrix, so this
+/// adds the two marks; `readers` are the entry points whose stage functions read
+/// such a global.
+pub fn matrix_constant_marks(ir: &str, has_matrix: bool, readers: &[String]) -> String {
+    if !has_matrix {
+        return ir.to_string();
+    }
+    let mut ir = ir.to_string();
+    if !ir.contains("@llvm.global_ctors") {
+        let line = "@llvm.global_ctors = appending global [0 x { i32, void ()*, i8* }] zeroinitializer\n";
+        let after_globals = regex!(r"(?m)^@[^\n]* = [^\n]*\n").find_iter(&ir).last().map(|m| m.end());
+        let at = after_globals.unwrap_or_else(|| regex!(r"(?m)^target triple = [^\n]*\n\n").find(&ir).map_or(0, |m| m.end()));
+        ir.insert_str(at, &if after_globals.is_some() { line.to_string() } else { format!("{line}\n") });
+    }
+    let groups: Vec<(String, String)> = regex!(r"(?m)^attributes #(\d+) = \{ (.*) \}$").captures_iter(&ir).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    let mut next = groups.iter().map(|g| g.0.parse::<usize>().unwrap()).max().map_or(0, |n| n + 1);
+    for e in readers {
+        let def = Regex::new(&format!(r#"(?m)^(define [^\n]*@"?{}"?\([^\n]*\) [^\n]*?)#(\d+)( \{{)$"#, regex::escape(e))).unwrap();
+        let Some(c) = def.captures(&ir) else { continue };
+        let Some((_, attrs)) = groups.iter().find(|g| g.0 == c[2]) else { continue };
+        if !attrs.split(' ').any(|a| a == "readnone" || a == "argmemonly") {
+            continue;
+        }
+        // it read the global: readonly, and not argmemonly (q5's fragment function)
+        let new_attrs = attrs.replace("readnone", "readonly").replace("argmemonly ", "");
+        let (head, tail) = (c[1].to_string(), c[3].to_string());
+        ir = def.replace(&ir, format!("{head}#{next}{tail}").as_str()).to_string();
+        ir.push_str(&format!("attributes #{next} = {{ {new_attrs} }}\n"));
+        next += 1;
+    }
+    ir
+}
+
+/// Entry points in a namespace named as Xcode names them: `"ns::f"`, in the
+/// define, the air.* metadata and the alias-scope domain (probes of
+/// 2026-12-07: petal::scale, petal::inner::twice; the metallib lists them so).
+pub fn qualify_entries(ir: &str, qualified: &[(String, String)]) -> String {
+    let mut ir = ir.to_string();
+    for (name, full) in qualified {
+        let sym = Regex::new(&format!(r"@{}\b", regex::escape(name))).unwrap();
+        ir = sym.replace_all(&ir, format!("@\"{full}\"").as_str()).to_string();
+        ir = ir.replace(&format!("air-alias-scopes({name})"), &format!("air-alias-scopes({full})"));
+    }
+    ir
 }

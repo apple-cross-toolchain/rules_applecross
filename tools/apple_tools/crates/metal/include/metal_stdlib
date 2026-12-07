@@ -311,6 +311,115 @@ template <class T, int N> using vec = typename __vec_alias<T, N>::type;
 // ---- math: generated from the observed AIR names (gen_math.py)
 #include "__metal_math.h"
 
+// Apple's math builtins by their internal spellings (MLX's bf16 headers call
+// them): a flag of 3 is precise, anything else fast (probes of 2026-12-07:
+// __METAL_MAYBE_FAST_MATH__ and __METAL_FAST_MATH__ are 0, __METAL_PRECISE_MATH__
+// 3, under -ffast-math; __metal_sin(x, 0) is air.fast_sin, (x, 3) air.sin).
+#define __METAL_MAYBE_FAST_MATH__ 0
+#define __METAL_FAST_MATH__ 0
+#define __METAL_PRECISE_MATH__ 3
+#define __MSL_BUILTIN1(f) template <typename T> __attribute__((always_inline)) inline T __metal_##f(T x, int m) { return m == 3 ? precise::f(x) : fast::f(x); }
+#define __MSL_BUILTIN2(f) template <typename T> __attribute__((always_inline)) inline T __metal_##f(T x, T y, int m) { return m == 3 ? precise::f(x, y) : fast::f(x, y); }
+__MSL_BUILTIN1(acos) __MSL_BUILTIN1(acosh) __MSL_BUILTIN1(asin) __MSL_BUILTIN1(asinh) __MSL_BUILTIN1(atan) __MSL_BUILTIN1(atanh)
+__MSL_BUILTIN1(ceil) __MSL_BUILTIN1(cos) __MSL_BUILTIN1(cosh) __MSL_BUILTIN1(cospi) __MSL_BUILTIN1(exp) __MSL_BUILTIN1(fabs)
+__MSL_BUILTIN1(floor) __MSL_BUILTIN1(fract) __MSL_BUILTIN1(log) __MSL_BUILTIN1(rint) __MSL_BUILTIN1(round) __MSL_BUILTIN1(rsqrt)
+__MSL_BUILTIN1(sin) __MSL_BUILTIN1(sinh) __MSL_BUILTIN1(sinpi) __MSL_BUILTIN1(sqrt) __MSL_BUILTIN1(tan) __MSL_BUILTIN1(tanh)
+__MSL_BUILTIN1(tanpi) __MSL_BUILTIN1(trunc)
+__MSL_BUILTIN2(fmax) __MSL_BUILTIN2(fmin) __MSL_BUILTIN2(fmod) __MSL_BUILTIN2(pow) __MSL_BUILTIN2(powr)
+#undef __MSL_BUILTIN1
+#undef __MSL_BUILTIN2
+template <typename T> __attribute__((always_inline)) inline T __metal_divide(T x, T y, int) { return x / y; }
+// divide (a probe of 2026-12-07, float): precise::divide and fast::divide are
+// both a plain division under -ffast-math.
+namespace precise { template <typename T> __attribute__((always_inline)) inline T divide(T x, T y) { return x / y; } }
+namespace fast { template <typename T> __attribute__((always_inline)) inline T divide(T x, T y) { return x / y; } }
+template <typename T> __attribute__((always_inline)) inline T __metal_fma(T a, T b, T c, int) { return fma(a, b, c); }
+// nextafter and sincos (probes of 2026-12-07, float and half nextafter, float
+// sincos): air.nextafter (not fast) and air.fast_sincos with the cosine
+// written through a pointer; vector forms by the probed pattern, unprobed.
+extern "C" float __air_nextafter_f32(float, float) __AIR("air.nextafter.f32");
+extern "C" half __air_nextafter_f16(half, half) __AIR("air.nextafter.f16");
+extern "C" float2 __air_nextafter_v2f32(float2, float2) __AIR("air.nextafter.v2f32");
+extern "C" float3 __air_nextafter_v3f32(float3, float3) __AIR("air.nextafter.v3f32");
+extern "C" float4 __air_nextafter_v4f32(float4, float4) __AIR("air.nextafter.v4f32");
+extern "C" half2 __air_nextafter_v2f16(half2, half2) __AIR("air.nextafter.v2f16");
+extern "C" half3 __air_nextafter_v3f16(half3, half3) __AIR("air.nextafter.v3f16");
+extern "C" half4 __air_nextafter_v4f16(half4, half4) __AIR("air.nextafter.v4f16");
+__attribute__((always_inline)) inline float nextafter(float x, float y) { return __air_nextafter_f32(x, y); }
+__attribute__((always_inline)) inline half nextafter(half x, half y) { return __air_nextafter_f16(x, y); }
+__attribute__((always_inline)) inline float2 nextafter(float2 x, float2 y) { return __air_nextafter_v2f32(x, y); }
+__attribute__((always_inline)) inline float3 nextafter(float3 x, float3 y) { return __air_nextafter_v3f32(x, y); }
+__attribute__((always_inline)) inline float4 nextafter(float4 x, float4 y) { return __air_nextafter_v4f32(x, y); }
+__attribute__((always_inline)) inline half2 nextafter(half2 x, half2 y) { return __air_nextafter_v2f16(x, y); }
+__attribute__((always_inline)) inline half3 nextafter(half3 x, half3 y) { return __air_nextafter_v3f16(x, y); }
+__attribute__((always_inline)) inline half4 nextafter(half4 x, half4 y) { return __air_nextafter_v4f16(x, y); }
+template <typename T> __attribute__((always_inline)) inline T __metal_nextafter(T x, T y) { return nextafter(x, y); }
+extern "C" float __air_fast_sincos_f32(float, thread float *) __AIR("air.fast_sincos.f32");
+extern "C" half __air_fast_sincos_f16(half, thread half *) __AIR("air.fast_sincos.f16");
+__attribute__((always_inline)) inline float sincos(float x, thread float &c) { return __air_fast_sincos_f32(x, &c); }
+__attribute__((always_inline)) inline half sincos(half x, thread half &c) { return __air_fast_sincos_f16(x, &c); }
+// modf (a probe of 2026-12-07, float): the integer part is fast_trunc, the
+// fraction x minus it with the sign of x, and zero for an infinite x.
+__attribute__((always_inline)) inline float modf(float x, thread float &ip) {
+    ip = trunc(x);
+#pragma float_control(push)
+#pragma float_control(precise, on)
+    float f = x - ip;
+#pragma float_control(pop)
+    int b = __builtin_bit_cast(int, x);
+    int m = ((b & 0x7fffffff) == 0x7f800000) ? 0 : (__builtin_bit_cast(int, f) & 0x7fffffff);
+    return __builtin_bit_cast(float, m | (b & (int)0x80000000));
+}
+__attribute__((always_inline)) inline half modf(half x, thread half &ip) {
+    ip = trunc(x);
+#pragma float_control(push)
+#pragma float_control(precise, on)
+    half f = x - ip;
+#pragma float_control(pop)
+    short b = __builtin_bit_cast(short, x);
+    short m = ((b & 0x7fff) == 0x7c00) ? (short)0 : (short)(__builtin_bit_cast(short, f) & 0x7fff);
+    return __builtin_bit_cast(half, (short)(m | (b & (short)0x8000)));
+}
+
+// frexp and ldexp (probes of 2026-12-07, float, half and float4 frexp; float
+// ldexp): frexp is a call of a library function named after its types,
+// convergent (data/air_intrinsics.tsv), ldexp the air.fast_ldexp intrinsic.
+// The float2/float3/half-vector names follow the probed pattern, unprobed.
+extern "C" float ___metal_frexp_float_pthreadint32(float, thread int *);
+extern "C" half ___metal_frexp_half_pthreadint32(half, thread int *);
+extern "C" float2 ___metal_frexp_v2float_pthreadv2int32(float2, thread int2 *);
+extern "C" float3 ___metal_frexp_v3float_pthreadv3int32(float3, thread int3 *);
+extern "C" float4 ___metal_frexp_v4float_pthreadv4int32(float4, thread int4 *);
+extern "C" half2 ___metal_frexp_v2half_pthreadv2int32(half2, thread int2 *);
+extern "C" half3 ___metal_frexp_v3half_pthreadv3int32(half3, thread int3 *);
+extern "C" half4 ___metal_frexp_v4half_pthreadv4int32(half4, thread int4 *);
+extern "C" float __air_fast_ldexp_f32(float, int) __AIR("air.fast_ldexp.f32");
+extern "C" half __air_ldexp_f16(half, int) __AIR("air.ldexp.f16");
+extern "C" float2 __air_fast_ldexp_v2f32(float2, int2) __AIR("air.fast_ldexp.v2f32");
+extern "C" float3 __air_fast_ldexp_v3f32(float3, int3) __AIR("air.fast_ldexp.v3f32");
+extern "C" float4 __air_fast_ldexp_v4f32(float4, int4) __AIR("air.fast_ldexp.v4f32");
+extern "C" half2 __air_ldexp_v2f16(half2, int2) __AIR("air.ldexp.v2f16");
+extern "C" half3 __air_ldexp_v3f16(half3, int3) __AIR("air.ldexp.v3f16");
+extern "C" half4 __air_ldexp_v4f16(half4, int4) __AIR("air.ldexp.v4f16");
+__attribute__((always_inline)) inline float frexp(float x, thread int &e) { return ___metal_frexp_float_pthreadint32(x, &e); }
+__attribute__((always_inline)) inline half frexp(half x, thread int &e) { return ___metal_frexp_half_pthreadint32(x, &e); }
+__attribute__((always_inline)) inline float2 frexp(float2 x, thread int2 &e) { return ___metal_frexp_v2float_pthreadv2int32(x, &e); }
+__attribute__((always_inline)) inline float3 frexp(float3 x, thread int3 &e) { return ___metal_frexp_v3float_pthreadv3int32(x, &e); }
+__attribute__((always_inline)) inline float4 frexp(float4 x, thread int4 &e) { return ___metal_frexp_v4float_pthreadv4int32(x, &e); }
+__attribute__((always_inline)) inline half2 frexp(half2 x, thread int2 &e) { return ___metal_frexp_v2half_pthreadv2int32(x, &e); }
+__attribute__((always_inline)) inline half3 frexp(half3 x, thread int3 &e) { return ___metal_frexp_v3half_pthreadv3int32(x, &e); }
+__attribute__((always_inline)) inline half4 frexp(half4 x, thread int4 &e) { return ___metal_frexp_v4half_pthreadv4int32(x, &e); }
+__attribute__((always_inline)) inline float ldexp(float x, int k) { return __air_fast_ldexp_f32(x, k); }
+__attribute__((always_inline)) inline half ldexp(half x, int k) { return __air_ldexp_f16(x, k); }
+__attribute__((always_inline)) inline float2 ldexp(float2 x, int2 k) { return __air_fast_ldexp_v2f32(x, k); }
+__attribute__((always_inline)) inline float3 ldexp(float3 x, int3 k) { return __air_fast_ldexp_v3f32(x, k); }
+__attribute__((always_inline)) inline float4 ldexp(float4 x, int4 k) { return __air_fast_ldexp_v4f32(x, k); }
+__attribute__((always_inline)) inline half2 ldexp(half2 x, int2 k) { return __air_ldexp_v2f16(x, k); }
+__attribute__((always_inline)) inline half3 ldexp(half3 x, int3 k) { return __air_ldexp_v3f16(x, k); }
+__attribute__((always_inline)) inline half4 ldexp(half4 x, int4 k) { return __air_ldexp_v4f16(x, k); }
+template <typename T, typename E> __attribute__((always_inline)) inline T __metal_frexp(T x, thread E *e) { return frexp(x, *e); }
+template <typename T, typename K> __attribute__((always_inline)) inline T __metal_ldexp(T x, K k, int) { return ldexp(x, k); }
+
 // refract (MSL specification)
 #define __MSL_REFRACT(V, S) __attribute__((always_inline)) inline V refract(V i, V n, S eta) { \
   S k = (S)1 - eta * eta * ((S)1 - dot(n, i) * dot(n, i)); \

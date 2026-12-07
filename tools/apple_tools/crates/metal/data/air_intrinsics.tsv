@@ -887,3 +887,29 @@ air.write_texture_cube.s.v4i32	void	%struct._texture_cube_t addrspace(1)* nocapt
 air.write_texture_cube.u.v4i32	void	%struct._texture_cube_t addrspace(1)* nocapture, <2 x i32>, i32, <4 x i32>, i32, i32	argmemonly mustprogress nounwind willreturn
 air.write_texture_cube.v4f16	void	%struct._texture_cube_t addrspace(1)* nocapture, <2 x i32>, i32, <4 x half>, i32, i32	argmemonly mustprogress nounwind willreturn
 air.write_texture_cube.v4f32	void	%struct._texture_cube_t addrspace(1)* nocapture, <2 x i32>, i32, <4 x float>, i32, i32	argmemonly mustprogress nounwind willreturn
+___metal_frexp_float_pthreadint32	float	float, i32*	convergent
+___metal_frexp_half_pthreadint32	half	half, i32*	convergent
+___metal_frexp_v2float_pthreadv2int32	<2 x float>	<2 x float>, <2 x i32>*	convergent
+___metal_frexp_v3float_pthreadv3int32	<3 x float>	<3 x float>, <3 x i32>*	convergent
+___metal_frexp_v4float_pthreadv4int32	<4 x float>	<4 x float>, <4 x i32>*	convergent
+___metal_frexp_v2half_pthreadv2int32	<2 x half>	<2 x half>, <2 x i32>*	convergent
+___metal_frexp_v3half_pthreadv3int32	<3 x half>	<3 x half>, <3 x i32>*	convergent
+___metal_frexp_v4half_pthreadv4int32	<4 x half>	<4 x half>, <4 x i32>*	convergent
+air.fast_ldexp.f32	float	float, i32	mustprogress nofree nosync nounwind readnone willreturn
+air.nextafter.f32	float	float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.fast_ldexp.v2f32	<2 x float>	<2 x float>, <2 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.nextafter.v2f32	<2 x float>	<2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fast_ldexp.v3f32	<3 x float>	<3 x float>, <3 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.nextafter.v3f32	<3 x float>	<3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fast_ldexp.v4f32	<4 x float>	<4 x float>, <4 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.nextafter.v4f32	<4 x float>	<4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.ldexp.f16	half	half, i32	mustprogress nofree nosync nounwind readnone willreturn
+air.nextafter.f16	half	half, half	mustprogress nofree nosync nounwind readnone willreturn
+air.ldexp.v2f16	<2 x half>	<2 x half>, <2 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.nextafter.v2f16	<2 x half>	<2 x half>, <2 x half>	mustprogress nofree nosync nounwind readnone willreturn
+air.ldexp.v3f16	<3 x half>	<3 x half>, <3 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.nextafter.v3f16	<3 x half>	<3 x half>, <3 x half>	mustprogress nofree nosync nounwind readnone willreturn
+air.ldexp.v4f16	<4 x half>	<4 x half>, <4 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.nextafter.v4f16	<4 x half>	<4 x half>, <4 x half>	mustprogress nofree nosync nounwind readnone willreturn
+air.fast_sincos.f32	float	float, float* nocapture writeonly	argmemonly mustprogress nounwind willreturn
+air.fast_sincos.f16	half	half, half* nocapture writeonly	argmemonly mustprogress nounwind willreturn

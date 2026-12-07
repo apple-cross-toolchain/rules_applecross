@@ -215,6 +215,9 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // their statics (threadgroup variables) named in a function that isn't static, as Xcode's
     let text = crate::mangle::kernel_statics(&text, &stages);
     // each entry point's own layers (our noalias copy, the user's stage function), for telling inlined calls
+    // `constant` matrix globals Xcode initialises at run time, and the entry points whose stage functions read them
+    let matrix_globals: Vec<String> = regex::Regex::new(r#"(?m)^@([\w.$]+) = internal (?:unnamed_addr )?(?:addrspace\(2\) )?(?:global|constant) %"struct\.metal::matrix(?:\\.\\d+)?""#).unwrap().captures_iter(&text).map(|c| c[1].to_string()).collect();
+    let matrix_text = text.clone();
     let mut home: std::collections::HashMap<String, String> = Default::default();
     for e in &entries {
         for s in crate::abi::stage_functions(&text, std::slice::from_ref(e)) {
@@ -261,7 +264,10 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let specialized = crate::abi::specialize_generic(&text, &crate::mangle::generic_params(&spaced));
     let text = if specialized == text { text } else { step(&specialized, "generic", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };
     let order: Vec<String> = code.constants.iter().map(|c| c.name.clone()).collect();
-    let source_path = std::fs::canonicalize(&o.source).unwrap_or(o.source.clone());
+    // The path made absolute against the working directory, symlinks kept:
+    // Xcode records it so (probes through a symlinked directory and with a
+    // relative path).
+    let source_path = if o.source.is_absolute() { o.source.clone() } else { std::env::current_dir().map(|d| d.join(&o.source)).unwrap_or(o.source.clone()) };
     let air_ir = to_air(
         &text,
         &Inputs {
@@ -275,6 +281,21 @@ pub fn compile(o: &Options) -> Result<Output, String> {
             samplers: code.samplers.len(),
         },
     )?;
+    let air_ir = ir::vector_access_tbaa(&air_ir);
+    let matrix_readers: Vec<String> = {
+        let mut r: Vec<String> = Vec::new();
+        for (stage, entry) in &home {
+            if let Some((_, body)) = crate::text::find_define(&matrix_text, stage) {
+                if matrix_globals.iter().any(|g| body.contains(&format!("@{g}"))) && !r.contains(entry) {
+                    r.push(entry.clone());
+                }
+            }
+        }
+        r
+    };
+    let air_ir = ir::matrix_constant_marks(&air_ir, !matrix_globals.is_empty(), &matrix_readers);
+    let qualified: Vec<(String, String)> = program.functions.iter().filter(|f| !f.ns.is_empty()).map(|f| (f.name.clone(), format!("{}{}", f.ns, f.name))).collect();
+    let air_ir = ir::qualify_entries(&air_ir, &qualified);
     // Xcode keeps no local value names
     let air_ir = crate::text::discard_value_names(&air_ir);
     let ll = tmp.0.join("air.ll");
