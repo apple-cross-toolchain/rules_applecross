@@ -16,26 +16,46 @@ struct min_lod_clamp { float value; __attribute__((always_inline)) min_lod_clamp
 enum class component { x = 0, y = 1, z = 2, w = 3 };
 extern "C" __ret_v4f32 __air_sample_texture_1d_v4f32(__MSL_DEVICE _texture_1d_t *, __MSL_CONSTANT _sampler_t *, float, bool, int, bool, float, float, int) __AIR("air.sample_texture_1d.v4f32");
 __attribute__((always_inline)) inline float4 __sample_1d(__MSL_DEVICE _texture_1d_t * t, sampler s, float c, bool lv, float l, float clamp, float) { return __air_sample_texture_1d_v4f32(t, s.__s, c, false, 0, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f32 __air_read_texture_1d_v4f32(__MSL_DEVICE _texture_1d_t *, __MSL_CONSTANT _sampler_t *, uint, uint, int) __AIR("air.read_texture_1d.v4f32");
 __attribute__((always_inline)) inline float4 __read_1d(__MSL_DEVICE _texture_1d_t * t, uint c, uint lod, int acc, float) { return __air_read_texture_1d_v4f32(t, __air_get_read_sampler(), c, lod, acc).v; }
+#else
+extern "C" __ret_v4f32 __air_read_texture_1d_v4f32(__MSL_DEVICE _texture_1d_t *, uint, uint, int) __AIR("air.read_texture_1d.v4f32");
+__attribute__((always_inline)) inline float4 __read_1d(__MSL_DEVICE _texture_1d_t * t, uint c, uint lod, int acc, float) { return __air_read_texture_1d_v4f32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_1d_v4f32(__MSL_DEVICE _texture_1d_t *, uint, float4, uint, int) __AIR("air.write_texture_1d.v4f32");
 __attribute__((always_inline)) inline void __write_1d(__MSL_DEVICE _texture_1d_t * t, float4 v, uint c, uint lod, int acc) { __air_write_texture_1d_v4f32(t, c, v, lod, acc); }
 extern "C" __ret_v4f16 __air_sample_texture_1d_v4f16(__MSL_DEVICE _texture_1d_t *, __MSL_CONSTANT _sampler_t *, float, bool, int, bool, float, float, int) __AIR("air.sample_texture_1d.v4f16");
 __attribute__((always_inline)) inline half4 __sample_1d(__MSL_DEVICE _texture_1d_t * t, sampler s, float c, bool lv, float l, float clamp, half) { return __air_sample_texture_1d_v4f16(t, s.__s, c, false, 0, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f16 __air_read_texture_1d_v4f16(__MSL_DEVICE _texture_1d_t *, __MSL_CONSTANT _sampler_t *, uint, uint, int) __AIR("air.read_texture_1d.v4f16");
 __attribute__((always_inline)) inline half4 __read_1d(__MSL_DEVICE _texture_1d_t * t, uint c, uint lod, int acc, half) { return __air_read_texture_1d_v4f16(t, __air_get_read_sampler(), c, lod, acc).v; }
+#else
+extern "C" __ret_v4f16 __air_read_texture_1d_v4f16(__MSL_DEVICE _texture_1d_t *, uint, uint, int) __AIR("air.read_texture_1d.v4f16");
+__attribute__((always_inline)) inline half4 __read_1d(__MSL_DEVICE _texture_1d_t * t, uint c, uint lod, int acc, half) { return __air_read_texture_1d_v4f16(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_1d_v4f16(__MSL_DEVICE _texture_1d_t *, uint, half4, uint, int) __AIR("air.write_texture_1d.v4f16");
 __attribute__((always_inline)) inline void __write_1d(__MSL_DEVICE _texture_1d_t * t, half4 v, uint c, uint lod, int acc) { __air_write_texture_1d_v4f16(t, c, v, lod, acc); }
 extern "C" __ret_v4i32 __air_sample_texture_1d_s_v4i32(__MSL_DEVICE _texture_1d_t *, __MSL_CONSTANT _sampler_t *, float, bool, int, bool, float, float, int) __AIR("air.sample_texture_1d.s.v4i32");
 __attribute__((always_inline)) inline int4 __sample_1d(__MSL_DEVICE _texture_1d_t * t, sampler s, float c, bool lv, float l, float clamp, int) { return __air_sample_texture_1d_s_v4i32(t, s.__s, c, false, 0, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4i32 __air_read_texture_1d_s_v4i32(__MSL_DEVICE _texture_1d_t *, __MSL_CONSTANT _sampler_t *, uint, uint, int) __AIR("air.read_texture_1d.s.v4i32");
 __attribute__((always_inline)) inline int4 __read_1d(__MSL_DEVICE _texture_1d_t * t, uint c, uint lod, int acc, int) { return __air_read_texture_1d_s_v4i32(t, __air_get_read_sampler(), c, lod, acc).v; }
+#else
+extern "C" __ret_v4i32 __air_read_texture_1d_s_v4i32(__MSL_DEVICE _texture_1d_t *, uint, uint, int) __AIR("air.read_texture_1d.s.v4i32");
+__attribute__((always_inline)) inline int4 __read_1d(__MSL_DEVICE _texture_1d_t * t, uint c, uint lod, int acc, int) { return __air_read_texture_1d_s_v4i32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_1d_s_v4i32(__MSL_DEVICE _texture_1d_t *, uint, int4, uint, int) __AIR("air.write_texture_1d.s.v4i32");
 __attribute__((always_inline)) inline void __write_1d(__MSL_DEVICE _texture_1d_t * t, int4 v, uint c, uint lod, int acc) { __air_write_texture_1d_s_v4i32(t, c, v, lod, acc); }
 extern "C" __ret_v4u32 __air_sample_texture_1d_u_v4i32(__MSL_DEVICE _texture_1d_t *, __MSL_CONSTANT _sampler_t *, float, bool, int, bool, float, float, int) __AIR("air.sample_texture_1d.u.v4i32");
 __attribute__((always_inline)) inline uint4 __sample_1d(__MSL_DEVICE _texture_1d_t * t, sampler s, float c, bool lv, float l, float clamp, uint) { return __air_sample_texture_1d_u_v4i32(t, s.__s, c, false, 0, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4u32 __air_read_texture_1d_u_v4i32(__MSL_DEVICE _texture_1d_t *, __MSL_CONSTANT _sampler_t *, uint, uint, int) __AIR("air.read_texture_1d.u.v4i32");
 __attribute__((always_inline)) inline uint4 __read_1d(__MSL_DEVICE _texture_1d_t * t, uint c, uint lod, int acc, uint) { return __air_read_texture_1d_u_v4i32(t, __air_get_read_sampler(), c, lod, acc).v; }
+#else
+extern "C" __ret_v4u32 __air_read_texture_1d_u_v4i32(__MSL_DEVICE _texture_1d_t *, uint, uint, int) __AIR("air.read_texture_1d.u.v4i32");
+__attribute__((always_inline)) inline uint4 __read_1d(__MSL_DEVICE _texture_1d_t * t, uint c, uint lod, int acc, uint) { return __air_read_texture_1d_u_v4i32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_1d_u_v4i32(__MSL_DEVICE _texture_1d_t *, uint, uint4, uint, int) __AIR("air.write_texture_1d.u.v4i32");
 __attribute__((always_inline)) inline void __write_1d(__MSL_DEVICE _texture_1d_t * t, uint4 v, uint c, uint lod, int acc) { __air_write_texture_1d_u_v4i32(t, c, v, lod, acc); }
 extern "C" uint __air_get_width_texture_1d(__MSL_DEVICE _texture_1d_t *, uint) __AIR("air.get_width_texture_1d");
@@ -50,20 +70,40 @@ template <class T, access A = access::sample __MSL_TEXTURE_PARAMS> struct textur
 };
 extern "C" __ret_v4f32 __air_sample_texture_1d_array_v4f32(__MSL_DEVICE _texture_1d_array_t *, __MSL_CONSTANT _sampler_t *, float, uint, bool, int, bool, float, float, int) __AIR("air.sample_texture_1d_array.v4f32");
 __attribute__((always_inline)) inline float4 __sample_1d_array(__MSL_DEVICE _texture_1d_array_t * t, sampler s, float c, uint a, bool lv, float l, float clamp, float) { return __air_sample_texture_1d_array_v4f32(t, s.__s, c, a, false, 0, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f32 __air_read_texture_1d_array_v4f32(__MSL_DEVICE _texture_1d_array_t *, __MSL_CONSTANT _sampler_t *, uint, uint, uint, int) __AIR("air.read_texture_1d_array.v4f32");
 __attribute__((always_inline)) inline float4 __read_1d_array(__MSL_DEVICE _texture_1d_array_t * t, uint c, uint a, uint lod, int acc, float) { return __air_read_texture_1d_array_v4f32(t, __air_get_read_sampler(), c, a, lod, acc).v; }
+#else
+extern "C" __ret_v4f32 __air_read_texture_1d_array_v4f32(__MSL_DEVICE _texture_1d_array_t *, uint, uint, uint, int) __AIR("air.read_texture_1d_array.v4f32");
+__attribute__((always_inline)) inline float4 __read_1d_array(__MSL_DEVICE _texture_1d_array_t * t, uint c, uint a, uint lod, int acc, float) { return __air_read_texture_1d_array_v4f32(t, c, a, lod, acc).v; }
+#endif
 extern "C" __ret_v4f16 __air_sample_texture_1d_array_v4f16(__MSL_DEVICE _texture_1d_array_t *, __MSL_CONSTANT _sampler_t *, float, uint, bool, int, bool, float, float, int) __AIR("air.sample_texture_1d_array.v4f16");
 __attribute__((always_inline)) inline half4 __sample_1d_array(__MSL_DEVICE _texture_1d_array_t * t, sampler s, float c, uint a, bool lv, float l, float clamp, half) { return __air_sample_texture_1d_array_v4f16(t, s.__s, c, a, false, 0, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f16 __air_read_texture_1d_array_v4f16(__MSL_DEVICE _texture_1d_array_t *, __MSL_CONSTANT _sampler_t *, uint, uint, uint, int) __AIR("air.read_texture_1d_array.v4f16");
 __attribute__((always_inline)) inline half4 __read_1d_array(__MSL_DEVICE _texture_1d_array_t * t, uint c, uint a, uint lod, int acc, half) { return __air_read_texture_1d_array_v4f16(t, __air_get_read_sampler(), c, a, lod, acc).v; }
+#else
+extern "C" __ret_v4f16 __air_read_texture_1d_array_v4f16(__MSL_DEVICE _texture_1d_array_t *, uint, uint, uint, int) __AIR("air.read_texture_1d_array.v4f16");
+__attribute__((always_inline)) inline half4 __read_1d_array(__MSL_DEVICE _texture_1d_array_t * t, uint c, uint a, uint lod, int acc, half) { return __air_read_texture_1d_array_v4f16(t, c, a, lod, acc).v; }
+#endif
 extern "C" __ret_v4i32 __air_sample_texture_1d_array_s_v4i32(__MSL_DEVICE _texture_1d_array_t *, __MSL_CONSTANT _sampler_t *, float, uint, bool, int, bool, float, float, int) __AIR("air.sample_texture_1d_array.s.v4i32");
 __attribute__((always_inline)) inline int4 __sample_1d_array(__MSL_DEVICE _texture_1d_array_t * t, sampler s, float c, uint a, bool lv, float l, float clamp, int) { return __air_sample_texture_1d_array_s_v4i32(t, s.__s, c, a, false, 0, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4i32 __air_read_texture_1d_array_s_v4i32(__MSL_DEVICE _texture_1d_array_t *, __MSL_CONSTANT _sampler_t *, uint, uint, uint, int) __AIR("air.read_texture_1d_array.s.v4i32");
 __attribute__((always_inline)) inline int4 __read_1d_array(__MSL_DEVICE _texture_1d_array_t * t, uint c, uint a, uint lod, int acc, int) { return __air_read_texture_1d_array_s_v4i32(t, __air_get_read_sampler(), c, a, lod, acc).v; }
+#else
+extern "C" __ret_v4i32 __air_read_texture_1d_array_s_v4i32(__MSL_DEVICE _texture_1d_array_t *, uint, uint, uint, int) __AIR("air.read_texture_1d_array.s.v4i32");
+__attribute__((always_inline)) inline int4 __read_1d_array(__MSL_DEVICE _texture_1d_array_t * t, uint c, uint a, uint lod, int acc, int) { return __air_read_texture_1d_array_s_v4i32(t, c, a, lod, acc).v; }
+#endif
 extern "C" __ret_v4u32 __air_sample_texture_1d_array_u_v4i32(__MSL_DEVICE _texture_1d_array_t *, __MSL_CONSTANT _sampler_t *, float, uint, bool, int, bool, float, float, int) __AIR("air.sample_texture_1d_array.u.v4i32");
 __attribute__((always_inline)) inline uint4 __sample_1d_array(__MSL_DEVICE _texture_1d_array_t * t, sampler s, float c, uint a, bool lv, float l, float clamp, uint) { return __air_sample_texture_1d_array_u_v4i32(t, s.__s, c, a, false, 0, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4u32 __air_read_texture_1d_array_u_v4i32(__MSL_DEVICE _texture_1d_array_t *, __MSL_CONSTANT _sampler_t *, uint, uint, uint, int) __AIR("air.read_texture_1d_array.u.v4i32");
 __attribute__((always_inline)) inline uint4 __read_1d_array(__MSL_DEVICE _texture_1d_array_t * t, uint c, uint a, uint lod, int acc, uint) { return __air_read_texture_1d_array_u_v4i32(t, __air_get_read_sampler(), c, a, lod, acc).v; }
+#else
+extern "C" __ret_v4u32 __air_read_texture_1d_array_u_v4i32(__MSL_DEVICE _texture_1d_array_t *, uint, uint, uint, int) __AIR("air.read_texture_1d_array.u.v4i32");
+__attribute__((always_inline)) inline uint4 __read_1d_array(__MSL_DEVICE _texture_1d_array_t * t, uint c, uint a, uint lod, int acc, uint) { return __air_read_texture_1d_array_u_v4i32(t, c, a, lod, acc).v; }
+#endif
 extern "C" uint __air_get_width_texture_1d_array(__MSL_DEVICE _texture_1d_array_t *, uint) __AIR("air.get_width_texture_1d_array");
 extern "C" uint __air_get_array_size_texture_1d_array(__MSL_DEVICE _texture_1d_array_t *) __AIR("air.get_array_size_texture_1d_array");
 template <class T, access A = access::sample __MSL_TEXTURE_PARAMS> struct texture1d_array {
@@ -80,32 +120,52 @@ __attribute__((always_inline)) inline float4 __sample_2d(__MSL_DEVICE _texture_2
 extern "C" __ret_v4f32 __air_sample_texture_2d_grad_v4f32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, float2, float2, float2, float, bool, int2, int) __AIR("air.sample_texture_2d_grad.v4f32");
 extern "C" __ret_v4f32 __air_gather_texture_2d_v4f32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, float2, bool, int2, int, int) __AIR("air.gather_texture_2d.v4f32");
 __attribute__((always_inline)) inline float4 __gather_2d(__MSL_DEVICE _texture_2d_t * t, sampler s, float2 c, int2 o, int comp, float) { return __air_gather_texture_2d_v4f32(t, s.__s, c, true, o, comp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f32 __air_read_texture_2d_v4f32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, uint2, uint2, uint, int) __AIR("air.read_texture_2d.v4f32");
 __attribute__((always_inline)) inline float4 __read_2d(__MSL_DEVICE _texture_2d_t * t, uint2 c, uint lod, int acc, float) { return __air_read_texture_2d_v4f32(t, __air_get_read_sampler(), c, uint2{}, lod, acc).v; }
+#else
+extern "C" __ret_v4f32 __air_read_texture_2d_v4f32(__MSL_DEVICE _texture_2d_t *, uint2, uint, int) __AIR("air.read_texture_2d.v4f32");
+__attribute__((always_inline)) inline float4 __read_2d(__MSL_DEVICE _texture_2d_t * t, uint2 c, uint lod, int acc, float) { return __air_read_texture_2d_v4f32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_2d_v4f32(__MSL_DEVICE _texture_2d_t *, uint2, float4, uint, int) __AIR("air.write_texture_2d.v4f32");
 __attribute__((always_inline)) inline void __write_2d(__MSL_DEVICE _texture_2d_t * t, float4 v, uint2 c, uint lod, int acc) { __air_write_texture_2d_v4f32(t, c, v, lod, acc); }
 extern "C" __ret_v4f16 __air_sample_texture_2d_v4f16(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, float2, bool, int2, bool, float, float, int) __AIR("air.sample_texture_2d.v4f16");
 __attribute__((always_inline)) inline half4 __sample_2d(__MSL_DEVICE _texture_2d_t * t, sampler s, float2 c, int2 o, bool lv, float l, float clamp, half) { return __air_sample_texture_2d_v4f16(t, s.__s, c, true, o, lv, l, clamp, 0).v; }
 extern "C" __ret_v4f16 __air_gather_texture_2d_v4f16(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, float2, bool, int2, int, int) __AIR("air.gather_texture_2d.v4f16");
 __attribute__((always_inline)) inline half4 __gather_2d(__MSL_DEVICE _texture_2d_t * t, sampler s, float2 c, int2 o, int comp, half) { return __air_gather_texture_2d_v4f16(t, s.__s, c, true, o, comp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f16 __air_read_texture_2d_v4f16(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, uint2, uint2, uint, int) __AIR("air.read_texture_2d.v4f16");
 __attribute__((always_inline)) inline half4 __read_2d(__MSL_DEVICE _texture_2d_t * t, uint2 c, uint lod, int acc, half) { return __air_read_texture_2d_v4f16(t, __air_get_read_sampler(), c, uint2{}, lod, acc).v; }
+#else
+extern "C" __ret_v4f16 __air_read_texture_2d_v4f16(__MSL_DEVICE _texture_2d_t *, uint2, uint, int) __AIR("air.read_texture_2d.v4f16");
+__attribute__((always_inline)) inline half4 __read_2d(__MSL_DEVICE _texture_2d_t * t, uint2 c, uint lod, int acc, half) { return __air_read_texture_2d_v4f16(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_2d_v4f16(__MSL_DEVICE _texture_2d_t *, uint2, half4, uint, int) __AIR("air.write_texture_2d.v4f16");
 __attribute__((always_inline)) inline void __write_2d(__MSL_DEVICE _texture_2d_t * t, half4 v, uint2 c, uint lod, int acc) { __air_write_texture_2d_v4f16(t, c, v, lod, acc); }
 extern "C" __ret_v4i32 __air_sample_texture_2d_s_v4i32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, float2, bool, int2, bool, float, float, int) __AIR("air.sample_texture_2d.s.v4i32");
 __attribute__((always_inline)) inline int4 __sample_2d(__MSL_DEVICE _texture_2d_t * t, sampler s, float2 c, int2 o, bool lv, float l, float clamp, int) { return __air_sample_texture_2d_s_v4i32(t, s.__s, c, true, o, lv, l, clamp, 0).v; }
 extern "C" __ret_v4i32 __air_gather_texture_2d_s_v4i32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, float2, bool, int2, int, int) __AIR("air.gather_texture_2d.s.v4i32");
 __attribute__((always_inline)) inline int4 __gather_2d(__MSL_DEVICE _texture_2d_t * t, sampler s, float2 c, int2 o, int comp, int) { return __air_gather_texture_2d_s_v4i32(t, s.__s, c, true, o, comp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4i32 __air_read_texture_2d_s_v4i32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, uint2, uint2, uint, int) __AIR("air.read_texture_2d.s.v4i32");
 __attribute__((always_inline)) inline int4 __read_2d(__MSL_DEVICE _texture_2d_t * t, uint2 c, uint lod, int acc, int) { return __air_read_texture_2d_s_v4i32(t, __air_get_read_sampler(), c, uint2{}, lod, acc).v; }
+#else
+extern "C" __ret_v4i32 __air_read_texture_2d_s_v4i32(__MSL_DEVICE _texture_2d_t *, uint2, uint, int) __AIR("air.read_texture_2d.s.v4i32");
+__attribute__((always_inline)) inline int4 __read_2d(__MSL_DEVICE _texture_2d_t * t, uint2 c, uint lod, int acc, int) { return __air_read_texture_2d_s_v4i32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_2d_s_v4i32(__MSL_DEVICE _texture_2d_t *, uint2, int4, uint, int) __AIR("air.write_texture_2d.s.v4i32");
 __attribute__((always_inline)) inline void __write_2d(__MSL_DEVICE _texture_2d_t * t, int4 v, uint2 c, uint lod, int acc) { __air_write_texture_2d_s_v4i32(t, c, v, lod, acc); }
 extern "C" __ret_v4u32 __air_sample_texture_2d_u_v4i32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, float2, bool, int2, bool, float, float, int) __AIR("air.sample_texture_2d.u.v4i32");
 __attribute__((always_inline)) inline uint4 __sample_2d(__MSL_DEVICE _texture_2d_t * t, sampler s, float2 c, int2 o, bool lv, float l, float clamp, uint) { return __air_sample_texture_2d_u_v4i32(t, s.__s, c, true, o, lv, l, clamp, 0).v; }
 extern "C" __ret_v4u32 __air_gather_texture_2d_u_v4i32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, float2, bool, int2, int, int) __AIR("air.gather_texture_2d.u.v4i32");
 __attribute__((always_inline)) inline uint4 __gather_2d(__MSL_DEVICE _texture_2d_t * t, sampler s, float2 c, int2 o, int comp, uint) { return __air_gather_texture_2d_u_v4i32(t, s.__s, c, true, o, comp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4u32 __air_read_texture_2d_u_v4i32(__MSL_DEVICE _texture_2d_t *, __MSL_CONSTANT _sampler_t *, uint2, uint2, uint, int) __AIR("air.read_texture_2d.u.v4i32");
 __attribute__((always_inline)) inline uint4 __read_2d(__MSL_DEVICE _texture_2d_t * t, uint2 c, uint lod, int acc, uint) { return __air_read_texture_2d_u_v4i32(t, __air_get_read_sampler(), c, uint2{}, lod, acc).v; }
+#else
+extern "C" __ret_v4u32 __air_read_texture_2d_u_v4i32(__MSL_DEVICE _texture_2d_t *, uint2, uint, int) __AIR("air.read_texture_2d.u.v4i32");
+__attribute__((always_inline)) inline uint4 __read_2d(__MSL_DEVICE _texture_2d_t * t, uint2 c, uint lod, int acc, uint) { return __air_read_texture_2d_u_v4i32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_2d_u_v4i32(__MSL_DEVICE _texture_2d_t *, uint2, uint4, uint, int) __AIR("air.write_texture_2d.u.v4i32");
 __attribute__((always_inline)) inline void __write_2d(__MSL_DEVICE _texture_2d_t * t, uint4 v, uint2 c, uint lod, int acc) { __air_write_texture_2d_u_v4i32(t, c, v, lod, acc); }
 extern "C" uint __air_get_width_texture_2d(__MSL_DEVICE _texture_2d_t *, uint) __AIR("air.get_width_texture_2d");
@@ -134,32 +194,52 @@ extern "C" __ret_v4f32 __air_sample_texture_2d_array_v4f32(__MSL_DEVICE _texture
 __attribute__((always_inline)) inline float4 __sample_2d_array(__MSL_DEVICE _texture_2d_array_t * t, sampler s, float2 c, uint a, int2 o, bool lv, float l, float clamp, float) { return __air_sample_texture_2d_array_v4f32(t, s.__s, c, a, true, o, lv, l, clamp, 0).v; }
 extern "C" __ret_v4f32 __air_gather_texture_2d_array_v4f32(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, float2, uint, bool, int2, int, int) __AIR("air.gather_texture_2d_array.v4f32");
 __attribute__((always_inline)) inline float4 __gather_2d_array(__MSL_DEVICE _texture_2d_array_t * t, sampler s, float2 c, uint a, int2 o, int comp, float) { return __air_gather_texture_2d_array_v4f32(t, s.__s, c, a, true, o, comp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f32 __air_read_texture_2d_array_v4f32(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, uint2, uint, uint2, uint, int) __AIR("air.read_texture_2d_array.v4f32");
 __attribute__((always_inline)) inline float4 __read_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint2 c, uint a, uint lod, int acc, float) { return __air_read_texture_2d_array_v4f32(t, __air_get_read_sampler(), c, a, uint2{}, lod, acc).v; }
+#else
+extern "C" __ret_v4f32 __air_read_texture_2d_array_v4f32(__MSL_DEVICE _texture_2d_array_t *, uint2, uint, uint, int) __AIR("air.read_texture_2d_array.v4f32");
+__attribute__((always_inline)) inline float4 __read_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint2 c, uint a, uint lod, int acc, float) { return __air_read_texture_2d_array_v4f32(t, c, a, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_2d_array_v4f32(__MSL_DEVICE _texture_2d_array_t *, uint2, uint, float4, uint, int) __AIR("air.write_texture_2d_array.v4f32");
 __attribute__((always_inline)) inline void __write_2d_array(__MSL_DEVICE _texture_2d_array_t * t, float4 v, uint2 c, uint a, uint lod, int acc) { __air_write_texture_2d_array_v4f32(t, c, a, v, lod, acc); }
 extern "C" __ret_v4f16 __air_sample_texture_2d_array_v4f16(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, float2, uint, bool, int2, bool, float, float, int) __AIR("air.sample_texture_2d_array.v4f16");
 __attribute__((always_inline)) inline half4 __sample_2d_array(__MSL_DEVICE _texture_2d_array_t * t, sampler s, float2 c, uint a, int2 o, bool lv, float l, float clamp, half) { return __air_sample_texture_2d_array_v4f16(t, s.__s, c, a, true, o, lv, l, clamp, 0).v; }
 extern "C" __ret_v4f16 __air_gather_texture_2d_array_v4f16(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, float2, uint, bool, int2, int, int) __AIR("air.gather_texture_2d_array.v4f16");
 __attribute__((always_inline)) inline half4 __gather_2d_array(__MSL_DEVICE _texture_2d_array_t * t, sampler s, float2 c, uint a, int2 o, int comp, half) { return __air_gather_texture_2d_array_v4f16(t, s.__s, c, a, true, o, comp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f16 __air_read_texture_2d_array_v4f16(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, uint2, uint, uint2, uint, int) __AIR("air.read_texture_2d_array.v4f16");
 __attribute__((always_inline)) inline half4 __read_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint2 c, uint a, uint lod, int acc, half) { return __air_read_texture_2d_array_v4f16(t, __air_get_read_sampler(), c, a, uint2{}, lod, acc).v; }
+#else
+extern "C" __ret_v4f16 __air_read_texture_2d_array_v4f16(__MSL_DEVICE _texture_2d_array_t *, uint2, uint, uint, int) __AIR("air.read_texture_2d_array.v4f16");
+__attribute__((always_inline)) inline half4 __read_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint2 c, uint a, uint lod, int acc, half) { return __air_read_texture_2d_array_v4f16(t, c, a, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_2d_array_v4f16(__MSL_DEVICE _texture_2d_array_t *, uint2, uint, half4, uint, int) __AIR("air.write_texture_2d_array.v4f16");
 __attribute__((always_inline)) inline void __write_2d_array(__MSL_DEVICE _texture_2d_array_t * t, half4 v, uint2 c, uint a, uint lod, int acc) { __air_write_texture_2d_array_v4f16(t, c, a, v, lod, acc); }
 extern "C" __ret_v4i32 __air_sample_texture_2d_array_s_v4i32(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, float2, uint, bool, int2, bool, float, float, int) __AIR("air.sample_texture_2d_array.s.v4i32");
 __attribute__((always_inline)) inline int4 __sample_2d_array(__MSL_DEVICE _texture_2d_array_t * t, sampler s, float2 c, uint a, int2 o, bool lv, float l, float clamp, int) { return __air_sample_texture_2d_array_s_v4i32(t, s.__s, c, a, true, o, lv, l, clamp, 0).v; }
 extern "C" __ret_v4i32 __air_gather_texture_2d_array_s_v4i32(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, float2, uint, bool, int2, int, int) __AIR("air.gather_texture_2d_array.s.v4i32");
 __attribute__((always_inline)) inline int4 __gather_2d_array(__MSL_DEVICE _texture_2d_array_t * t, sampler s, float2 c, uint a, int2 o, int comp, int) { return __air_gather_texture_2d_array_s_v4i32(t, s.__s, c, a, true, o, comp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4i32 __air_read_texture_2d_array_s_v4i32(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, uint2, uint, uint2, uint, int) __AIR("air.read_texture_2d_array.s.v4i32");
 __attribute__((always_inline)) inline int4 __read_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint2 c, uint a, uint lod, int acc, int) { return __air_read_texture_2d_array_s_v4i32(t, __air_get_read_sampler(), c, a, uint2{}, lod, acc).v; }
+#else
+extern "C" __ret_v4i32 __air_read_texture_2d_array_s_v4i32(__MSL_DEVICE _texture_2d_array_t *, uint2, uint, uint, int) __AIR("air.read_texture_2d_array.s.v4i32");
+__attribute__((always_inline)) inline int4 __read_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint2 c, uint a, uint lod, int acc, int) { return __air_read_texture_2d_array_s_v4i32(t, c, a, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_2d_array_s_v4i32(__MSL_DEVICE _texture_2d_array_t *, uint2, uint, int4, uint, int) __AIR("air.write_texture_2d_array.s.v4i32");
 __attribute__((always_inline)) inline void __write_2d_array(__MSL_DEVICE _texture_2d_array_t * t, int4 v, uint2 c, uint a, uint lod, int acc) { __air_write_texture_2d_array_s_v4i32(t, c, a, v, lod, acc); }
 extern "C" __ret_v4u32 __air_sample_texture_2d_array_u_v4i32(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, float2, uint, bool, int2, bool, float, float, int) __AIR("air.sample_texture_2d_array.u.v4i32");
 __attribute__((always_inline)) inline uint4 __sample_2d_array(__MSL_DEVICE _texture_2d_array_t * t, sampler s, float2 c, uint a, int2 o, bool lv, float l, float clamp, uint) { return __air_sample_texture_2d_array_u_v4i32(t, s.__s, c, a, true, o, lv, l, clamp, 0).v; }
 extern "C" __ret_v4u32 __air_gather_texture_2d_array_u_v4i32(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, float2, uint, bool, int2, int, int) __AIR("air.gather_texture_2d_array.u.v4i32");
 __attribute__((always_inline)) inline uint4 __gather_2d_array(__MSL_DEVICE _texture_2d_array_t * t, sampler s, float2 c, uint a, int2 o, int comp, uint) { return __air_gather_texture_2d_array_u_v4i32(t, s.__s, c, a, true, o, comp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4u32 __air_read_texture_2d_array_u_v4i32(__MSL_DEVICE _texture_2d_array_t *, __MSL_CONSTANT _sampler_t *, uint2, uint, uint2, uint, int) __AIR("air.read_texture_2d_array.u.v4i32");
 __attribute__((always_inline)) inline uint4 __read_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint2 c, uint a, uint lod, int acc, uint) { return __air_read_texture_2d_array_u_v4i32(t, __air_get_read_sampler(), c, a, uint2{}, lod, acc).v; }
+#else
+extern "C" __ret_v4u32 __air_read_texture_2d_array_u_v4i32(__MSL_DEVICE _texture_2d_array_t *, uint2, uint, uint, int) __AIR("air.read_texture_2d_array.u.v4i32");
+__attribute__((always_inline)) inline uint4 __read_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint2 c, uint a, uint lod, int acc, uint) { return __air_read_texture_2d_array_u_v4i32(t, c, a, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_2d_array_u_v4i32(__MSL_DEVICE _texture_2d_array_t *, uint2, uint, uint4, uint, int) __AIR("air.write_texture_2d_array.u.v4i32");
 __attribute__((always_inline)) inline void __write_2d_array(__MSL_DEVICE _texture_2d_array_t * t, uint4 v, uint2 c, uint a, uint lod, int acc) { __air_write_texture_2d_array_u_v4i32(t, c, a, v, lod, acc); }
 extern "C" uint __air_get_width_texture_2d_array(__MSL_DEVICE _texture_2d_array_t *, uint) __AIR("air.get_width_texture_2d_array");
@@ -185,26 +265,46 @@ template <class T, access A = access::sample __MSL_TEXTURE_PARAMS> struct textur
 };
 extern "C" __ret_v4f32 __air_sample_texture_3d_v4f32(__MSL_DEVICE _texture_3d_t *, __MSL_CONSTANT _sampler_t *, float3, bool, int3, bool, float, float, int) __AIR("air.sample_texture_3d.v4f32");
 __attribute__((always_inline)) inline float4 __sample_3d(__MSL_DEVICE _texture_3d_t * t, sampler s, float3 c, int3 o, bool lv, float l, float clamp, float) { return __air_sample_texture_3d_v4f32(t, s.__s, c, true, o, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f32 __air_read_texture_3d_v4f32(__MSL_DEVICE _texture_3d_t *, __MSL_CONSTANT _sampler_t *, uint3, uint3, uint, int) __AIR("air.read_texture_3d.v4f32");
 __attribute__((always_inline)) inline float4 __read_3d(__MSL_DEVICE _texture_3d_t * t, uint3 c, uint lod, int acc, float) { return __air_read_texture_3d_v4f32(t, __air_get_read_sampler(), c, uint3{}, lod, acc).v; }
+#else
+extern "C" __ret_v4f32 __air_read_texture_3d_v4f32(__MSL_DEVICE _texture_3d_t *, uint3, uint, int) __AIR("air.read_texture_3d.v4f32");
+__attribute__((always_inline)) inline float4 __read_3d(__MSL_DEVICE _texture_3d_t * t, uint3 c, uint lod, int acc, float) { return __air_read_texture_3d_v4f32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_3d_v4f32(__MSL_DEVICE _texture_3d_t *, uint3, float4, uint, int) __AIR("air.write_texture_3d.v4f32");
 __attribute__((always_inline)) inline void __write_3d(__MSL_DEVICE _texture_3d_t * t, float4 v, uint3 c, uint lod, int acc) { __air_write_texture_3d_v4f32(t, c, v, lod, acc); }
 extern "C" __ret_v4f16 __air_sample_texture_3d_v4f16(__MSL_DEVICE _texture_3d_t *, __MSL_CONSTANT _sampler_t *, float3, bool, int3, bool, float, float, int) __AIR("air.sample_texture_3d.v4f16");
 __attribute__((always_inline)) inline half4 __sample_3d(__MSL_DEVICE _texture_3d_t * t, sampler s, float3 c, int3 o, bool lv, float l, float clamp, half) { return __air_sample_texture_3d_v4f16(t, s.__s, c, true, o, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f16 __air_read_texture_3d_v4f16(__MSL_DEVICE _texture_3d_t *, __MSL_CONSTANT _sampler_t *, uint3, uint3, uint, int) __AIR("air.read_texture_3d.v4f16");
 __attribute__((always_inline)) inline half4 __read_3d(__MSL_DEVICE _texture_3d_t * t, uint3 c, uint lod, int acc, half) { return __air_read_texture_3d_v4f16(t, __air_get_read_sampler(), c, uint3{}, lod, acc).v; }
+#else
+extern "C" __ret_v4f16 __air_read_texture_3d_v4f16(__MSL_DEVICE _texture_3d_t *, uint3, uint, int) __AIR("air.read_texture_3d.v4f16");
+__attribute__((always_inline)) inline half4 __read_3d(__MSL_DEVICE _texture_3d_t * t, uint3 c, uint lod, int acc, half) { return __air_read_texture_3d_v4f16(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_3d_v4f16(__MSL_DEVICE _texture_3d_t *, uint3, half4, uint, int) __AIR("air.write_texture_3d.v4f16");
 __attribute__((always_inline)) inline void __write_3d(__MSL_DEVICE _texture_3d_t * t, half4 v, uint3 c, uint lod, int acc) { __air_write_texture_3d_v4f16(t, c, v, lod, acc); }
 extern "C" __ret_v4i32 __air_sample_texture_3d_s_v4i32(__MSL_DEVICE _texture_3d_t *, __MSL_CONSTANT _sampler_t *, float3, bool, int3, bool, float, float, int) __AIR("air.sample_texture_3d.s.v4i32");
 __attribute__((always_inline)) inline int4 __sample_3d(__MSL_DEVICE _texture_3d_t * t, sampler s, float3 c, int3 o, bool lv, float l, float clamp, int) { return __air_sample_texture_3d_s_v4i32(t, s.__s, c, true, o, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4i32 __air_read_texture_3d_s_v4i32(__MSL_DEVICE _texture_3d_t *, __MSL_CONSTANT _sampler_t *, uint3, uint3, uint, int) __AIR("air.read_texture_3d.s.v4i32");
 __attribute__((always_inline)) inline int4 __read_3d(__MSL_DEVICE _texture_3d_t * t, uint3 c, uint lod, int acc, int) { return __air_read_texture_3d_s_v4i32(t, __air_get_read_sampler(), c, uint3{}, lod, acc).v; }
+#else
+extern "C" __ret_v4i32 __air_read_texture_3d_s_v4i32(__MSL_DEVICE _texture_3d_t *, uint3, uint, int) __AIR("air.read_texture_3d.s.v4i32");
+__attribute__((always_inline)) inline int4 __read_3d(__MSL_DEVICE _texture_3d_t * t, uint3 c, uint lod, int acc, int) { return __air_read_texture_3d_s_v4i32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_3d_s_v4i32(__MSL_DEVICE _texture_3d_t *, uint3, int4, uint, int) __AIR("air.write_texture_3d.s.v4i32");
 __attribute__((always_inline)) inline void __write_3d(__MSL_DEVICE _texture_3d_t * t, int4 v, uint3 c, uint lod, int acc) { __air_write_texture_3d_s_v4i32(t, c, v, lod, acc); }
 extern "C" __ret_v4u32 __air_sample_texture_3d_u_v4i32(__MSL_DEVICE _texture_3d_t *, __MSL_CONSTANT _sampler_t *, float3, bool, int3, bool, float, float, int) __AIR("air.sample_texture_3d.u.v4i32");
 __attribute__((always_inline)) inline uint4 __sample_3d(__MSL_DEVICE _texture_3d_t * t, sampler s, float3 c, int3 o, bool lv, float l, float clamp, uint) { return __air_sample_texture_3d_u_v4i32(t, s.__s, c, true, o, lv, l, clamp, 0).v; }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4u32 __air_read_texture_3d_u_v4i32(__MSL_DEVICE _texture_3d_t *, __MSL_CONSTANT _sampler_t *, uint3, uint3, uint, int) __AIR("air.read_texture_3d.u.v4i32");
 __attribute__((always_inline)) inline uint4 __read_3d(__MSL_DEVICE _texture_3d_t * t, uint3 c, uint lod, int acc, uint) { return __air_read_texture_3d_u_v4i32(t, __air_get_read_sampler(), c, uint3{}, lod, acc).v; }
+#else
+extern "C" __ret_v4u32 __air_read_texture_3d_u_v4i32(__MSL_DEVICE _texture_3d_t *, uint3, uint, int) __AIR("air.read_texture_3d.u.v4i32");
+__attribute__((always_inline)) inline uint4 __read_3d(__MSL_DEVICE _texture_3d_t * t, uint3 c, uint lod, int acc, uint) { return __air_read_texture_3d_u_v4i32(t, c, lod, acc).v; }
+#endif
 extern "C" void __air_write_texture_3d_u_v4i32(__MSL_DEVICE _texture_3d_t *, uint3, uint4, uint, int) __AIR("air.write_texture_3d.u.v4i32");
 __attribute__((always_inline)) inline void __write_3d(__MSL_DEVICE _texture_3d_t * t, uint4 v, uint3 c, uint lod, int acc) { __air_write_texture_3d_u_v4i32(t, c, v, lod, acc); }
 extern "C" uint __air_get_width_texture_3d(__MSL_DEVICE _texture_3d_t *, uint) __AIR("air.get_width_texture_3d");
@@ -282,14 +382,34 @@ template <class T, access A = access::sample __MSL_TEXTURE_PARAMS> struct textur
   __attribute__((always_inline)) typename __texel<T>::v4 sample(sampler s, float3 c, uint a, level l) const { return __sample_cube_array(__t, s, c, a, true, l.lod, 0.0f, T()); }
   __attribute__((always_inline)) typename __texel<T>::v4 sample(sampler s, float3 c, uint a, bias b) const { return __sample_cube_array(__t, s, c, a, false, b.value, 0.0f, T()); }
 };
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f32 __air_read_texture_2d_ms_v4f32(__MSL_DEVICE _texture_2d_ms_t *, __MSL_CONSTANT _sampler_t *, uint2, uint, int) __AIR("air.read_texture_2d_ms.v4f32");
 __attribute__((always_inline)) inline float4 __read_2d_ms(__MSL_DEVICE _texture_2d_ms_t * t, uint2 c, uint smp, int acc, float) { return __air_read_texture_2d_ms_v4f32(t, __air_get_read_sampler(), c, smp, acc).v; }
+#else
+extern "C" __ret_v4f32 __air_read_texture_2d_ms_v4f32(__MSL_DEVICE _texture_2d_ms_t *, uint2, uint, int) __AIR("air.read_texture_2d_ms.v4f32");
+__attribute__((always_inline)) inline float4 __read_2d_ms(__MSL_DEVICE _texture_2d_ms_t * t, uint2 c, uint smp, int acc, float) { return __air_read_texture_2d_ms_v4f32(t, c, smp, acc).v; }
+#endif
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f16 __air_read_texture_2d_ms_v4f16(__MSL_DEVICE _texture_2d_ms_t *, __MSL_CONSTANT _sampler_t *, uint2, uint, int) __AIR("air.read_texture_2d_ms.v4f16");
 __attribute__((always_inline)) inline half4 __read_2d_ms(__MSL_DEVICE _texture_2d_ms_t * t, uint2 c, uint smp, int acc, half) { return __air_read_texture_2d_ms_v4f16(t, __air_get_read_sampler(), c, smp, acc).v; }
+#else
+extern "C" __ret_v4f16 __air_read_texture_2d_ms_v4f16(__MSL_DEVICE _texture_2d_ms_t *, uint2, uint, int) __AIR("air.read_texture_2d_ms.v4f16");
+__attribute__((always_inline)) inline half4 __read_2d_ms(__MSL_DEVICE _texture_2d_ms_t * t, uint2 c, uint smp, int acc, half) { return __air_read_texture_2d_ms_v4f16(t, c, smp, acc).v; }
+#endif
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4i32 __air_read_texture_2d_ms_s_v4i32(__MSL_DEVICE _texture_2d_ms_t *, __MSL_CONSTANT _sampler_t *, uint2, uint, int) __AIR("air.read_texture_2d_ms.s.v4i32");
 __attribute__((always_inline)) inline int4 __read_2d_ms(__MSL_DEVICE _texture_2d_ms_t * t, uint2 c, uint smp, int acc, int) { return __air_read_texture_2d_ms_s_v4i32(t, __air_get_read_sampler(), c, smp, acc).v; }
+#else
+extern "C" __ret_v4i32 __air_read_texture_2d_ms_s_v4i32(__MSL_DEVICE _texture_2d_ms_t *, uint2, uint, int) __AIR("air.read_texture_2d_ms.s.v4i32");
+__attribute__((always_inline)) inline int4 __read_2d_ms(__MSL_DEVICE _texture_2d_ms_t * t, uint2 c, uint smp, int acc, int) { return __air_read_texture_2d_ms_s_v4i32(t, c, smp, acc).v; }
+#endif
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4u32 __air_read_texture_2d_ms_u_v4i32(__MSL_DEVICE _texture_2d_ms_t *, __MSL_CONSTANT _sampler_t *, uint2, uint, int) __AIR("air.read_texture_2d_ms.u.v4i32");
 __attribute__((always_inline)) inline uint4 __read_2d_ms(__MSL_DEVICE _texture_2d_ms_t * t, uint2 c, uint smp, int acc, uint) { return __air_read_texture_2d_ms_u_v4i32(t, __air_get_read_sampler(), c, smp, acc).v; }
+#else
+extern "C" __ret_v4u32 __air_read_texture_2d_ms_u_v4i32(__MSL_DEVICE _texture_2d_ms_t *, uint2, uint, int) __AIR("air.read_texture_2d_ms.u.v4i32");
+__attribute__((always_inline)) inline uint4 __read_2d_ms(__MSL_DEVICE _texture_2d_ms_t * t, uint2 c, uint smp, int acc, uint) { return __air_read_texture_2d_ms_u_v4i32(t, c, smp, acc).v; }
+#endif
 extern "C" uint __air_get_width_texture_2d_ms(__MSL_DEVICE _texture_2d_ms_t *) __AIR("air.get_width_texture_2d_ms");
 extern "C" uint __air_get_height_texture_2d_ms(__MSL_DEVICE _texture_2d_ms_t *) __AIR("air.get_height_texture_2d_ms");
 extern "C" uint __air_get_num_samples_texture_2d_ms(__MSL_DEVICE _texture_2d_ms_t *) __AIR("air.get_num_samples_texture_2d_ms");
@@ -300,20 +420,40 @@ template <class T, access A = access::read __MSL_TEXTURE_PARAMS> struct texture2
   __attribute__((always_inline)) uint get_num_samples() const { return __air_get_num_samples_texture_2d_ms(__t); }
   __attribute__((always_inline)) typename __texel<T>::v4 read(uint2 c, uint smp) const { return __read_2d_ms(__t, c, smp, int(A), T()); }
 };
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f32 __air_read_texture_buffer_1d_v4f32(__MSL_DEVICE _texture_buffer_1d_t *, __MSL_CONSTANT _sampler_t *, uint, int) __AIR("air.read_texture_buffer_1d.v4f32");
 __attribute__((always_inline)) inline float4 __read_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint c, int acc, float) { return __air_read_texture_buffer_1d_v4f32(t, __air_get_read_sampler(), c, acc).v; }
+#else
+extern "C" __ret_v4f32 __air_read_texture_buffer_1d_v4f32(__MSL_DEVICE _texture_buffer_1d_t *, uint, int) __AIR("air.read_texture_buffer_1d.v4f32");
+__attribute__((always_inline)) inline float4 __read_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint c, int acc, float) { return __air_read_texture_buffer_1d_v4f32(t, c, acc).v; }
+#endif
 extern "C" void __air_write_texture_buffer_1d_v4f32(__MSL_DEVICE _texture_buffer_1d_t *, uint, float4, int) __AIR("air.write_texture_buffer_1d.v4f32");
 __attribute__((always_inline)) inline void __write_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, float4 v, uint c, int acc) { __air_write_texture_buffer_1d_v4f32(t, c, v, acc); }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4f16 __air_read_texture_buffer_1d_v4f16(__MSL_DEVICE _texture_buffer_1d_t *, __MSL_CONSTANT _sampler_t *, uint, int) __AIR("air.read_texture_buffer_1d.v4f16");
 __attribute__((always_inline)) inline half4 __read_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint c, int acc, half) { return __air_read_texture_buffer_1d_v4f16(t, __air_get_read_sampler(), c, acc).v; }
+#else
+extern "C" __ret_v4f16 __air_read_texture_buffer_1d_v4f16(__MSL_DEVICE _texture_buffer_1d_t *, uint, int) __AIR("air.read_texture_buffer_1d.v4f16");
+__attribute__((always_inline)) inline half4 __read_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint c, int acc, half) { return __air_read_texture_buffer_1d_v4f16(t, c, acc).v; }
+#endif
 extern "C" void __air_write_texture_buffer_1d_v4f16(__MSL_DEVICE _texture_buffer_1d_t *, uint, half4, int) __AIR("air.write_texture_buffer_1d.v4f16");
 __attribute__((always_inline)) inline void __write_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, half4 v, uint c, int acc) { __air_write_texture_buffer_1d_v4f16(t, c, v, acc); }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4i32 __air_read_texture_buffer_1d_s_v4i32(__MSL_DEVICE _texture_buffer_1d_t *, __MSL_CONSTANT _sampler_t *, uint, int) __AIR("air.read_texture_buffer_1d.s.v4i32");
 __attribute__((always_inline)) inline int4 __read_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint c, int acc, int) { return __air_read_texture_buffer_1d_s_v4i32(t, __air_get_read_sampler(), c, acc).v; }
+#else
+extern "C" __ret_v4i32 __air_read_texture_buffer_1d_s_v4i32(__MSL_DEVICE _texture_buffer_1d_t *, uint, int) __AIR("air.read_texture_buffer_1d.s.v4i32");
+__attribute__((always_inline)) inline int4 __read_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint c, int acc, int) { return __air_read_texture_buffer_1d_s_v4i32(t, c, acc).v; }
+#endif
 extern "C" void __air_write_texture_buffer_1d_s_v4i32(__MSL_DEVICE _texture_buffer_1d_t *, uint, int4, int) __AIR("air.write_texture_buffer_1d.s.v4i32");
 __attribute__((always_inline)) inline void __write_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, int4 v, uint c, int acc) { __air_write_texture_buffer_1d_s_v4i32(t, c, v, acc); }
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_v4u32 __air_read_texture_buffer_1d_u_v4i32(__MSL_DEVICE _texture_buffer_1d_t *, __MSL_CONSTANT _sampler_t *, uint, int) __AIR("air.read_texture_buffer_1d.u.v4i32");
 __attribute__((always_inline)) inline uint4 __read_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint c, int acc, uint) { return __air_read_texture_buffer_1d_u_v4i32(t, __air_get_read_sampler(), c, acc).v; }
+#else
+extern "C" __ret_v4u32 __air_read_texture_buffer_1d_u_v4i32(__MSL_DEVICE _texture_buffer_1d_t *, uint, int) __AIR("air.read_texture_buffer_1d.u.v4i32");
+__attribute__((always_inline)) inline uint4 __read_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint c, int acc, uint) { return __air_read_texture_buffer_1d_u_v4i32(t, c, acc).v; }
+#endif
 extern "C" void __air_write_texture_buffer_1d_u_v4i32(__MSL_DEVICE _texture_buffer_1d_t *, uint, uint4, int) __AIR("air.write_texture_buffer_1d.u.v4i32");
 __attribute__((always_inline)) inline void __write_buffer(__MSL_DEVICE _texture_buffer_1d_t * t, uint4 v, uint c, int acc) { __air_write_texture_buffer_1d_u_v4i32(t, c, v, acc); }
 extern "C" uint __air_get_width_texture_buffer_1d(__MSL_DEVICE _texture_buffer_1d_t *) __AIR("air.get_width_texture_buffer_1d");
@@ -325,7 +465,11 @@ template <class T, access A = access::read __MSL_TEXTURE_PARAMS> struct texture_
 };
 extern "C" __ret_f32 __air_sample_depth_2d_f32(__MSL_DEVICE _depth_2d_t *, __MSL_CONSTANT _sampler_t *, int, float2, bool, int2, bool, float, float, int) __AIR("air.sample_depth_2d.f32");
 extern "C" __ret_f32 __air_sample_compare_depth_2d_f32(__MSL_DEVICE _depth_2d_t *, __MSL_CONSTANT _sampler_t *, int, float2, float, bool, int2, bool, float, float, int) __AIR("air.sample_compare_depth_2d.f32");
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_f32 __air_read_depth_2d_f32(__MSL_DEVICE _depth_2d_t *, __MSL_CONSTANT _sampler_t *, int, uint2, uint2, uint, int) __AIR("air.read_depth_2d.f32");
+#else
+extern "C" __ret_f32 __air_read_depth_2d_f32(__MSL_DEVICE _depth_2d_t *, int, uint2, uint, int) __AIR("air.read_depth_2d.f32");
+#endif
 extern "C" __ret_v4f32 __air_gather_depth_2d_v4f32(__MSL_DEVICE _depth_2d_t *, __MSL_CONSTANT _sampler_t *, int, float2, bool, int2, int) __AIR("air.gather_depth_2d.v4f32");
 extern "C" __ret_v4f32 __air_gather_compare_depth_2d_f32(__MSL_DEVICE _depth_2d_t *, __MSL_CONSTANT _sampler_t *, int, float2, float, bool, int2, int) __AIR("air.gather_compare_depth_2d.f32");
 extern "C" uint __air_get_width_depth_2d(__MSL_DEVICE _depth_2d_t *, uint) __AIR("air.get_width_depth_2d");
@@ -336,7 +480,11 @@ template <class T, access A = access::sample __MSL_TEXTURE_PARAMS> struct depth2
   __attribute__((always_inline)) float sample(sampler s, float2 c, level l, int2 o = int2{}) const { return __air_sample_depth_2d_f32(__t, s.__s, 1, c, true, o, true, l.lod, 0.0f, 0).v; }
   __attribute__((always_inline)) float sample_compare(sampler s, float2 c, float r, int2 o = int2{}) const { return __air_sample_compare_depth_2d_f32(__t, s.__s, 1, c, r, true, o, false, 0.0f, 0.0f, 0).v; }
   __attribute__((always_inline)) float sample_compare(sampler s, float2 c, float r, level l, int2 o = int2{}) const { return __air_sample_compare_depth_2d_f32(__t, s.__s, 1, c, r, true, o, true, l.lod, 0.0f, 0).v; }
+#if __MSL_AIR_MINOR >= 8
   __attribute__((always_inline)) float read(uint2 c, uint lod = 0) const { return __air_read_depth_2d_f32(__t, __air_get_read_sampler(), 1, c, uint2{}, lod, int(A)).v; }
+#else
+  __attribute__((always_inline)) float read(uint2 c, uint lod = 0) const { return __air_read_depth_2d_f32(__t, 1, c, lod, int(A)).v; }
+#endif
   __attribute__((always_inline)) float4 gather(sampler s, float2 c, int2 o = int2{}) const { return __air_gather_depth_2d_v4f32(__t, s.__s, 1, c, true, o, 0).v; }
   __attribute__((always_inline)) float4 gather_compare(sampler s, float2 c, float r, int2 o = int2{}) const { return __air_gather_compare_depth_2d_f32(__t, s.__s, 1, c, r, true, o, 0).v; }
   __attribute__((always_inline)) uint get_width(uint lod = 0) const { return __air_get_width_depth_2d(__t, lod); }
@@ -358,10 +506,18 @@ template <class T, access A = access::sample __MSL_TEXTURE_PARAMS> struct depthc
   __attribute__((always_inline)) float sample(sampler s, float3 c) const { return __air_sample_depth_cube_f32(__t, s.__s, 1, c, false, 0.0f, 0.0f, 0).v; }
   __attribute__((always_inline)) float sample_compare(sampler s, float3 c, float r) const { return __air_sample_compare_depth_cube_f32(__t, s.__s, 1, c, r, false, 0.0f, 0.0f, 0).v; }
 };
+#if __MSL_AIR_MINOR >= 8
 extern "C" __ret_f32 __air_read_depth_2d_ms_f32(__MSL_DEVICE _depth_2d_ms_t *, __MSL_CONSTANT _sampler_t *, int, uint2, uint, int) __AIR("air.read_depth_2d_ms.f32");
+#else
+extern "C" __ret_f32 __air_read_depth_2d_ms_f32(__MSL_DEVICE _depth_2d_ms_t *, int, uint2, uint, int) __AIR("air.read_depth_2d_ms.f32");
+#endif
 extern "C" uint __air_get_num_samples_depth_2d_ms(__MSL_DEVICE _depth_2d_ms_t *) __AIR("air.get_num_samples_depth_2d_ms");
 template <class T, access A = access::read __MSL_TEXTURE_PARAMS> struct depth2d_ms {
   __MSL_DEVICE _depth_2d_ms_t *__t;
+#if __MSL_AIR_MINOR >= 8
   __attribute__((always_inline)) float read(uint2 c, uint smp) const { return __air_read_depth_2d_ms_f32(__t, __air_get_read_sampler(), 1, c, smp, int(A)).v; }
+#else
+  __attribute__((always_inline)) float read(uint2 c, uint smp) const { return __air_read_depth_2d_ms_f32(__t, 1, c, smp, int(A)).v; }
+#endif
   __attribute__((always_inline)) uint get_num_samples() const { return __air_get_num_samples_depth_2d_ms(__t); }
 };

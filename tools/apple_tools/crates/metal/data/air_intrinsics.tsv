@@ -527,39 +527,67 @@ air.quad_sum.u.v4i32	<4 x i32>	<4 x i32>	convergent mustprogress nounwind willre
 air.quad_sum.v4f16	<4 x half>	<4 x half>	convergent mustprogress nounwind willreturn
 air.quad_sum.v4f32	<4 x float>	<4 x float>	convergent mustprogress nounwind willreturn
 air.read_depth_2d.f32	{ float, i8 }	%struct._depth_2d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, <2 x i32>, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_depth_2d.f32	{ float, i8 }	%struct._depth_2d_t addrspace(1)* nocapture readonly, i32, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_depth_2d_ms.f32	{ float, i8 }	%struct._depth_2d_ms_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_depth_2d_ms.f32	{ float, i8 }	%struct._depth_2d_ms_t addrspace(1)* nocapture readonly, i32, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_1d.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_1d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_1d.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_1d_t addrspace(1)* nocapture readonly, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_1d.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_1d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_1d.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_1d_t addrspace(1)* nocapture readonly, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_1d.v4f16	{ <4 x half>, i8 }	%struct._texture_1d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_1d.v4f16	{ <4 x half>, i8 }	%struct._texture_1d_t addrspace(1)* nocapture readonly, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_1d.v4f32	{ <4 x float>, i8 }	%struct._texture_1d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_1d.v4f32	{ <4 x float>, i8 }	%struct._texture_1d_t addrspace(1)* nocapture readonly, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_1d_array.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_1d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_1d_array.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_1d_array_t addrspace(1)* nocapture readonly, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_1d_array.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_1d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_1d_array.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_1d_array_t addrspace(1)* nocapture readonly, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_1d_array.v4f16	{ <4 x half>, i8 }	%struct._texture_1d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_1d_array.v4f16	{ <4 x half>, i8 }	%struct._texture_1d_array_t addrspace(1)* nocapture readonly, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_1d_array.v4f32	{ <4 x float>, i8 }	%struct._texture_1d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_1d_array.v4f32	{ <4 x float>, i8 }	%struct._texture_1d_array_t addrspace(1)* nocapture readonly, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d.v4f16	{ <4 x half>, i8 }	%struct._texture_2d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d.v4f16	{ <4 x half>, i8 }	%struct._texture_2d_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d.v4f32	<4 x float>	%struct._texture_2d_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d.v4f32	{ <4 x float>, i8 }	%struct._texture_2d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d.v4f32	{ <4 x float>, i8 }	%struct._texture_2d_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d_array.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d_array.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_array_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d_array.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d_array.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_array_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d_array.v4f16	{ <4 x half>, i8 }	%struct._texture_2d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d_array.v4f16	{ <4 x half>, i8 }	%struct._texture_2d_array_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d_array.v4f32	{ <4 x float>, i8 }	%struct._texture_2d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d_array.v4f32	{ <4 x float>, i8 }	%struct._texture_2d_array_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d_ms.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_ms_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d_ms.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_ms_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d_ms.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_ms_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d_ms.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_2d_ms_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d_ms.v4f16	{ <4 x half>, i8 }	%struct._texture_2d_ms_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d_ms.v4f16	{ <4 x half>, i8 }	%struct._texture_2d_ms_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_2d_ms.v4f32	{ <4 x float>, i8 }	%struct._texture_2d_ms_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_2d_ms.v4f32	{ <4 x float>, i8 }	%struct._texture_2d_ms_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_3d.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_3d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <3 x i32>, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_3d.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_3d_t addrspace(1)* nocapture readonly, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_3d.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_3d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <3 x i32>, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_3d.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_3d_t addrspace(1)* nocapture readonly, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_3d.v4f16	{ <4 x half>, i8 }	%struct._texture_3d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <3 x i32>, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_3d.v4f16	{ <4 x half>, i8 }	%struct._texture_3d_t addrspace(1)* nocapture readonly, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_3d.v4f32	<4 x float>	%struct._texture_3d_t addrspace(1)* nocapture readonly, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_3d.v4f32	{ <4 x float>, i8 }	%struct._texture_3d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <3 x i32>, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_3d.v4f32	{ <4 x float>, i8 }	%struct._texture_3d_t addrspace(1)* nocapture readonly, <3 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_buffer_1d.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_buffer_1d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_buffer_1d.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_buffer_1d_t addrspace(1)* nocapture readonly, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_buffer_1d.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_buffer_1d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_buffer_1d.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_buffer_1d_t addrspace(1)* nocapture readonly, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_buffer_1d.v4f16	{ <4 x half>, i8 }	%struct._texture_buffer_1d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_buffer_1d.v4f16	{ <4 x half>, i8 }	%struct._texture_buffer_1d_t addrspace(1)* nocapture readonly, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.read_texture_buffer_1d.v4f32	{ <4 x float>, i8 }	%struct._texture_buffer_1d_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_buffer_1d.v4f32	{ <4 x float>, i8 }	%struct._texture_buffer_1d_t addrspace(1)* nocapture readonly, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
 air.rint.f16	half	half	mustprogress nofree nosync nounwind readnone willreturn
 air.rint.v2f16	<2 x half>	<2 x half>	mustprogress nofree nosync nounwind readnone willreturn
 air.rint.v3f16	<3 x half>	<3 x half>	mustprogress nofree nosync nounwind readnone willreturn

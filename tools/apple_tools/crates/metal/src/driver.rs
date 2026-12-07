@@ -118,6 +118,8 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         // unless -fms-extensions, whose only other predefines are the two undone here
         c.args(["-E", "-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-nostdinc++", "-fms-extensions", "-U_WCHAR_T_DEFINED", "-U_NATIVE_WCHAR_T_DEFINED", "-I"]).arg(&inc).args(["-include", "metal_stdlib", "-I"]).arg(&src_dir);
         c.arg(format!("-D__METAL_VERSION__={}", lang.0 * 100 + lang.1 * 10));
+        // the AIR version, for lowerings that changed with it (texture reads)
+        c.arg(format!("-D__MSL_AIR_MINOR={}", air.1));
         match o.target.os.as_str() {
             "macosx" => {
                 c.arg("-D__METAL_MACOS__").arg("-D__MSL_TARGET_MACOS");

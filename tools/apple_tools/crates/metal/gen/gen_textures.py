@@ -91,21 +91,47 @@ def emit():
             if k in READ:
                 fn = '__air_read_%s_%s' % (air, sfx.replace('.', '_'))
                 if k == '2d_ms':
+                    out.append('#if __MSL_AIR_MINOR >= 8')
                     out.append('extern "C" %s %s(%s, __MSL_CONSTANT _sampler_t *, uint2, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, air, sfx))
                     out.append('%s inline %s __read_%s(%s t, uint2 c, uint smp, int acc, %s) { return %s(t, __air_get_read_sampler(), c, smp, acc).v; }' % (AI, V, k, h, T, fn))
+                    out.append('#else')
+                    out.append('extern "C" %s %s(%s, uint2, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, air, sfx))
+                    out.append('%s inline %s __read_%s(%s t, uint2 c, uint smp, int acc, %s) { return %s(t, c, smp, acc).v; }' % (AI, V, k, h, T, fn))
+                    out.append('#endif')
                 elif k == 'buffer':
+                    out.append('#if __MSL_AIR_MINOR >= 8')
                     out.append('extern "C" %s %s(%s, __MSL_CONSTANT _sampler_t *, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, air, sfx))
                     out.append('%s inline %s __read_%s(%s t, uint c, int acc, %s) { return %s(t, __air_get_read_sampler(), c, acc).v; }' % (AI, V, k, h, T, fn))
+                    out.append('#else')
+                    out.append('extern "C" %s %s(%s, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, air, sfx))
+                    out.append('%s inline %s __read_%s(%s t, uint c, int acc, %s) { return %s(t, c, acc).v; }' % (AI, V, k, h, T, fn))
+                    out.append('#endif')
                 elif k in ('1d', '1d_array'):
                     a = ', uint' if arr else ''
+                    out.append('#if __MSL_AIR_MINOR >= 8')
                     out.append('extern "C" %s %s(%s, __MSL_CONSTANT _sampler_t *, uint%s, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, a, air, sfx))
                     out.append('%s inline %s __read_%s(%s t, uint c%s, uint lod, int acc, %s) { return %s(t, __air_get_read_sampler(), c%s, lod, acc).v; }'
                                % (AI, V, k, h, ', uint a' if arr else '', T, fn, ', a' if arr else ''))
+                    out.append('#else')
+                    out.append('extern "C" %s %s(%s, uint%s, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, a, air, sfx))
+                    out.append('%s inline %s __read_%s(%s t, uint c%s, uint lod, int acc, %s) { return %s(t, c%s, lod, acc).v; }'
+                               % (AI, V, k, h, ', uint a' if arr else '', T, fn, ', a' if arr else ''))
+                    out.append('#endif')
                 else:
                     a = ', uint' if arr else ''
+                    # AIR 2.8 (__MSL_AIR_MINOR 8) reads through the read sampler with a second coordinate (macOS 26
+                    # references); AIR 2.6 (iOS 17, macOS 14) without either (ios17 references:
+                    # 2d, 2d uint, 3d). 2.7 unprobed; the 1d, buffer and multisample forms at 2.6
+                    # follow the pattern, unprobed.
+                    out.append('#if __MSL_AIR_MINOR >= 8')
                     out.append('extern "C" %s %s(%s, __MSL_CONSTANT _sampler_t *, %s%s, %s, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, cr, a, cr, air, sfx))
                     out.append('%s inline %s __read_%s(%s t, %s c%s, uint lod, int acc, %s) { return %s(t, __air_get_read_sampler(), c%s, %s{}, lod, acc).v; }'
                                % (AI, V, k, h, cr, ', uint a' if arr else '', T, fn, ', a' if arr else '', cr))
+                    out.append('#else')
+                    out.append('extern "C" %s %s(%s, %s%s, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, cr, a, air, sfx))
+                    out.append('%s inline %s __read_%s(%s t, %s c%s, uint lod, int acc, %s) { return %s(t, c%s, lod, acc).v; }'
+                               % (AI, V, k, h, cr, ', uint a' if arr else '', T, fn, ', a' if arr else ''))
+                    out.append('#endif')
             if k in WRITE:
                 fn = '__air_write_%s_%s' % (air, sfx.replace('.', '_'))
                 if k == 'buffer':
@@ -191,7 +217,11 @@ def emit():
     out += [
         'extern "C" __ret_f32 __air_sample_depth_2d_f32(%s, %s, int, float2, bool, int2, bool, float, float, int) __AIR("air.sample_depth_2d.f32");' % (D2, S),
         'extern "C" __ret_f32 __air_sample_compare_depth_2d_f32(%s, %s, int, float2, float, bool, int2, bool, float, float, int) __AIR("air.sample_compare_depth_2d.f32");' % (D2, S),
+        '#if __MSL_AIR_MINOR >= 8',
         'extern "C" __ret_f32 __air_read_depth_2d_f32(%s, %s, int, uint2, uint2, uint, int) __AIR("air.read_depth_2d.f32");' % (D2, S),
+        '#else',
+        'extern "C" __ret_f32 __air_read_depth_2d_f32(%s, int, uint2, uint, int) __AIR("air.read_depth_2d.f32");' % D2,
+        '#endif',
         'extern "C" __ret_v4f32 __air_gather_depth_2d_v4f32(%s, %s, int, float2, bool, int2, int) __AIR("air.gather_depth_2d.v4f32");' % (D2, S),
         'extern "C" __ret_v4f32 __air_gather_compare_depth_2d_f32(%s, %s, int, float2, float, bool, int2, int) __AIR("air.gather_compare_depth_2d.f32");' % (D2, S),
         'extern "C" uint __air_get_width_depth_2d(%s, uint) __AIR("air.get_width_depth_2d");' % D2,
@@ -202,7 +232,11 @@ def emit():
         '  %s float sample(sampler s, float2 c, level l, int2 o = int2{}) const { return __air_sample_depth_2d_f32(__t, s.__s, 1, c, true, o, true, l.lod, 0.0f, 0).v; }' % AI,
         '  %s float sample_compare(sampler s, float2 c, float r, int2 o = int2{}) const { return __air_sample_compare_depth_2d_f32(__t, s.__s, 1, c, r, true, o, false, 0.0f, 0.0f, 0).v; }' % AI,
         '  %s float sample_compare(sampler s, float2 c, float r, level l, int2 o = int2{}) const { return __air_sample_compare_depth_2d_f32(__t, s.__s, 1, c, r, true, o, true, l.lod, 0.0f, 0).v; }' % AI,
+        '#if __MSL_AIR_MINOR >= 8',
         '  %s float read(uint2 c, uint lod = 0) const { return __air_read_depth_2d_f32(__t, __air_get_read_sampler(), 1, c, uint2{}, lod, int(A)).v; }' % AI,
+        '#else',
+        '  %s float read(uint2 c, uint lod = 0) const { return __air_read_depth_2d_f32(__t, 1, c, lod, int(A)).v; }' % AI,
+        '#endif',
         '  %s float4 gather(sampler s, float2 c, int2 o = int2{}) const { return __air_gather_depth_2d_v4f32(__t, s.__s, 1, c, true, o, 0).v; }' % AI,
         '  %s float4 gather_compare(sampler s, float2 c, float r, int2 o = int2{}) const { return __air_gather_compare_depth_2d_f32(__t, s.__s, 1, c, r, true, o, 0).v; }' % AI,
         '  %s uint get_width(uint lod = 0) const { return __air_get_width_depth_2d(__t, lod); }' % AI,
@@ -224,11 +258,19 @@ def emit():
         '  %s float sample(sampler s, float3 c) const { return __air_sample_depth_cube_f32(__t, s.__s, 1, c, false, 0.0f, 0.0f, 0).v; }' % AI,
         '  %s float sample_compare(sampler s, float3 c, float r) const { return __air_sample_compare_depth_cube_f32(__t, s.__s, 1, c, r, false, 0.0f, 0.0f, 0).v; }' % AI,
         '};',
+        '#if __MSL_AIR_MINOR >= 8',
         'extern "C" __ret_f32 __air_read_depth_2d_ms_f32(%s, %s, int, uint2, uint, int) __AIR("air.read_depth_2d_ms.f32");' % (DMS, S),
+        '#else',
+        'extern "C" __ret_f32 __air_read_depth_2d_ms_f32(%s, int, uint2, uint, int) __AIR("air.read_depth_2d_ms.f32");' % DMS,
+        '#endif',
         'extern "C" uint __air_get_num_samples_depth_2d_ms(%s) __AIR("air.get_num_samples_depth_2d_ms");' % DMS,
         'template <class T, access A = access::read __MSL_TEXTURE_PARAMS> struct depth2d_ms {',
         '  %s__t;' % DMS,
+        '#if __MSL_AIR_MINOR >= 8',
         '  %s float read(uint2 c, uint smp) const { return __air_read_depth_2d_ms_f32(__t, __air_get_read_sampler(), 1, c, smp, int(A)).v; }' % AI,
+        '#else',
+        '  %s float read(uint2 c, uint smp) const { return __air_read_depth_2d_ms_f32(__t, 1, c, smp, int(A)).v; }' % AI,
+        '#endif',
         '  %s uint get_num_samples() const { return __air_get_num_samples_depth_2d_ms(__t); }' % AI,
         '};',
     ]
