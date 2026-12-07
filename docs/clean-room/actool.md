@@ -486,11 +486,12 @@ and every icon set in the examples:
   catalogs of the 350-catalog comparison with BITMAPKEYS. The 14 of them
   that CoreFoundation's own growth missed all have atlases, identifiers
   sharing a bucket, and a count at or past a capacity, so where the table
-  grew shows. The same holds through every growth up to 1,000 entries
+  grew shows. The same holds through every growth up to 6,000 entries
   (41 catalogs of random names at 51 to 673 entries, three at each
-  growth, the 52 and 85 to 88 this comparison left open among them, and 18
-  of 126 to 1,000 colour sets); more than 1,000 aren't pinned and are
-  refused.
+  growth, the 52 and 85 to 88 this comparison left open among them, 18
+  of 126 to 1,000 colour sets, and catalogs of 1,001, 1,500, 2,047, 2,048,
+  2,500, 4,000 and 6,000 image sets and sprite atlases of 1,150 and 3,000
+  images, byte for byte); more than 6,000 aren't pinned and are refused.
 - Per (scale, idiom, subtype), images are taken largest area first, equal
   areas by name identifier. One of more than 18,050 px² × scale is not
   packed; neither is the only packable image of a group.
@@ -552,8 +553,9 @@ the last leaf's page where a leaf's four zero bytes are, then copies of
 those keys when the tree copies keys; the tree's header names it as the
 root. Reproduced, page by page and block by block, for every tree of 41
 probe catalogs of 127 to 1,000 colour sets (`RENDITIONS` and `FACETKEYS`
-paged from 511 entries, `BITMAPKEYS` from 127). More than one index page
-isn't established and is refused.
+paged from 511 entries, `BITMAPKEYS` from 127) and of catalogs of 1,001 to
+6,000 image sets. More than one index page isn't established and is
+refused.
 
 Names whose identifiers (CoreUI's hash, above) are alike: Xcode takes the
 names in byte order (`compare:`, uppercase before lowercase) and gives a

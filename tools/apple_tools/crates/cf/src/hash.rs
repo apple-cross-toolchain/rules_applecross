@@ -79,11 +79,13 @@ pub fn number_table_order(values: &[i64]) -> Vec<usize> {
 }
 
 /// Whether [`number_table_order`] is established for `n` identifiers: up to
-/// 1,000, through every growth on the way (41 catalogs at 51 to 673, three
-/// at each growth, and 18 of 126 to 1,000 entries; the 52 and 85 to 88 the
-/// first comparison left open among them). Beyond that it isn't pinned.
+/// 6,000, through every growth on the way (41 catalogs at 51 to 673, three
+/// at each growth, 18 of 126 to 1,000 entries, the 52 and 85 to 88 the
+/// first comparison left open among them, and catalogs of 1,001, 1,150,
+/// 1,500, 2,047, 2,048, 2,500, 3,000, 4,000 and 6,000 identifiers, byte for
+/// byte). Beyond that it isn't pinned.
 pub fn number_table_order_established(n: usize) -> bool {
-    n <= 1000
+    n <= 6000
 }
 
 fn hashed_table_order(hashes: &[u64]) -> Vec<usize> {
