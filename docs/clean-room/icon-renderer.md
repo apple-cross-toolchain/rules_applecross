@@ -179,7 +179,7 @@ Open rounding items, each with its structure known and its last ulp not:
    (blur, specular, translucency) follow the same split; each is measured
    before it is written.
 
-## Landing status (2026-12-06, evening)
+## Landing status (2026-12-07, morning)
 
 The landing rule asks for a real document's sidecar byte for byte. Nothing
 reaches it yet; this is what does and does not. Logan's decision of
@@ -217,16 +217,16 @@ while the byte-exact items below stay open.
 
 | Document, appearance, size | exact half | within one level |
 |---|---|---|
-| disc, iOS Any 1024 (of 65,536) | 65,041 (99.2%) | 65,481 (99.9%) |
-| disc, iOS Dark 1024 | 61,538 (93.9%) | 65,492 (99.9%) |
-| disc, iOS Tintable 1024 | 65,078 (99.3%) | 65,467 (99.9%) |
-| Visor, iOS Any 1024, captured inputs | 64,406 (98.3%) | 65,384 (99.8%) |
-| Visor, iOS Any 1024, everything derived | 63,150 (96.4%) | 65,013 (99.2%) |
-| disc, macOS 1024 (of 42,436) | 41,910 (98.8%) | 42,374 (99.9%) |
-| disc, macOS 512 | 41,866 (98.7%) | 42,191 (99.4%) |
-| disc, macOS 256 (of 43,264) | 42,306 (97.8%) | 42,955 (99.3%) |
-| disc, macOS 128 (of 10,816) | 10,431 (96.4%) | 10,607 (98.1%) |
-| disc, macOS 64 (of 2,704) | 2,555 (94.5%) | 2,617 (96.8%) |
+| disc, iOS Any 1024 (of 65,536) | 65,153 (99.4%) | 65,513 (99.96%) |
+| disc, iOS Dark 1024 | 62,778 (95.8%) | 65,536 (100%) |
+| disc, iOS Tintable 1024 | 65,168 (99.4%) | 65,497 (99.9%) |
+| Visor, iOS Any 1024, captured inputs | 64,854 (99.0%) | 65,485 (99.9%) |
+| Visor, iOS Any 1024, everything derived | 63,440 (96.8%) | 65,098 (99.3%) |
+| disc, macOS 1024 (of 42,436) | 41,995 (99.0%) | 42,408 (99.9%) |
+| disc, macOS 512 | 41,935 (98.8%) | 42,229 (99.5%) |
+| disc, macOS 256 (of 43,264) | 42,560 (98.4%) | 43,024 (99.4%) |
+| disc, macOS 128 (of 10,816) | 10,515 (97.2%) | 10,628 (98.3%) |
+| disc, macOS 64 (of 2,704) | 2,596 (96.0%) | 2,626 (97.1%) |
 
 A half-ulp error flips the 8-bit output level about one time in eight, so
 the half column bounds the byte-exact fraction and the within-one column
@@ -235,49 +235,46 @@ bounds a tolerance mode.
 ### What is missing, by pixel class
 
 1. Body rows (about 1% of the canvas, one half ulp): 7% of the interior
-   rows take a weight one ulp off the chain `x = F(v' H(t))`, `k = H(H(aa aa)
-   bb)`; no rounding placement, smoothstep arrangement, row-parameter
-   definition (half, f32, texture coordinates of the layer, canvas or field)
-   or translucency within ±0.2% fits every row, and the body draw's uniform
-   block holds no table. Needs an input we do not see.
+   rows take a weight one ulp off. The row parameter is now known to come
+   from the layer quad's UV mapping (the body draw's uniforms carry 512 over
+   the layer's height and the UV centre; eight probe documents), but no
+   closed form of it fits more than 87.6% of rows, and scaled layers only
+   84–89%.
 2. The edge zone (within 25.8 units of the boundary, about 2% of the
-   canvas): the edge factor read in half from the field value gives 80% of
-   those pixels exact, the rest one or two half ulps.
-3. Outside anti-aliased pixels (0.4% of the canvas): the body weighs them
-   by cov (1 + |d| (0.3065 + 0.1686 ny + 0.0316 ny²)), a fit on the disc's
-   body-draw replay (residual at the measurement's noise) that holds on the
-   rectangle; the form is empirical and the body's own last ulps remain.
-4. Visor's shadow ring: solved; it was the glow's anti-aliasing reaching
-   half a pixel outside (above). The ring is exact.
-5. Derived inputs: the field as exact geometry (94% of inside texels exact,
-   99.9% within a half ulp) against Xcode's jump flood with its seed rule;
-   the shadow within one level on 92.5% of its pixels (the downsample
-   filter is softer than a box). Together they cost Visor 1,048 exact
-   pixels of 65,536.
+   canvas): the edge factor read in half from the field value gives 77% of
+   those pixels exact at the 410 scale (409.6, the rims' scale, is worse).
+3. The rim band's last ulps: after its 409.6 distance scale and its
+   anti-aliased edges, 92% of the band's replay pixels are exact; what is
+   left is sub-percent in the amplitude and decay with no clean structure.
+4. The glow's last four field levels of 917, and Dark's background ramp on
+   58 of 686 pinned rows (its start 102.4 over 819.3 fits the rest).
+5. Derived inputs: the jump flood's seeds are now pinned for partial pixels
+   (direction the Sobel gradient of the alphas, length the straight-edge
+   area inversion at that angle, capped at 15/32), but the field built from
+   them is only 78% exact near the edge against 75% for exact geometry, so
+   the flood's own choices are not yet reproduced; the shadow within one
+   level on 92.5% of its pixels (the downsample kernel's shape is not what
+   limits it). Together they cost Visor about 1,000 exact pixels of 65,536.
 6. Analytic primitives (`<circle>`, `<ellipse>`, `<rect>`): Xcode draws them
    with a smoothstep of distance over fwidth plus a GPU vertex-snapping
    shift; 28% exact. Curve flattening of paths is unmeasured.
-7. Dark's body (93.7% exact half) and the small macOS sizes, where the body
-   reads a 10-bit field.
+7. Scaled layers: their raster is one pixel larger than the geometry about a
+   centre half a pixel up and left (measured with content edges on whole
+   pixels only); the small macOS sizes read a 10-bit field.
 
 ### A tolerance mode
 
-The two items that put pixels more than one level off (3 and 4) are closed:
-Any documents with path layers at 1024 are within one level on 99.8–99.9%
-of pixels from captured inputs and on 99.2% everything derived (the shadow's
-last level and the field's seeds cost the rest). That mode ships behind the
-relaxed flag (Logan's decision). Byte-exactness additionally needs items 1,
-2 and 5, the rim band's last ulp (about 1,100 of Visor's pixels one ulp off
-in the rim light and rim draws; the band model runs 0.1% low, growing with
-the lit angle), and the glow's last four field levels (its value per level
-is a single half, 913 of 917 levels reproduced by the chain d in half,
-(d/59.98)² in f32, exp rounded to half, times H(0.03)).
+The within-one-level mode ships behind the relaxed flag (Logan's decision of
+2026-12-06). Any documents with path layers at 1024 are within one level on
+99.9% of pixels from captured inputs (Dark on every sampled pixel) and on
+99.3% everything derived. Byte-exactness additionally needs items 1, 2 and 5
+above, and the band's and glow's last ulps.
 
-The chain after the GPU ships (Logan's decision of 2026-12-06, like the rim
-source fields): the measured vImage linearisation tables and encode
+The chain after the GPU ships too (Logan's decision of 2026-12-06, like the
+rim source fields): the measured vImage linearisation tables and encode
 thresholds for both 16-bit conversions, the exact f32 matrices, ImageIO's
 rounding and the 127 x 127 ordered dither tile, LZFSE-compressed in
 `data/glass` (650 KB). From Visor's captured composite it gives Xcode's own
 8-bit image with 0 of 1,048,576 pixels differing; the relaxed rendering of
 Visor's document from its SVGs alone is byte-exact against that image on
-97.1% of pixels.
+97.7% of pixels.
