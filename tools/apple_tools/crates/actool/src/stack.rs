@@ -127,19 +127,22 @@ fn stack_rendition(stack: &Stack, width: u32, height: u32, layout: u16, layers: 
     }
 }
 
-/// tvOS's radiosity image (docs/clean-room/actool.md): on a canvas 80 px
-/// larger than the stack, the composite's lower two thirds 40 px in from
-/// the left and the top, blurred (a Gaussian of 20 px to 40 px each side,
-/// in 14-bit weights rounded down, across then down, rounding to 8 bits
-/// after each), then per 32 px cell its 8 px blocks' sums weighed
-/// -1331, 1843, 1843, -1331 (in 1/1024) each way: 16-bit
-/// signed BGRA, 64 to a level. Xcode's rounding of values close to a whole
-/// number is not established; when `strict`, a stack with any such
-/// value is refused.
-fn radiosity(flat: &[u8], width: usize, height: usize, strict: bool) -> Result<Vec<u8>, String> {
+/// tvOS's radiosity image (docs/clean-room/actool.md), as Xcode computes
+/// it: on a canvas 80 px larger than the stack, the composite's lower two
+/// thirds 40 px in from the left and the top, blurred by vImage (a Gaussian
+/// of 40 px each side in 14-bit weights rounded down, across then down,
+/// rounding to 8 bits after each pass); then each 32 px cell is the pixels'
+/// weighted sum in single precision: the rows accumulated top to bottom
+/// with fused multiply-adds (vDSP_vsma) at the cubic's weights 0.224975064
+/// and -0.162475064 per block of 8, then the columns left to right the same
+/// way, times 64, truncated to 16 bits. Traced and measured on 487 stacks
+/// (every cell exact).
+fn radiosity(flat: &[u8], width: usize, height: usize) -> Vec<u8> {
     const MARGIN: usize = 40;
     const CELL: usize = 32;
     const R: isize = 40;
+    // The cubic's weights per pixel of a block of 8: Xcode's single-precision constants (1.7998005 / 8 and -1.2998005 / 8).
+    const W8: [f32; 4] = [-0.162475064, 0.224975064, 0.224975064, -0.162475064];
     let (cw, ch) = (width + 2 * MARGIN, height + 2 * MARGIN);
     let top = height / 3;
     let gauss: Vec<f64> = (-R..=R).map(|d| (-(d * d) as f64 / 800.0).exp()).collect();
@@ -161,11 +164,7 @@ fn radiosity(flat: &[u8], width: usize, height: usize, strict: bool) -> Result<V
         }
         out
     };
-    const W: [i64; 4] = [-1331, 1843, 1843, -1331];
-    // Levels of flat cells Xcode stores as 64 * level - 1 (measured).
-    const FLAT_ONE_LESS: [i64; 36] = [3, 6, 12, 24, 37, 47, 48, 71, 74, 77, 93, 94, 95, 96, 103, 105, 129, 142, 143, 147, 148, 149, 154, 155, 185, 186, 187, 188, 189, 190, 192, 193, 206, 209, 210, 249];
     let mut cells = vec![[0i16; 4]; (cw / CELL) * (ch / CELL)];
-    let mut at_risk = 0;
     for c in 0..4 {
         let mut canvas = vec![0u8; cw * ch];
         for y in top..height {
@@ -176,45 +175,22 @@ fn radiosity(flat: &[u8], width: usize, height: usize, strict: bool) -> Result<V
         let blurred = blur(&blur(&canvas, true), false);
         for gy in 0..ch / CELL {
             for gx in 0..cw / CELL {
-                let mut sum = 0i64;
-                let mut blocks = [0i64; 16];
-                for by in 0..4 {
-                    for bx in 0..4 {
-                        let mut block = 0i64;
-                        for y in 0..8 {
-                            for x in 0..8 {
-                                block += blurred[(gy * CELL + 8 * by + y) * cw + gx * CELL + 8 * bx + x] as i64;
-                            }
-                        }
-                        blocks[4 * by + bx] = block;
-                        sum += W[by] * W[bx] * block;
+                // The rows, top to bottom, into one accumulator per column (vDSP_vsma: d = a * b + c, fused).
+                let mut acc = [0f32; CELL];
+                for y in 0..CELL {
+                    let wy = W8[y / 8];
+                    for (x, a) in acc.iter_mut().enumerate() {
+                        *a = wy.mul_add(blurred[(gy * CELL + y) * cw + gx * CELL + x] as f32, *a);
                     }
                 }
-                // Divided, truncating towards zero. Xcode computes this in
-                // floating point, in a way not established: flat cells of
-                // some levels come out one less (measured for every level),
-                // and a value close to a whole number can come out one more
-                // or less. Of 6,660 such values in 256,000 measured, none was
-                // further from it than 0.56 * 2^-24 of the terms' magnitude
-                // plus 0.002; values within 2 * 2^-24 of it plus 0.005 are
-                // refused. Values in (-1, 1) truncate to 0 either way.
-                let mut v = sum / (1 << 20);
-                let flat_level = blocks.iter().all(|b| *b == blocks[0]) && blocks[0] % 64 == 0;
-                if flat_level && FLAT_ONE_LESS.contains(&(blocks[0] / 64)) {
-                    v -= 1;
-                } else if !flat_level && strict && sum.abs() >= 1 << 19 {
-                    let magnitude: i64 = (0..16).map(|i| (W[i / 4] * W[i % 4]).abs() * blocks[i]).sum();
-                    let r = sum.rem_euclid(1 << 20);
-                    if std::cmp::min(r, (1 << 20) - r) << 23 <= magnitude + (5243 << 23) {
-                        at_risk += 1;
-                    }
+                // The columns, left to right, the same way; 64 to a level; truncated.
+                let mut s = 0f32;
+                for (x, a) in acc.iter().enumerate() {
+                    s = W8[x / 8].mul_add(*a, s);
                 }
-                cells[gy * (cw / CELL) + gx][c] = v as i16;
+                cells[gy * (cw / CELL) + gx][c] = (s * 64.0) as i16;
             }
         }
-    }
-    if at_risk > 0 {
-        return Err(format!("{at_risk} of this tvOS app icon's radiosity values are close enough to a whole number that Xcode's rounding of them, which this actool doesn't reproduce, could differ (docs/clean-room/actool.md); --config=relax_actool_tvos_radiosity accepts this actool's rounding"));
     }
     let mut body = Vec::new();
     body.extend((cw as u16).to_le_bytes());
@@ -231,12 +207,12 @@ fn radiosity(flat: &[u8], width: usize, height: usize, strict: bool) -> Result<V
     out.extend(6u32.to_le_bytes());
     out.extend((body.len() as u32).to_le_bytes());
     out.extend(body);
-    Ok(out)
+    out
 }
 
 /// A tvOS layered app icon (brand assets' primary app icon), `width` x
-/// `height` points at 1x; `strict` as for [`radiosity`].
-pub fn tv(stack: &Stack, width: usize, height: usize, strict: bool) -> Result<Vec<Rendition>, String> {
+/// `height` points at 1x.
+pub fn tv(stack: &Stack, width: usize, height: usize) -> Result<Vec<Rendition>, String> {
     if (width, height) != (400, 240) {
         return Err(format!("{}: tvOS app icons other than 400x240 are not supported by this actool", stack.name));
     }
@@ -253,7 +229,7 @@ pub fn tv(stack: &Stack, width: usize, height: usize, strict: bool) -> Result<Ve
     renditions.push(flattened(stack, &flat, width, height, 1, car::IDIOM_TV));
     renditions.push(Rendition {
         attrs: vec![(car::ATTR_SCALE, 1), (car::ATTR_IDIOM, car::IDIOM_TV), (car::ATTR_IDENTIFIER, id), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_RADIOSITY_IMAGE)],
-        csi: car::stack_image_csi("ZZZZRadiosityImage-1.0.0", width as u32 + 80, height as u32 + 80, 1, &radiosity(&flat, width, height, strict)?),
+        csi: car::stack_image_csi("ZZZZRadiosityImage-1.0.0", width as u32 + 80, height as u32 + 80, 1, &radiosity(&flat, width, height)),
     });
     Ok(renditions)
 }
@@ -302,4 +278,43 @@ pub fn vision(stack: &Stack) -> Result<Vec<Rendition>, String> {
         }
     }
     Ok(renditions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::radiosity;
+
+    /// The cells of a radiosity image: 15 x 10 of 4 i16 (B, G, R, A).
+    fn cells(image: &[u8]) -> Vec<[i16; 4]> {
+        let body = &image[16..];
+        (0..150).map(|i| { let at = 12 + 8 * i; [0, 1, 2, 3].map(|c| i16::from_le_bytes([body[at + 2 * c], body[at + 2 * c + 1]])) }).collect()
+    }
+
+    /// Xcode 27.2's interior cell of a flat 400x240 top layer of every red level (measured on 255 stacks):
+    /// 64 times the blurred level, one less for 35 of them (the single-precision accumulation's rounding).
+    #[test]
+    fn flat_levels_are_xcodes() {
+        const MEASURED: [i16; 255] = [64,128,191,256,320,383,448,512,576,640,704,767,832,896,960,1024,1088,1152,1216,1280,1344,1408,1472,1535,1600,1664,1728,1792,1856,1920,1984,2048,2112,2176,2240,2304,2367,2432,2496,2560,2624,2688,2752,2816,2880,2944,3007,3071,3136,3200,3264,3328,3392,3456,3520,3584,3648,3712,3776,3840,3904,3968,4032,4096,4160,4224,4288,4352,4416,4480,4543,4608,4672,4735,4800,4864,4927,4992,5056,5120,5184,5248,5312,5376,5440,5504,5568,5632,5696,5760,5824,5888,5951,6015,6079,6143,6208,6272,6336,6400,6464,6528,6591,6656,6719,6784,6848,6912,6976,7040,7104,7168,7232,7296,7360,7424,7488,7552,7616,7680,7744,7808,7872,7936,8000,8064,8128,8192,8255,8320,8384,8448,8512,8576,8640,8704,8768,8832,8896,8960,9024,9087,9151,9216,9280,9344,9407,9471,9535,9600,9664,9728,9792,9855,9919,9984,10048,10112,10176,10240,10304,10368,10432,10496,10560,10624,10688,10752,10816,10880,10944,11008,11072,11136,11200,11264,11328,11392,11456,11520,11584,11648,11712,11776,11839,11903,11967,12031,12095,12159,12224,12287,12351,12416,12480,12544,12608,12672,12736,12800,12864,12928,12992,13056,13120,13183,13248,13312,13375,13439,13439,13439,13504,13568,13632,13696,13760,13824,13888,13952,14016,14080,14144,14208,14272,14336,14400,14464,14528,14592,14656,14720,14784,14848,14912,14976,15040,15104,15168,15232,15296,15360,15424,15488,15552,15616,15680,15744,15808,15872,15935,16000,16064,16128,16192];
+        // Every level of the one-less set's odd generators and their doubles, the blur's drop at 211, and some plain ones.
+        for u in [1u8, 2, 3, 5, 6, 12, 24, 37, 47, 48, 64, 71, 77, 93, 96, 100, 103, 105, 127, 128, 129, 142, 149, 155, 185, 190, 192, 193, 200, 206, 209, 210, 211, 212, 230, 249, 255] {
+            let want = &MEASURED[u as usize - 1];
+            let flat: Vec<u8> = (0..400 * 240).flat_map(|_| [u.wrapping_mul(3), 255 - u, u, 255]).collect(); // premultiplied BGRA, as flatten() lays it out
+            let cells = cells(&radiosity(&flat, 400, 240));
+            for gy in 3..5 {
+                for gx in 3..12 {
+                    assert_eq!(cells[gy * 15 + gx][2], *want, "level {u} cell {gy},{gx}");
+                }
+            }
+        }
+    }
+
+    /// Xcode 27.2's red cells of a horizontal gradient (0 to 255 across 400 px): every one, including the
+    /// whole-number cells it stores one less.
+    #[test]
+    fn gradient_cells_are_xcodes() {
+        const MEASURED: [i16; 150] = [33,43,13,54,28,18,124,64,90,52,97,66,179,111,68,54,271,1118,2080,3000,3913,4854,5772,6701,7670,8604,9512,11062,8135,126,-52,309,1612,3041,4394,5765,7080,8583,9954,11278,12653,14053,16237,11903,249,-52,300,1559,2883,4192,5485,6804,8107,9426,10720,12027,13343,15459,11330,197,-52,300,1559,2883,4192,5485,6804,8107,9426,10720,12027,13343,15459,11330,197,-86,266,1564,2843,4140,5438,6803,7949,9270,10571,11890,13170,15408,11160,147,-107,21,451,773,1200,1569,1914,2312,2675,3042,3412,3794,4445,3183,48,0,-6,-81,-169,-237,-286,-414,-440,-484,-555,-648,-655,-892,-623,-57,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+        let flat: Vec<u8> = (0..240).flat_map(|_| (0..400).flat_map(|x| [100, (255 - x * 255 / 399) as u8, (x * 255 / 399) as u8, 255])).collect(); // BGRA
+        let got: Vec<i16> = cells(&radiosity(&flat, 400, 240)).iter().map(|c| c[2]).collect();
+        assert_eq!(got, MEASURED.to_vec());
+    }
 }

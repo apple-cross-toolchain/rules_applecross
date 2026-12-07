@@ -60,9 +60,9 @@ can see the evidence for what each tool writes.
 ## Deviations
 
 The tools are strict by default: their output is byte-identical to Xcode's,
-or the build fails on the input. Known gaps are on each page; the largest are
-tvOS's radiosity image and Icon Composer documents ([actool.md](actool.md);
-the design for drawing them in actool: [icon-renderer.md](icon-renderer.md)).
+or the build fails on the input. Known gaps are on each page; the largest is
+Icon Composer documents' flattened images ([actool.md](actool.md); the
+design for drawing them in actool: [icon-renderer.md](icon-renderer.md)).
 Each deviation from Xcode's output that a tool can make instead is accepted
 on its own, by a `--config=relax_*` in `.bazelrc` (an `--action_env` of
 `RULES_APPLECROSS_RELAX_<DEVIATION>=1`), so a project accepts only the ones
@@ -70,8 +70,7 @@ it can live with; `--config=relaxed` accepts them all. The table is in the
 top-level [README.md](../../README.md#byte-identical-output):
 - `actool`: Icon Composer documents' flattened images (their layers are
   Xcode's); vector images' bitmaps, drawn by resvg and hayro, and PDFs
-  stored as they are; tvOS radiosity images
-  that may round apart from Xcode's; images stored as it chooses where
+  stored as they are; images stored as it chooses where
   Xcode's choice isn't established (atlas splits, dmp2 streams, bitmap key
   order: [actool.md](actool.md#storage-xcodes-choice-isnt-established-for));
   catalogs it can't reproduce handed to xcbuild's actool

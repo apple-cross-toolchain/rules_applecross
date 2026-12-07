@@ -30,7 +30,8 @@ build:remote --action_env=PATH=external/+apple_cross_toolchain+apple_cross_toolc
 # Icon Composer documents: their layers are Xcode's, their flattened images
 # (rasters) this actool's.
 build:relax_actool_icon_composer --action_env=RULES_APPLECROSS_RELAX_ACTOOL_ICON_COMPOSER=1
-# tvOS app icons' radiosity images, whose rounding may differ from Xcode's.
+# tvOS app icons' radiosity images: no deviation since 2026-12-07 (they are
+# Xcode's byte for byte); kept so existing configurations still parse.
 build:relax_actool_tvos_radiosity --action_env=RULES_APPLECROSS_RELAX_ACTOOL_TVOS_RADIOSITY=1
 # Vector images (PDF, SVG): their bitmaps this actool's drawing, a PDF stored
 # as it is (Xcode draws them with CoreGraphics and writes the PDF again).

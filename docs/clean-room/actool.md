@@ -9,9 +9,8 @@ Also reproduced, for every catalog in the examples except tvOS's and
 visionOS's: `--platform iphonesimulator`, `watchsimulator` and `macosx`,
 app icon sets with an image per size (below), iOS image sets of PNG images
 (below), and catalogs that compile to nothing. visionOS's (`xrsimulator`: image stacks, below) is byte-identical
-too. tvOS's (`appletvsimulator`) is refused when strict, the default: its
-radiosity image can't be guaranteed to be Xcode's (below). Accepting that
-(`--config=relax_actool_tvos_radiosity`), the output is byte-identical to Xcode's.
+too, and so is tvOS's (`appletvsimulator`: a brand-asset image stack, whose
+radiosity image is computed as Xcode computes it, below).
 
 Outputs, all byte-identical to Xcode 27.0's for `examples/ios/CleanRoom`:
 `NAME60x60@2x.png` (iPhone), `NAME76x76@2x~ipad.png` (iPad), `Assets.car`
@@ -1736,43 +1735,31 @@ a diagonal (19 values), and the 233 pixels at the corners and the centre
 where they don't compose (using the texture's symmetries). That
 reproduces it byte for byte.
 
-The radiosity image: on a 480x320 canvas, the composite's lower two
-thirds (rows from a third of its height) 40 px in from the left and the
-top, each premultiplied channel blurred across and then down by a Gaussian
+The radiosity image, traced through Xcode's own calls (a logging library
+in actool's agent, 2026-12-07) and measured on 487 stacks: on a 480x320
+canvas, the composite's lower two thirds (rows from a third of its height)
+40 px in from the left and the top, each premultiplied channel blurred
+across and then down by `vImageConvolve_ARGB8888` with a Gaussian
 (`exp(-d^2 / 800)` for d from -40 to 40, as weights of `16384 * g / sum`
-rounded down, zero beyond the canvas, each pass `(sum + 8192) >> 14` and
-at most 255: what `vImageConvolve_Planar8` does with a divisor of 16384).
-Then each 32 px cell is 4x4 sums of its 8 px blocks weighed -1331, 1843,
-1843, -1331 (1/1024: the half floats of -1.3 and 1.8) each way, divided
-by 2^20 and truncated. Xcode 27.0 on an M4 Max and 27.1 on an M6 write
-the same radiosity image, and the same bytes on every run, so it depends
-neither on the GPU nor on timing.
-
-That is exact but for Xcode's arithmetic, which is not established. A flat
-cell (16 equal blocks, of a level u) comes out 64u - 1 for 36 of the 255
-levels (a set closed under doubling, so it depends on the level's
-mantissa); actool has the set, measured for every level. Other values come
-out one more or one less when they are close to a whole number: of 256,000
-measured from about 550 stacks, 6,660 did, none further from it than 0.56 *
-2^-24 of the terms' magnitudes (the sum of the absolute weighed blocks)
-plus 0.002. Which ones do depends on the blocks, not only on the value:
-about half of 12,600 cells constructed to be whole numbers came out one
-less, and a pattern and its transpose almost always agree. No model tried
-reproduces that: single- and half-precision sums over blocks or pixels in
-every order (all 63 million for flat cells), separable passes, fused
-multiply-adds, products rounded before an exact sum, separate positive and
-negative sums, offsets, vImage's convolutions, Core Image's bicubic scaling,
-and Metal shaders with and without fast math.
-
-So when strict (the default), actool refuses a tvOS icon with any value
-within 2 * 2^-24 of its terms' magnitude plus 0.005 of a whole number
-(values in (-1, 1) excepted, which truncate to 0 either way). That refuses
-most icons, including the examples'. Relaxed,
-`--config=relax_actool_tvos_radiosity`
-(`RULES_APPLECROSS_RELAX_ACTOOL_TVOS_RADIOSITY=1`), it writes them anyway:
-the examples' icon is then byte-identical, and of 20 random three-layer
-stacks 13 were, the others one value off. What remains to find is how Xcode computes the
-cells; the measured cells and probes are described above.
+rounded down, divisor 16384, zero beyond the canvas: each pass
+`(sum + 8192) >> 14` and at most 255; this actool's blur reproduces vImage's
+output byte for byte). Then each row becomes single-precision floats
+(`vImageConvert_Planar8toPlanarF`, 0 to 255) and each 32 px cell is a
+bicubic sample of its 4x4 blocks of 8 px: the rows are accumulated top to
+bottom with fused multiply-adds (`vDSP_vsma`, one per pixel row into one
+accumulator per column) at the weight of the row's block, then the columns
+left to right the same way, times 64, truncated to 16 bits. The weights are
+Xcode's single-precision constants 0.224975064 and -0.162475064 per pixel
+(1.7998005 and -1.2998005 per block of 8: a Keys cubic with a = -10.4 at
+1.5 and 0.5, as a half-precision 1.7998 / -1.2998 would be, less 4.2e-6);
+with 24-bit weights the products round, which is what makes a flat cell of
+some levels come out 64u - 1 (36 of 255, the set closed under doubling) and
+a cell near a whole number land on either side. Every cell of every
+measured stack is exact (49,200 of batch one, 90,000 gradients, 255 flats),
+so tvOS icons compile strictly; `--config=relax_actool_tvos_radiosity` is
+accepted for compatibility and changes nothing. Xcode 27.0 on an M4 Max
+and 27.1 on an M6 write the same radiosity image, and the same bytes on
+every run: it is all CPU arithmetic.
 Grey layers (Xcode keeps them GA8), translucent visionOS layers,
 other brand asset roles and sizes, and layers small enough to pack into an
 atlas are refused.
