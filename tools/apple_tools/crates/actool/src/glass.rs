@@ -581,9 +581,17 @@ impl Glass<'_> {
             let ndl = nx * -0.7071 + ny * -0.7071;
             let p = self.rim;
             let dpx = dist / scale;
+            // the band's edges are anti-aliased on the pixel's fwidth of the distance, as the glow is (factor 1.2): the
+            // disc's and Visor's rim-light replays go from 73225 to 74908 of 84276 pixels exact (the ramps' feet remain)
+            let (qx, qy) = ((x + 1).min(fw - 1), (y + 1).min(fw - 1));
+            let (px, py) = (if x % 2 == 0 { qx + 1 } else { qx - 1 }, if y % 2 == 0 { qy + 1 } else { qy - 1 });
+            let rpx = self.field.rgb(px.min(fw - 1), qy)[0];
+            let rpy = self.field.rgb(qx, py.min(fw - 1))[0];
+            let wr = f(f(f(rpx - rf) * 409.6).abs() + f(f(rpy - rf) * 409.6).abs()) / scale;
+            let wr = if wr > 0.0 { wr } else { 1.0 };
             for (amp, cut) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)] {
-                let ri = clamp01(dpx - p.start + 0.5);
-                let ro = clamp01(p.start + p.width - dpx + 0.5);
+                let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
+                let ro = clamp01(0.5 + 1.2 * (p.start + p.width - dpx) / wr);
                 let dec = 1.0 - p.decay * (dpx - p.start) / p.width;
                 let ang = clamp01((ndl - cut) / (1.0 - cut));
                 let add = h(h(amp) * h(f(ri * ro * dec * ang)));
@@ -758,7 +766,7 @@ mod tests {
         let fields = IosFields::load();
         // the Python model with the rim fields, 2026-12-06 (step 4, of 65536): Any 64355 exact half, 99.55% within one level
         // the Python model, 2026-12-06: Any 64841 exact half, 99.02% exact in 8 bits, 99.75% within one level
-        let cases = [(Appearance::Any, "pass022-", "pass023-", 65000, 65400), (Appearance::Dark, "pass046-", "pass047-", 62500, 65400), (Appearance::Tintable, "pass070-", "pass071-", 65000, 65400)];
+        let cases = [(Appearance::Any, "pass022-", "pass023-", 65100, 65450), (Appearance::Dark, "pass046-", "pass047-", 62700, 65450), (Appearance::Tintable, "pass070-", "pass071-", 65100, 65450)];
         for (appearance, shadow_p, target_p, min_exact, min_within) in cases {
             let (shadow, target) = (read(&dir, shadow_p), read(&dir, target_p));
             let g = Glass {
@@ -812,20 +820,20 @@ mod tests {
         let (exact, within1, total) = score(&g, &target, 4);
         // the Python model, 2026-12-06: exact half 63780/65536, 97.89% exact in 8 bits, 99.31% within one level
         eprintln!("Visor iOS Any: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 64600 && within1 >= 65300);
+        assert!(exact >= 64800 && within1 >= 65400);
         // the same with this actool's raster of the three SVG layers in place of Xcode's pass 1
         let modelled = crate::pathraster::raster(&crate::pathraster::probe::visor(), (204, 204, 616, 624));
         let g = Glass { layer: HalfImage { width: 616, height: 624, data: &modelled }, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any from this actool's raster: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 64600 && within1 >= 65300);
+        assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
         let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&polys, 1024));
         let g = Glass { field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
-        assert!(exact >= 63000 && within1 >= 64900);
+        assert!(exact >= 63300 && within1 >= 65000);
     }
 
     /// Against Xcode's captured macOS passes when `GLASS_DUMPS_MAC` names the 1024 document's macOS capture folder:
@@ -835,11 +843,11 @@ mod tests {
         let Ok(dir) = std::env::var("GLASS_DUMPS_MAC") else { return };
         // (output, canvas, target, layer size, layer origin, layer, field, field is RGB10A2, shadow, composite, output, step, min exact, min within one level)
         let cases = [
-            (1024, 824, 832, 484, 170, "pass096-", "pass113-", false, "pass117-", "pass118-", "pass119-", 4, 41800, 42300),
-            (512, 412, 416, 242, 85, "pass075-", "pass089-", false, "pass093-", "pass094-", "pass095-", 2, 41800, 42100),
-            (256, 208, 224, 122, 43, "pass055-", "pass068-", true, "pass072-", "pass073-", "pass074-", 1, 42200, 42900),
-            (128, 104, 128, 62, 21, "pass036-", "pass048-", true, "pass052-", "pass053-", "pass054-", 1, 10400, 10600),
-            (64, 52, 64, 32, 10, "pass018-", "pass029-", true, "pass033-", "pass034-", "pass035-", 1, 2550, 2600),
+            (1024, 824, 832, 484, 170, "pass096-", "pass113-", false, "pass117-", "pass118-", "pass119-", 4, 41900, 42350),
+            (512, 412, 416, 242, 85, "pass075-", "pass089-", false, "pass093-", "pass094-", "pass095-", 2, 41900, 42150),
+            (256, 208, 224, 122, 43, "pass055-", "pass068-", true, "pass072-", "pass073-", "pass074-", 1, 42500, 42950),
+            (128, 104, 128, 62, 21, "pass036-", "pass048-", true, "pass052-", "pass053-", "pass054-", 1, 10500, 10600),
+            (64, 52, 64, 32, 10, "pass018-", "pass029-", true, "pass033-", "pass034-", "pass035-", 1, 2580, 2610),
         ];
         for (out, canvas, tex, lsz, lo, layer_p, field_p, rgb10, shadow_p, comp_p, out_p, step, min_exact, min_within) in cases {
             let (layer, field, shadow, target, output) = (read(&dir, layer_p), read(&dir, field_p), read(&dir, shadow_p), read(&dir, comp_p), read(&dir, out_p));
