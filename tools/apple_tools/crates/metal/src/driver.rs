@@ -208,7 +208,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // called only directly fastcc, as Xcode's has it (probes/p48 helper_ni), only from C
     let text = regex::Regex::new(r"(?m)^@llvm\.(?:compiler\.)?used = .*\n").unwrap().replace_all(&text, "").replace("spir_func ", "");
     let text = ir::direct_struct_returns(&ir::local_pointer_arrays(&ir::field_address_spaces(&ir::renumber_types(&ir::constant_inits(&ir::vector_compares_as_bools(&ir::threadgroup_statics(&text)?))), &program.records), &program.pointer_arrays), &types, &program.functions)?;
-    let (text, constants) = ir::function_constants(&ir::direct_returns(&text));
+    let (text, constants) = ir::function_constants(&ir::direct_returns(&ir::fp_markers(&text)));
     let text = ir::order_constants(&text, &code.constants.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
     let text = ir::samplers(&text, &code.samplers, air);
     let entries: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
@@ -218,7 +218,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let text = crate::mangle::kernel_statics(&text, &stages);
     // each entry point's own layers (our noalias copy, the user's stage function), for telling inlined calls
     // `constant` matrix globals Xcode initialises at run time, and the entry points whose stage functions read them
-    let matrix_globals: Vec<String> = regex::Regex::new(r#"(?m)^@([\w.$]+) = internal (?:unnamed_addr )?(?:addrspace\(2\) )?(?:global|constant) %"struct\.metal::matrix(?:\\.\\d+)?""#).unwrap().captures_iter(&text).map(|c| c[1].to_string()).collect();
+    let matrix_globals: Vec<String> = regex::Regex::new(r#"(?m)^@([\w.$]+) = internal (?:unnamed_addr )?(?:addrspace\(2\) )?(?:global|constant) %"struct\.metal::matrix(?:\.\d+)?""#).unwrap().captures_iter(&text).map(|c| c[1].to_string()).collect();
     let matrix_text = text.clone();
     let mut home: std::collections::HashMap<String, String> = Default::default();
     for e in &entries {
@@ -226,6 +226,21 @@ pub fn compile(o: &Options) -> Result<Output, String> {
             home.entry(s).or_insert_with(|| e.clone());
         }
     }
+    // builtins the user's stage functions call directly (`__metal_cos(x, m)`), by entry point, in module order
+    let direct: Vec<(String, String)> = {
+        let mut d: Vec<(String, String)> = Vec::new();
+        for (s, e) in crate::text::functions(&matrix_text) {
+            let body = &matrix_text[s..e];
+            let Some(name) = regex::Regex::new(r#"^define [^@\n]*@("?[\w.$]+"?)\("#).unwrap().captures(body).map(|c| c[1].to_string()) else { continue };
+            let Some(entry) = home.get(&name) else { continue };
+            for c in regex::Regex::new(r"\bcall [^\n]*@_ZN5metal\d+__metal_(\w+?)I[\w.]*\(").unwrap().captures_iter(body) {
+                if !d.iter().any(|x| x.1 == c[1]) {
+                    d.push((entry.clone(), c[1].to_string()));
+                }
+            }
+        }
+        d
+    };
     let text = crate::abi::lower(&ir::entries_at_stages(&text, &home), &user, &stages);
     let text = intrinsics::apply(&ir::user_scalar_conversions(&ir::handle_tbaa(&ir::vector_tbaa(&ir::prepare_flat(&crate::air::vector_widths(&text, &stages), &entries, &stages), &types.tbaa_struct_fields()))));
     let step = |input: &str, name: &str, passes: &[&str]| -> Result<String, String> {
@@ -301,6 +316,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         r
     };
     let air_ir = ir::matrix_constant_marks(&air_ir, !matrix_globals.is_empty(), &matrix_readers);
+    let air_ir = ir::direct_builtin_declares(&air_ir, &direct);
     let qualified: Vec<(String, String)> = program.functions.iter().filter(|f| !f.ns.is_empty()).map(|f| (f.name.clone(), format!("{}{}", f.ns, f.name))).collect();
     let air_ir = ir::qualify_entries(&air_ir, &qualified);
     // Xcode keeps no local value names

@@ -1,3 +1,4 @@
+import re
 """Generate include/__metal_textures.h: MSL's texture types as AIR calls, with
 the call shapes Xcode's compiler emits (probes/p31_textures.metal; FORMAT.md).
 Only operations seen in the probe are generated.
@@ -28,7 +29,7 @@ KINDS = {
 # Observed operations per kind.
 SAMPLE = {'1d', '1d_array', '2d', '2d_array', '3d', 'cube', 'cube_array'}
 GATHER = {'2d', '2d_array', 'cube'}
-READ = {'1d', '1d_array', '2d', '2d_array', '3d', '2d_ms', 'buffer'}
+READ = {'1d', '1d_array', '2d', '2d_array', '3d', 'cube', 'cube_array', '2d_ms', 'buffer'}
 WRITE = {'1d', '2d', '2d_array', '3d', 'cube', 'buffer'}
 HEIGHT = {'2d', '2d_array', '3d', 'cube', '2d_ms'}
 ARRAY_SIZE = {'1d_array', '2d_array', 'cube_array'}
@@ -47,7 +48,9 @@ def emit():
            '#if __METAL_VERSION__ >= 320',
            '#define __MSL_TEXTURE_PARAMS , memory_coherence __C = memory_coherence::memory_coherence_threadgroup, class = void',
            '#else',
-           '#define __MSL_TEXTURE_PARAMS',
+           '// (before it the enable_if slot alone: p21 of the corpus, iOS 17, names',
+           '// texture2d<float, access::sample, void>)',
+           '#define __MSL_TEXTURE_PARAMS , class = void',
            '#endif']
     opaque = sorted({'_%s_t' % v[1] for v in KINDS.values()} | {'_depth_2d_t', '_depth_2d_array_t', '_depth_cube_t', '_depth_2d_ms_t'})
     out.append('}  // namespace metal')
@@ -106,6 +109,18 @@ def emit():
                     out.append('extern "C" %s %s(%s, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, air, sfx))
                     out.append('%s inline %s __read_%s(%s t, uint c, int acc, %s) { return %s(t, c, acc).v; }' % (AI, V, k, h, T, fn))
                     out.append('#endif')
+                elif k in ('cube', 'cube_array'):
+                    # a face after the coordinate, no second coordinate at 2.8 (q15 of 2026-12-07)
+                    a = ', uint' if arr else ''
+                    out.append('#if __MSL_AIR_MINOR >= 8')
+                    out.append('extern "C" %s %s(%s, __MSL_CONSTANT _sampler_t *, uint2, uint%s, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, a, air, sfx))
+                    out.append('%s inline %s __read_%s(%s t, uint2 c, uint f%s, uint lod, int acc, %s) { return %s(t, __air_get_read_sampler(), c, f%s, lod, acc).v; }'
+                               % (AI, V, k, h, ', uint a' if arr else '', T, fn, ', a' if arr else ''))
+                    out.append('#else')
+                    out.append('extern "C" %s %s(%s, uint2, uint%s, uint, int) __AIR("air.read_%s.%s");' % (R, fn, h, a, air, sfx))
+                    out.append('%s inline %s __read_%s(%s t, uint2 c, uint f%s, uint lod, int acc, %s) { return %s(t, c, f%s, lod, acc).v; }'
+                               % (AI, V, k, h, ', uint a' if arr else '', T, fn, ', a' if arr else ''))
+                    out.append('#endif')
                 elif k in ('1d', '1d_array'):
                     a = ', uint' if arr else ''
                     out.append('#if __MSL_AIR_MINOR >= 8')
@@ -136,12 +151,15 @@ def emit():
                 fn = '__air_write_%s_%s' % (air, sfx.replace('.', '_'))
                 if k == 'buffer':
                     out.append('extern "C" void %s(%s, uint, %s, int) __AIR("air.write_%s.%s");' % (fn, h, V, air, sfx))
-                    out.append('%s inline void __write_%s(%s t, %s v, uint c, int acc) { %s(t, c, v, acc); }' % (AI, k, h, V, fn))
+                    out.append('%s inline void __write_%s_(%s t, %s v, uint c, int acc) { %s(t, c, v, acc); }' % (AI, k, h, V, fn))
+                    out.append('%s inline void __write_%s(%s t, %s v, uint c, int acc) { __write_%s_(t, v, c, acc); }' % (AI, k, h, V, k))
                 else:
                     a = ', uint' if (arr or k == 'cube') else ''
                     out.append('extern "C" void %s(%s, %s%s, %s, uint, int) __AIR("air.write_%s.%s");' % (fn, h, cr, a, V, air, sfx))
-                    out.append('%s inline void __write_%s(%s t, %s v, %s c%s, uint lod, int acc) { %s(t, c%s, v, lod, acc); }'
+                    out.append('%s inline void __write_%s_(%s t, %s v, %s c%s, uint lod, int acc) { %s(t, c%s, v, lod, acc); }'
                                % (AI, k, h, V, cr, ', uint a' if a else '', fn, ', a' if a else ''))
+                    out.append('%s inline void __write_%s(%s t, %s v, %s c%s, uint lod, int acc) { __write_%s_(t, v, c%s, lod, acc); }'
+                               % (AI, k, h, V, cr, ', uint a' if a else '', k, ', a' if a else ''))
         # queries
         out.append('extern "C" uint __air_get_width_%s(%s%s) __AIR("air.get_width_%s");' % (air, h, '' if k in WIDTH_NO_LOD else ', uint', air))
         if k in HEIGHT:
@@ -198,6 +216,9 @@ def emit():
                 m.append('  %s %s read(uint2 c, uint smp) const { return __read_%s(__t, c, smp, int(A), T()); }' % (AI, V, k))
             elif k == 'buffer':
                 m.append('  %s %s read(uint c) const { return __read_%s(__t, c, int(A), T()); }' % (AI, V, k))
+            elif k in ('cube', 'cube_array'):
+                a, aa = (', uint a', ', a') if arr else ('', '')
+                m.append('  %s %s read(uint2 c, uint face%s, uint lod = 0) const { return __read_%s(__t, c, face%s, lod, int(A), T()); }' % (AI, V, a, k, aa))
             else:
                 a, aa = (', uint a', ', a') if arr else ('', '')
                 m.append('  %s %s read(%s c%s, uint lod = 0) const { return __read_%s(__t, c%s, lod, int(A), T()); }' % (AI, V, cr, a, k, aa))
@@ -245,18 +266,38 @@ def emit():
         'extern "C" __ret_f32 __air_sample_depth_2d_array_f32(%s, %s, int, float2, uint, bool, int2, bool, float, float, int) __AIR("air.sample_depth_2d_array.f32");' % (D2A, S),
         'extern "C" __ret_f32 __air_sample_compare_depth_2d_array_f32(%s, %s, int, float2, uint, float, bool, int2, bool, float, float, int) __AIR("air.sample_compare_depth_2d_array.f32");' % (D2A, S),
         'extern "C" uint __air_get_array_size_depth_2d_array(%s) __AIR("air.get_array_size_depth_2d_array");' % D2A,
+        '#if __MSL_AIR_MINOR >= 8',
+        'extern "C" __ret_f32 __air_read_depth_2d_array_f32(%s, %s, int, uint2, uint, uint2, uint, int) __AIR("air.read_depth_2d_array.f32");' % (D2A, S),
+        '#else',
+        'extern "C" __ret_f32 __air_read_depth_2d_array_f32(%s, int, uint2, uint, uint, int) __AIR("air.read_depth_2d_array.f32");' % D2A,
+        '#endif',
         'template <class T, access A = access::sample __MSL_TEXTURE_PARAMS> struct depth2d_array {',
         '  %s__t;' % D2A,
         '  %s float sample(sampler s, float2 c, uint a, int2 o = int2{}) const { return __air_sample_depth_2d_array_f32(__t, s.__s, 1, c, a, true, o, false, 0.0f, 0.0f, 0).v; }' % AI,
         '  %s float sample_compare(sampler s, float2 c, uint a, float r, int2 o = int2{}) const { return __air_sample_compare_depth_2d_array_f32(__t, s.__s, 1, c, a, r, true, o, false, 0.0f, 0.0f, 0).v; }' % AI,
         '  %s uint get_array_size() const { return __air_get_array_size_depth_2d_array(__t); }' % AI,
+        '#if __MSL_AIR_MINOR >= 8',
+        '  %s float read(uint2 c, uint a, uint lod = 0) const { return __air_read_depth_2d_array_f32(__t, __air_get_read_sampler(), 1, c, a, uint2{}, lod, int(A)).v; }' % AI,
+        '#else',
+        '  %s float read(uint2 c, uint a, uint lod = 0) const { return __air_read_depth_2d_array_f32(__t, 1, c, a, lod, int(A)).v; }' % AI,
+        '#endif',
         '};',
         'extern "C" __ret_f32 __air_sample_depth_cube_f32(%s, %s, int, float3, bool, float, float, int) __AIR("air.sample_depth_cube.f32");' % (DC, S),
         'extern "C" __ret_f32 __air_sample_compare_depth_cube_f32(%s, %s, int, float3, float, bool, float, float, int) __AIR("air.sample_compare_depth_cube.f32");' % (DC, S),
+        '#if __MSL_AIR_MINOR >= 8',
+        'extern "C" __ret_f32 __air_read_depth_cube_f32(%s, %s, int, uint2, uint, uint, int) __AIR("air.read_depth_cube.f32");' % (DC, S),
+        '#else',
+        'extern "C" __ret_f32 __air_read_depth_cube_f32(%s, int, uint2, uint, uint, int) __AIR("air.read_depth_cube.f32");' % DC,
+        '#endif',
         'template <class T, access A = access::sample __MSL_TEXTURE_PARAMS> struct depthcube {',
         '  %s__t;' % DC,
         '  %s float sample(sampler s, float3 c) const { return __air_sample_depth_cube_f32(__t, s.__s, 1, c, false, 0.0f, 0.0f, 0).v; }' % AI,
         '  %s float sample_compare(sampler s, float3 c, float r) const { return __air_sample_compare_depth_cube_f32(__t, s.__s, 1, c, r, false, 0.0f, 0.0f, 0).v; }' % AI,
+        '#if __MSL_AIR_MINOR >= 8',
+        '  %s float read(uint2 c, uint face, uint lod = 0) const { return __air_read_depth_cube_f32(__t, __air_get_read_sampler(), 1, c, face, lod, int(A)).v; }' % AI,
+        '#else',
+        '  %s float read(uint2 c, uint face, uint lod = 0) const { return __air_read_depth_cube_f32(__t, 1, c, face, lod, int(A)).v; }' % AI,
+        '#endif',
         '};',
         '#if __MSL_AIR_MINOR >= 8',
         'extern "C" __ret_f32 __air_read_depth_2d_ms_f32(%s, %s, int, uint2, uint, int) __AIR("air.read_depth_2d_ms.f32");' % (DMS, S),
@@ -274,6 +315,13 @@ def emit():
         '  %s uint get_num_samples() const { return __air_get_num_samples_depth_2d_ms(__t); }' % AI,
         '};',
     ]
+    # The texture operations are member templates: clang instantiates them at the
+    # end of the file in the order the user's code used them (an argument before
+    # its call), after the non-template inline functions, so their intrinsics are
+    # declared as Xcode's (q14 of 2026-12-07: read before write for
+    # rw.write(rw.read(g) + 1, g), after fmax and fmin, sample where it is used).
+    member = re.compile(r'^  __attribute__\(\(always_inline\)\) (?=.*\b(?:sample|sample_compare|read|write|gather|gather_compare|get_\w+|fence)\()')
+    out = [member.sub('  template <int = 0> __attribute__((always_inline)) ', l) for l in out]
     return '\n'.join(out) + '\n'
 
 

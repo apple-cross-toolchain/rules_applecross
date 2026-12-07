@@ -2401,3 +2401,90 @@ pub fn qualify_entries(ir: &str, qualified: &[(String, String)]) -> String {
     }
     ir
 }
+
+/// Floating-point operations the stdlib marks (`__msl_precise_fsub_*`, modf's
+/// fraction; `__msl_precise_fdiv`, precise::divide; `__msl_fast_fdiv`,
+/// fast::divide): the operation with the flags Xcode gives it, and the
+/// function's fp attributes turned off as Xcode's are (probes q6/q7/q13 of
+/// 2026-12-07: a precise operation turns "unsafe-fp-math", no-infs, no-nans and
+/// no-signed-zeros to "false", fast::divide no-infs and no-nans; approx-func
+/// stays true); the inliner ANDs them into the caller's. Clang 15's
+/// float_control pragma is not supported on spir64.
+pub fn fp_markers(ir: &str) -> String {
+    let call = regex!(r"(?m)^(\s+)(%[\w.]+) = (?:tail )?call (?:fast )?(?:noundef )?(float|half|<\d+ x (?:float|half)>) @(?:__msl_|_Z(?:N5metal)?\d+__msl_)(precise|fast)_(fsub|fdiv)\w*\((?:float|half|<\d+ x (?:float|half)>) (?:noundef )?(%[\w.]+|<[^>]*>|[-+\w.]+), (?:float|half|<\d+ x (?:float|half)>) (?:noundef )?(%[\w.]+|<[^>]*>|[-+\w.]+)\)(?: #\d+)?$");
+    if !call.is_match(ir) {
+        return ir.to_string();
+    }
+    let groups: Vec<(String, String)> = regex!(r"(?m)^attributes #(\d+) = \{ (.*) \}$").captures_iter(ir).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    let mut next = groups.iter().map(|g| g.0.parse::<usize>().unwrap()).max().map_or(0, |n| n + 1);
+    let mut made: Vec<(String, Vec<&str>, usize)> = Vec::new();
+    let mut added = String::new();
+    let out = map_functions(ir, |f| {
+        if !call.is_match(f) {
+            return f.to_string();
+        }
+        let mut off: Vec<&str> = Vec::new();
+        for c in call.captures_iter(f) {
+            for k in if &c[4] == "precise" { &["no-infs-fp-math", "no-nans-fp-math", "no-signed-zeros-fp-math", "unsafe-fp-math"][..] } else { &["no-infs-fp-math", "no-nans-fp-math"][..] } {
+                if !off.contains(k) {
+                    off.push(k);
+                }
+            }
+        }
+        let f = call
+            .replace_all(f, |c: &Captures| {
+                let flags = if &c[4] == "fast" { "reassoc nsz arcp contract afn " } else { "" };
+                format!("{}{} = {} {flags}{} {}, {}", &c[1], &c[2], &c[5], &c[3], &c[6], &c[7])
+            })
+            .to_string();
+        let def = regex!(r"(?m)^(define [^\n]*\) [^\n]*?)#(\d+)( (?:comdat )?\{)$");
+        let Some(c) = def.captures(&f) else { return f };
+        let old = c[2].to_string();
+        let id = match made.iter().find(|m| m.0 == old && m.1 == off) {
+            Some(m) => m.2,
+            None => {
+                let Some((_, attrs)) = groups.iter().find(|g| g.0 == old) else { return f };
+                let mut a = attrs.to_string();
+                for k in &off {
+                    a = a.replace(&format!("\"{k}\"=\"true\""), &format!("\"{k}\"=\"false\""));
+                }
+                added.push_str(&format!("attributes #{next} = {{ {a} }}\n"));
+                made.push((old, off.clone(), next));
+                next += 1;
+                next - 1
+            }
+        };
+        let (head, tail) = (c[1].to_string(), c[3].to_string());
+        def.replace(&f, format!("{head}#{id}{tail}").as_str()).to_string()
+    });
+    // the markers' declarations, once nothing calls them
+    let decl = regex!(r"(?m)^(?:; Function Attrs: [^\n]*\n)?declare [^\n]*@((?:__msl_|_Z(?:N5metal)?\d+__msl_)(?:precise|fast)_(?:fsub|fdiv)\w*)\([^\n]*\n\n?");
+    let out = decl.replace_all(&out, |c: &Captures| if Regex::new(&format!(r"\bcall\b[^\n]*@{}\(", regex::escape(&c[1]))).unwrap().is_match(&out) { c[0].to_string() } else { String::new() }).to_string();
+    out + &added
+}
+
+/// The intrinsic of a builtin the user's code calls directly (`__metal_cos(x,
+/// m)`) is declared right after the first entry point calling it so, not with
+/// the stdlib's at the end of the module (q14 of 2026-12-07: Xcode emits the
+/// builtin in the entry point itself, the wrappers' deferred). `direct` lists
+/// (entry point, builtin name) in module order.
+pub fn direct_builtin_declares(ir: &str, direct: &[(String, String)]) -> String {
+    let mut ir = ir.to_string();
+    for (entry, f) in direct {
+        let Some(def) = Regex::new(&format!(r#"(?m)^define [^\n]*@"?{}"?\("#, regex::escape(entry))).unwrap().find(&ir) else { continue };
+        let Some(end) = ir[def.start()..].find("\n}\n").map(|i| def.start() + i + 3) else { continue };
+        let body = &ir[def.start()..end];
+        let Some(c) = Regex::new(&format!(r"\bcall [^\n]*@(air\.(?:fast_)?{}\.[\w.]+)\(", regex::escape(f))).unwrap().captures(body) else { continue };
+        let name = c[1].to_string();
+        let decl = Regex::new(&format!(r"(?m)^(?:; Function Attrs: [^\n]*\n)?declare [^\n]*@{}\([^\n]*\n\n?", regex::escape(&name))).unwrap();
+        let Some(d) = decl.find(&ir) else { continue };
+        if d.start() < end {
+            continue;
+        }
+        let block = d.as_str().trim_end_matches('\n').to_string() + "\n\n";
+        ir.replace_range(d.range(), "");
+        let at = if ir[end..].starts_with('\n') { end + 1 } else { end };
+        ir.insert_str(at, &block);
+    }
+    ir
+}

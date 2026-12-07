@@ -941,3 +941,186 @@ air.ldexp.v4f16	<4 x half>	<4 x half>, <4 x i32>	mustprogress nofree nosync noun
 air.nextafter.v4f16	<4 x half>	<4 x half>, <4 x half>	mustprogress nofree nosync nounwind readnone willreturn
 air.fast_sincos.f32	float	float, float* nocapture writeonly	argmemonly mustprogress nounwind willreturn
 air.fast_sincos.f16	half	half, half* nocapture writeonly	argmemonly mustprogress nounwind willreturn
+air.read_texture_cube.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_cube_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_cube_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube_array.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_cube_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube_array.s.v4i32	{ <4 x i32>, i8 }	%struct._texture_cube_array_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_cube_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_cube_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube_array.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_cube_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube_array.u.v4i32	{ <4 x i32>, i8 }	%struct._texture_cube_array_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube.v4f16	{ <4 x half>, i8 }	%struct._texture_cube_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube.v4f16	{ <4 x half>, i8 }	%struct._texture_cube_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube_array.v4f16	{ <4 x half>, i8 }	%struct._texture_cube_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube_array.v4f16	{ <4 x half>, i8 }	%struct._texture_cube_array_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube.v4f32	<4 x float>	%struct._texture_cube_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube.v4f32	<4 x float>	%struct._texture_cube_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube_array.v4f32	<4 x float>	%struct._texture_cube_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, <2 x i32>, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_texture_cube_array.v4f32	<4 x float>	%struct._texture_cube_array_t addrspace(1)* nocapture readonly, <2 x i32>, i32, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_depth_2d_array.f32	{ float, i8 }	%struct._depth_2d_array_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, <2 x i32>, i32, <2 x i32>, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_depth_2d_array.f32	{ float, i8 }	%struct._depth_2d_array_t addrspace(1)* nocapture readonly, i32, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_depth_cube.f32	{ float, i8 }	%struct._depth_cube_t addrspace(1)* nocapture readonly, %struct._sampler_t addrspace(2)*, i32, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.read_depth_cube.f32	{ float, i8 }	%struct._depth_cube_t addrspace(1)* nocapture readonly, i32, <2 x i32>, i32, i32, i32	argmemonly mustprogress nofree nounwind readonly willreturn
+air.acos.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.acos.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.acos.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.acos.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.acosh.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.acosh.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.acosh.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.acosh.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.asin.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.asin.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.asin.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.asin.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.asinh.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.asinh.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.asinh.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.asinh.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atan.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.atan.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atan.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atan.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atan2.f32	float	float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.atan2.v2f32	<2 x float>	<2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atan2.v3f32	<3 x float>	<3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atan2.v4f32	<4 x float>	<4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atanh.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.atanh.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atanh.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.atanh.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.ceil.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.ceil.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.ceil.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.ceil.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.clamp.f32	float	float, float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.clamp.v2f32	<2 x float>	<2 x float>, <2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.clamp.v3f32	<3 x float>	<3 x float>, <3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.clamp.v4f32	<4 x float>	<4 x float>, <4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cos.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.cos.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cos.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cos.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cosh.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.cosh.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cosh.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cosh.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cospi.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.cospi.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cospi.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.cospi.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.exp.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp10.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.exp10.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp10.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp10.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp2.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.exp2.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp2.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.exp2.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fabs.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.fabs.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fabs.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fabs.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.floor.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.floor.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.floor.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.floor.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmax.f32	float	float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.fmax.v2f32	<2 x float>	<2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmax.v3f32	<3 x float>	<3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmax.v4f32	<4 x float>	<4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmax3.f32	float	float, float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.fmax3.v2f32	<2 x float>	<2 x float>, <2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmax3.v3f32	<3 x float>	<3 x float>, <3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmax3.v4f32	<4 x float>	<4 x float>, <4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmedian3.f32	float	float, float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.fmedian3.v2f32	<2 x float>	<2 x float>, <2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmedian3.v3f32	<3 x float>	<3 x float>, <3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmedian3.v4f32	<4 x float>	<4 x float>, <4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmin.f32	float	float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.fmin.v2f32	<2 x float>	<2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmin.v3f32	<3 x float>	<3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmin.v4f32	<4 x float>	<4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmin3.f32	float	float, float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.fmin3.v2f32	<2 x float>	<2 x float>, <2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmin3.v3f32	<3 x float>	<3 x float>, <3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmin3.v4f32	<4 x float>	<4 x float>, <4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmod.f32	float	float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.fmod.v2f32	<2 x float>	<2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmod.v3f32	<3 x float>	<3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fmod.v4f32	<4 x float>	<4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.fract.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.log.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log10.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.log10.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log10.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log10.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log2.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.log2.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log2.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.log2.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.pow.f32	float	float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.pow.v2f32	<2 x float>	<2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.pow.v3f32	<3 x float>	<3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.pow.v4f32	<4 x float>	<4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.powr.f32	float	float, float	mustprogress nofree nosync nounwind readnone willreturn
+air.powr.v2f32	<2 x float>	<2 x float>, <2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.powr.v3f32	<3 x float>	<3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.powr.v4f32	<4 x float>	<4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.rint.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.rint.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.rint.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.rint.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.round.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.round.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.round.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.round.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.rsqrt.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.rsqrt.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.rsqrt.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.rsqrt.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.saturate.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.saturate.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.saturate.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.saturate.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sinh.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.sinh.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sinh.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sinh.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sinpi.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.sinpi.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sinpi.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sinpi.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sqrt.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.sqrt.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sqrt.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.sqrt.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tan.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.tan.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tan.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tan.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tanh.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.tanh.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tanh.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tanh.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tanpi.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.tanpi.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tanpi.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.tanpi.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.trunc.f32	float	float	mustprogress nofree nosync nounwind readnone willreturn
+air.trunc.v2f32	<2 x float>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.trunc.v3f32	<3 x float>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.trunc.v4f32	<4 x float>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.ldexp.f32	float	float, i32	mustprogress nofree nosync nounwind readnone willreturn
+air.ldexp.v2f32	<2 x float>	<2 x float>, <2 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.ldexp.v3f32	<3 x float>	<3 x float>, <3 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.ldexp.v4f32	<4 x float>	<4 x float>, <4 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.sincos.f32	float	float, float* nocapture writeonly	argmemonly mustprogress nounwind willreturn
+air.sincos.f16	half	half, half* nocapture writeonly	argmemonly mustprogress nounwind willreturn

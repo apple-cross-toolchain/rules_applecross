@@ -331,8 +331,18 @@ __MSL_BUILTIN2(fmax) __MSL_BUILTIN2(fmin) __MSL_BUILTIN2(fmod) __MSL_BUILTIN2(po
 template <typename T> __attribute__((always_inline)) inline T __metal_divide(T x, T y, int) { return x / y; }
 // divide (a probe of 2026-12-07, float): precise::divide and fast::divide are
 // both a plain division under -ffast-math.
-namespace precise { template <typename T> __attribute__((always_inline)) inline T divide(T x, T y) { return x / y; } }
-namespace fast { template <typename T> __attribute__((always_inline)) inline T divide(T x, T y) { return x / y; } }
+// (q13 of 2026-12-07): precise::divide is an fdiv without fast-math flags and
+// fast::divide one with reassoc nsz arcp contract afn (no nnan, ninf); each
+// turns off the function's matching fp attributes. The markers become that in
+// ir::fp_markers.
+float __msl_precise_fdiv(float, float); half __msl_precise_fdiv(half, half);
+float2 __msl_precise_fdiv(float2, float2); float3 __msl_precise_fdiv(float3, float3); float4 __msl_precise_fdiv(float4, float4);
+half2 __msl_precise_fdiv(half2, half2); half3 __msl_precise_fdiv(half3, half3); half4 __msl_precise_fdiv(half4, half4);
+float __msl_fast_fdiv(float, float); half __msl_fast_fdiv(half, half);
+float2 __msl_fast_fdiv(float2, float2); float3 __msl_fast_fdiv(float3, float3); float4 __msl_fast_fdiv(float4, float4);
+half2 __msl_fast_fdiv(half2, half2); half3 __msl_fast_fdiv(half3, half3); half4 __msl_fast_fdiv(half4, half4);
+namespace precise { template <typename T> __attribute__((always_inline)) inline T divide(T x, T y) { return __msl_precise_fdiv(x, y); } }
+namespace fast { template <typename T> __attribute__((always_inline)) inline T divide(T x, T y) { return __msl_fast_fdiv(x, y); } }
 template <typename T> __attribute__((always_inline)) inline T __metal_fma(T a, T b, T c, int) { return fma(a, b, c); }
 // nextafter and sincos (probes of 2026-12-07, float and half nextafter, float
 // sincos): air.nextafter (not fast) and air.fast_sincos with the cosine
@@ -359,26 +369,28 @@ extern "C" half __air_fast_sincos_f16(half, thread half *) __AIR("air.fast_sinco
 __attribute__((always_inline)) inline float sincos(float x, thread float &c) { return __air_fast_sincos_f32(x, &c); }
 __attribute__((always_inline)) inline half sincos(half x, thread half &c) { return __air_fast_sincos_f16(x, &c); }
 // modf (a probe of 2026-12-07, float): the integer part is fast_trunc, the
-// fraction x minus it with the sign of x, and zero for an infinite x.
+// fraction x minus it with the sign of x, and zero for an infinite x. The
+// subtraction is precise (an fsub without fast-math flags, and the function's
+// fp attributes off); the markers become that in ir::fp_markers.
+extern "C" float __msl_precise_fsub_f32(float, float);
+extern "C" half __msl_precise_fsub_f16(half, half);
 __attribute__((always_inline)) inline float modf(float x, thread float &ip) {
     ip = trunc(x);
-#pragma float_control(push)
-#pragma float_control(precise, on)
-    float f = x - ip;
-#pragma float_control(pop)
+    float f = __msl_precise_fsub_f32(x, ip);
     int b = __builtin_bit_cast(int, x);
-    int m = ((b & 0x7fffffff) == 0x7f800000) ? 0 : (__builtin_bit_cast(int, f) & 0x7fffffff);
-    return __builtin_bit_cast(float, m | (b & (int)0x80000000));
+    bool inf = (b & 0x7fffffff) == 0x7f800000;
+    int s = b & (int)0x80000000;
+    int m = inf ? 0 : (__builtin_bit_cast(int, f) & 0x7fffffff);
+    return __builtin_bit_cast(float, m | s);
 }
 __attribute__((always_inline)) inline half modf(half x, thread half &ip) {
     ip = trunc(x);
-#pragma float_control(push)
-#pragma float_control(precise, on)
-    half f = x - ip;
-#pragma float_control(pop)
+    half f = __msl_precise_fsub_f16(x, ip);
     short b = __builtin_bit_cast(short, x);
-    short m = ((b & 0x7fff) == 0x7c00) ? (short)0 : (short)(__builtin_bit_cast(short, f) & 0x7fff);
-    return __builtin_bit_cast(half, (short)(m | (b & (short)0x8000)));
+    bool inf = (b & 0x7fff) == 0x7c00;
+    short s = (short)(b & (short)0x8000);
+    short m = inf ? (short)0 : (short)(__builtin_bit_cast(short, f) & 0x7fff);
+    return __builtin_bit_cast(half, (short)(m | s));
 }
 
 // frexp and ldexp (probes of 2026-12-07, float, half and float4 frexp; float
@@ -610,7 +622,8 @@ using metal::half2x2; using metal::half3x3; using metal::half4x4;
 
 // ---- array<T, N> (argument buffers) and packed vectors
 namespace metal {
-template <class T, int N> struct array {
+// (p21 of the corpus: Xcode's array<T, N> takes N as unsigned long, as its TBAA name has it)
+template <class T, unsigned long N> struct array {
   T __e[N];
   __attribute__((always_inline)) T &operator[](int i) { return __e[i]; }
   __attribute__((always_inline)) const T &operator[](int i) const { return __e[i]; }
