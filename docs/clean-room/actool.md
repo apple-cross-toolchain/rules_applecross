@@ -494,18 +494,22 @@ and every icon set in the examples:
 - Per (scale, idiom, subtype), images are taken largest area first, equal
   areas by name identifier. One of more than 18,050 px² × scale is not
   packed; neither is the only packable image of a group.
-- Atlases fill next-fit: an atlas takes images while the area it already
-  holds is below the cap, then the next atlas begins. That holds where the
-  next image would grow the closed atlas; where it would fit in it, Xcode
-  sometimes keeps adding a few more images, and how many isn't established
-  (23 probes of one shape repeated: 54 x 60 px at 3x takes three more when
-  at least three remain and none otherwise, 60 x 54 never more; the
-  images' content plays no part). Such catalogs are refused, unless
-  `--config=relax_actool_storage` (below). A second
-  atlas's key format includes `dimension1`. A scale's atlases take their `dimension1` in the
-  order of their creation indices as decimal strings: with 19 atlases the
-  third is 11 and the eleventh 2 ("0", "1", "10", ..., "18", "2", ...). With
-  ten or fewer that's their creation order.
+- Atlases are split as Xcode's packer is asked to (traced through
+  CoreThemeDefinition's `TDPacker` on 2026-12-07): an atlas takes the images
+  whose cumulative area stays below the cap (k of them) and packs them; the
+  packer reports its count of empty nodes, E. If more than E images remain,
+  the next E are packed too: when the atlas's size is unchanged by them, the
+  atlas takes them and one more, whatever that does to its size; otherwise,
+  as when at most E remain, it takes just one more (next-fit). The next
+  atlas starts after it. The empty-node count is every empty leaf of the
+  packer's tree, zero-sized ones included, except that a root grown around
+  an older root counts the older root as one node without looking inside
+  (370 of 370 counts probed directly). Exact on 162 catalogs of equal
+  images (2 to 103 of them, 1x to 3x) and 70 of random mixed sizes; before
+  it was traced, next-fit alone gave Xcode's atlases in 296 of 300 equal
+  catalogs and 158 of 200 mixed ones, and a catalog where the next image
+  fit the closed atlas was refused. An icon set's icons are packed next-fit
+  (two probes at 3x). A second
 - Within an atlas, Jake Gordon's growing binary-tree packer, with blocks of
   (w + 2, h + 2) placed 2 px in. Each side of the atlas is the root's, plus
   one, rounded up to even.
@@ -519,8 +523,9 @@ and every icon set in the examples:
 accepts, for every image, the storage this actool chooses where the rules
 for Xcode's aren't established, rather than refusing the catalog:
 
-- **Atlas splits:** atlases split next-fit where the next image would fit
-  in the one before.
+- **Atlas splits:** none any more for image sets (their split is Xcode's,
+  above); a sprite atlas past 2048 px a side is still cut after the longest
+  run that fits (below).
 - **dmp2:** streams near mode 1's margin, ties between modes, palettes and
   16-bit images in strips, each taken as for a bitmap this actool draws
   from a vector image.

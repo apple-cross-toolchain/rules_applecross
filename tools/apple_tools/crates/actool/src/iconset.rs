@@ -92,13 +92,30 @@ pub(crate) mod pack {
         w: u32,
         h: u32,
         used: bool,
+        /// Split by an image (as opposed to a root grown around an older one).
+        image: bool,
         right: Option<Box<Node>>,
         down: Option<Box<Node>>,
     }
 
     impl Node {
         fn new(x: u32, y: u32, w: u32, h: u32) -> Node {
-            Node { x, y, w, h, used: false, right: None, down: None }
+            Node { x, y, w, h, used: false, image: false, right: None, down: None }
+        }
+
+        /// Xcode's count of a tree's empty nodes (`TDPacker`'s
+        /// `countOfEmptyNodes`, traced): every empty leaf, zero-sized ones
+        /// included, except that a root grown around an older one counts
+        /// its older root as one empty node without looking inside it.
+        /// Reproduces 370 of 370 probed counts.
+        fn empty_nodes(&self, top: bool) -> usize {
+            if !self.used {
+                return 1;
+            }
+            if !self.image && !top {
+                return 1;
+            }
+            self.right.as_ref().map_or(0, |n| n.empty_nodes(false)) + self.down.as_ref().map_or(0, |n| n.empty_nodes(false))
         }
 
         fn find(&mut self, w: u32, h: u32) -> Option<&mut Node> {
@@ -117,6 +134,7 @@ pub(crate) mod pack {
 
         fn split(&mut self, w: u32, h: u32) -> (u32, u32) {
             self.used = true;
+            self.image = true;
             self.down = Some(Box::new(Node::new(self.x, self.y + h, self.w, self.h - h)));
             self.right = Some(Box::new(Node::new(self.x + w, self.y, self.w - w, h)));
             (self.x, self.y)
@@ -125,6 +143,18 @@ pub(crate) mod pack {
 
     /// Positions of `blocks` (in packing order) and the root's size.
     pub fn pack(blocks: &[(u32, u32)]) -> (Vec<(u32, u32)>, (u32, u32)) {
+        let (out, root) = pack_tree(blocks);
+        (out, root.map_or((0, 0), |r| (r.w, r.h)))
+    }
+
+    /// The root's size and Xcode's count of its empty nodes after packing
+    /// `blocks` (what the atlas split asks the packer).
+    pub fn probe(blocks: &[(u32, u32)]) -> ((u32, u32), usize) {
+        let (_, root) = pack_tree(blocks);
+        root.map_or(((0, 0), 0), |r| ((r.w, r.h), r.empty_nodes(true)))
+    }
+
+    fn pack_tree(blocks: &[(u32, u32)]) -> (Vec<(u32, u32)>, Option<Node>) {
         let mut root: Option<Node> = None;
         let mut out = Vec::new();
         for &(bw, bh) in blocks {
@@ -158,9 +188,8 @@ pub(crate) mod pack {
             out.push((x + 2, y + 2));
             root = Some(grown);
         }
-        let r = root.expect("at least one block");
-        (out, (r.w, r.h))
-    }
+        (out, root)
+}
 }
 
 /// Copies `img` into an atlas of `aw` x `ah` (rows bottom-up, as Core
