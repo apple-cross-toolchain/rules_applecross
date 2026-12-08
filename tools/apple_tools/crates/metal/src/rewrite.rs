@@ -355,8 +355,10 @@ fn function_constants(src: &str, r: &mut Rewritten) -> Result<String, String> {
     for c in fc.captures_iter(src) {
         r.constants.push(FunctionConstant { index: index(&c[3])?, name: c[2].to_string() });
     }
-    // (its type without storage words: MLX's STEEL_CONST is `static constant constexpr const`)
-    let ty = |t: &str| regex!(r"\b(?:static|constexpr|constant|__msl_constant)\b\s*").replace_all(t, "").trim().to_string();
+    // (its type without storage words and const, as the plain `constant T x` gives it: MLX's STEEL_CONST
+    // is `static constant constexpr const`, and a const static's dynamic init is an invariant.start
+    // on the constant address space, which LLVM 15's typed pointers reject)
+    let ty = |t: &str| regex!(r"\b(?:static|constexpr|constant|__msl_constant|const)\b\s*").replace_all(t, "").trim().to_string();
     let s = replace_all(src, fc, |c| {
         format!(
             "extern \"C\" {AS2} {t} __msl_fcinit_{i}_{n}; static {AS2} {t} {n} = __msl_fcinit_{i}_{n};",
@@ -588,7 +590,9 @@ fn typed_casts(src: &str) -> String {
         while p > 0 && b[p - 1].is_ascii_whitespace() {
             p -= 1;
         }
-        if p > 0 && (is_word(b[p - 1]) || b".>:~#".contains(&b[p - 1])) {
+        // (after a word, a declaration's type: `T f(`; but `return T(x)` is a cast)
+        let keyword = regex!(r"\b(?:return|case|else|do|throw)$").is_match(&src[..p]);
+        if p > 0 && ((is_word(b[p - 1]) && !keyword) || b".>:~#".contains(&b[p - 1])) {
             continue;
         }
         let open = m.end() - 1;
@@ -1058,10 +1062,11 @@ mod tests {
     #[test]
     fn a_class_name_or_a_header_template_parameter_is_no_cast() {
         // a type parameter named S in our headers, a user's class S with a vector constructor
-        let src = "# 1 \"/x/include/metal_stdlib\" 1\ntemplate <class S> S h(S x);\n# 2 \"k.metal\" 2\nstruct S { float4 v; S(float4 x) : v(x) {} };\ntemplate <typename T> T g(float4 a) { T r = T(a.x); return r + (T) a.y; }\n";
+        let src = "# 1 \"/x/include/metal_stdlib\" 1\ntemplate <class S> S h(S x);\n# 2 \"k.metal\" 2\nstruct S { float4 v; S(float4 x) : v(x) {} };\ntemplate <typename T> T g(float4 a) { T r = T(a.x); return r + (T) a.y; }\ntemplate <typename T> T k(float a) { return T(a); }\n";
         let out = typed_casts(src);
         assert!(out.contains("S(float4 x) : v(x)"), "{out}");
         assert!(out.contains("T r = metal::__cast<T>(a.x); return r + metal::__cast<T>(a.y);"), "{out}");
+        assert!(out.contains("{ return metal::__cast<T>(a); }"), "{out}");
     }
 
     #[test]
@@ -1086,7 +1091,7 @@ mod tests {
     #[test]
     fn a_static_constexpr_function_constant() {
         let out = function_constants("static __msl_constant constexpr const bool inv_ __MSL_ATTR(\"msl:function_constant(0)\");\n", &mut Rewritten::default()).unwrap();
-        assert!(out.contains("const bool __msl_fcinit_0_inv_;") && !out.contains("static __msl_constant") && !out.contains("constexpr"), "{out}");
+        assert!(out.contains(" bool __msl_fcinit_0_inv_;") && !out.contains("const bool") && !out.contains("static __msl_constant") && !out.contains("constexpr"), "{out}");
     }
 
     #[test]

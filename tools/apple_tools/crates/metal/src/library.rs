@@ -115,7 +115,31 @@ fn public(ir: &str, m: &Module, name: &str, stage: &str, descs: &[String]) -> Ve
 /// One function's module, as metallib writes it: the function and what it
 /// refers to, its stage list naming it alone, and its name as the source file.
 pub fn extract(ir: &str, name: &str) -> String {
-    // top-level entities: (symbol defined, text including its attribute comment)
+    Split::new(ir).extract(name)
+}
+
+/// A module's text split once, for each of its functions' modules (MLX's binary.metal has
+/// hundreds of entry points: splitting and scanning the whole text for each was cubic).
+pub struct Split {
+    header: Vec<String>,
+    /// top-level entities: (symbol defined, text including its attribute comment)
+    entities: Vec<(Option<String>, String)>,
+    /// each entity's references: symbol -> how many times
+    refs: Vec<HashMap<String, u32>>,
+    /// the entities defining each symbol
+    by_sym: HashMap<String, Vec<usize>>,
+    named: Vec<String>,
+    rest: Vec<String>,
+    m: Module,
+    /// numbered metadata (the lines of `rest` starting with `!`): its id, the symbols it names
+    node_ids: Vec<String>,
+    node_syms: Vec<Vec<String>>,
+    /// the nodes referring to each node
+    referrers: HashMap<String, Vec<usize>>,
+}
+
+impl Split {
+    pub fn new(ir: &str) -> Split {
     let mut header = Vec::new();
     let mut entities: Vec<(Option<String>, String)> = Vec::new();
     let mut named = Vec::new();
@@ -144,13 +168,45 @@ pub fn extract(ir: &str, name: &str) -> String {
         } else if l.starts_with('!') || l.starts_with("attributes ") {
             rest.push(l.to_string());
         } else if l.starts_with("source_filename") {
-            header.push(format!("source_filename = \"{}\"", name.trim_matches('"')));
+            // (named for each function)
+            header.push("source_filename".to_string());
         } else if !l.starts_with("; ModuleID") {
             header.push(l.to_string());
         }
     }
+    let sym_re = regex!(r"@([-\w.$]+|\x22[^\x22]*\x22)");
+    let refs: Vec<HashMap<String, u32>> = entities
+        .iter()
+        .map(|(_, t)| {
+            let mut r: HashMap<String, u32> = HashMap::new();
+            for c in sym_re.captures_iter(t) {
+                *r.entry(c[1].to_string()).or_default() += 1;
+            }
+            r
+        })
+        .collect();
+    let mut by_sym: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, (sym, _)) in entities.iter().enumerate() {
+        if let Some(sym) = sym {
+            by_sym.entry(sym.clone()).or_default().push(i);
+        }
+    }
+    let (mut node_ids, mut node_syms, mut referrers) = (Vec::new(), Vec::new(), HashMap::<String, Vec<usize>>::new());
+    for (k, l) in rest.iter().filter(|l| l.starts_with('!')).enumerate() {
+        let id = l.split(' ').next().unwrap_or("").to_string();
+        node_syms.push(sym_re.captures_iter(l).map(|c| c[1].to_string()).collect());
+        for x in regex!(r"![0-9]+").find_iter(&l[id.len()..]) {
+            referrers.entry(x.as_str().to_string()).or_default().push(k);
+        }
+        node_ids.push(id);
+    }
+    Split { header, entities, refs, by_sym, named, rest, m: Module::parse(ir), node_ids, node_syms, referrers }
+    }
+
+    pub fn extract(&self, name: &str) -> String {
+    let (entities, named, rest, m) = (&self.entities, &self.named, &self.rest, &self.m);
+    let header: Vec<String> = self.header.iter().map(|l| if l == "source_filename" { format!("source_filename = \"{}\"", name.trim_matches('"')) } else { l.clone() }).collect();
     // the stage list naming this function alone; no source file; Xcode's order
-    let m = Module::parse(ir);
     let mut keep_named = Vec::new();
     for key in ["llvm.module.flags", "llvm.ident", "air.version", "air.language_version", "air.compile_options"] {
         keep_named.extend(named.iter().filter(|l| l.starts_with(&format!("!{key} ="))).cloned());
@@ -162,7 +218,7 @@ pub fn extract(ir: &str, name: &str) -> String {
             }
         }
     }
-    for l in &named {
+    for l in named {
         let key = l.split(' ').next().unwrap_or("");
         if !keep_named.iter().any(|k| k.split(' ').next() == Some(key)) && !regex!(r"^!(air\.(kernel|vertex|fragment|source_file_name|version|language_version|compile_options)|llvm\.(module\.flags|ident)) ").is_match(l) {
             keep_named.push(l.clone());
@@ -170,32 +226,40 @@ pub fn extract(ir: &str, name: &str) -> String {
     }
     // other entry points go, then whatever nothing kept refers to
     let entries: Vec<String> = ["kernel", "vertex", "fragment"].iter().flat_map(|st| m.named.get(&format!("air.{st}")).cloned().unwrap_or_default()).filter_map(|r| regex!(r"@([-\w.$]+|\x22[^\x22]*\x22)").captures(m.node(&r)).map(|c| c[1].to_string())).collect();
-    let mut kept: Vec<bool> = entities.iter().map(|(sym, _)| sym.as_deref().map(|s| s == name || !entries.iter().any(|e| e == s)).unwrap_or(true)).collect();
-    // what the code kept refers to (metadata naming a global doesn't keep it)
-    loop {
-        let text: String = entities.iter().zip(&kept).filter(|(_, k)| **k).map(|(e, _)| e.1.as_str()).collect::<String>();
-        let mut changed = false;
-        for (i, (sym, t)) in entities.iter().enumerate() {
-            let Some(sym) = sym else { continue };
-            // llvm.global_ctors runs the function constants' initialisers: nothing refers to it
-            // (an intrinsic's declaration, though, goes when nothing calls it)
-            let declaration = t.starts_with("declare ") || t.contains("\ndeclare ");
-            if !kept[i] || sym == name || (sym.starts_with("llvm.") && !declaration) {
-                continue;
-            }
-            let re = Regex::new(&format!(r"@{}(?:[^-\w.$]|$)", regex::escape(sym))).unwrap();
-            let own = re.find_iter(t).count();
-            if re.find_iter(&text).count() <= own {
-                kept[i] = false;
-                changed = true;
+    let entries: std::collections::HashSet<&str> = entries.iter().map(String::as_str).collect();
+    let mut kept: Vec<bool> = entities.iter().map(|(sym, _)| sym.as_deref().map(|s| s == name || !entries.contains(s)).unwrap_or(true)).collect();
+    // what the code kept refers to (metadata naming a global doesn't keep it): an entity goes when
+    // only it refers to itself among those kept; each removal recounts what it referred to
+    let mut count: HashMap<&str, u32> = HashMap::new();
+    for (i, r) in self.refs.iter().enumerate() {
+        if kept[i] {
+            for (s, c) in r {
+                *count.entry(s.as_str()).or_default() += c;
             }
         }
-        if !changed {
-            break;
+    }
+    let mut work: Vec<usize> = (0..entities.len()).rev().collect();
+    while let Some(i) = work.pop() {
+        let (Some(sym), t) = (&entities[i].0, &entities[i].1) else { continue };
+        // llvm.global_ctors runs the function constants' initialisers: nothing refers to it
+        // (an intrinsic's declaration, though, goes when nothing calls it)
+        let declaration = t.starts_with("declare ") || t.contains("\ndeclare ");
+        if !kept[i] || sym == name || (sym.starts_with("llvm.") && !declaration) {
+            continue;
+        }
+        let own = self.refs[i].get(sym).copied().unwrap_or(0);
+        if count.get(sym.as_str()).copied().unwrap_or(0) <= own {
+            kept[i] = false;
+            for (s, c) in &self.refs[i] {
+                if let Some(n) = count.get_mut(s.as_str()) {
+                    *n -= c;
+                }
+                work.extend(self.by_sym.get(s).into_iter().flatten().copied().filter(|&j| j != i && kept[j]));
+            }
         }
     }
     // named metadata keeps the entries whose globals the code kept (a sampler it uses), and goes if none
-    let globals_kept: Vec<&str> = entities.iter().zip(&kept).filter(|(e, k)| **k && e.0.is_some()).map(|(e, _)| e.0.as_deref().unwrap()).collect();
+    let globals_kept: std::collections::HashSet<&str> = entities.iter().zip(&kept).filter(|(e, k)| **k && e.0.is_some()).map(|(e, _)| e.0.as_deref().unwrap()).collect();
     let names_kept = |r: &str| -> bool {
         let mut seen = std::collections::HashSet::new();
         let mut todo = vec![r.to_string()];
@@ -204,7 +268,7 @@ pub fn extract(ir: &str, name: &str) -> String {
                 continue;
             }
             let n = m.node(&r);
-            if regex!(r"@([-\w.$]+)").captures_iter(n).any(|c| !globals_kept.contains(&&c[1])) {
+            if regex!(r"@([-\w.$]+)").captures_iter(n).any(|c| !globals_kept.contains(&c[1])) {
                 return false;
             }
             todo.extend(regex!(r"![0-9]+").find_iter(n).map(|x| x.as_str().to_string()));
@@ -306,23 +370,21 @@ pub fn extract(ir: &str, name: &str) -> String {
     out += &keep_named.join("\n");
     out += "\n\n";
     // numbered metadata naming what went (another entry point's descriptor), and what refers to that
-    let gone: Vec<Regex> = entities.iter().zip(&kept).filter(|(e, k)| !**k && e.0.is_some()).map(|(e, _)| Regex::new(&format!(r"@{}(?:[^-\w.$]|$)", regex::escape(e.0.as_ref().unwrap()))).unwrap()).collect();
-    let mut nodes: Vec<&String> = rest.iter().filter(|l| l.starts_with('!')).collect();
-    let mut dropped: Vec<String> = Vec::new();
-    loop {
-        let before = nodes.len();
-        nodes.retain(|l| {
-            let id = l.split(' ').next().unwrap_or("").to_string();
-            let refs_gone = gone.iter().any(|g| g.is_match(l)) || regex!(r"![0-9]+").find_iter(&l[id.len()..]).any(|x| dropped.contains(&x.as_str().to_string()));
-            if refs_gone {
-                dropped.push(id);
+    let gone: std::collections::HashSet<&str> = entities.iter().zip(&kept).filter(|(e, k)| !**k && e.0.is_some()).map(|(e, _)| e.0.as_deref().unwrap()).collect();
+    let mut dropped = vec![false; self.node_ids.len()];
+    let mut work: Vec<usize> = (0..self.node_ids.len()).filter(|&k| self.node_syms[k].iter().any(|s| gone.contains(s.as_str()))).collect();
+    for &k in &work {
+        dropped[k] = true;
+    }
+    while let Some(k) = work.pop() {
+        for &j in self.referrers.get(&self.node_ids[k]).into_iter().flatten() {
+            if !dropped[j] {
+                dropped[j] = true;
+                work.push(j);
             }
-            !refs_gone
-        });
-        if nodes.len() == before {
-            break;
         }
     }
+    let nodes: Vec<&String> = rest.iter().filter(|l| l.starts_with('!')).zip(&dropped).filter(|(_, d)| !**d).map(|(l, _)| l).collect();
     // metallib marks each function constant the function keeps as used
     let fc: Vec<String> = keep_named.iter().filter(|l| l.starts_with("!air.function_constants ")).flat_map(|l| regex!(r"![0-9]+").find_iter(l).map(|x| x.as_str().to_string()).collect::<Vec<_>>()).collect();
     let nodes: Vec<String> = nodes
@@ -334,6 +396,7 @@ pub fn extract(ir: &str, name: &str) -> String {
         .collect();
     out += &nodes.join("\n");
     out + "\n"
+    }
 }
 
 /// `ir`: each module's text (llvm-dis); `assemble`: one function's module text -> its bitcode.
@@ -361,6 +424,7 @@ pub fn link(modules: &[String], assemble: &dyn Fn(&str) -> Result<Vec<u8>, Strin
         }
         let (air, lang) = target.versions();
         let m = Module::parse(ir);
+        let split = Split::new(ir);
         // files in order; within one, kernels, then vertex, then fragment functions (as Xcode orders them)
         for (stage, kind) in [("kernel", 2u8), ("vertex", 0), ("fragment", 1)] {
             for r in m.named.get(&format!("air.{stage}")).into_iter().flatten() {
@@ -370,7 +434,7 @@ pub fn link(modules: &[String], assemble: &dyn Fn(&str) -> Result<Vec<u8>, Strin
                 let descs = items.get(2).map(|d| m.items(d)).unwrap_or_default();
                 // each function gets a module of its own
                 let sym = if name.contains("::") { format!("\"{name}\"") } else { name.clone() };
-                lib.modules.push(wrap(&assemble(&extract(ir, &sym))?));
+                lib.modules.push(wrap(&assemble(&split.extract(&sym))?));
                 lib.functions.push(Function { name: name.clone(), kind, module: lib.modules.len() - 1, air, lang, public: public(ir, &m, &sym, stage, &descs) });
             }
         }

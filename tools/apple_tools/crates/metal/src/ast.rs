@@ -40,8 +40,17 @@ pub fn tree(text: &str) -> Node {
 /// (name, type, desugared type) of a declaration line.
 pub fn decl(rest: &str) -> Option<(String, String, String)> {
     let c = regex!(r"(?:\s(?:col|line):\d+(?::\d+)?)\s(?:(?:used|referenced|invalid|implicit|constexpr|static|cinit|callinit|listinit) )*(\w*) ?'([^']*)'(?::'([^']*)')?").captures(rest)?;
-    let t = c[2].to_string();
-    Some((c[1].to_string(), t.clone(), c.get(3).map(|m| m.as_str().to_string()).unwrap_or(t)))
+    let t = vector_attr_first(&c[2]);
+    Some((c[1].to_string(), t.clone(), c.get(3).map(|m| vector_attr_first(m.as_str())).unwrap_or(t)))
+}
+
+/// A vector type's attribute next to its element type: clang prints a template argument's vector
+/// type after the declarator (`const float __attribute__((address_space(1))) * __attribute__((ext_vector_type(2)))`
+/// for `device const float2 *` in MLX's fft) as `const float __attribute__((ext_vector_type(2))) __attribute__((address_space(1))) *`.
+pub fn vector_attr_first(t: &str) -> String {
+    regex!(r"\b((?:unsigned |signed )?\w+)((?:\s*__attribute__\(\(address_space\(\d\)\)\))?(?:\s*[*&])+)\s*(__attribute__\(\(ext_vector_type\(\d+\)\)\))")
+        .replace_all(t, "$1 $3$2")
+        .to_string()
 }
 
 fn annotations(n: &Node) -> Vec<String> {

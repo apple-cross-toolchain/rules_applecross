@@ -6,7 +6,8 @@ usage: python3 gen_simd.py > include/__metal_simd.h  (included inside namespace 
 
 AI = '__attribute__((always_inline)) inline'
 CV = 'extern "C" __attribute__((convergent))'
-ELEMS = [('float', 'f32'), ('half', 'f16'), ('int', 's.i32'), ('uint', 'u.i32'), ('short', 's.i16'), ('ushort', 'u.i16')]
+ELEMS = [('float', 'f32'), ('half', 'f16'), ('int', 's.i32'), ('uint', 'u.i32'), ('short', 's.i16'), ('ushort', 'u.i16'),
+         ('char', 's.i8'), ('uchar', 'u.i8')]  # (i8 as observed in Xcode's MLX output: air.simd_shuffle_down.u.i8)
 REDUCE = ['simd_sum', 'simd_product', 'simd_max', 'simd_min', 'simd_prefix_inclusive_sum', 'simd_prefix_exclusive_sum',
           'simd_prefix_inclusive_product', 'simd_prefix_exclusive_product', 'simd_broadcast_first', 'quad_sum', 'quad_max', 'quad_broadcast_first']
 # (data, filling, delta, modulo); the modulo defaults to the simdgroup's size (probes6 q18)
@@ -42,6 +43,13 @@ def emit():
                 out.append('%s %s __air_%s_%s(%s, %s, ushort, ushort) __AIR("air.%s.%s");' % (CV, ty, fn, c, ty, ty, fn, s))
                 # (a default argument: the size is read in the caller, as Xcode's is)
                 out.append('%s %s %s(%s x, %s f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_%s_%s(x, f, d, m); }' % (AI, ty, fn, ty, ty, fn, c))
+    # int8_t is signed char, a type of its own in C++: its scalar functions are char's
+    for fn in REDUCE + BITWISE:
+        out.append('%s signed char %s(signed char x) { return (signed char)%s((char)x); }' % (AI, fn, fn))
+    for fn in LANE:
+        out.append('%s signed char %s(signed char x, ushort l) { return (signed char)%s((char)x, l); }' % (AI, fn, fn))
+    for fn in FILL:
+        out.append('%s signed char %s(signed char x, signed char f, ushort d, ushort m = __air_get_simdgroup_size()) { return (signed char)%s((char)x, (char)f, d, m); }' % (AI, fn, fn))
     # simd_ballot: one bit per lane as an i64 (observed in llama.cpp's argsort);
     # simd_vote holds it and converts to its vote_t explicitly
     out.append('struct simd_vote { typedef uint64_t vote_t; vote_t __v;'

@@ -1249,6 +1249,465 @@ extern "C" __attribute__((convergent)) ushort4 __air_simd_shuffle_and_fill_up_u_
 __attribute__((always_inline)) inline ushort4 simd_shuffle_and_fill_up(ushort4 x, ushort4 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_u_v4i16(x, f, d, m); }
 extern "C" __attribute__((convergent)) ushort4 __air_simd_shuffle_and_fill_down_u_v4i16(ushort4, ushort4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v4i16");
 __attribute__((always_inline)) inline ushort4 simd_shuffle_and_fill_down(ushort4 x, ushort4 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_u_v4i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) char __air_simd_sum_s_i8(char) __AIR("air.simd_sum.s.i8");
+__attribute__((always_inline)) inline char simd_sum(char x) { return __air_simd_sum_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_product_s_i8(char) __AIR("air.simd_product.s.i8");
+__attribute__((always_inline)) inline char simd_product(char x) { return __air_simd_product_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_max_s_i8(char) __AIR("air.simd_max.s.i8");
+__attribute__((always_inline)) inline char simd_max(char x) { return __air_simd_max_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_min_s_i8(char) __AIR("air.simd_min.s.i8");
+__attribute__((always_inline)) inline char simd_min(char x) { return __air_simd_min_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_prefix_inclusive_sum_s_i8(char) __AIR("air.simd_prefix_inclusive_sum.s.i8");
+__attribute__((always_inline)) inline char simd_prefix_inclusive_sum(char x) { return __air_simd_prefix_inclusive_sum_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_prefix_exclusive_sum_s_i8(char) __AIR("air.simd_prefix_exclusive_sum.s.i8");
+__attribute__((always_inline)) inline char simd_prefix_exclusive_sum(char x) { return __air_simd_prefix_exclusive_sum_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_prefix_inclusive_product_s_i8(char) __AIR("air.simd_prefix_inclusive_product.s.i8");
+__attribute__((always_inline)) inline char simd_prefix_inclusive_product(char x) { return __air_simd_prefix_inclusive_product_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_prefix_exclusive_product_s_i8(char) __AIR("air.simd_prefix_exclusive_product.s.i8");
+__attribute__((always_inline)) inline char simd_prefix_exclusive_product(char x) { return __air_simd_prefix_exclusive_product_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_broadcast_first_s_i8(char) __AIR("air.simd_broadcast_first.s.i8");
+__attribute__((always_inline)) inline char simd_broadcast_first(char x) { return __air_simd_broadcast_first_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_quad_sum_s_i8(char) __AIR("air.quad_sum.s.i8");
+__attribute__((always_inline)) inline char quad_sum(char x) { return __air_quad_sum_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_quad_max_s_i8(char) __AIR("air.quad_max.s.i8");
+__attribute__((always_inline)) inline char quad_max(char x) { return __air_quad_max_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_quad_broadcast_first_s_i8(char) __AIR("air.quad_broadcast_first.s.i8");
+__attribute__((always_inline)) inline char quad_broadcast_first(char x) { return __air_quad_broadcast_first_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_and_s_i8(char) __AIR("air.simd_and.s.i8");
+__attribute__((always_inline)) inline char simd_and(char x) { return __air_simd_and_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_or_s_i8(char) __AIR("air.simd_or.s.i8");
+__attribute__((always_inline)) inline char simd_or(char x) { return __air_simd_or_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_xor_s_i8(char) __AIR("air.simd_xor.s.i8");
+__attribute__((always_inline)) inline char simd_xor(char x) { return __air_simd_xor_s_i8(x); }
+extern "C" __attribute__((convergent)) char __air_simd_shuffle_s_i8(char, ushort) __AIR("air.simd_shuffle.s.i8");
+__attribute__((always_inline)) inline char simd_shuffle(char x, ushort l) { return __air_simd_shuffle_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_simd_shuffle_xor_s_i8(char, ushort) __AIR("air.simd_shuffle_xor.s.i8");
+__attribute__((always_inline)) inline char simd_shuffle_xor(char x, ushort l) { return __air_simd_shuffle_xor_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_simd_shuffle_up_s_i8(char, ushort) __AIR("air.simd_shuffle_up.s.i8");
+__attribute__((always_inline)) inline char simd_shuffle_up(char x, ushort l) { return __air_simd_shuffle_up_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_simd_shuffle_down_s_i8(char, ushort) __AIR("air.simd_shuffle_down.s.i8");
+__attribute__((always_inline)) inline char simd_shuffle_down(char x, ushort l) { return __air_simd_shuffle_down_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_simd_broadcast_s_i8(char, ushort) __AIR("air.simd_broadcast.s.i8");
+__attribute__((always_inline)) inline char simd_broadcast(char x, ushort l) { return __air_simd_broadcast_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_simd_shuffle_rotate_up_s_i8(char, ushort) __AIR("air.simd_shuffle_rotate_up.s.i8");
+__attribute__((always_inline)) inline char simd_shuffle_rotate_up(char x, ushort l) { return __air_simd_shuffle_rotate_up_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_simd_shuffle_rotate_down_s_i8(char, ushort) __AIR("air.simd_shuffle_rotate_down.s.i8");
+__attribute__((always_inline)) inline char simd_shuffle_rotate_down(char x, ushort l) { return __air_simd_shuffle_rotate_down_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_quad_shuffle_s_i8(char, ushort) __AIR("air.quad_shuffle.s.i8");
+__attribute__((always_inline)) inline char quad_shuffle(char x, ushort l) { return __air_quad_shuffle_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_quad_shuffle_xor_s_i8(char, ushort) __AIR("air.quad_shuffle_xor.s.i8");
+__attribute__((always_inline)) inline char quad_shuffle_xor(char x, ushort l) { return __air_quad_shuffle_xor_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_quad_broadcast_s_i8(char, ushort) __AIR("air.quad_broadcast.s.i8");
+__attribute__((always_inline)) inline char quad_broadcast(char x, ushort l) { return __air_quad_broadcast_s_i8(x, l); }
+extern "C" __attribute__((convergent)) char __air_simd_shuffle_and_fill_up_s_i8(char, char, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.i8");
+__attribute__((always_inline)) inline char simd_shuffle_and_fill_up(char x, char f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_s_i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) char __air_simd_shuffle_and_fill_down_s_i8(char, char, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.i8");
+__attribute__((always_inline)) inline char simd_shuffle_and_fill_down(char x, char f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_s_i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) char2 __air_simd_sum_s_v2i8(char2) __AIR("air.simd_sum.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_sum(char2 x) { return __air_simd_sum_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_product_s_v2i8(char2) __AIR("air.simd_product.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_product(char2 x) { return __air_simd_product_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_max_s_v2i8(char2) __AIR("air.simd_max.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_max(char2 x) { return __air_simd_max_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_min_s_v2i8(char2) __AIR("air.simd_min.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_min(char2 x) { return __air_simd_min_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_prefix_inclusive_sum_s_v2i8(char2) __AIR("air.simd_prefix_inclusive_sum.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_prefix_inclusive_sum(char2 x) { return __air_simd_prefix_inclusive_sum_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_prefix_exclusive_sum_s_v2i8(char2) __AIR("air.simd_prefix_exclusive_sum.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_prefix_exclusive_sum(char2 x) { return __air_simd_prefix_exclusive_sum_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_prefix_inclusive_product_s_v2i8(char2) __AIR("air.simd_prefix_inclusive_product.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_prefix_inclusive_product(char2 x) { return __air_simd_prefix_inclusive_product_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_prefix_exclusive_product_s_v2i8(char2) __AIR("air.simd_prefix_exclusive_product.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_prefix_exclusive_product(char2 x) { return __air_simd_prefix_exclusive_product_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_broadcast_first_s_v2i8(char2) __AIR("air.simd_broadcast_first.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_broadcast_first(char2 x) { return __air_simd_broadcast_first_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_quad_sum_s_v2i8(char2) __AIR("air.quad_sum.s.v2i8");
+__attribute__((always_inline)) inline char2 quad_sum(char2 x) { return __air_quad_sum_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_quad_max_s_v2i8(char2) __AIR("air.quad_max.s.v2i8");
+__attribute__((always_inline)) inline char2 quad_max(char2 x) { return __air_quad_max_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_quad_broadcast_first_s_v2i8(char2) __AIR("air.quad_broadcast_first.s.v2i8");
+__attribute__((always_inline)) inline char2 quad_broadcast_first(char2 x) { return __air_quad_broadcast_first_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_and_s_v2i8(char2) __AIR("air.simd_and.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_and(char2 x) { return __air_simd_and_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_or_s_v2i8(char2) __AIR("air.simd_or.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_or(char2 x) { return __air_simd_or_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_xor_s_v2i8(char2) __AIR("air.simd_xor.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_xor(char2 x) { return __air_simd_xor_s_v2i8(x); }
+extern "C" __attribute__((convergent)) char2 __air_simd_shuffle_s_v2i8(char2, ushort) __AIR("air.simd_shuffle.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_shuffle(char2 x, ushort l) { return __air_simd_shuffle_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_simd_shuffle_xor_s_v2i8(char2, ushort) __AIR("air.simd_shuffle_xor.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_shuffle_xor(char2 x, ushort l) { return __air_simd_shuffle_xor_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_simd_shuffle_up_s_v2i8(char2, ushort) __AIR("air.simd_shuffle_up.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_shuffle_up(char2 x, ushort l) { return __air_simd_shuffle_up_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_simd_shuffle_down_s_v2i8(char2, ushort) __AIR("air.simd_shuffle_down.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_shuffle_down(char2 x, ushort l) { return __air_simd_shuffle_down_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_simd_broadcast_s_v2i8(char2, ushort) __AIR("air.simd_broadcast.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_broadcast(char2 x, ushort l) { return __air_simd_broadcast_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_simd_shuffle_rotate_up_s_v2i8(char2, ushort) __AIR("air.simd_shuffle_rotate_up.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_shuffle_rotate_up(char2 x, ushort l) { return __air_simd_shuffle_rotate_up_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_simd_shuffle_rotate_down_s_v2i8(char2, ushort) __AIR("air.simd_shuffle_rotate_down.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_shuffle_rotate_down(char2 x, ushort l) { return __air_simd_shuffle_rotate_down_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_quad_shuffle_s_v2i8(char2, ushort) __AIR("air.quad_shuffle.s.v2i8");
+__attribute__((always_inline)) inline char2 quad_shuffle(char2 x, ushort l) { return __air_quad_shuffle_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_quad_shuffle_xor_s_v2i8(char2, ushort) __AIR("air.quad_shuffle_xor.s.v2i8");
+__attribute__((always_inline)) inline char2 quad_shuffle_xor(char2 x, ushort l) { return __air_quad_shuffle_xor_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_quad_broadcast_s_v2i8(char2, ushort) __AIR("air.quad_broadcast.s.v2i8");
+__attribute__((always_inline)) inline char2 quad_broadcast(char2 x, ushort l) { return __air_quad_broadcast_s_v2i8(x, l); }
+extern "C" __attribute__((convergent)) char2 __air_simd_shuffle_and_fill_up_s_v2i8(char2, char2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_shuffle_and_fill_up(char2 x, char2 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_s_v2i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) char2 __air_simd_shuffle_and_fill_down_s_v2i8(char2, char2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v2i8");
+__attribute__((always_inline)) inline char2 simd_shuffle_and_fill_down(char2 x, char2 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_s_v2i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) char3 __air_simd_sum_s_v3i8(char3) __AIR("air.simd_sum.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_sum(char3 x) { return __air_simd_sum_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_product_s_v3i8(char3) __AIR("air.simd_product.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_product(char3 x) { return __air_simd_product_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_max_s_v3i8(char3) __AIR("air.simd_max.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_max(char3 x) { return __air_simd_max_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_min_s_v3i8(char3) __AIR("air.simd_min.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_min(char3 x) { return __air_simd_min_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_prefix_inclusive_sum_s_v3i8(char3) __AIR("air.simd_prefix_inclusive_sum.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_prefix_inclusive_sum(char3 x) { return __air_simd_prefix_inclusive_sum_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_prefix_exclusive_sum_s_v3i8(char3) __AIR("air.simd_prefix_exclusive_sum.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_prefix_exclusive_sum(char3 x) { return __air_simd_prefix_exclusive_sum_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_prefix_inclusive_product_s_v3i8(char3) __AIR("air.simd_prefix_inclusive_product.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_prefix_inclusive_product(char3 x) { return __air_simd_prefix_inclusive_product_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_prefix_exclusive_product_s_v3i8(char3) __AIR("air.simd_prefix_exclusive_product.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_prefix_exclusive_product(char3 x) { return __air_simd_prefix_exclusive_product_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_broadcast_first_s_v3i8(char3) __AIR("air.simd_broadcast_first.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_broadcast_first(char3 x) { return __air_simd_broadcast_first_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_quad_sum_s_v3i8(char3) __AIR("air.quad_sum.s.v3i8");
+__attribute__((always_inline)) inline char3 quad_sum(char3 x) { return __air_quad_sum_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_quad_max_s_v3i8(char3) __AIR("air.quad_max.s.v3i8");
+__attribute__((always_inline)) inline char3 quad_max(char3 x) { return __air_quad_max_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_quad_broadcast_first_s_v3i8(char3) __AIR("air.quad_broadcast_first.s.v3i8");
+__attribute__((always_inline)) inline char3 quad_broadcast_first(char3 x) { return __air_quad_broadcast_first_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_and_s_v3i8(char3) __AIR("air.simd_and.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_and(char3 x) { return __air_simd_and_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_or_s_v3i8(char3) __AIR("air.simd_or.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_or(char3 x) { return __air_simd_or_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_xor_s_v3i8(char3) __AIR("air.simd_xor.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_xor(char3 x) { return __air_simd_xor_s_v3i8(x); }
+extern "C" __attribute__((convergent)) char3 __air_simd_shuffle_s_v3i8(char3, ushort) __AIR("air.simd_shuffle.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_shuffle(char3 x, ushort l) { return __air_simd_shuffle_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_simd_shuffle_xor_s_v3i8(char3, ushort) __AIR("air.simd_shuffle_xor.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_shuffle_xor(char3 x, ushort l) { return __air_simd_shuffle_xor_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_simd_shuffle_up_s_v3i8(char3, ushort) __AIR("air.simd_shuffle_up.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_shuffle_up(char3 x, ushort l) { return __air_simd_shuffle_up_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_simd_shuffle_down_s_v3i8(char3, ushort) __AIR("air.simd_shuffle_down.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_shuffle_down(char3 x, ushort l) { return __air_simd_shuffle_down_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_simd_broadcast_s_v3i8(char3, ushort) __AIR("air.simd_broadcast.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_broadcast(char3 x, ushort l) { return __air_simd_broadcast_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_simd_shuffle_rotate_up_s_v3i8(char3, ushort) __AIR("air.simd_shuffle_rotate_up.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_shuffle_rotate_up(char3 x, ushort l) { return __air_simd_shuffle_rotate_up_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_simd_shuffle_rotate_down_s_v3i8(char3, ushort) __AIR("air.simd_shuffle_rotate_down.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_shuffle_rotate_down(char3 x, ushort l) { return __air_simd_shuffle_rotate_down_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_quad_shuffle_s_v3i8(char3, ushort) __AIR("air.quad_shuffle.s.v3i8");
+__attribute__((always_inline)) inline char3 quad_shuffle(char3 x, ushort l) { return __air_quad_shuffle_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_quad_shuffle_xor_s_v3i8(char3, ushort) __AIR("air.quad_shuffle_xor.s.v3i8");
+__attribute__((always_inline)) inline char3 quad_shuffle_xor(char3 x, ushort l) { return __air_quad_shuffle_xor_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_quad_broadcast_s_v3i8(char3, ushort) __AIR("air.quad_broadcast.s.v3i8");
+__attribute__((always_inline)) inline char3 quad_broadcast(char3 x, ushort l) { return __air_quad_broadcast_s_v3i8(x, l); }
+extern "C" __attribute__((convergent)) char3 __air_simd_shuffle_and_fill_up_s_v3i8(char3, char3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_shuffle_and_fill_up(char3 x, char3 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_s_v3i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) char3 __air_simd_shuffle_and_fill_down_s_v3i8(char3, char3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v3i8");
+__attribute__((always_inline)) inline char3 simd_shuffle_and_fill_down(char3 x, char3 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_s_v3i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) char4 __air_simd_sum_s_v4i8(char4) __AIR("air.simd_sum.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_sum(char4 x) { return __air_simd_sum_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_product_s_v4i8(char4) __AIR("air.simd_product.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_product(char4 x) { return __air_simd_product_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_max_s_v4i8(char4) __AIR("air.simd_max.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_max(char4 x) { return __air_simd_max_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_min_s_v4i8(char4) __AIR("air.simd_min.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_min(char4 x) { return __air_simd_min_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_prefix_inclusive_sum_s_v4i8(char4) __AIR("air.simd_prefix_inclusive_sum.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_prefix_inclusive_sum(char4 x) { return __air_simd_prefix_inclusive_sum_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_prefix_exclusive_sum_s_v4i8(char4) __AIR("air.simd_prefix_exclusive_sum.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_prefix_exclusive_sum(char4 x) { return __air_simd_prefix_exclusive_sum_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_prefix_inclusive_product_s_v4i8(char4) __AIR("air.simd_prefix_inclusive_product.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_prefix_inclusive_product(char4 x) { return __air_simd_prefix_inclusive_product_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_prefix_exclusive_product_s_v4i8(char4) __AIR("air.simd_prefix_exclusive_product.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_prefix_exclusive_product(char4 x) { return __air_simd_prefix_exclusive_product_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_broadcast_first_s_v4i8(char4) __AIR("air.simd_broadcast_first.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_broadcast_first(char4 x) { return __air_simd_broadcast_first_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_quad_sum_s_v4i8(char4) __AIR("air.quad_sum.s.v4i8");
+__attribute__((always_inline)) inline char4 quad_sum(char4 x) { return __air_quad_sum_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_quad_max_s_v4i8(char4) __AIR("air.quad_max.s.v4i8");
+__attribute__((always_inline)) inline char4 quad_max(char4 x) { return __air_quad_max_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_quad_broadcast_first_s_v4i8(char4) __AIR("air.quad_broadcast_first.s.v4i8");
+__attribute__((always_inline)) inline char4 quad_broadcast_first(char4 x) { return __air_quad_broadcast_first_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_and_s_v4i8(char4) __AIR("air.simd_and.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_and(char4 x) { return __air_simd_and_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_or_s_v4i8(char4) __AIR("air.simd_or.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_or(char4 x) { return __air_simd_or_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_xor_s_v4i8(char4) __AIR("air.simd_xor.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_xor(char4 x) { return __air_simd_xor_s_v4i8(x); }
+extern "C" __attribute__((convergent)) char4 __air_simd_shuffle_s_v4i8(char4, ushort) __AIR("air.simd_shuffle.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_shuffle(char4 x, ushort l) { return __air_simd_shuffle_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_simd_shuffle_xor_s_v4i8(char4, ushort) __AIR("air.simd_shuffle_xor.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_shuffle_xor(char4 x, ushort l) { return __air_simd_shuffle_xor_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_simd_shuffle_up_s_v4i8(char4, ushort) __AIR("air.simd_shuffle_up.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_shuffle_up(char4 x, ushort l) { return __air_simd_shuffle_up_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_simd_shuffle_down_s_v4i8(char4, ushort) __AIR("air.simd_shuffle_down.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_shuffle_down(char4 x, ushort l) { return __air_simd_shuffle_down_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_simd_broadcast_s_v4i8(char4, ushort) __AIR("air.simd_broadcast.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_broadcast(char4 x, ushort l) { return __air_simd_broadcast_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_simd_shuffle_rotate_up_s_v4i8(char4, ushort) __AIR("air.simd_shuffle_rotate_up.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_shuffle_rotate_up(char4 x, ushort l) { return __air_simd_shuffle_rotate_up_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_simd_shuffle_rotate_down_s_v4i8(char4, ushort) __AIR("air.simd_shuffle_rotate_down.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_shuffle_rotate_down(char4 x, ushort l) { return __air_simd_shuffle_rotate_down_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_quad_shuffle_s_v4i8(char4, ushort) __AIR("air.quad_shuffle.s.v4i8");
+__attribute__((always_inline)) inline char4 quad_shuffle(char4 x, ushort l) { return __air_quad_shuffle_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_quad_shuffle_xor_s_v4i8(char4, ushort) __AIR("air.quad_shuffle_xor.s.v4i8");
+__attribute__((always_inline)) inline char4 quad_shuffle_xor(char4 x, ushort l) { return __air_quad_shuffle_xor_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_quad_broadcast_s_v4i8(char4, ushort) __AIR("air.quad_broadcast.s.v4i8");
+__attribute__((always_inline)) inline char4 quad_broadcast(char4 x, ushort l) { return __air_quad_broadcast_s_v4i8(x, l); }
+extern "C" __attribute__((convergent)) char4 __air_simd_shuffle_and_fill_up_s_v4i8(char4, char4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_shuffle_and_fill_up(char4 x, char4 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_s_v4i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) char4 __air_simd_shuffle_and_fill_down_s_v4i8(char4, char4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v4i8");
+__attribute__((always_inline)) inline char4 simd_shuffle_and_fill_down(char4 x, char4 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_s_v4i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) uchar __air_simd_sum_u_i8(uchar) __AIR("air.simd_sum.u.i8");
+__attribute__((always_inline)) inline uchar simd_sum(uchar x) { return __air_simd_sum_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_product_u_i8(uchar) __AIR("air.simd_product.u.i8");
+__attribute__((always_inline)) inline uchar simd_product(uchar x) { return __air_simd_product_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_max_u_i8(uchar) __AIR("air.simd_max.u.i8");
+__attribute__((always_inline)) inline uchar simd_max(uchar x) { return __air_simd_max_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_min_u_i8(uchar) __AIR("air.simd_min.u.i8");
+__attribute__((always_inline)) inline uchar simd_min(uchar x) { return __air_simd_min_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_prefix_inclusive_sum_u_i8(uchar) __AIR("air.simd_prefix_inclusive_sum.u.i8");
+__attribute__((always_inline)) inline uchar simd_prefix_inclusive_sum(uchar x) { return __air_simd_prefix_inclusive_sum_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_prefix_exclusive_sum_u_i8(uchar) __AIR("air.simd_prefix_exclusive_sum.u.i8");
+__attribute__((always_inline)) inline uchar simd_prefix_exclusive_sum(uchar x) { return __air_simd_prefix_exclusive_sum_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_prefix_inclusive_product_u_i8(uchar) __AIR("air.simd_prefix_inclusive_product.u.i8");
+__attribute__((always_inline)) inline uchar simd_prefix_inclusive_product(uchar x) { return __air_simd_prefix_inclusive_product_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_prefix_exclusive_product_u_i8(uchar) __AIR("air.simd_prefix_exclusive_product.u.i8");
+__attribute__((always_inline)) inline uchar simd_prefix_exclusive_product(uchar x) { return __air_simd_prefix_exclusive_product_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_broadcast_first_u_i8(uchar) __AIR("air.simd_broadcast_first.u.i8");
+__attribute__((always_inline)) inline uchar simd_broadcast_first(uchar x) { return __air_simd_broadcast_first_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_quad_sum_u_i8(uchar) __AIR("air.quad_sum.u.i8");
+__attribute__((always_inline)) inline uchar quad_sum(uchar x) { return __air_quad_sum_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_quad_max_u_i8(uchar) __AIR("air.quad_max.u.i8");
+__attribute__((always_inline)) inline uchar quad_max(uchar x) { return __air_quad_max_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_quad_broadcast_first_u_i8(uchar) __AIR("air.quad_broadcast_first.u.i8");
+__attribute__((always_inline)) inline uchar quad_broadcast_first(uchar x) { return __air_quad_broadcast_first_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_and_u_i8(uchar) __AIR("air.simd_and.u.i8");
+__attribute__((always_inline)) inline uchar simd_and(uchar x) { return __air_simd_and_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_or_u_i8(uchar) __AIR("air.simd_or.u.i8");
+__attribute__((always_inline)) inline uchar simd_or(uchar x) { return __air_simd_or_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_xor_u_i8(uchar) __AIR("air.simd_xor.u.i8");
+__attribute__((always_inline)) inline uchar simd_xor(uchar x) { return __air_simd_xor_u_i8(x); }
+extern "C" __attribute__((convergent)) uchar __air_simd_shuffle_u_i8(uchar, ushort) __AIR("air.simd_shuffle.u.i8");
+__attribute__((always_inline)) inline uchar simd_shuffle(uchar x, ushort l) { return __air_simd_shuffle_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_simd_shuffle_xor_u_i8(uchar, ushort) __AIR("air.simd_shuffle_xor.u.i8");
+__attribute__((always_inline)) inline uchar simd_shuffle_xor(uchar x, ushort l) { return __air_simd_shuffle_xor_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_simd_shuffle_up_u_i8(uchar, ushort) __AIR("air.simd_shuffle_up.u.i8");
+__attribute__((always_inline)) inline uchar simd_shuffle_up(uchar x, ushort l) { return __air_simd_shuffle_up_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_simd_shuffle_down_u_i8(uchar, ushort) __AIR("air.simd_shuffle_down.u.i8");
+__attribute__((always_inline)) inline uchar simd_shuffle_down(uchar x, ushort l) { return __air_simd_shuffle_down_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_simd_broadcast_u_i8(uchar, ushort) __AIR("air.simd_broadcast.u.i8");
+__attribute__((always_inline)) inline uchar simd_broadcast(uchar x, ushort l) { return __air_simd_broadcast_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_simd_shuffle_rotate_up_u_i8(uchar, ushort) __AIR("air.simd_shuffle_rotate_up.u.i8");
+__attribute__((always_inline)) inline uchar simd_shuffle_rotate_up(uchar x, ushort l) { return __air_simd_shuffle_rotate_up_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_simd_shuffle_rotate_down_u_i8(uchar, ushort) __AIR("air.simd_shuffle_rotate_down.u.i8");
+__attribute__((always_inline)) inline uchar simd_shuffle_rotate_down(uchar x, ushort l) { return __air_simd_shuffle_rotate_down_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_quad_shuffle_u_i8(uchar, ushort) __AIR("air.quad_shuffle.u.i8");
+__attribute__((always_inline)) inline uchar quad_shuffle(uchar x, ushort l) { return __air_quad_shuffle_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_quad_shuffle_xor_u_i8(uchar, ushort) __AIR("air.quad_shuffle_xor.u.i8");
+__attribute__((always_inline)) inline uchar quad_shuffle_xor(uchar x, ushort l) { return __air_quad_shuffle_xor_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_quad_broadcast_u_i8(uchar, ushort) __AIR("air.quad_broadcast.u.i8");
+__attribute__((always_inline)) inline uchar quad_broadcast(uchar x, ushort l) { return __air_quad_broadcast_u_i8(x, l); }
+extern "C" __attribute__((convergent)) uchar __air_simd_shuffle_and_fill_up_u_i8(uchar, uchar, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.i8");
+__attribute__((always_inline)) inline uchar simd_shuffle_and_fill_up(uchar x, uchar f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_u_i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) uchar __air_simd_shuffle_and_fill_down_u_i8(uchar, uchar, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.i8");
+__attribute__((always_inline)) inline uchar simd_shuffle_and_fill_down(uchar x, uchar f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_u_i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_sum_u_v2i8(uchar2) __AIR("air.simd_sum.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_sum(uchar2 x) { return __air_simd_sum_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_product_u_v2i8(uchar2) __AIR("air.simd_product.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_product(uchar2 x) { return __air_simd_product_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_max_u_v2i8(uchar2) __AIR("air.simd_max.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_max(uchar2 x) { return __air_simd_max_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_min_u_v2i8(uchar2) __AIR("air.simd_min.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_min(uchar2 x) { return __air_simd_min_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_prefix_inclusive_sum_u_v2i8(uchar2) __AIR("air.simd_prefix_inclusive_sum.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_prefix_inclusive_sum(uchar2 x) { return __air_simd_prefix_inclusive_sum_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_prefix_exclusive_sum_u_v2i8(uchar2) __AIR("air.simd_prefix_exclusive_sum.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_prefix_exclusive_sum(uchar2 x) { return __air_simd_prefix_exclusive_sum_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_prefix_inclusive_product_u_v2i8(uchar2) __AIR("air.simd_prefix_inclusive_product.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_prefix_inclusive_product(uchar2 x) { return __air_simd_prefix_inclusive_product_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_prefix_exclusive_product_u_v2i8(uchar2) __AIR("air.simd_prefix_exclusive_product.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_prefix_exclusive_product(uchar2 x) { return __air_simd_prefix_exclusive_product_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_broadcast_first_u_v2i8(uchar2) __AIR("air.simd_broadcast_first.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_broadcast_first(uchar2 x) { return __air_simd_broadcast_first_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_quad_sum_u_v2i8(uchar2) __AIR("air.quad_sum.u.v2i8");
+__attribute__((always_inline)) inline uchar2 quad_sum(uchar2 x) { return __air_quad_sum_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_quad_max_u_v2i8(uchar2) __AIR("air.quad_max.u.v2i8");
+__attribute__((always_inline)) inline uchar2 quad_max(uchar2 x) { return __air_quad_max_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_quad_broadcast_first_u_v2i8(uchar2) __AIR("air.quad_broadcast_first.u.v2i8");
+__attribute__((always_inline)) inline uchar2 quad_broadcast_first(uchar2 x) { return __air_quad_broadcast_first_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_and_u_v2i8(uchar2) __AIR("air.simd_and.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_and(uchar2 x) { return __air_simd_and_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_or_u_v2i8(uchar2) __AIR("air.simd_or.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_or(uchar2 x) { return __air_simd_or_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_xor_u_v2i8(uchar2) __AIR("air.simd_xor.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_xor(uchar2 x) { return __air_simd_xor_u_v2i8(x); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_shuffle_u_v2i8(uchar2, ushort) __AIR("air.simd_shuffle.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_shuffle(uchar2 x, ushort l) { return __air_simd_shuffle_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_shuffle_xor_u_v2i8(uchar2, ushort) __AIR("air.simd_shuffle_xor.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_shuffle_xor(uchar2 x, ushort l) { return __air_simd_shuffle_xor_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_shuffle_up_u_v2i8(uchar2, ushort) __AIR("air.simd_shuffle_up.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_shuffle_up(uchar2 x, ushort l) { return __air_simd_shuffle_up_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_shuffle_down_u_v2i8(uchar2, ushort) __AIR("air.simd_shuffle_down.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_shuffle_down(uchar2 x, ushort l) { return __air_simd_shuffle_down_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_broadcast_u_v2i8(uchar2, ushort) __AIR("air.simd_broadcast.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_broadcast(uchar2 x, ushort l) { return __air_simd_broadcast_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_shuffle_rotate_up_u_v2i8(uchar2, ushort) __AIR("air.simd_shuffle_rotate_up.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_shuffle_rotate_up(uchar2 x, ushort l) { return __air_simd_shuffle_rotate_up_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_shuffle_rotate_down_u_v2i8(uchar2, ushort) __AIR("air.simd_shuffle_rotate_down.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_shuffle_rotate_down(uchar2 x, ushort l) { return __air_simd_shuffle_rotate_down_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_quad_shuffle_u_v2i8(uchar2, ushort) __AIR("air.quad_shuffle.u.v2i8");
+__attribute__((always_inline)) inline uchar2 quad_shuffle(uchar2 x, ushort l) { return __air_quad_shuffle_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_quad_shuffle_xor_u_v2i8(uchar2, ushort) __AIR("air.quad_shuffle_xor.u.v2i8");
+__attribute__((always_inline)) inline uchar2 quad_shuffle_xor(uchar2 x, ushort l) { return __air_quad_shuffle_xor_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_quad_broadcast_u_v2i8(uchar2, ushort) __AIR("air.quad_broadcast.u.v2i8");
+__attribute__((always_inline)) inline uchar2 quad_broadcast(uchar2 x, ushort l) { return __air_quad_broadcast_u_v2i8(x, l); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_shuffle_and_fill_up_u_v2i8(uchar2, uchar2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_shuffle_and_fill_up(uchar2 x, uchar2 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_u_v2i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) uchar2 __air_simd_shuffle_and_fill_down_u_v2i8(uchar2, uchar2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v2i8");
+__attribute__((always_inline)) inline uchar2 simd_shuffle_and_fill_down(uchar2 x, uchar2 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_u_v2i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_sum_u_v3i8(uchar3) __AIR("air.simd_sum.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_sum(uchar3 x) { return __air_simd_sum_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_product_u_v3i8(uchar3) __AIR("air.simd_product.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_product(uchar3 x) { return __air_simd_product_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_max_u_v3i8(uchar3) __AIR("air.simd_max.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_max(uchar3 x) { return __air_simd_max_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_min_u_v3i8(uchar3) __AIR("air.simd_min.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_min(uchar3 x) { return __air_simd_min_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_prefix_inclusive_sum_u_v3i8(uchar3) __AIR("air.simd_prefix_inclusive_sum.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_prefix_inclusive_sum(uchar3 x) { return __air_simd_prefix_inclusive_sum_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_prefix_exclusive_sum_u_v3i8(uchar3) __AIR("air.simd_prefix_exclusive_sum.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_prefix_exclusive_sum(uchar3 x) { return __air_simd_prefix_exclusive_sum_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_prefix_inclusive_product_u_v3i8(uchar3) __AIR("air.simd_prefix_inclusive_product.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_prefix_inclusive_product(uchar3 x) { return __air_simd_prefix_inclusive_product_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_prefix_exclusive_product_u_v3i8(uchar3) __AIR("air.simd_prefix_exclusive_product.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_prefix_exclusive_product(uchar3 x) { return __air_simd_prefix_exclusive_product_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_broadcast_first_u_v3i8(uchar3) __AIR("air.simd_broadcast_first.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_broadcast_first(uchar3 x) { return __air_simd_broadcast_first_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_quad_sum_u_v3i8(uchar3) __AIR("air.quad_sum.u.v3i8");
+__attribute__((always_inline)) inline uchar3 quad_sum(uchar3 x) { return __air_quad_sum_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_quad_max_u_v3i8(uchar3) __AIR("air.quad_max.u.v3i8");
+__attribute__((always_inline)) inline uchar3 quad_max(uchar3 x) { return __air_quad_max_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_quad_broadcast_first_u_v3i8(uchar3) __AIR("air.quad_broadcast_first.u.v3i8");
+__attribute__((always_inline)) inline uchar3 quad_broadcast_first(uchar3 x) { return __air_quad_broadcast_first_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_and_u_v3i8(uchar3) __AIR("air.simd_and.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_and(uchar3 x) { return __air_simd_and_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_or_u_v3i8(uchar3) __AIR("air.simd_or.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_or(uchar3 x) { return __air_simd_or_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_xor_u_v3i8(uchar3) __AIR("air.simd_xor.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_xor(uchar3 x) { return __air_simd_xor_u_v3i8(x); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_shuffle_u_v3i8(uchar3, ushort) __AIR("air.simd_shuffle.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_shuffle(uchar3 x, ushort l) { return __air_simd_shuffle_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_shuffle_xor_u_v3i8(uchar3, ushort) __AIR("air.simd_shuffle_xor.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_shuffle_xor(uchar3 x, ushort l) { return __air_simd_shuffle_xor_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_shuffle_up_u_v3i8(uchar3, ushort) __AIR("air.simd_shuffle_up.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_shuffle_up(uchar3 x, ushort l) { return __air_simd_shuffle_up_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_shuffle_down_u_v3i8(uchar3, ushort) __AIR("air.simd_shuffle_down.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_shuffle_down(uchar3 x, ushort l) { return __air_simd_shuffle_down_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_broadcast_u_v3i8(uchar3, ushort) __AIR("air.simd_broadcast.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_broadcast(uchar3 x, ushort l) { return __air_simd_broadcast_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_shuffle_rotate_up_u_v3i8(uchar3, ushort) __AIR("air.simd_shuffle_rotate_up.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_shuffle_rotate_up(uchar3 x, ushort l) { return __air_simd_shuffle_rotate_up_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_shuffle_rotate_down_u_v3i8(uchar3, ushort) __AIR("air.simd_shuffle_rotate_down.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_shuffle_rotate_down(uchar3 x, ushort l) { return __air_simd_shuffle_rotate_down_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_quad_shuffle_u_v3i8(uchar3, ushort) __AIR("air.quad_shuffle.u.v3i8");
+__attribute__((always_inline)) inline uchar3 quad_shuffle(uchar3 x, ushort l) { return __air_quad_shuffle_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_quad_shuffle_xor_u_v3i8(uchar3, ushort) __AIR("air.quad_shuffle_xor.u.v3i8");
+__attribute__((always_inline)) inline uchar3 quad_shuffle_xor(uchar3 x, ushort l) { return __air_quad_shuffle_xor_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_quad_broadcast_u_v3i8(uchar3, ushort) __AIR("air.quad_broadcast.u.v3i8");
+__attribute__((always_inline)) inline uchar3 quad_broadcast(uchar3 x, ushort l) { return __air_quad_broadcast_u_v3i8(x, l); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_shuffle_and_fill_up_u_v3i8(uchar3, uchar3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_shuffle_and_fill_up(uchar3 x, uchar3 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_u_v3i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) uchar3 __air_simd_shuffle_and_fill_down_u_v3i8(uchar3, uchar3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v3i8");
+__attribute__((always_inline)) inline uchar3 simd_shuffle_and_fill_down(uchar3 x, uchar3 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_u_v3i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_sum_u_v4i8(uchar4) __AIR("air.simd_sum.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_sum(uchar4 x) { return __air_simd_sum_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_product_u_v4i8(uchar4) __AIR("air.simd_product.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_product(uchar4 x) { return __air_simd_product_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_max_u_v4i8(uchar4) __AIR("air.simd_max.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_max(uchar4 x) { return __air_simd_max_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_min_u_v4i8(uchar4) __AIR("air.simd_min.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_min(uchar4 x) { return __air_simd_min_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_prefix_inclusive_sum_u_v4i8(uchar4) __AIR("air.simd_prefix_inclusive_sum.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_prefix_inclusive_sum(uchar4 x) { return __air_simd_prefix_inclusive_sum_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_prefix_exclusive_sum_u_v4i8(uchar4) __AIR("air.simd_prefix_exclusive_sum.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_prefix_exclusive_sum(uchar4 x) { return __air_simd_prefix_exclusive_sum_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_prefix_inclusive_product_u_v4i8(uchar4) __AIR("air.simd_prefix_inclusive_product.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_prefix_inclusive_product(uchar4 x) { return __air_simd_prefix_inclusive_product_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_prefix_exclusive_product_u_v4i8(uchar4) __AIR("air.simd_prefix_exclusive_product.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_prefix_exclusive_product(uchar4 x) { return __air_simd_prefix_exclusive_product_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_broadcast_first_u_v4i8(uchar4) __AIR("air.simd_broadcast_first.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_broadcast_first(uchar4 x) { return __air_simd_broadcast_first_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_quad_sum_u_v4i8(uchar4) __AIR("air.quad_sum.u.v4i8");
+__attribute__((always_inline)) inline uchar4 quad_sum(uchar4 x) { return __air_quad_sum_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_quad_max_u_v4i8(uchar4) __AIR("air.quad_max.u.v4i8");
+__attribute__((always_inline)) inline uchar4 quad_max(uchar4 x) { return __air_quad_max_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_quad_broadcast_first_u_v4i8(uchar4) __AIR("air.quad_broadcast_first.u.v4i8");
+__attribute__((always_inline)) inline uchar4 quad_broadcast_first(uchar4 x) { return __air_quad_broadcast_first_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_and_u_v4i8(uchar4) __AIR("air.simd_and.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_and(uchar4 x) { return __air_simd_and_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_or_u_v4i8(uchar4) __AIR("air.simd_or.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_or(uchar4 x) { return __air_simd_or_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_xor_u_v4i8(uchar4) __AIR("air.simd_xor.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_xor(uchar4 x) { return __air_simd_xor_u_v4i8(x); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_shuffle_u_v4i8(uchar4, ushort) __AIR("air.simd_shuffle.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_shuffle(uchar4 x, ushort l) { return __air_simd_shuffle_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_shuffle_xor_u_v4i8(uchar4, ushort) __AIR("air.simd_shuffle_xor.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_shuffle_xor(uchar4 x, ushort l) { return __air_simd_shuffle_xor_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_shuffle_up_u_v4i8(uchar4, ushort) __AIR("air.simd_shuffle_up.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_shuffle_up(uchar4 x, ushort l) { return __air_simd_shuffle_up_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_shuffle_down_u_v4i8(uchar4, ushort) __AIR("air.simd_shuffle_down.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_shuffle_down(uchar4 x, ushort l) { return __air_simd_shuffle_down_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_broadcast_u_v4i8(uchar4, ushort) __AIR("air.simd_broadcast.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_broadcast(uchar4 x, ushort l) { return __air_simd_broadcast_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_shuffle_rotate_up_u_v4i8(uchar4, ushort) __AIR("air.simd_shuffle_rotate_up.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_shuffle_rotate_up(uchar4 x, ushort l) { return __air_simd_shuffle_rotate_up_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_shuffle_rotate_down_u_v4i8(uchar4, ushort) __AIR("air.simd_shuffle_rotate_down.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_shuffle_rotate_down(uchar4 x, ushort l) { return __air_simd_shuffle_rotate_down_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_quad_shuffle_u_v4i8(uchar4, ushort) __AIR("air.quad_shuffle.u.v4i8");
+__attribute__((always_inline)) inline uchar4 quad_shuffle(uchar4 x, ushort l) { return __air_quad_shuffle_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_quad_shuffle_xor_u_v4i8(uchar4, ushort) __AIR("air.quad_shuffle_xor.u.v4i8");
+__attribute__((always_inline)) inline uchar4 quad_shuffle_xor(uchar4 x, ushort l) { return __air_quad_shuffle_xor_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_quad_broadcast_u_v4i8(uchar4, ushort) __AIR("air.quad_broadcast.u.v4i8");
+__attribute__((always_inline)) inline uchar4 quad_broadcast(uchar4 x, ushort l) { return __air_quad_broadcast_u_v4i8(x, l); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_shuffle_and_fill_up_u_v4i8(uchar4, uchar4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_shuffle_and_fill_up(uchar4 x, uchar4 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_up_u_v4i8(x, f, d, m); }
+extern "C" __attribute__((convergent)) uchar4 __air_simd_shuffle_and_fill_down_u_v4i8(uchar4, uchar4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v4i8");
+__attribute__((always_inline)) inline uchar4 simd_shuffle_and_fill_down(uchar4 x, uchar4 f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_simd_shuffle_and_fill_down_u_v4i8(x, f, d, m); }
+__attribute__((always_inline)) inline signed char simd_sum(signed char x) { return (signed char)simd_sum((char)x); }
+__attribute__((always_inline)) inline signed char simd_product(signed char x) { return (signed char)simd_product((char)x); }
+__attribute__((always_inline)) inline signed char simd_max(signed char x) { return (signed char)simd_max((char)x); }
+__attribute__((always_inline)) inline signed char simd_min(signed char x) { return (signed char)simd_min((char)x); }
+__attribute__((always_inline)) inline signed char simd_prefix_inclusive_sum(signed char x) { return (signed char)simd_prefix_inclusive_sum((char)x); }
+__attribute__((always_inline)) inline signed char simd_prefix_exclusive_sum(signed char x) { return (signed char)simd_prefix_exclusive_sum((char)x); }
+__attribute__((always_inline)) inline signed char simd_prefix_inclusive_product(signed char x) { return (signed char)simd_prefix_inclusive_product((char)x); }
+__attribute__((always_inline)) inline signed char simd_prefix_exclusive_product(signed char x) { return (signed char)simd_prefix_exclusive_product((char)x); }
+__attribute__((always_inline)) inline signed char simd_broadcast_first(signed char x) { return (signed char)simd_broadcast_first((char)x); }
+__attribute__((always_inline)) inline signed char quad_sum(signed char x) { return (signed char)quad_sum((char)x); }
+__attribute__((always_inline)) inline signed char quad_max(signed char x) { return (signed char)quad_max((char)x); }
+__attribute__((always_inline)) inline signed char quad_broadcast_first(signed char x) { return (signed char)quad_broadcast_first((char)x); }
+__attribute__((always_inline)) inline signed char simd_and(signed char x) { return (signed char)simd_and((char)x); }
+__attribute__((always_inline)) inline signed char simd_or(signed char x) { return (signed char)simd_or((char)x); }
+__attribute__((always_inline)) inline signed char simd_xor(signed char x) { return (signed char)simd_xor((char)x); }
+__attribute__((always_inline)) inline signed char simd_shuffle(signed char x, ushort l) { return (signed char)simd_shuffle((char)x, l); }
+__attribute__((always_inline)) inline signed char simd_shuffle_xor(signed char x, ushort l) { return (signed char)simd_shuffle_xor((char)x, l); }
+__attribute__((always_inline)) inline signed char simd_shuffle_up(signed char x, ushort l) { return (signed char)simd_shuffle_up((char)x, l); }
+__attribute__((always_inline)) inline signed char simd_shuffle_down(signed char x, ushort l) { return (signed char)simd_shuffle_down((char)x, l); }
+__attribute__((always_inline)) inline signed char simd_broadcast(signed char x, ushort l) { return (signed char)simd_broadcast((char)x, l); }
+__attribute__((always_inline)) inline signed char simd_shuffle_rotate_up(signed char x, ushort l) { return (signed char)simd_shuffle_rotate_up((char)x, l); }
+__attribute__((always_inline)) inline signed char simd_shuffle_rotate_down(signed char x, ushort l) { return (signed char)simd_shuffle_rotate_down((char)x, l); }
+__attribute__((always_inline)) inline signed char quad_shuffle(signed char x, ushort l) { return (signed char)quad_shuffle((char)x, l); }
+__attribute__((always_inline)) inline signed char quad_shuffle_xor(signed char x, ushort l) { return (signed char)quad_shuffle_xor((char)x, l); }
+__attribute__((always_inline)) inline signed char quad_broadcast(signed char x, ushort l) { return (signed char)quad_broadcast((char)x, l); }
+__attribute__((always_inline)) inline signed char simd_shuffle_and_fill_up(signed char x, signed char f, ushort d, ushort m = __air_get_simdgroup_size()) { return (signed char)simd_shuffle_and_fill_up((char)x, (char)f, d, m); }
+__attribute__((always_inline)) inline signed char simd_shuffle_and_fill_down(signed char x, signed char f, ushort d, ushort m = __air_get_simdgroup_size()) { return (signed char)simd_shuffle_and_fill_down((char)x, (char)f, d, m); }
 struct simd_vote { typedef uint64_t vote_t; vote_t __v; __attribute__((always_inline)) explicit constexpr simd_vote(vote_t v = 0) : __v(v) {} __attribute__((always_inline)) explicit constexpr operator vote_t() const { return __v; } };
 extern "C" __attribute__((convergent)) ulong __air_simd_ballot(bool) __AIR("air.simd_ballot.i64");
 __attribute__((always_inline)) inline simd_vote simd_ballot(bool b) { return simd_vote(__air_simd_ballot(b)); }
