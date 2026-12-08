@@ -338,7 +338,19 @@ template <class T> struct make_scalar { typedef typename __elem<T>::type type; }
 template <class T> struct is_vector { static constexpr bool value = __elem<T>::n > 1; };
 template <class T> struct vec_elements { static constexpr int value = __elem<T>::n; };
 template <class T> struct is_floating_point { static constexpr bool value = is_same<remove_cv_t<T>, float>::value || is_same<remove_cv_t<T>, half>::value || is_same<remove_cv_t<T>, bfloat>::value; };
-template <class T> struct is_integral { static constexpr bool value = !is_floating_point<T>::value && __elem<T>::n == 1 && !is_same<T, bool>::value; };
+// is_integral: bool and the integer types, as in C++ (and MSL: MLX's arg_reduce relies on bool being one)
+template <class T> struct __is_integral_base { static constexpr bool value = false; };
+template <> struct __is_integral_base<bool> { static constexpr bool value = true; };
+template <> struct __is_integral_base<char> { static constexpr bool value = true; };
+template <> struct __is_integral_base<signed char> { static constexpr bool value = true; };
+template <> struct __is_integral_base<uchar> { static constexpr bool value = true; };
+template <> struct __is_integral_base<short> { static constexpr bool value = true; };
+template <> struct __is_integral_base<ushort> { static constexpr bool value = true; };
+template <> struct __is_integral_base<int> { static constexpr bool value = true; };
+template <> struct __is_integral_base<uint> { static constexpr bool value = true; };
+template <> struct __is_integral_base<long> { static constexpr bool value = true; };
+template <> struct __is_integral_base<ulong> { static constexpr bool value = true; };
+template <class T> struct is_integral { static constexpr bool value = __is_integral_base<remove_cv_t<T>>::value; };
 template <class T> struct is_scalar { static constexpr bool value = __elem<T>::n == 1; };
 template <class T> inline constexpr bool is_floating_point_v = is_floating_point<T>::value;
 template <class T> inline constexpr bool is_integral_v = is_integral<T>::value;
@@ -464,10 +476,6 @@ __attribute__((always_inline)) inline bool isnan(bfloat x) { return (__builtin_b
 __attribute__((always_inline)) inline bool isinf(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7fff) == (ushort)0x7f80; }
 __attribute__((always_inline)) inline bool isfinite(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7f80) != (ushort)0x7f80; }
 __attribute__((always_inline)) inline bool signbit(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x8000) != 0; }
-// an integer or a bool is no NaN, no infinity, always finite (MLX's arg_reduce asks of its integer and bool types)
-template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isnan(T) { return false; }
-template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isinf(T) { return false; }
-template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isfinite(T) { return true; }
 
 // Apple's math builtins by their internal spellings (MLX's bf16 headers call
 // them): a flag of 3 is precise, anything else fast (probes of 2026-12-07:
