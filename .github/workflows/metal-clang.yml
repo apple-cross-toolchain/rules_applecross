@@ -1,0 +1,129 @@
+name: metal-clang
+
+# LLVM 15.0.6's clang with toolchain/metal_clang/bf16-spir.patch, for relax_metal's MSL compiles (toolchain/metal_clang).
+# Builds only when that directory or this file changes; on main, publishes metal-clang-15.0.6-bf16.N and opens a pin PR.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/metal-clang.yml
+      - toolchain/metal_clang/**
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/metal-clang.yml
+      - toolchain/metal_clang/**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: x86_64-linux-gnu
+            runner: ubuntu-24.04
+          - host: aarch64-linux-gnu
+            runner: ubuntu-24.04-arm
+          - host: arm64-apple-darwin
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake xz-utils; else brew install ninja cmake xz || true; fi
+      - name: Build
+        run: |
+          mkdir -p dist
+          start=$(date +%s)
+          toolchain/metal_clang/build.sh dist
+          echo "built in $(( $(date +%s) - start )) s"; ls -l dist
+      - name: Check
+        run: |
+          tar xJf dist/clang+llvm-15.0.6-bf16-${{ matrix.host }}.tar.xz
+          d=clang+llvm-15.0.6-bf16-${{ matrix.host }}
+          printf 'typedef __bf16 bf;\nbf add(bf a, bf b) { return a + b; }\nbf big() { return 3.38953139e38f; }\n' > t.cpp
+          "$d/bin/clang" -S -emit-llvm -O1 -target spir64 -Xclang -no-opaque-pointers -o t.ll t.cpp
+          grep -q "fadd bfloat" t.ll && grep -q "ret bfloat 0xR7F7F" t.ll && grep -q "_Z3addDF16bDF16b" t.ll
+          for t in opt llvm-as llvm-dis; do "$d/bin/$t" --version | head -1; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: metal-clang-${{ matrix.host }}
+          path: dist/*.tar.xz
+          retention-days: 7
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: metal-clang-*
+          merge-multiple: true
+          path: dist
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last="$(git tag --list 'metal-clang-15.0.6-bf16.*' --sort=-version:refname | head -n 1)"
+          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- toolchain/metal_clang .github/workflows/metal-clang.yml; then
+            echo "The clang build hasn't changed since $last"
+            exit 0
+          fi
+          n="${last##*.}"; tag="metal-clang-15.0.6-bf16.$(( ${n:-0} + 1 ))"
+          cd dist
+          sha256sum -- *.tar.xz > SHA256.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" \
+            --notes "LLVM 15.0.6's clang with toolchain/metal_clang/bf16-spir.patch (a backport of open-source clang), built from $GITHUB_SHA." \
+            --latest=false -- *.tar.xz SHA256.txt
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  pin:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: pin-metal-clang
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - run: |
+          branch=pin-metal-clang
+          title="Use our clang for Metal, ${TAG#metal-clang-}"
+          body="Moves \`toolchain/metal_llvm.bzl\`'s release to \`$TAG\`, built from $GITHUB_SHA, and \`toolchain/metal_clang.sha256\` to that release's \`SHA256.txt\`."
+          gh release download "$TAG" --pattern SHA256.txt --output toolchain/metal_clang.sha256 --clobber
+          sed -i "s|^_RELEASE = \".*\"|_RELEASE = \"$TAG\"|" toolchain/metal_llvm.bzl
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git commit -am "$title"
+          git push --force origin "$branch"
+          if gh pr view "$branch" --json state --jq 'select(.state == "OPEN")' | grep -q .; then
+            gh pr edit "$branch" --title "$title" --body "$body"
+          else
+            gh pr create --head "$branch" --title "$title" --body "$body"
+          fi
+          gh workflow run build.yml --ref "$branch"
