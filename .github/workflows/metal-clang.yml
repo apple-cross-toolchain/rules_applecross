@@ -1,7 +1,8 @@
 name: metal-clang
 
-# LLVM 15.0.6's clang with toolchain/metal_clang/bf16-spir.patch, for relax_metal's MSL compiles (toolchain/metal_clang).
-# Builds only when that directory or this file changes; on main, publishes metal-clang-15.0.6-bf16.N and opens a pin PR.
+# LLVM 15.0.6's clang with toolchain/metal_clang/bf16-spir.patch and msl-semantics.patch, for relax_metal's MSL compiles
+# (toolchain/metal_clang). Builds only when that directory or this file changes; runs the Linux builds on older hosts;
+# on main, publishes metal-clang-15.0.6-bf16.N and opens a pin PR.
 on:
   pull_request:
     paths:
@@ -25,13 +26,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Linux: built in Ubuntu 20.04 (glibc 2.31), so the binaries run on hosts that old, as LLVM's own 15.0.6
+          # archives do; build.sh checks the floor and that libstdc++ is linked in
           - host: x86_64-linux-gnu
             runner: ubuntu-24.04
+            container: ubuntu:20.04
           - host: aarch64-linux-gnu
             runner: ubuntu-24.04-arm
+            container: ubuntu:20.04
           - host: arm64-apple-darwin
             runner: macos-15
+            container: ''
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
     timeout-minutes: 300
     permissions:
       contents: read
@@ -39,7 +46,12 @@ jobs:
       - uses: actions/checkout@v7
       - name: Tools
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake xz-utils; else brew install ninja cmake xz || true; fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ninja-build cmake xz-utils python3 g++ curl ca-certificates binutils git patch
+          else
+            brew install ninja cmake xz || true
+          fi
       - name: Build
         run: |
           mkdir -p dist
@@ -59,9 +71,53 @@ jobs:
           name: metal-clang-${{ matrix.host }}
           path: dist/*.tar.xz
           retention-days: 7
+  # the Linux archives on older hosts than they were built for: each architecture's on Debian 12 and Ubuntu 22.04
+  runtime:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: x86_64-linux-gnu
+            runner: ubuntu-24.04
+            image: debian:bookworm
+          - host: x86_64-linux-gnu
+            runner: ubuntu-24.04
+            image: ubuntu:22.04
+          - host: aarch64-linux-gnu
+            runner: ubuntu-24.04-arm
+            image: debian:bookworm
+          - host: aarch64-linux-gnu
+            runner: ubuntu-24.04-arm
+            image: ubuntu:22.04
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: metal-clang-${{ matrix.host }}
+          path: dist
+      - name: Tools
+        run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xz-utils
+      - name: Run on ${{ matrix.image }}
+        run: |
+          grep PRETTY_NAME /etc/os-release; ldd --version | head -1
+          tar xJf dist/clang+llvm-15.0.6-bf16-${{ matrix.host }}.tar.xz
+          d=clang+llvm-15.0.6-bf16-${{ matrix.host }}
+          toolchain/metal_clang/tests/check.sh "$d/bin/clang-15"
+          printf 'typedef __bf16 bf;\nbf add(bf a, bf b) { return a + b; }\nbf big() { return 3.38953139e38f; }\n' > t.cpp
+          "$d/bin/clang" -S -emit-llvm -O1 -target spir64 -Xclang -no-opaque-pointers -o t.ll t.cpp
+          grep -q "fadd bfloat" t.ll && grep -q "ret bfloat 0xR7F7F" t.ll && grep -q "_Z3addDF16bDF16b" t.ll
+          "$d/bin/llvm-as" t.ll -o t.bc && "$d/bin/llvm-dis" t.bc -o - | grep -q "fadd bfloat"
+          "$d/bin/opt" -O2 -S t.ll -o /dev/null
+          for t in opt llvm-as llvm-dis; do "$d/bin/$t" --version | head -1; done
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, runtime]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -89,7 +145,7 @@ jobs:
           cd dist
           sha256sum -- *.tar.xz > SHA256.txt
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" \
-            --notes "LLVM 15.0.6's clang with toolchain/metal_clang/bf16-spir.patch (a backport of open-source clang), built from $GITHUB_SHA." \
+            --notes "LLVM 15.0.6's clang with toolchain/metal_clang/bf16-spir.patch (a backport of open-source clang) and msl-semantics.patch (rules_applecross's own), built from $GITHUB_SHA; Linux binaries for glibc 2.31 and up." \
             --latest=false -- *.tar.xz SHA256.txt
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
   pin:
