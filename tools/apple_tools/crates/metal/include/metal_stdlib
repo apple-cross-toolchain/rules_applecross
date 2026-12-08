@@ -241,6 +241,10 @@ extern "C" void __msl_atomic_store_n_i32(uint *, uint, int);
   __attribute__((always_inline)) inline T atomic_exchange_explicit(device _atomic<T> *a, T v, memory_order o) { return (T)__msl_atomic_xchg_n_i32((uint *)&a->__s, (uint)v, int(o)); }
 __MSL_ATOMIC_LS(int) __MSL_ATOMIC_LS(uint)
 typedef _atomic<float> atomic_float;
+// a float's load, store and exchange move its bits (not probed yet: Xcode may name a float form)
+__attribute__((always_inline)) inline float atomic_load_explicit(device atomic_float *a, memory_order o) { return __builtin_bit_cast(float, __msl_atomic_load_n_i32((uint *)&a->__s, int(o))); }
+__attribute__((always_inline)) inline void atomic_store_explicit(device atomic_float *a, float v, memory_order o) { __msl_atomic_store_n_i32((uint *)&a->__s, __builtin_bit_cast(uint, v), int(o)); }
+__attribute__((always_inline)) inline float atomic_exchange_explicit(device atomic_float *a, float v, memory_order o) { return __builtin_bit_cast(float, __msl_atomic_xchg_n_i32((uint *)&a->__s, __builtin_bit_cast(uint, v), int(o))); }
 extern "C" float __msl_atomic_add_n_f32(float *, float, int);
 __attribute__((always_inline)) inline float atomic_fetch_add_explicit(device atomic_float *a, float v, memory_order o) { return __msl_atomic_add_n_f32((float *)&a->__s, v, int(o)); }
 // compare-exchange: the AIR function updates *expected itself and returns the old value
@@ -248,6 +252,9 @@ extern "C" uint __msl_atomic_cmpxchg_n_i32(uint *, uint *, uint, int, int);
 #define __MSL_CMPXCHG(T) __attribute__((always_inline)) inline bool atomic_compare_exchange_weak_explicit(device _atomic<T> *a, thread T *expected, T desired, memory_order s, memory_order f) { \
   T e = *expected; return (T)__msl_atomic_cmpxchg_n_i32((uint *)&a->__s, (uint *)expected, (uint)desired, int(s), int(f)) == e; }
 __MSL_CMPXCHG(int) __MSL_CMPXCHG(uint)
+// a float's compare-exchange compares and moves its bits (not probed yet)
+__attribute__((always_inline)) inline bool atomic_compare_exchange_weak_explicit(device atomic_float *a, thread float *expected, float desired, memory_order s, memory_order f) {
+  uint e = __builtin_bit_cast(uint, *expected); return __msl_atomic_cmpxchg_n_i32((uint *)&a->__s, (uint *)expected, __builtin_bit_cast(uint, desired), int(s), int(f)) == e; }
 __MSL_ATOMIC(add) __MSL_ATOMIC(sub) __MSL_ATOMIC(min) __MSL_ATOMIC(max) __MSL_ATOMIC(and) __MSL_ATOMIC(or) __MSL_ATOMIC(xor)
 
 // ---- bool vectors: fields x..w, built from a bool (splat) or a comparison
@@ -448,6 +455,15 @@ template <> struct numeric_limits<bfloat> {
 
 // ---- math: generated from the observed AIR names (gen_math.py)
 #include "__metal_math.h"
+// bfloat's classification (sign 1, exponent 8, significand 7 bits), as float's and half's are; not probed yet
+__attribute__((always_inline)) inline bool isnan(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7fff) > (ushort)0x7f80; }
+__attribute__((always_inline)) inline bool isinf(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7fff) == (ushort)0x7f80; }
+__attribute__((always_inline)) inline bool isfinite(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7f80) != (ushort)0x7f80; }
+__attribute__((always_inline)) inline bool signbit(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x8000) != 0; }
+// an integer or a bool is no NaN, no infinity, always finite (MLX's arg_reduce asks of its integer and bool types)
+template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isnan(T) { return false; }
+template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isinf(T) { return false; }
+template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isfinite(T) { return true; }
 
 // Apple's math builtins by their internal spellings (MLX's bf16 headers call
 // them): a flag of 3 is precise, anything else fast (probes of 2026-12-07:
