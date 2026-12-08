@@ -41,6 +41,9 @@ rm -rf "$name" && mkdir -p "$name/bin" "$name/lib/clang/$version"
 for t in clang-15 opt llvm-as llvm-dis; do cp "build/bin/$t" "$name/bin/"; done
 ln -s clang-15 "$name/bin/clang"
 cp -R "build/lib/clang/$version/include" "$name/lib/clang/$version/include"
+# toolchains_llvm's repository BUILD globs include/** (not allowed empty): LLVM's C API headers, as its
+# release archives have them
+mkdir -p "$name/include" && cp -R llvm-project-$version.src/llvm/include/llvm-c "$name/include/llvm-c"
 cp llvm-project-$version.src/llvm/LICENSE.TXT "$name/LICENSE.TXT"
 cp "$here/bf16-spir.patch" "$name/"
 if [ "$(uname -s)" = Darwin ]; then strip -x "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; else strip "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; fi
