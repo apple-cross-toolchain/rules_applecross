@@ -1,6 +1,6 @@
 #!/bin/bash
 # build.sh OUT_DIR: LLVM 15.0.6's clang with bf16-spir.patch, and the LLVM tools rules_applecross's metal and
-# metallib run (opt, llvm-as, llvm-dis, llvm-cxxfilt), packed as OUT_DIR/clang+llvm-15.0.6-bf16-<host>.tar.xz in
+# metallib run (opt, llvm-as, llvm-dis), packed as OUT_DIR/clang+llvm-15.0.6-bf16-<host>.tar.xz in
 # the layout of LLVM's release archives (bin/, lib/clang/15.0.6/include) so toolchains_llvm's `llvm` rule takes it.
 # Needs cmake, ninja, python3 and a C++ compiler. No backends are built: metal only emits IR for spir64.
 set -euo pipefail
@@ -36,9 +36,9 @@ cmake -G Ninja -S llvm-project-$version.src/llvm -B build \
   -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
   -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
   -DCMAKE_C_FLAGS="$map" -DCMAKE_CXX_FLAGS="$map" "${extra[@]}"
-ninja -C build clang opt llvm-as llvm-dis llvm-cxxfilt clang-resource-headers
+ninja -C build clang opt llvm-as llvm-dis clang-resource-headers
 rm -rf "$name" && mkdir -p "$name/bin" "$name/lib/clang/$version"
-for t in clang-15 opt llvm-as llvm-dis llvm-cxxfilt; do cp "build/bin/$t" "$name/bin/"; done
+for t in clang-15 opt llvm-as llvm-dis; do cp "build/bin/$t" "$name/bin/"; done
 ln -s clang-15 "$name/bin/clang"
 cp -R "build/lib/clang/$version/include" "$name/lib/clang/$version/include"
 cp llvm-project-$version.src/llvm/LICENSE.TXT "$name/LICENSE.TXT"
