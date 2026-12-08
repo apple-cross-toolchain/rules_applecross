@@ -35,7 +35,7 @@ cmake -G Ninja -S llvm-project-$version.src/llvm -B build \
   -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF -DLLVM_ENABLE_Z3_SOLVER=OFF \
   -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
   -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
-  -DCMAKE_C_FLAGS="$map" -DCMAKE_CXX_FLAGS="$map" "${extra[@]}"
+  -DCMAKE_C_FLAGS="$map" -DCMAKE_CXX_FLAGS="$map" ${extra[@]+"${extra[@]}"}
 ninja -C build clang opt llvm-as llvm-dis clang-resource-headers
 rm -rf "$name" && mkdir -p "$name/bin" "$name/lib/clang/$version"
 for t in clang-15 opt llvm-as llvm-dis; do cp "build/bin/$t" "$name/bin/"; done
@@ -46,5 +46,6 @@ cp "$here/bf16-spir.patch" "$name/"
 if [ "$(uname -s)" = Darwin ]; then strip -x "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; else strip "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; fi
 find "$name" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + 2>/dev/null || find "$name" -exec touch -h -t 202212090000 {} +
 tar --version 2>/dev/null | grep -q GNU && tar_opts=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH") || tar_opts=()
-LC_ALL=C tar "${tar_opts[@]}" -cf - "$name" | xz -9 -T1 > "$out/$name.tar.xz"
+# (macOS's bash 3.2 calls an empty array unbound under set -u)
+LC_ALL=C tar ${tar_opts[@]+"${tar_opts[@]}"} -cf - "$name" | xz -9 -T1 > "$out/$name.tar.xz"
 (cd "$out" && (sha256sum "$name.tar.xz" 2>/dev/null || shasum -a 256 "$name.tar.xz"))
