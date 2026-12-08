@@ -147,8 +147,10 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         let text = String::from_utf8_lossy(&run(&mut c)?.stdout).to_string();
         rewrite(&text, ast_mode, mangle, air)
     };
+    // -fmsl-semantics: our clang's MSL rules (toolchain/metal_clang/msl-semantics.patch): a braced list as a
+    // vector argument, explicit half <-> bfloat casts
     let base = |c: &mut Command| {
-        c.args(["-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-fno-builtin", "-fno-exceptions", "-Wno-unknown-attributes", "-nostdinc++"]);
+        c.args(["-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-fno-builtin", "-fno-exceptions", "-Wno-unknown-attributes", "-nostdinc++", "-Xclang", "-fmsl-semantics"]);
     };
     // The AST pass (address spaces as attributes; its errors are address-space
     // checks codegen doesn't have, so they don't stop us).
