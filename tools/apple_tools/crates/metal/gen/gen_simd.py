@@ -56,10 +56,12 @@ def emit():
     out.append('%s bool simd_all(bool b) { return __air_simd_all(b); }' % AI)
     # 8x8 simdgroup matrices: a <64 x T> per thread; load/store name the pointer's
     # address space (p1 device, p3 threadgroup): %AS% is filled in by the driver.
-    # thread_elements()[k] is element k of the per-thread vector (observed: extractelement)
-    out.append('template <class T> struct __sgm_elements { T *p; __attribute__((always_inline)) T &operator[](int k) const { return p[k]; } };')
+    # thread_elements(): a reference to the thread's vec<T, 2> (MSL spec), here the per-thread vector's first
+    # two elements (observed: extractelement, and MLX's reinterpret_cast<vec<T, 2>&>(m.thread_elements())
+    # stores into elements 0 and 1)
     out.append('template <class T, int R, int C> struct simdgroup_matrix { __vector<T, R * C> __m;'
-               ' __attribute__((always_inline)) __sgm_elements<T> thread_elements() { return {(T *)&__m}; } };')
+               ' __attribute__((always_inline)) __vector<T, 2> &thread_elements() { return *(__vector<T, 2> *)&__m; }'
+               ' __attribute__((always_inline)) const __vector<T, 2> &thread_elements() const { return *(const __vector<T, 2> *)&__m; } };')
     for t, e in (('float', 'f32'), ('half', 'f16')):
         v = 'v64%s' % e
         out.append('typedef simdgroup_matrix<%s, 8, 8> simdgroup_%s8x8;' % (t, t))

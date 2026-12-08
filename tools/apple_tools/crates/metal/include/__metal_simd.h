@@ -1256,8 +1256,7 @@ extern "C" __attribute__((convergent)) bool __air_simd_any(bool) __AIR("air.simd
 extern "C" __attribute__((convergent)) bool __air_simd_all(bool) __AIR("air.simd_all");
 __attribute__((always_inline)) inline bool simd_any(bool b) { return __air_simd_any(b); }
 __attribute__((always_inline)) inline bool simd_all(bool b) { return __air_simd_all(b); }
-template <class T> struct __sgm_elements { T *p; __attribute__((always_inline)) T &operator[](int k) const { return p[k]; } };
-template <class T, int R, int C> struct simdgroup_matrix { __vector<T, R * C> __m; __attribute__((always_inline)) __sgm_elements<T> thread_elements() { return {(T *)&__m}; } };
+template <class T, int R, int C> struct simdgroup_matrix { __vector<T, R * C> __m; __attribute__((always_inline)) __vector<T, 2> &thread_elements() { return *(__vector<T, 2> *)&__m; } __attribute__((always_inline)) const __vector<T, 2> &thread_elements() const { return *(const __vector<T, 2> *)&__m; } };
 typedef simdgroup_matrix<float, 8, 8> simdgroup_float8x8;
 extern "C" __vector<float, 64> __air_sgm_fill_f32(float) __AIR("air.simdgroup_matrix_8x8_init_filled.v64f32.f32");
 extern "C" __attribute__((convergent)) __vector<float, 64> __air_sgm_load_f32(const float *, long2, long2, long2) __AIR("air.simdgroup_matrix_8x8_load.v64f32.p%AS%f32");
