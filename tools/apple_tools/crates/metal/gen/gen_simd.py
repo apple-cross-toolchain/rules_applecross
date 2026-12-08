@@ -48,6 +48,11 @@ def emit():
                ' %s explicit constexpr operator vote_t() const { return __v; } };' % (AI.replace(' inline', ''), AI.replace(' inline', '')))
     out.append('%s ulong __air_simd_ballot(bool) __AIR("air.simd_ballot.i64");' % CV)
     out.append('%s simd_vote simd_ballot(bool b) { return simd_vote(__air_simd_ballot(b)); }' % AI)
+    # simd_any / simd_all (MLX's reduction ops; AIR names follow the others', not probed yet)
+    out.append('%s bool __air_simd_any(bool) __AIR("air.simd_any");' % CV)
+    out.append('%s bool __air_simd_all(bool) __AIR("air.simd_all");' % CV)
+    out.append('%s bool simd_any(bool b) { return __air_simd_any(b); }' % AI)
+    out.append('%s bool simd_all(bool b) { return __air_simd_all(b); }' % AI)
     # 8x8 simdgroup matrices: a <64 x T> per thread; load/store name the pointer's
     # address space (p1 device, p3 threadgroup): %AS% is filled in by the driver.
     # thread_elements()[k] is element k of the per-thread vector (observed: extractelement)

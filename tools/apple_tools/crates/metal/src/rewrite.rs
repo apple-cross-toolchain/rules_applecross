@@ -54,7 +54,11 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
     // stdlib's flat functions don't take, would make the specializations invalid
     s = host_names(&s, &mut r.instances, !(ast_mode && !mangle));
     s = member_address_spaces(&s);
+    s = array_parameters(&s);
     s = threadgroup_locals(&s, ast_mode);
+    if !ast_mode {
+        s = flat_duplicates(&s);
+    }
     // the attribute form of a stage qualifier (`[[kernel]] void f(...)`, MLX)
     s = replace_all(&s, regex!(r"\[\[\s*__msl_stage_(kernel|vertex|fragment)\s*\]\]"), |c| format!("__msl_stage_{}", &c[1]));
     s = replace_all(&s, regex!(r"\b__msl_stage_(kernel|vertex|fragment)\b"), |c| {
@@ -66,9 +70,21 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
     // (not a declarator's parentheses: `thread float2 (*b)[2]`)
     s = replace_where(
         &s,
-        regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float)[234])\s*\("),
+        regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234])\s*\("),
         |s, c| !regex!(r"^\s*[*&]+\s*[A-Za-z_]\w*\s*\)").is_match(&s[c.get(0).unwrap().end()..]),
         |c| format!("metal::__vec<{}>(", &c[1]),
+    );
+    // the scalar casts half(x) and bfloat(x): a conversion between the two is an intrinsic
+    // (not a declarator's parentheses, not a member or qualified name)
+    s = replace_where(
+        &s,
+        regex!(r"\b(half|bfloat)\s*\("),
+        |s, c| {
+            let m = c.get(0).unwrap();
+            let before = s[..m.start()].chars().last().unwrap_or(' ');
+            !(before == ':' || before == '.' || before == '>' || before == '_' || before.is_alphanumeric()) && !regex!(r"^\s*[*&]+\s*[A-Za-z_]\w*\s*\)").is_match(&s[m.end()..])
+        },
+        |c| format!("metal::__{}(", &c[1]),
     );
     s = vector_casts(&s);
     s = typed_casts(&s);
@@ -202,7 +218,7 @@ fn joined_literals(p: &str) -> String {
 /// `template [[host_name("n")]] kernel F_t f<args>;` -> an explicit instantiation;
 /// the entry point named n calls f<args> (llama.cpp and MLX declare kernels this way).
 fn host_names(src: &str, out: &mut Vec<Instance>, bodies: bool) -> String {
-    let pat = regex!(r#"\btemplate\s+__MSL_ATTR\("msl:host_name\(\s*\\"([^"\\]+)\\"\s*\)"\)\s*__msl_stage_(?:kernel|vertex|fragment)\s+([\w:]+)\s+([\w:]+)\s*<"#);
+    let pat = regex!(r#"\btemplate\s+__MSL_ATTR\("msl:host_name\(\s*\\"([^"\\]+)\\"\s*\)"\)\s*__msl_stage_(?:kernel|vertex|fragment)\s+([\w:]+|decltype\s*\((?:[^()]|\([^()]*\))*\))\s+([\w:]+)\s*<"#);
     let b = src.as_bytes();
     let (mut res, mut pos) = (String::new(), 0);
     for c in pat.captures_iter(src) {
@@ -570,7 +586,7 @@ fn typed_casts(src: &str) -> String {
 
 fn vector_casts(src: &str) -> String {
     let ours = our_header_spans(src);
-    let cast = regex!(r"\(\s*((?:metal::)?(?:(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float)[234](?:x[234])?))\s*\)");
+    let cast = regex!(r"\(\s*((?:metal::)?(?:(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234](?:x[234])?))\s*\)");
     let b = src.as_bytes();
     let (mut out, mut pos) = (String::new(), 0);
     for c in cast.captures_iter(src) {
@@ -808,7 +824,7 @@ fn samplers(src: &str, air: (u32, u32), out: &mut Vec<u64>) -> Result<String, St
 fn direct_init(src: &str) -> String {
     let b = src.as_bytes();
     let (mut out, mut pos) = (String::new(), 0);
-    for c in regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float)[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\(").captures_iter(src) {
+    for c in regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\(").captures_iter(src) {
         let m = c.get(0).unwrap();
         if m.start() < pos || b"<,:".contains(&before(src, m.start())) || is_word(before(src, m.start())) || c[2].starts_with("__") {
             continue;
@@ -900,6 +916,41 @@ mod tests {
     }
 
     #[test]
+    fn a_host_name_instance_may_name_its_type_with_decltype() {
+        // MLX's instantiate_kernel: template [[host_name(name)]] [[kernel]] decltype(func<T>) func<T>;
+        let src = "template __MSL_ATTR(\"msl:host_name(\\\"block_softmax_f32\\\")\") __msl_stage_kernel decltype(softmax<float>) softmax<float>;";
+        let mut inst = Vec::new();
+        let out = host_names(src, &mut inst, true);
+        assert_eq!(inst.len(), 1, "{out}");
+        assert_eq!(inst[0].host_name, "block_softmax_f32");
+        assert!(out.contains("template decltype(softmax<float>) softmax<float>;"), "{out}");
+    }
+
+    #[test]
+    fn array_parameters_in_a_space_are_its_pointers() {
+        let src = "T f(uint2 e, __attribute__((address_space(2))) const int64_t strides[2], __msl_constant const int s[3]) {";
+        assert_eq!(array_parameters(src), "T f(uint2 e, __attribute__((address_space(2))) const int64_t *strides, __msl_constant const int *s) {");
+    }
+
+    #[test]
+    fn flat_duplicate_partial_specializations_go() {
+        let src = "template <typename T>\nstruct P<T*> {\n  using type = T;\n};\ntemplate <typename T>\nstruct P<T*> {\n  using type = T;\n};\n";
+        assert_eq!(flat_duplicates(src).matches("struct P<T*>").count(), 1);
+    }
+
+    #[test]
+    fn flat_duplicates_are_definitions_not_statements() {
+        // MLX's complex.h: one signature defined again once spaces are flat; the later one goes
+        let src = "struct C {\n  C() : a(0) {}\n  C() : a(0) {}\n};\nT& operator+=(T& a, T b) { return a; }\nT& operator+=(T& a, T b) { return a; }\n";
+        let out = flat_duplicates(src);
+        assert_eq!(out.matches("C() : a(0) {}").count(), 1, "{out}");
+        assert_eq!(out.matches("operator+=").count(), 1, "{out}");
+        // llama.cpp's norm.metal: the same `if` twice in a function body stays
+        let body = "void k(int f) {\n  if (f) {\n    x();\n  } else {\n    y();\n  }\n  if (f) {\n    x();\n  } else {\n    y();\n  }\n}\n";
+        assert_eq!(flat_duplicates(body), body);
+    }
+
+    #[test]
     fn threadgroup_locals_are_statics() {
         let tg = "__attribute__((address_space(3)))";
         let ast = threadgroup_locals(&format!("void k({tg} float *p) {{\n    {tg} float shmem[N];\n    {tg} uint hits;\n    {tg} float *q = p;\n}}\n"), true);
@@ -937,7 +988,8 @@ mod tests {
 /// and one definition serves.
 fn member_address_spaces(src: &str) -> String {
     // (the name: a function's, or a conversion operator's `operator vec<T, 2>`)
-    let q = regex!(r"\b(operator\s+[^(){};]*?|[A-Za-z_]\w*)\s*\(([^()]*)\)\s*(const\s+)?(__msl_threadgroup|__msl_device|__msl_constant|__attribute__\(\(address_space\(\d\)\)\))(\s*)(:|\{|const\b|;)");
+    // (parameters may hold parentheses three deep: `__attribute__((address_space(2))) char *`)
+    let q = regex!(r"\b(operator\s+[^(){};]*?|[A-Za-z_]\w*)\s*\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*)\)\s*(const\s+)?(__msl_threadgroup|__msl_device|__msl_constant|__attribute__\(\(address_space\(\d\)\)\))(\s*)(:|\{|const\b|;)");
     if !q.is_match(src) {
         return src.to_string();
     }
@@ -1045,4 +1097,117 @@ fn member_address_spaces(src: &str) -> String {
     }
     out.push_str(&src[pos..]);
     replace_all(&out, q, |c| format!("{}({}) {}{}{}", &c[1], &c[2], c.get(3).map_or("", |m| m.as_str()), &c[5], &c[6]))
+}
+
+/// In codegen, where `thread` and `device` are nothing and `threadgroup` resolves to nothing in a
+/// signature, functions overloaded by their parameters' address spaces (MLX's complex.h: `operator+=`
+/// on `thread`, `threadgroup` and `device complex_t<T>&`) become one signature defined several times.
+/// Valid MSL has no other way to define one signature twice, so the later definitions go (codegen is
+/// flat; one serves). The AST pass, which keeps the spaces, sees them all.
+fn flat_duplicates(src: &str) -> String {
+    let b = src.as_bytes();
+    let mut drop: Vec<(usize, usize)> = Vec::new();
+    // (enclosing scope's opening brace, normalised head) seen
+    let mut seen: std::collections::HashSet<(usize, String)> = std::collections::HashSet::new();
+    // (opening brace, whether it opens a function body: nothing inside one is a definition we drop)
+    let mut scopes: Vec<(usize, bool)> = vec![(usize::MAX, false)];
+    let mut decl_start = 0usize;
+    let mut i = 0usize;
+    let mut in_str: Option<u8> = None;
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = in_str {
+            if c == b'\\' {
+                i += 2;
+                continue;
+            }
+            if c == q {
+                in_str = None;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'"' | b'\'' => in_str = Some(c),
+            b';' => decl_start = i + 1,
+            b'}' => {
+                scopes.pop();
+                decl_start = i + 1;
+            }
+            b'{' => {
+                let head = &src[decl_start..i];
+                let trimmed = head.trim_end();
+                // a function body: its head ends with the parameter list (and maybe const or a
+                // constructor's initializers), not an `=` or a type's name
+                let control = regex!(r"^(?:if|else|for|while|do|switch|catch|try)\b|\b(?:if|for|while|switch|catch)\s*\(").is_match(trimmed.trim_start());
+                let is_fn = !control
+                    && ((trimmed.ends_with(')') || trimmed.ends_with("const") || regex!(r"\)\s*(?:const\s*)?:[^;{}]*\)$").is_match(trimmed)) && !trimmed.contains('=')
+                        || regex!(r"\boperator\b").is_match(trimmed) && trimmed.ends_with(')'));
+                let in_body = scopes.iter().any(|s| s.1);
+                // (a class template's partial specialization: `template <...> struct X<T *>`)
+                let is_spec = !in_body && regex!(r"^template\s*<[^{};]*>\s*(?:struct|class)\s+[A-Za-z_]\w*\s*<").is_match(trimmed.trim());
+                if is_spec {
+                    let key = (scopes.last().unwrap().0, regex!(r"\s*([<>(),*&\[\]])\s*").replace_all(&regex!(r"\s+").replace_all(trimmed.trim(), " "), "$1").to_string());
+                    if !seen.insert(key) {
+                        let end = balanced(b, i, b'{', b'}');
+                        let mut e = end;
+                        while e < b.len() && (b[e] == b';' || b[e] == b' ') {
+                            e += 1;
+                        }
+                        drop.push((decl_start, e));
+                        i = e;
+                        decl_start = e;
+                        continue;
+                    }
+                }
+                if is_fn && !in_body && regex!(r"\(").is_match(trimmed) {
+                    let key = (scopes.last().unwrap().0, regex!(r"\s*([<>(),*&\[\]])\s*").replace_all(&regex!(r"\s+").replace_all(trimmed.trim(), " "), "$1").to_string());
+                    if !seen.insert(key) {
+                        let end = balanced(b, i, b'{', b'}');
+                        let mut e = end;
+                        while e < b.len() && (b[e] == b';' || b[e] == b' ') {
+                            e += 1;
+                        }
+                        drop.push((decl_start, e));
+                        i = e;
+                        decl_start = e;
+                        continue;
+                    }
+                }
+                scopes.push((i, is_fn || in_body || control));
+                decl_start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if drop.is_empty() {
+        return src.to_string();
+    }
+    let mut out = String::with_capacity(src.len());
+    let mut pos = 0;
+    for (s0, e0) in drop {
+        out.push_str(&src[pos..s0]);
+        // (lines kept, for clang's line numbers)
+        out.push_str(&"\n".repeat(src[s0..e0].matches('\n').count()));
+        pos = e0;
+    }
+    out.push_str(&src[pos..]);
+    out
+}
+
+/// A parameter declared as an array in an address space (MLX's `constant const int64_t strides[3]`)
+/// is that space's pointer, as a C array parameter is its element's pointer; clang won't take the
+/// space on the array itself, so it is written as the pointer.
+fn array_parameters(src: &str) -> String {
+    let re = regex!(r"([(,]\s*)((?:const\s+)?(?:__attribute__\(\(address_space\(\d\)\)\)|__msl_constant|__msl_threadgroup)\s+(?:const\s+)?[A-Za-z_][\w:]*(?:<[^<>()]*>)?)\s+([A-Za-z_]\w*)\s*\[[^\[\]]*\](\s*[,)])");
+    // (again until none is left: a match takes the comma the next parameter starts after)
+    let mut s = src.to_string();
+    loop {
+        let n = re.replace_all(&s, "${1}${2} *${3}${4}").to_string();
+        if n == s {
+            return n;
+        }
+        s = n;
+    }
 }

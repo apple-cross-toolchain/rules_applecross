@@ -55,7 +55,8 @@ typedef _Float16 half;
   typedef T T##3 __attribute__((ext_vector_type(3))); \
   typedef T T##4 __attribute__((ext_vector_type(4)));
 __MSL_VEC(char) __MSL_VEC(uchar) __MSL_VEC(short) __MSL_VEC(ushort) __MSL_VEC(int) __MSL_VEC(uint)
-__MSL_VEC(long) __MSL_VEC(ulong) __MSL_VEC(half) __MSL_VEC(float)
+typedef __bf16 bfloat;  // see the note on bfloat below
+__MSL_VEC(long) __MSL_VEC(ulong) __MSL_VEC(half) __MSL_VEC(float) __MSL_VEC(bfloat)
 
 namespace metal {
 template <class T, int N> using __vector = T __attribute__((ext_vector_type(N)));
@@ -65,7 +66,7 @@ template <class T> struct __elem { typedef T type; static constexpr int n = 1; }
   template <> struct __elem<T##3> { typedef T type; static constexpr int n = 3; }; \
   template <> struct __elem<T##4> { typedef T type; static constexpr int n = 4; };
 __MSL_ELEM(char) __MSL_ELEM(uchar) __MSL_ELEM(short) __MSL_ELEM(ushort) __MSL_ELEM(int) __MSL_ELEM(uint)
-__MSL_ELEM(long) __MSL_ELEM(ulong) __MSL_ELEM(half) __MSL_ELEM(float)
+__MSL_ELEM(long) __MSL_ELEM(ulong) __MSL_ELEM(half) __MSL_ELEM(float) __MSL_ELEM(bfloat)
 
 // Vector constructors: T4(a, b, ...) takes scalars and vectors in order;
 // T4(s) splats a scalar; T4(v) converts a vector of the same width.
@@ -85,12 +86,34 @@ template <class V> __attribute__((always_inline)) constexpr V __vec() { return V
 template <class V, int... I, class S> constexpr V __splat(__seq<I...> *, S s) { return V{((void)I, (typename __elem<V>::type)s)...}; }
 // As Xcode builds vectors: a scalar splats (insert and shuffle), a vector of the
 // same width converts as a whole, and a leading vector widens by a shuffle
+// half <-> bfloat conversions are intrinsics in Xcode's output (air.convert.f.f16.f.bf16 and back,
+// probes5 of 2026-12-08); in the IR both types are `half`, so the stdlib calls these markers,
+// which bfloat.rs turns into the intrinsics (a value flowing between the two kinds without one
+// fails the compile).
+extern "C" half __msl_bf16_to_f16(bfloat);
+extern "C" bfloat __msl_f16_to_bf16(half);
+extern "C" half2 __msl_bf16_to_f16_v2(bfloat2); extern "C" half3 __msl_bf16_to_f16_v3(bfloat3); extern "C" half4 __msl_bf16_to_f16_v4(bfloat4);
+extern "C" bfloat2 __msl_f16_to_bf16_v2(half2); extern "C" bfloat3 __msl_f16_to_bf16_v3(half3); extern "C" bfloat4 __msl_f16_to_bf16_v4(half4);
+template <int N> __attribute__((always_inline)) inline __vector<half, N> __msl_bf16_to_f16_v(__vector<bfloat, N> a) {
+  if constexpr (N == 2) return __msl_bf16_to_f16_v2(a); else if constexpr (N == 3) return __msl_bf16_to_f16_v3(a); else return __msl_bf16_to_f16_v4(a);
+}
+template <int N> __attribute__((always_inline)) inline __vector<bfloat, N> __msl_f16_to_bf16_v(__vector<half, N> a) {
+  if constexpr (N == 2) return __msl_f16_to_bf16_v2(a); else if constexpr (N == 3) return __msl_f16_to_bf16_v3(a); else return __msl_f16_to_bf16_v4(a);
+}
+// the scalar casts half(x) and bfloat(x) (the rewriter names them so)
+template <class T> __attribute__((always_inline)) inline half __half(T x) { return (half)x; }
+__attribute__((always_inline)) inline half __half(bfloat x) { return __msl_bf16_to_f16(x); }
+template <class T> __attribute__((always_inline)) inline bfloat __bfloat(T x) { return (bfloat)x; }
+__attribute__((always_inline)) inline bfloat __bfloat(half x) { return __msl_f16_to_bf16(x); }
 // before the rest is inserted.
 // A scalar converts at the call (in the user's code, as Xcode converts it), then splats.
 template <class V> __attribute__((always_inline)) constexpr V __vec(typename __elem<V>::type e) { return (V)e; }
 template <class V, class A, class = typename enable_if<(__elem<A>::n > 1)>::type> __attribute__((always_inline)) constexpr V __vec(A a) {
   typedef typename __elem<V>::type E;
   if constexpr (__is_same(A, V)) return a;
+  // half <-> bfloat: through the marker (both are `half` to the IR; bfloat.rs makes the air.convert of it)
+  else if constexpr (__is_same(typename __elem<A>::type, bfloat) && __is_same(E, half)) return __msl_bf16_to_f16_v<__elem<V>::n>(a);
+  else if constexpr (__is_same(typename __elem<A>::type, half) && __is_same(E, bfloat)) return __msl_f16_to_bf16_v<__elem<V>::n>(a);
   else if constexpr (__is_same(A, __vector<typename __elem<A>::type, __elem<A>::n>)) return __builtin_convertvector(a, V);
   else if constexpr (__is_same(typename __elem<A>::type, bool)) return (V)a;   // a bool vector converts as a whole
   else return __convert_each<V>(a, (typename __mkseq<__elem<V>::n>::type *)0);
@@ -218,6 +241,10 @@ extern "C" void __msl_atomic_store_n_i32(uint *, uint, int);
   __attribute__((always_inline)) inline T atomic_exchange_explicit(device _atomic<T> *a, T v, memory_order o) { return (T)__msl_atomic_xchg_n_i32((uint *)&a->__s, (uint)v, int(o)); }
 __MSL_ATOMIC_LS(int) __MSL_ATOMIC_LS(uint)
 typedef _atomic<float> atomic_float;
+// a float's load, store and exchange move its bits (not probed yet: Xcode may name a float form)
+__attribute__((always_inline)) inline float atomic_load_explicit(device atomic_float *a, memory_order o) { return __builtin_bit_cast(float, __msl_atomic_load_n_i32((uint *)&a->__s, int(o))); }
+__attribute__((always_inline)) inline void atomic_store_explicit(device atomic_float *a, float v, memory_order o) { __msl_atomic_store_n_i32((uint *)&a->__s, __builtin_bit_cast(uint, v), int(o)); }
+__attribute__((always_inline)) inline float atomic_exchange_explicit(device atomic_float *a, float v, memory_order o) { return __builtin_bit_cast(float, __msl_atomic_xchg_n_i32((uint *)&a->__s, __builtin_bit_cast(uint, v), int(o))); }
 extern "C" float __msl_atomic_add_n_f32(float *, float, int);
 __attribute__((always_inline)) inline float atomic_fetch_add_explicit(device atomic_float *a, float v, memory_order o) { return __msl_atomic_add_n_f32((float *)&a->__s, v, int(o)); }
 // compare-exchange: the AIR function updates *expected itself and returns the old value
@@ -225,6 +252,9 @@ extern "C" uint __msl_atomic_cmpxchg_n_i32(uint *, uint *, uint, int, int);
 #define __MSL_CMPXCHG(T) __attribute__((always_inline)) inline bool atomic_compare_exchange_weak_explicit(device _atomic<T> *a, thread T *expected, T desired, memory_order s, memory_order f) { \
   T e = *expected; return (T)__msl_atomic_cmpxchg_n_i32((uint *)&a->__s, (uint *)expected, (uint)desired, int(s), int(f)) == e; }
 __MSL_CMPXCHG(int) __MSL_CMPXCHG(uint)
+// a float's compare-exchange compares and moves its bits (not probed yet)
+__attribute__((always_inline)) inline bool atomic_compare_exchange_weak_explicit(device atomic_float *a, thread float *expected, float desired, memory_order s, memory_order f) {
+  uint e = __builtin_bit_cast(uint, *expected); return __msl_atomic_cmpxchg_n_i32((uint *)&a->__s, (uint *)expected, __builtin_bit_cast(uint, desired), int(s), int(f)) == e; }
 __MSL_ATOMIC(add) __MSL_ATOMIC(sub) __MSL_ATOMIC(min) __MSL_ATOMIC(max) __MSL_ATOMIC(and) __MSL_ATOMIC(or) __MSL_ATOMIC(xor)
 
 // ---- bool vectors: fields x..w, built from a bool (splat) or a comparison
@@ -270,17 +300,10 @@ __attribute__((always_inline)) inline uint pack_float_to_snorm2x16(float2 v) { r
 __attribute__((always_inline)) inline float4 unpack_unorm4x8_to_float(uint v) { return __air_unpack_unorm4x8_v4f32(v); }
 __attribute__((always_inline)) inline float2 unpack_snorm2x16_to_float(uint v) { return __air_unpack_snorm2x16_v2f32(v); }
 
-// bfloat: clang 15 has no __bf16 on this target, so 16 bits with IEEE
-// conversions (round to nearest even from float, NaN kept quiet).
-struct bfloat {
-  ushort __b;
-  bfloat() = default;
-  __attribute__((always_inline)) bfloat(float f) {
-    uint u = __builtin_bit_cast(uint, f);
-    __b = (u & 0x7fffffffu) > 0x7f800000u ? (ushort)((u >> 16) | 0x40u) : (ushort)((u + 0x7fffu + ((u >> 16) & 1u)) >> 16);
-  }
-  __attribute__((always_inline)) operator float() const { return __builtin_bit_cast(float, (uint)__b << 16); }
-};
+// bfloat: clang's __bf16, which our clang (toolchain/metal_clang: a backport of open-source clang)
+// makes an arithmetic type on spir64: arithmetic, conversions and constant folding in bfloat itself,
+// LLVM's bfloat type, mangled DF16b, as Xcode's output has it (probes5 of 2026-12-08). Math functions
+// take bfloat through float, as Xcode's do. Conversions with half are the markers below.
 
 // as_type: reinterpret the bits (same size)
 template <class T, class U> __attribute__((always_inline)) inline T as_type(U u) { return __builtin_bit_cast(T, u); }
@@ -292,10 +315,25 @@ template <class T, class U> struct is_same { static constexpr bool value = false
 template <class T> struct is_same<T, T> { static constexpr bool value = true; };
 template <class T> struct remove_cv { typedef T type; };
 template <class T> struct remove_cv<const T> { typedef T type; };
+template <class T> struct remove_cv<volatile T> { typedef T type; };
+template <class T> struct remove_cv<const volatile T> { typedef T type; };
+template <class T> using remove_cv_t = typename remove_cv<T>::type;
+template <class T> struct remove_reference { typedef T type; };
+template <class T> struct remove_reference<T &> { typedef T type; };
+template <class T> struct remove_reference<T &&> { typedef T type; };
+template <class T> using remove_reference_t = typename remove_reference<T>::type;
+template <bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
+// remove_addrspace (MSL): the type without its address space (flat in codegen; the AST pass's
+// spaces are address_space attributes)
+template <class T> struct remove_addrspace { typedef T type; };
+template <class T> struct remove_addrspace<__attribute__((address_space(1))) T> { typedef T type; };
+template <class T> struct remove_addrspace<__attribute__((address_space(2))) T> { typedef T type; };
+template <class T> struct remove_addrspace<__attribute__((address_space(3))) T> { typedef T type; };
+template <class T> using remove_addrspace_t = typename remove_addrspace<T>::type;
 template <class T> struct make_scalar { typedef typename __elem<T>::type type; };
 template <class T> struct is_vector { static constexpr bool value = __elem<T>::n > 1; };
 template <class T> struct vec_elements { static constexpr int value = __elem<T>::n; };
-template <class T> struct is_floating_point { static constexpr bool value = is_same<T, float>::value || is_same<T, half>::value; };
+template <class T> struct is_floating_point { static constexpr bool value = is_same<remove_cv_t<T>, float>::value || is_same<remove_cv_t<T>, half>::value || is_same<remove_cv_t<T>, bfloat>::value; };
 template <class T> struct is_integral { static constexpr bool value = !is_floating_point<T>::value && __elem<T>::n == 1 && !is_same<T, bool>::value; };
 template <class T> struct is_scalar { static constexpr bool value = __elem<T>::n == 1; };
 template <class T> inline constexpr bool is_floating_point_v = is_floating_point<T>::value;
@@ -305,7 +343,15 @@ template <class T> inline constexpr bool is_vector_v = is_vector<T>::value;
 template <class From, class To> struct is_convertible { static constexpr bool value = __is_convertible_to(From, To); };
 template <class From, class To> inline constexpr bool is_convertible_v = is_convertible<From, To>::value;
 template <class T, class U> inline constexpr bool is_same_v = is_same<T, U>::value;
-template <bool B> struct bool_constant { static constexpr bool value = B; };
+template <class T, T V> struct integral_constant { static constexpr T value = V; typedef T value_type; typedef integral_constant type; constexpr operator T() const { return V; } constexpr T operator()() const { return V; } };
+template <bool B> using bool_constant = integral_constant<bool, B>;
+template <class T> struct is_signed : bool_constant<(T)-1 < (T)0> {};
+template <class T> struct is_unsigned : bool_constant<is_integral<T>::value && !((T)-1 < (T)0)> {};
+template <class T> inline constexpr bool is_signed_v = is_signed<T>::value;
+template <class T> inline constexpr bool is_unsigned_v = is_unsigned<T>::value;
+// uniform<T> (MSL 2.4): a value the same in every thread of the call; a T here
+template <class T> using uniform = T;
+template <class T> __attribute__((always_inline)) constexpr T make_uniform(T x) { return x; }
 typedef bool_constant<true> true_type; typedef bool_constant<false> false_type;
 template <class... B> struct conjunction : true_type {};
 template <class B1> struct conjunction<B1> : B1 {};
@@ -317,9 +363,9 @@ template <class B> struct negation : bool_constant<!bool(B::value)> {};
 // (the names Xcode's header keeps under `#pragma METAL internals : enable`, used by MLX)
 template <class... B> using _conjunction = conjunction<B...>;
 template <class... B> using _disjunction = disjunction<B...>;
-template <class T, int N> struct __vec_alias { typedef __vector<T, N> type; };
-template <class T> struct __vec_alias<T, 1> { typedef T type; };
-template <class T, int N> using vec = typename __vec_alias<T, N>::type;
+// vec<T, N> names the vector type itself, so a partial specialization on it deduces T
+// (MLX's fft/readwrite.h: FFTStorageTraits<vec<T, 2>>)
+template <class T, int N> using vec = T __attribute__((ext_vector_type(N)));
 
 // ---- constants (MSL specification)
 #define M_E_F 2.71828182845904523536028747135266250f
@@ -360,10 +406,64 @@ template <class T, int N> using vec = typename __vec_alias<T, N>::type;
 #define ULONG_MAX 18446744073709551615ul
 #define MAXHALF ((half)65504.0f)
 #define INFINITY __builtin_inff()
+
+// numeric_limits (MSL specification, metal_types; the values are those of the C++ <limits>
+// contract for each type's IEEE 754-2019 format or integer width, and bfloat's: 8 significand
+// bits, float's exponent range).
+template <class T> struct numeric_limits { static constexpr bool is_specialized = false; };
+#define __MSL_INT_LIMITS(T, MIN, MAX, DIGITS, SIGNED) \
+  template <> struct numeric_limits<T> { \
+    static constexpr bool is_specialized = true, is_signed = SIGNED, is_integer = true, is_exact = true, has_infinity = false, has_quiet_NaN = false; \
+    static constexpr int digits = DIGITS, radix = 2; \
+    static constexpr T min() { return MIN; } static constexpr T max() { return MAX; } static constexpr T lowest() { return MIN; } \
+    static constexpr T epsilon() { return 0; } static constexpr T infinity() { return 0; } static constexpr T quiet_NaN() { return 0; } \
+  };
+__MSL_INT_LIMITS(bool, false, true, 1, false)
+__MSL_INT_LIMITS(char, (char)-128, (char)127, 7, true)
+__MSL_INT_LIMITS(uchar, (uchar)0, (uchar)255, 8, false)
+__MSL_INT_LIMITS(short, (short)-32768, (short)32767, 15, true)
+__MSL_INT_LIMITS(ushort, (ushort)0, (ushort)65535, 16, false)
+__MSL_INT_LIMITS(int, -2147483647 - 1, 2147483647, 31, true)
+__MSL_INT_LIMITS(uint, 0u, 4294967295u, 32, false)
+__MSL_INT_LIMITS(long, -9223372036854775807l - 1, 9223372036854775807l, 63, true)
+__MSL_INT_LIMITS(ulong, 0ul, 18446744073709551615ul, 64, false)
+#undef __MSL_INT_LIMITS
+template <> struct numeric_limits<signed char> : numeric_limits<char> {};
+#define __MSL_FLOAT_LIMITS(T, DIGITS, MINEXP, MAXEXP) \
+  static constexpr bool is_specialized = true, is_signed = true, is_integer = false, is_exact = false, has_infinity = true, has_quiet_NaN = true; \
+  static constexpr int digits = DIGITS, radix = 2, min_exponent = MINEXP, max_exponent = MAXEXP;
+template <> struct numeric_limits<float> {
+  __MSL_FLOAT_LIMITS(float, 24, -125, 128)
+  static constexpr float min() { return 0x1p-126f; } static constexpr float max() { return 0x1.fffffep127f; } static constexpr float lowest() { return -0x1.fffffep127f; }
+  static constexpr float epsilon() { return 0x1p-23f; } static constexpr float round_error() { return 0.5f; } static constexpr float denorm_min() { return 0x1p-149f; }
+  static constexpr float infinity() { return __builtin_inff(); } static constexpr float quiet_NaN() { return __builtin_nanf(""); }
+};
+template <> struct numeric_limits<half> {
+  __MSL_FLOAT_LIMITS(half, 11, -13, 16)
+  static constexpr half min() { return (half)0x1p-14f; } static constexpr half max() { return (half)0x1.ffcp15f; } static constexpr half lowest() { return (half)-0x1.ffcp15f; }
+  static constexpr half epsilon() { return (half)0x1p-10f; } static constexpr half round_error() { return (half)0.5f; } static constexpr half denorm_min() { return (half)0x1p-24f; }
+  static constexpr half infinity() { return (half)__builtin_inff(); } static constexpr half quiet_NaN() { return (half)__builtin_nanf(""); }
+};
+template <> struct numeric_limits<bfloat> {
+  __MSL_FLOAT_LIMITS(bfloat, 8, -125, 128)
+  static constexpr bfloat min() { return (bfloat)0x1p-126f; } static constexpr bfloat max() { return (bfloat)0x1.fep127f; } static constexpr bfloat lowest() { return (bfloat)-0x1.fep127f; }
+  static constexpr bfloat epsilon() { return (bfloat)0x1p-7f; } static constexpr bfloat round_error() { return (bfloat)0.5f; } static constexpr bfloat denorm_min() { return (bfloat)0x1p-133f; }
+  static constexpr bfloat infinity() { return (bfloat)__builtin_inff(); } static constexpr bfloat quiet_NaN() { return (bfloat)__builtin_nanf(""); }
+};
+#undef __MSL_FLOAT_LIMITS
 #define NAN __builtin_nanf("")
 
 // ---- math: generated from the observed AIR names (gen_math.py)
 #include "__metal_math.h"
+// bfloat's classification (sign 1, exponent 8, significand 7 bits), as float's and half's are; not probed yet
+__attribute__((always_inline)) inline bool isnan(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7fff) > (ushort)0x7f80; }
+__attribute__((always_inline)) inline bool isinf(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7fff) == (ushort)0x7f80; }
+__attribute__((always_inline)) inline bool isfinite(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7f80) != (ushort)0x7f80; }
+__attribute__((always_inline)) inline bool signbit(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x8000) != 0; }
+// an integer or a bool is no NaN, no infinity, always finite (MLX's arg_reduce asks of its integer and bool types)
+template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isnan(T) { return false; }
+template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isinf(T) { return false; }
+template <class T, typename enable_if<is_integral<T>::value || is_same<T, bool>::value, int>::type = 0> __attribute__((always_inline)) constexpr bool isfinite(T) { return true; }
 
 // Apple's math builtins by their internal spellings (MLX's bf16 headers call
 // them): a flag of 3 is precise, anything else fast (probes of 2026-12-07:

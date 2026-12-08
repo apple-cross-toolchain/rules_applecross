@@ -212,6 +212,8 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // and the C calling convention, Xcode's, from the start: GlobalOpt makes an internal function
     // called only directly fastcc, as Xcode's has it (probes/p48 helper_ni), only from C
     let text = regex::Regex::new(r"(?m)^@llvm\.(?:compiler\.)?used = .*\n").unwrap().replace_all(&text, "").replace("spir_func ", "");
+    // bfloat: Xcode's TBAA name, half<->bfloat conversions as AIR's, and never the old stand-in
+    let text = crate::bfloat::lower(&text)?;
     let text = ir::direct_struct_returns(&ir::local_pointer_arrays(&ir::field_address_spaces(&ir::renumber_types(&ir::constant_inits(&ir::vector_compares_as_bools(&ir::threadgroup_statics(&text)?))), &program.records), &program.pointer_arrays), &types, &program.functions)?;
     let (text, constants) = ir::function_constants(&ir::direct_returns(&ir::fp_markers(&text)));
     let text = ir::order_constants(&text, &code.constants.iter().map(|c| c.name.clone()).collect::<Vec<_>>());

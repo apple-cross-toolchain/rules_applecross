@@ -30,6 +30,7 @@ fn canon(t: &str) -> &str {
         "unsigned long" => "ulong",
         "signed char" => "char",
         "_Float16" => "half",
+        "__bf16" => "bfloat",
         "_Bool" => "bool",
         _ => t,
     }
@@ -208,6 +209,7 @@ pub fn itanium(t: &str) -> String {
             "long" => "l",
             "ulong" => "m",
             "half" => "Dh",
+            "bfloat" => "DF16b",
             "float" => "f",
             other => other,
         }
