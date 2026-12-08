@@ -278,9 +278,10 @@ template <int N> struct __boolvec;
   __attribute__((always_inline)) explicit operator V() const { return __builtin_convertvector(bits((typename __mkseq<N>::type *)0), V); } \
   __attribute__((always_inline)) bool &operator[](int k) { return (&x)[k]; } \
   __attribute__((always_inline)) bool operator[](int k) const { return (&x)[k]; }
-template <> struct __boolvec<2> { bool x, y; __MSL_BOOLVEC_OPS(2) };
-template <> struct __boolvec<3> { bool x, y, z; __MSL_BOOLVEC_OPS(3) };
-template <> struct __boolvec<4> { bool x, y, z, w; __MSL_BOOLVEC_OPS(4) };
+// (one bool per lane: a braced list of N bools, as for MSL's bool vectors, probe q22n)
+template <> struct __boolvec<2> { bool x, y; __MSL_BOOLVEC_OPS(2) __attribute__((always_inline)) __boolvec(bool xx, bool yy) : x(xx), y(yy) {} };
+template <> struct __boolvec<3> { bool x, y, z; __MSL_BOOLVEC_OPS(3) __attribute__((always_inline)) __boolvec(bool xx, bool yy, bool zz) : x(xx), y(yy), z(zz) {} };
+template <> struct __boolvec<4> { bool x, y, z, w; __MSL_BOOLVEC_OPS(4) __attribute__((always_inline)) __boolvec(bool xx, bool yy, bool zz, bool ww) : x(xx), y(yy), z(zz), w(ww) {} };
 template <int N> struct __elem<__boolvec<N>> { typedef bool type; static constexpr int n = N; };
 template <int N, int... K> __attribute__((always_inline)) inline bool __any(__boolvec<N> b, __seq<K...> *) { bool r = false; ((r = r || b[K]), ...); return r; }
 template <int N, int... K> __attribute__((always_inline)) inline bool __all(__boolvec<N> b, __seq<K...> *) { bool r = true; ((r = r && b[K]), ...); return r; }

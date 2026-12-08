@@ -169,10 +169,15 @@ fn attributes(src: &str) -> String {
             cur.push(ch);
         }
         parts.push(cur.trim().to_string());
+        // a stage among other attributes (`[[kernel, max_total_threads_per_threadgroup(n)]]`, MLX)
+        // stays a stage qualifier, not an annotation
         let attrs = parts
             .iter()
             .filter(|p| !p.is_empty())
-            .map(|p| format!("__MSL_ATTR(\"msl:{}\")", joined_literals(p).replace('"', "\\\"")))
+            .map(|p| match regex!(r"^__msl_stage_(kernel|vertex|fragment)$").captures(p) {
+                Some(st) => format!("__msl_stage_{}", &st[1]),
+                None => format!("__MSL_ATTR(\"msl:{}\")", joined_literals(p).replace('"', "\\\"")),
+            })
             .collect::<Vec<_>>()
             .join(" ");
         // set apart from the name it follows (`uint3 tgpig[[threadgroup_position_in_grid]]`)
@@ -500,7 +505,12 @@ fn in_spans(spans: &[(usize, usize)], i: usize) -> bool {
 /// `metal::__cast<T>(x)`, which converts a vector element by element as MSL does.
 fn typed_casts(src: &str) -> String {
     let mut names: BTreeSet<String> = BTreeSet::new();
+    // (names from the user's source only: a type parameter of our headers' can be a user's class)
+    let ours = our_header_spans(src);
     for c in regex!(r"\btemplate\s*<([^<>]*)>").captures_iter(src) {
+        if in_spans(&ours, c.get(0).unwrap().start()) {
+            continue;
+        }
         for p in regex!(r"\b(?:typename|class)\s+([A-Za-z_]\w*)").captures_iter(&c[1]) {
             names.insert(p[1].to_string());
         }
@@ -509,21 +519,25 @@ fn typed_casts(src: &str) -> String {
     // type that may be one: `using q4_t = typename value_type_4<q_t>::type` in llama.cpp)
     let vector = regex!(r"\b(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)[234](?:x[234])?\b|ext_vector_type|__vector<|\bmatrix<|\bvec<|\btypename\b|::type\b");
     for c in regex!(r"\btypedef\s+([^;{}()]*?)\b([A-Za-z_]\w*)\s*;").captures_iter(src) {
-        if vector.is_match(&c[1]) {
+        if vector.is_match(&c[1]) && !in_spans(&ours, c.get(0).unwrap().start()) {
             names.insert(c[2].to_string());
         }
     }
     for c in regex!(r"\busing\s+([A-Za-z_]\w*)\s*=\s*([^;]*);").captures_iter(src) {
-        if vector.is_match(&c[2]) {
+        if vector.is_match(&c[2]) && !in_spans(&ours, c.get(0).unwrap().start()) {
             names.insert(c[1].to_string());
         }
     }
     // (MSL's own vector and matrix names have rewrites of their own)
     names.retain(|n| !regex!(r"^(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)[234](?:x[234])?$").is_match(n));
+    // (a class's own name, defined or declared, is its constructors', never a cast; not `class T`
+    // among template parameters)
+    for c in regex!(r"\b(?:struct|class|union)\s+([A-Za-z_]\w*)\s*(?:final\s*)?(?:[{;]|:[^:])").captures_iter(src) {
+        names.remove(&c[1]);
+    }
     if names.is_empty() {
         return src.to_string();
     }
-    let ours = our_header_spans(src);
     let b = src.as_bytes();
     let (mut out, mut pos) = (String::new(), 0);
     for c in regex!(r"\(\s*([A-Za-z_]\w*)\s*\)").captures_iter(src) {
@@ -965,6 +979,21 @@ mod tests {
         let out = attributes("template [[host_name(\"k_\" \"q4_0\"  \"_f32\")]] kernel f_t f<1>;");
         assert!(out.contains(r#"__MSL_ATTR("msl:host_name(\"k_q4_0_f32\")")"#), "{out}");
         assert_eq!(joined_literals(r#"a("x\"" "y", "z")"#), r#"a("x\"y", "z")"#);
+    }
+
+    #[test]
+    fn a_stage_among_other_attributes_stays_a_stage() {
+        let out = attributes("template <int WM> [[__msl_stage_kernel, max_total_threads_per_threadgroup(WM * 32)]] void k(device float *o)");
+        assert!(out.contains(r#"__msl_stage_kernel __MSL_ATTR("msl:max_total_threads_per_threadgroup(WM * 32)") void k"#), "{out}");
+    }
+
+    #[test]
+    fn a_class_name_or_a_header_template_parameter_is_no_cast() {
+        // a type parameter named S in our headers, a user's class S with a vector constructor
+        let src = "# 1 \"/x/include/metal_stdlib\" 1\ntemplate <class S> S h(S x);\n# 2 \"k.metal\" 2\nstruct S { float4 v; S(float4 x) : v(x) {} };\ntemplate <typename T> T g(float4 a) { T r = T(a.x); return r + (T) a.y; }\n";
+        let out = typed_casts(src);
+        assert!(out.contains("S(float4 x) : v(x)"), "{out}");
+        assert!(out.contains("T r = metal::__cast<T>(a.x); return r + metal::__cast<T>(a.y);"), "{out}");
     }
 
     #[test]
