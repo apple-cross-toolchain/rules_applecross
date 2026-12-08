@@ -338,6 +338,17 @@ pub fn compile(o: &Options) -> Result<Output, String> {
 }
 
 /// One function's module text -> its bitcode, as metallib writes it.
+/// The library functions a metallib carries bodies for (include/__metal_library.metal,
+/// written from the public specifications), compiled for `target` through the same
+/// pipeline: the AIR module's text, from which library.rs takes what a module declares.
+pub fn compile_library(llvm_bin: &Path, target: &Target) -> Result<String, String> {
+    let tmp = scratch()?;
+    let src = tmp.0.join("__metal_library.metal");
+    std::fs::write(&src, include_str!("../include/__metal_library.metal")).map_err(|e| e.to_string())?;
+    let o = Options { target: target.clone(), source: src, includes: Vec::new(), defines: Vec::new(), llvm_bin: llvm_bin.to_path_buf(), keep: None };
+    Ok(compile(&o)?.ir)
+}
+
 pub fn assemble(llvm_bin: &Path, ir: &str) -> Result<Vec<u8>, String> {
     let tmp = scratch()?;
     let (ll, bc) = (tmp.0.join("f.ll"), tmp.0.join("f.bc"));

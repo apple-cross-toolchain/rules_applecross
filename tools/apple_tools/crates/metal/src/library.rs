@@ -7,7 +7,7 @@ use crate::container::{block, tagged, wrap, Function, Library};
 use crate::target::Target;
 use crate::text::{find_define, split_args};
 use crate::types::mtl_data_type;
-use regex::Regex;
+use regex::{Captures, Regex};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -337,11 +337,25 @@ pub fn extract(ir: &str, name: &str) -> String {
 }
 
 /// `ir`: each module's text (llvm-dis); `assemble`: one function's module text -> its bitcode.
-pub fn link(modules: &[String], assemble: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+/// `library`: the library module's text for a target (driver::compile_library), for the
+/// `___metal_*` functions a module declares; None links without bodies.
+pub fn link(modules: &[String], assemble: &dyn Fn(&str) -> Result<Vec<u8>, String>, library: Option<&dyn Fn(&Target) -> Result<String, String>>) -> Result<Vec<u8>, String> {
     let mut lib = Library { header: [0; 6], modules: Vec::new(), functions: Vec::new() };
+    let mut libraries: HashMap<String, String> = HashMap::new();
     for (mi, ir) in modules.iter().enumerate() {
         let triple = regex!(r#"target triple = "([^"]*)""#).captures(ir).ok_or("a module without a target triple")?[1].to_string();
         let target = Target::from_triple(&triple)?;
+        let with_bodies: String;
+        let ir: &str = match library {
+            Some(lib_for) if regex!(r"(?m)^declare [^\n]*@___metal_").is_match(ir) => {
+                if !libraries.contains_key(&triple) {
+                    libraries.insert(triple.clone(), lib_for(&target)?);
+                }
+                with_bodies = with_library(ir, &libraries[&triple]);
+                &with_bodies
+            }
+            _ => ir,
+        };
         if mi == 0 {
             lib.header = target.header();
         }
@@ -362,4 +376,125 @@ pub fn link(modules: &[String], assemble: &dyn Fn(&str) -> Result<Vec<u8>, Strin
         }
     }
     Ok(lib.write())
+}
+
+/// `ir` with a body for each `___metal_*` function it declares, from the library module
+/// `lib` (and the library functions and intrinsics those bodies need): an internal
+/// fastcc function with unnamed_addr and the attribute nounwind, called fastcc, after the
+/// entry point (the shape Xcode's metallib modules have; the bodies are ours, from the
+/// specifications, and may differ from Xcode's).
+pub fn with_library(ir: &str, lib: &str) -> String {
+    let declared: Vec<String> = regex!(r"(?m)^declare [^\n]*@(___metal_\w+)\(").captures_iter(ir).map(|c| c[1].to_string()).collect();
+    if declared.is_empty() {
+        return ir.to_string();
+    }
+    // the library's attribute groups and declares, by id and name
+    let lib_groups: HashMap<String, String> = regex!(r"(?m)^attributes #(\d+) = \{ (.*) \}$").captures_iter(lib).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    let lib_declares: HashMap<String, String> = regex!(r"(?m)^((?:; Function Attrs: [^\n]*\n)?declare [^\n]*@([\w.$]+)\([^\n]*)$").captures_iter(lib).map(|c| (c[2].to_string(), c[1].to_string())).collect();
+    // the functions to bring: the declared ones and, transitively, the library functions they call
+    let mut wanted: Vec<String> = declared.clone();
+    let mut bodies: Vec<(String, String)> = Vec::new(); // (name, text of the define with its attrs comment)
+    let mut i = 0;
+    while i < wanted.len() {
+        let name = wanted[i].clone();
+        i += 1;
+        let Some(m) = Regex::new(&format!(r"(?m)^(?:; Function Attrs: [^\n]*\n)?define [^\n]*@{}\([^\n]*\{{\n", regex::escape(&name))).unwrap().find(lib) else { continue };
+        let end = lib[m.end()..].find("\n}\n").map(|e| m.end() + e + 3).unwrap_or(lib.len());
+        let text = lib[m.start()..end].to_string();
+        for c in regex!(r"\bcall [^\n]*@(___metal_\w+)\(").captures_iter(&text) {
+            if !wanted.contains(&c[1].to_string()) {
+                wanted.push(c[1].to_string());
+            }
+        }
+        bodies.push((name, text));
+    }
+    if bodies.is_empty() {
+        return ir.to_string();
+    }
+    let mut out = ir.to_string();
+    // fresh attribute group ids
+    let next = std::cell::Cell::new(regex!(r"(?m)^attributes #(\d+) = ").captures_iter(&out).filter_map(|c| c[1].parse::<usize>().ok()).max().map_or(0, |n| n + 1));
+    let mut mapped: HashMap<String, usize> = HashMap::new();
+    let mut added_groups = String::new();
+    let map_group = |id: &str, mapped: &mut HashMap<String, usize>, added: &mut String| -> usize {
+        if let Some(&n) = mapped.get(id) {
+            return n;
+        }
+        let n = next.get();
+        next.set(n + 1);
+        mapped.insert(id.to_string(), n);
+        added.push_str(&format!("attributes #{n} = {{ {} }}\n", lib_groups.get(id).map(String::as_str).unwrap_or("nounwind")));
+        n
+    };
+    // the library function's own attributes: nounwind and clang's defaults, with its vector
+    // width (the shape of Xcode's: the attributes are the measurement, the body ours)
+    let body_group = |width: &str, mapped: &mut HashMap<String, usize>, added: &mut String| -> usize {
+        let key = format!("__lib_body_{width}");
+        if let Some(&n) = mapped.get(&key) {
+            return n;
+        }
+        let n = next.get();
+        next.set(n + 1);
+        mapped.insert(key, n);
+        added.push_str(&format!("attributes #{n} = {{ nounwind \"frame-pointer\"=\"all\" \"min-legal-vector-width\"=\"{width}\" \"no-trapping-math\"=\"true\" \"stack-protector-buffer-size\"=\"8\" }}\n"));
+        n
+    };
+    let call_group = map_group("__lib_call", &mut mapped, &mut added_groups);
+    let mut spliced = String::new();
+    let mut declares_needed: Vec<String> = Vec::new();
+    for (name, text) in &bodies {
+        let mut t = String::new();
+        for line in text.lines() {
+            if line.starts_with("; Function Attrs:") {
+                t.push_str("; Function Attrs: nounwind\n");
+            } else if line.starts_with("define ") {
+                let width = regex!(r" #(\d+) \{$").captures(line).and_then(|c| lib_groups.get(&c[1])).and_then(|a| regex!(r#""min-legal-vector-width"="(\d+)""#).captures(a).map(|c| c[1].to_string())).unwrap_or("0".into());
+                let group = body_group(&width, &mut mapped, &mut added_groups);
+                let l = regex!(r"^define (?:\w+ )*?((?:<\d+ x \w+>|[\w.]+) @)").replace(line, "define internal fastcc $1");
+                let l = l.replace(" local_unnamed_addr", "").replace(" unnamed_addr", "");
+                // the parameters carry no noundef or writeonly
+                let l = l.replace(" noundef", "").replace(" writeonly", "");
+                let l = regex!(r"\) #\d+ \{$").replace(&l, format!(") unnamed_addr #{group} {{"));
+                t.push_str(&l);
+                t.push('\n');
+            } else {
+                // metadata stays behind (its nodes are the library module's); call-site attribute groups are mapped
+                let l = regex!(r", ![\w.]+ ![0-9]+").replace_all(line, "");
+                let lib_call = regex!(r"\bcall (fast )?((?:<\d+ x \w+>|[\w.]+) @___metal_)").is_match(&l);
+                let l = regex!(r"\bcall (fast )?((?:<\d+ x \w+>|[\w.]+) @___metal_)").replace_all(&l, "call ${1}fastcc $2");
+                let l = if lib_call { regex!(r" #(\d+)$").replace(&l, format!(" #{call_group}")).to_string() } else { regex!(r" #(\d+)$").replace(&l, |c: &Captures| format!(" #{}", map_group(&c[1], &mut mapped, &mut added_groups))).to_string() };
+                t.push_str(&l);
+                t.push('\n');
+            }
+        }
+        for c in regex!(r"\bcall [^\n]*@((?:air|llvm)\.[\w.]+)\(").captures_iter(text) {
+            let d = c[1].to_string();
+            if !declares_needed.contains(&d) && !Regex::new(&format!(r"(?m)^declare [^\n]*@{}\(", regex::escape(&d))).unwrap().is_match(&out) {
+                declares_needed.push(d);
+            }
+        }
+        spliced.push_str(&t);
+        spliced.push('\n');
+        // the declaration goes
+        out = Regex::new(&format!(r"(?m)^(?:; Function Attrs: [^\n]*\n)?declare [^\n]*@{}\([^\n]*\n\n?", regex::escape(name))).unwrap().replace(&out, "").to_string();
+    }
+    // the intrinsics the bodies call that the module lacks, after the bodies
+    for d in &declares_needed {
+        if let Some(decl) = lib_declares.get(d) {
+            let l = regex!(r" #(\d+)$").replace(decl, |c: &Captures| format!(" #{}", map_group(&c[1], &mut mapped, &mut added_groups)));
+            spliced.push_str(&l);
+            spliced.push_str("\n\n");
+        }
+    }
+    // call sites in the module: fastcc, and nounwind alone
+    out = regex!(r"\bcall (fast )?((?:<\d+ x \w+>|[\w.]+) @___metal_[^\n]*\)) #\d+$").replace_all(&out, format!("call ${{1}}fastcc $2 #{call_group}").as_str()).to_string();
+    out = regex!(r"(?m)\bcall (fast )?((?:<\d+ x \w+>|[\w.]+) @___metal_[^\n]*\)) #\d+$").replace_all(&out, format!("call ${{1}}fastcc $2 #{call_group}").as_str()).to_string();
+    // after the entry point's define (the first define)
+    let at = regex!(r"(?m)^define ").find(&out).and_then(|m| out[m.start()..].find("\n}\n").map(|e| m.start() + e + 3)).unwrap_or(out.len());
+    let at = if out[at..].starts_with('\n') { at + 1 } else { at };
+    out.insert_str(at, &spliced);
+    // the attribute groups, after the module's
+    let groups_end = regex!(r"(?m)^attributes #\d+ = [^\n]*\n").find_iter(&out).last().map(|m| m.end()).unwrap_or(out.len());
+    out.insert_str(groups_end, &added_groups);
+    out
 }

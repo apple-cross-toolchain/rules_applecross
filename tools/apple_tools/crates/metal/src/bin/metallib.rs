@@ -1,6 +1,6 @@
 //! `metallib -o out.metallib a.air b.air ...`, as rules_apple runs it.
 
-use metal::driver::{assemble, disassemble, llvm_bin};
+use metal::driver::{assemble, compile_library, disassemble, llvm_bin};
 use metal::library::link;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -32,5 +32,6 @@ fn run(args: Vec<String>) -> Result<(), String> {
     for i in &inputs {
         modules.push(disassemble(&bin, i)?);
     }
-    std::fs::write(&out, link(&modules, &|ir| assemble(&bin, ir))?).map_err(|e| format!("{out}: {e}"))
+    let library = |t: &metal::target::Target| compile_library(&bin, t);
+    std::fs::write(&out, link(&modules, &|ir| assemble(&bin, ir), Some(&library))?).map_err(|e| format!("{out}: {e}"))
 }
