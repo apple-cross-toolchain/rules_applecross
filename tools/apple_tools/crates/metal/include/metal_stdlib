@@ -181,10 +181,9 @@ __attribute__((always_inline)) inline void simdgroup_barrier(mem_flags f) { __ai
 // ---- simdgroup and quadgroup functions, 8x8 simdgroup matrices: generated (gen_simd.py)
 #include "__metal_simd.h"
 // the simd builtins MLX's bf16_math.h calls directly
-// (and the simdgroup queries it passes as a shuffle's modulo: a simdgroup is 32 wide on
-// every GPU Metal 3 targets; the lane index as the attribute gives it. Not probed: Xcode
-// may lower them to intrinsics of their own.)
-__attribute__((always_inline)) inline ushort __metal_get_simdgroup_size(ushort) { return 32; }
+// (and the simdgroup queries it passes as a shuffle's modulo: air.get_simdgroup_size.i16, as
+// Xcode's fill-shuffles take theirs by default, probes6 q18)
+__attribute__((always_inline)) inline ushort __metal_get_simdgroup_size(ushort) { return __air_get_simdgroup_size(); }
 extern "C" ushort __air_get_thread_index_in_simdgroup_i16(ushort) __AIR("air.get_thread_index_in_simdgroup.i16");
 __attribute__((always_inline)) inline ushort __metal_get_thread_index_in_simdgroup(ushort x) { return __air_get_thread_index_in_simdgroup_i16(x); }
 template <class... A> __attribute__((always_inline)) inline auto __metal_simd_broadcast(A... a) { return simd_broadcast(a...); }
@@ -241,10 +240,14 @@ extern "C" void __msl_atomic_store_n_i32(uint *, uint, int);
   __attribute__((always_inline)) inline T atomic_exchange_explicit(device _atomic<T> *a, T v, memory_order o) { return (T)__msl_atomic_xchg_n_i32((uint *)&a->__s, (uint)v, int(o)); }
 __MSL_ATOMIC_LS(int) __MSL_ATOMIC_LS(uint)
 typedef _atomic<float> atomic_float;
-// a float's load, store and exchange move its bits (not probed yet: Xcode may name a float form)
-__attribute__((always_inline)) inline float atomic_load_explicit(device atomic_float *a, memory_order o) { return __builtin_bit_cast(float, __msl_atomic_load_n_i32((uint *)&a->__s, int(o))); }
-__attribute__((always_inline)) inline void atomic_store_explicit(device atomic_float *a, float v, memory_order o) { __msl_atomic_store_n_i32((uint *)&a->__s, __builtin_bit_cast(uint, v), int(o)); }
-__attribute__((always_inline)) inline float atomic_exchange_explicit(device atomic_float *a, float v, memory_order o) { return __builtin_bit_cast(float, __msl_atomic_xchg_n_i32((uint *)&a->__s, __builtin_bit_cast(uint, v), int(o))); }
+// a float's load, store and exchange are AIR's float forms (probes6 q18 of 2026-12-08)
+extern "C" float __msl_atomic_load_n_f32(float *, int);
+extern "C" void __msl_atomic_store_n_f32(float *, float, int);
+extern "C" float __msl_atomic_xchg_n_f32(float *, float, int);
+extern "C" float __msl_atomic_cmpxchg_n_f32(float *, float *, float, int, int);
+__attribute__((always_inline)) inline float atomic_load_explicit(device atomic_float *a, memory_order o) { return __msl_atomic_load_n_f32((float *)&a->__s, int(o)); }
+__attribute__((always_inline)) inline void atomic_store_explicit(device atomic_float *a, float v, memory_order o) { __msl_atomic_store_n_f32((float *)&a->__s, v, int(o)); }
+__attribute__((always_inline)) inline float atomic_exchange_explicit(device atomic_float *a, float v, memory_order o) { return __msl_atomic_xchg_n_f32((float *)&a->__s, v, int(o)); }
 extern "C" float __msl_atomic_add_n_f32(float *, float, int);
 __attribute__((always_inline)) inline float atomic_fetch_add_explicit(device atomic_float *a, float v, memory_order o) { return __msl_atomic_add_n_f32((float *)&a->__s, v, int(o)); }
 // compare-exchange: the AIR function updates *expected itself and returns the old value
@@ -252,9 +255,10 @@ extern "C" uint __msl_atomic_cmpxchg_n_i32(uint *, uint *, uint, int, int);
 #define __MSL_CMPXCHG(T) __attribute__((always_inline)) inline bool atomic_compare_exchange_weak_explicit(device _atomic<T> *a, thread T *expected, T desired, memory_order s, memory_order f) { \
   T e = *expected; return (T)__msl_atomic_cmpxchg_n_i32((uint *)&a->__s, (uint *)expected, (uint)desired, int(s), int(f)) == e; }
 __MSL_CMPXCHG(int) __MSL_CMPXCHG(uint)
-// a float's compare-exchange compares and moves its bits (not probed yet)
+// a float's compare-exchange is AIR's float form (probes6 q18)
 __attribute__((always_inline)) inline bool atomic_compare_exchange_weak_explicit(device atomic_float *a, thread float *expected, float desired, memory_order s, memory_order f) {
-  uint e = __builtin_bit_cast(uint, *expected); return __msl_atomic_cmpxchg_n_i32((uint *)&a->__s, (uint *)expected, __builtin_bit_cast(uint, desired), int(s), int(f)) == e; }
+  // (success: the old value's bits are the expected's, as Xcode compares them)
+  float e = *expected; return __builtin_bit_cast(uint, __msl_atomic_cmpxchg_n_f32((float *)&a->__s, (float *)expected, desired, int(s), int(f))) == __builtin_bit_cast(uint, e); }
 __MSL_ATOMIC(add) __MSL_ATOMIC(sub) __MSL_ATOMIC(min) __MSL_ATOMIC(max) __MSL_ATOMIC(and) __MSL_ATOMIC(or) __MSL_ATOMIC(xor)
 
 // ---- bool vectors: fields x..w, built from a bool (splat) or a comparison

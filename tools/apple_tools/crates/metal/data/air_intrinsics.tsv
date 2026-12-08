@@ -1204,3 +1204,46 @@ air.convert.f.v4bf16.s.v4i64	<4 x bfloat>	<4 x i64>	mustprogress nofree nosync n
 air.convert.f.v4bf16.u.v4i64	<4 x bfloat>	<4 x i64>	mustprogress nofree nosync nounwind readnone willreturn
 air.convert.s.v4i64.f.v4bf16	<4 x i64>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
 air.convert.u.v4i64.f.v4bf16	<4 x i64>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.simd_prefix_exclusive_product.f16	half	half	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.f32	float	float	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.s.i16	i16	i16	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.s.i32	i32	i32	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.s.v2i32	<2 x i32>	<2 x i32>	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.u.i16	i16	i16	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.u.i32	i32	i32	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.u.v4i32	<4 x i32>	<4 x i32>	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.v4f16	<4 x half>	<4 x half>	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.v4f32	<4 x float>	<4 x float>	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.f16	half	half, half, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.f16	half	half, half, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.f32	float	float, float, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.f32	float	float, float, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.s.i16	i16	i16, i16, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.s.i16	i16	i16, i16, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.s.i32	i32	i32, i32, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.s.i32	i32	i32, i32, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.s.v2i32	<2 x i32>	<2 x i32>, <2 x i32>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.s.v2i32	<2 x i32>	<2 x i32>, <2 x i32>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.u.i16	i16	i16, i16, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.u.i16	i16	i16, i16, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.u.i32	i32	i32, i32, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.u.i32	i32	i32, i32, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.u.v4i32	<4 x i32>	<4 x i32>, <4 x i32>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.u.v4i32	<4 x i32>	<4 x i32>, <4 x i32>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.v4f16	<4 x half>	<4 x half>, <4 x half>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.v4f16	<4 x half>	<4 x half>, <4 x half>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_down.v4f32	<4 x float>	<4 x float>, <4 x float>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.v4f32	<4 x float>	<4 x float>, <4 x float>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_any	i1	i1	convergent mustprogress nounwind willreturn
+air.simd_all	i1	i1	convergent mustprogress nounwind willreturn
+air.get_simdgroup_size.i16	i16		mustprogress nofree nosync nounwind readnone willreturn
+air.atomic.global.load.f32	float	float addrspace(1)* nocapture, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.global.store.f32	void	float addrspace(1)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.global.xchg.f32	float	float addrspace(1)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.global.cmpxchg.weak.f32	float	float addrspace(1)* nocapture, float* nocapture, float, i32, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.global.add.f32	float	float addrspace(1)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.local.load.f32	float	float addrspace(3)* nocapture, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.local.store.f32	void	float addrspace(3)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.local.xchg.f32	float	float addrspace(3)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.local.cmpxchg.weak.f32	float	float addrspace(3)* nocapture, float* nocapture, float, i32, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.local.add.f32	float	float addrspace(3)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
