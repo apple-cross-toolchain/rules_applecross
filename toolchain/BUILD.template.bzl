@@ -360,7 +360,6 @@ filegroup(
             "bin/clang",
             "bin/clang-15",
             "bin/llvm-as",
-            "bin/llvm-cxxfilt",
             "bin/llvm-dis",
             "bin/opt",
         ]],

@@ -30,7 +30,7 @@ fn canon(t: &str) -> &str {
         "unsigned long" => "ulong",
         "signed char" => "char",
         "_Float16" => "half",
-        "__fp16" => "bfloat",
+        "__bf16" => "bfloat",
         "_Bool" => "bool",
         _ => t,
     }

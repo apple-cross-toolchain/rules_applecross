@@ -2324,7 +2324,7 @@ pub fn unwrap_packed(ir: &str) -> String {
             let name = match mangled.as_str() {
                 "f" => "float",
                 "DF16_" => "half",
-                "Dh" | "DF16b" => "bfloat",
+                "DF16b" => "bfloat",
                 "i" | "j" => "int",
                 "s" | "t" => "short",
                 "l" | "m" => "long",

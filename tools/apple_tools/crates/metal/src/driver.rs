@@ -116,7 +116,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         // Macros in pragma arguments (`#pragma unroll (MIN(DK8/2, 4*NSG))`) expanded,
         // as the one compile Xcode does expands them: -E leaves them as written
         // unless -fms-extensions, whose only other predefines are the two undone here
-        c.args(["-E", "-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-nostdinc++", "-fms-extensions", "-Xclang", "-fallow-half-arguments-and-returns", "-U_WCHAR_T_DEFINED", "-U_NATIVE_WCHAR_T_DEFINED", "-I"]).arg(&inc).args(["-include", "metal_stdlib", "-I"]).arg(&src_dir);
+        c.args(["-E", "-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-nostdinc++", "-fms-extensions", "-U_WCHAR_T_DEFINED", "-U_NATIVE_WCHAR_T_DEFINED", "-I"]).arg(&inc).args(["-include", "metal_stdlib", "-I"]).arg(&src_dir);
         c.arg(format!("-D__METAL_VERSION__={}", lang.0 * 100 + lang.1 * 10));
         // the AIR version, for lowerings that changed with it (texture reads)
         c.arg(format!("-D__MSL_AIR_MINOR={}", air.1));
@@ -148,7 +148,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         rewrite(&text, ast_mode, mangle, air)
     };
     let base = |c: &mut Command| {
-        c.args(["-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-fno-builtin", "-fno-exceptions", "-Wno-unknown-attributes", "-nostdinc++", "-Xclang", "-fallow-half-arguments-and-returns", "-Wno-c++11-narrowing"]);
+        c.args(["-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-fno-builtin", "-fno-exceptions", "-Wno-unknown-attributes", "-nostdinc++"]);
     };
     // The AST pass (address spaces as attributes; its errors are address-space
     // checks codegen doesn't have, so they don't stop us).
@@ -212,25 +212,8 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // and the C calling convention, Xcode's, from the start: GlobalOpt makes an internal function
     // called only directly fastcc, as Xcode's has it (probes/p48 helper_ni), only from C
     let text = regex::Regex::new(r"(?m)^@llvm\.(?:compiler\.)?used = .*\n").unwrap().replace_all(&text, "").replace("spir_func ", "");
-    // bfloat (our __fp16): the values proven of that kind become LLVM's bfloat, on clang's own
-    // output, where every function boundary still carries its signature's kinds
-    if let Some(k) = &o.keep {
-        let _ = std::fs::create_dir_all(k);
-        let _ = std::fs::write(k.join("bfloat.in.ll"), &text);
-    }
-    // (function signatures' kinds from their mangled names, by LLVM 15's own demangler)
-    let demangle = |names: &[String]| -> Result<Vec<String>, String> {
-        use std::io::Write;
-        let mut child = Command::new(tool(o, "llvm-cxxfilt")).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("llvm-cxxfilt: {e}"))?;
-        child.stdin.take().unwrap().write_all((names.join("\n") + "\n").as_bytes()).map_err(|e| e.to_string())?;
-        let out = child.wait_with_output().map_err(|e| e.to_string())?;
-        let lines: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect();
-        if lines.len() != names.len() {
-            return Err(format!("llvm-cxxfilt gave {} names for {}", lines.len(), names.len()));
-        }
-        Ok(lines)
-    };
-    let text = crate::bfloat::lower(&text, &demangle)?;
+    // bfloat: Xcode's TBAA name, half<->bfloat conversions as AIR's, and never the old stand-in
+    let text = crate::bfloat::lower(&text)?;
     let text = ir::direct_struct_returns(&ir::local_pointer_arrays(&ir::field_address_spaces(&ir::renumber_types(&ir::constant_inits(&ir::vector_compares_as_bools(&ir::threadgroup_statics(&text)?))), &program.records), &program.pointer_arrays), &types, &program.functions)?;
     let (text, constants) = ir::function_constants(&ir::direct_returns(&ir::fp_markers(&text)));
     let text = ir::order_constants(&text, &code.constants.iter().map(|c| c.name.clone()).collect::<Vec<_>>());

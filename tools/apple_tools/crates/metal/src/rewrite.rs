@@ -915,6 +915,18 @@ mod tests {
     }
 
     #[test]
+    fn flat_duplicates_are_definitions_not_statements() {
+        // MLX's complex.h: one signature defined again once spaces are flat; the later one goes
+        let src = "struct C {\n  C() : a(0) {}\n  C() : a(0) {}\n};\nT& operator+=(T& a, T b) { return a; }\nT& operator+=(T& a, T b) { return a; }\n";
+        let out = flat_duplicates(src);
+        assert_eq!(out.matches("C() : a(0) {}").count(), 1, "{out}");
+        assert_eq!(out.matches("operator+=").count(), 1, "{out}");
+        // llama.cpp's norm.metal: the same `if` twice in a function body stays
+        let body = "void k(int f) {\n  if (f) {\n    x();\n  } else {\n    y();\n  }\n  if (f) {\n    x();\n  } else {\n    y();\n  }\n}\n";
+        assert_eq!(flat_duplicates(body), body);
+    }
+
+    #[test]
     fn threadgroup_locals_are_statics() {
         let tg = "__attribute__((address_space(3)))";
         let ast = threadgroup_locals(&format!("void k({tg} float *p) {{\n    {tg} float shmem[N];\n    {tg} uint hits;\n    {tg} float *q = p;\n}}\n"), true);
@@ -1072,7 +1084,8 @@ fn flat_duplicates(src: &str) -> String {
     let mut drop: Vec<(usize, usize)> = Vec::new();
     // (enclosing scope's opening brace, normalised head) seen
     let mut seen: std::collections::HashSet<(usize, String)> = std::collections::HashSet::new();
-    let mut scopes: Vec<usize> = vec![usize::MAX];
+    // (opening brace, whether it opens a function body: nothing inside one is a definition we drop)
+    let mut scopes: Vec<(usize, bool)> = vec![(usize::MAX, false)];
     let mut decl_start = 0usize;
     let mut i = 0usize;
     let mut in_str: Option<u8> = None;
@@ -1101,9 +1114,13 @@ fn flat_duplicates(src: &str) -> String {
                 let trimmed = head.trim_end();
                 // a function body: its head ends with the parameter list (and maybe const or a
                 // constructor's initializers), not an `=` or a type's name
-                let is_fn = (trimmed.ends_with(')') || trimmed.ends_with("const") || regex!(r"\)\s*(?:const\s*)?:[^;{}]*\)$").is_match(trimmed)) && !trimmed.contains('=') || regex!(r"\boperator\b").is_match(trimmed) && trimmed.ends_with(')');
-                if is_fn && regex!(r"\(").is_match(trimmed) {
-                    let key = (*scopes.last().unwrap(), regex!(r"\s+").replace_all(trimmed.trim(), " ").to_string());
+                let control = regex!(r"^(?:if|else|for|while|do|switch|catch|try)\b|\b(?:if|for|while|switch|catch)\s*\(").is_match(trimmed.trim_start());
+                let is_fn = !control
+                    && ((trimmed.ends_with(')') || trimmed.ends_with("const") || regex!(r"\)\s*(?:const\s*)?:[^;{}]*\)$").is_match(trimmed)) && !trimmed.contains('=')
+                        || regex!(r"\boperator\b").is_match(trimmed) && trimmed.ends_with(')'));
+                let in_body = scopes.iter().any(|s| s.1);
+                if is_fn && !in_body && regex!(r"\(").is_match(trimmed) {
+                    let key = (scopes.last().unwrap().0, regex!(r"\s+").replace_all(trimmed.trim(), " ").to_string());
                     if !seen.insert(key) {
                         let end = balanced(b, i, b'{', b'}');
                         let mut e = end;
@@ -1116,7 +1133,7 @@ fn flat_duplicates(src: &str) -> String {
                         continue;
                     }
                 }
-                scopes.push(i);
+                scopes.push((i, is_fn || in_body || control));
                 decl_start = i + 1;
             }
             _ => {}

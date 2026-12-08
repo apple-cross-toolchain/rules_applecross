@@ -55,7 +55,7 @@ typedef _Float16 half;
   typedef T T##3 __attribute__((ext_vector_type(3))); \
   typedef T T##4 __attribute__((ext_vector_type(4)));
 __MSL_VEC(char) __MSL_VEC(uchar) __MSL_VEC(short) __MSL_VEC(ushort) __MSL_VEC(int) __MSL_VEC(uint)
-typedef __fp16 bfloat;  // see the note on bfloat below
+typedef __bf16 bfloat;  // see the note on bfloat below
 __MSL_VEC(long) __MSL_VEC(ulong) __MSL_VEC(half) __MSL_VEC(float) __MSL_VEC(bfloat)
 
 namespace metal {
@@ -293,13 +293,10 @@ __attribute__((always_inline)) inline uint pack_float_to_snorm2x16(float2 v) { r
 __attribute__((always_inline)) inline float4 unpack_unorm4x8_to_float(uint v) { return __air_unpack_unorm4x8_v4f32(v); }
 __attribute__((always_inline)) inline float2 unpack_snorm2x16_to_float(uint v) { return __air_unpack_snorm2x16_v2f32(v); }
 
-// bfloat: clang 15 has no __bf16 on this target, so 16 bits with IEEE
-// conversions (round to nearest even from float, NaN kept quiet).
-// bfloat: __fp16, the tag the compiler carries explicitly (TBAA names its accesses "__fp16",
-// mangled names spell it Dh where half is DF16_); bfloat.rs turns every value proven of that kind
-// into LLVM's bfloat, as Xcode's output has it (probes5 of 2026-12-08), and fails where a half-typed
-// value's kind can't be proven. Arithmetic between bfloats stays bfloat (fadd fast bfloat); math
-// functions take bfloat through float, as Xcode's do.
+// bfloat: clang's __bf16, which our clang (toolchain/metal_clang: a backport of open-source clang)
+// makes an arithmetic type on spir64: arithmetic, conversions and constant folding in bfloat itself,
+// LLVM's bfloat type, mangled DF16b, as Xcode's output has it (probes5 of 2026-12-08). Math functions
+// take bfloat through float, as Xcode's do. Conversions with half are the markers below.
 
 // as_type: reinterpret the bits (same size)
 template <class T, class U> __attribute__((always_inline)) inline T as_type(U u) { return __builtin_bit_cast(T, u); }
@@ -336,9 +333,9 @@ template <class B> struct negation : bool_constant<!bool(B::value)> {};
 // (the names Xcode's header keeps under `#pragma METAL internals : enable`, used by MLX)
 template <class... B> using _conjunction = conjunction<B...>;
 template <class... B> using _disjunction = disjunction<B...>;
-template <class T, int N> struct __vec_alias { typedef __vector<T, N> type; };
-template <class T> struct __vec_alias<T, 1> { typedef T type; };
-template <class T, int N> using vec = typename __vec_alias<T, N>::type;
+// vec<T, N> names the vector type itself, so a partial specialization on it deduces T
+// (MLX's fft/readwrite.h: FFTStorageTraits<vec<T, 2>>)
+template <class T, int N> using vec = T __attribute__((ext_vector_type(N)));
 
 // ---- constants (MSL specification)
 #define M_E_F 2.71828182845904523536028747135266250f
@@ -381,10 +378,8 @@ template <class T, int N> using vec = typename __vec_alias<T, N>::type;
 #define INFINITY __builtin_inff()
 
 // numeric_limits (MSL specification, metal_types; the values are those of the C++ <limits>
-// contract for each type's IEEE 754-2019 format or integer width). bfloat is our __fp16 stand-in,
-// which holds a half's range: its members whose values half holds exactly (infinity, quiet_NaN,
-// epsilon 2^-7, round_error) are here; max, min, lowest and denorm_min, outside half's range, are a
-// compile error rather than a wrong constant.
+// contract for each type's IEEE 754-2019 format or integer width, and bfloat's: 8 significand
+// bits, float's exponent range).
 template <class T> struct numeric_limits { static constexpr bool is_specialized = false; };
 #define __MSL_INT_LIMITS(T, MIN, MAX, DIGITS, SIGNED) \
   template <> struct numeric_limits<T> { \
@@ -419,15 +414,11 @@ template <> struct numeric_limits<half> {
   static constexpr half epsilon() { return (half)0x1p-10f; } static constexpr half round_error() { return (half)0.5f; } static constexpr half denorm_min() { return (half)0x1p-24f; }
   static constexpr half infinity() { return (half)__builtin_inff(); } static constexpr half quiet_NaN() { return (half)__builtin_nanf(""); }
 };
-template <class T> struct __msl_bfloat_limit_out_of_range { static constexpr bool value = false; };
 template <> struct numeric_limits<bfloat> {
   __MSL_FLOAT_LIMITS(bfloat, 8, -125, 128)
-  static constexpr bfloat epsilon() { return (bfloat)0x1p-7f; } static constexpr bfloat round_error() { return (bfloat)0.5f; }
+  static constexpr bfloat min() { return (bfloat)0x1p-126f; } static constexpr bfloat max() { return (bfloat)0x1.fep127f; } static constexpr bfloat lowest() { return (bfloat)-0x1.fep127f; }
+  static constexpr bfloat epsilon() { return (bfloat)0x1p-7f; } static constexpr bfloat round_error() { return (bfloat)0.5f; } static constexpr bfloat denorm_min() { return (bfloat)0x1p-133f; }
   static constexpr bfloat infinity() { return (bfloat)__builtin_inff(); } static constexpr bfloat quiet_NaN() { return (bfloat)__builtin_nanf(""); }
-  template <class U = void> static constexpr bfloat max() { static_assert(__msl_bfloat_limit_out_of_range<U>::value, "numeric_limits<bfloat>::max() is outside the range our bfloat stand-in (__fp16) holds at compile time"); return 0; }
-  template <class U = void> static constexpr bfloat min() { static_assert(__msl_bfloat_limit_out_of_range<U>::value, "numeric_limits<bfloat>::min() is outside the range our bfloat stand-in (__fp16) holds at compile time"); return 0; }
-  template <class U = void> static constexpr bfloat lowest() { static_assert(__msl_bfloat_limit_out_of_range<U>::value, "numeric_limits<bfloat>::lowest() is outside the range our bfloat stand-in (__fp16) holds at compile time"); return 0; }
-  template <class U = void> static constexpr bfloat denorm_min() { static_assert(__msl_bfloat_limit_out_of_range<U>::value, "numeric_limits<bfloat>::denorm_min() is outside the range our bfloat stand-in (__fp16) holds at compile time"); return 0; }
 };
 #undef __MSL_FLOAT_LIMITS
 #define NAN __builtin_nanf("")
