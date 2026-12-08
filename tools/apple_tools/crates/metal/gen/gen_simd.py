@@ -101,6 +101,9 @@ def emit():
             # the accumulator a zero matrix, as Xcode's header passes it (a constant, not a fill)
             out.append('%s void simdgroup_multiply(thread simdgroup_matrix<%s, 8, 8> &r, simdgroup_matrix<%s, 8, 8> a, simdgroup_matrix<%s, 8, 8> b) { r.__m = %s(a.__m, b.__m, (__vector<%s, 64>)0); }'
                        % (AI, d, a, a, fn, c))
+            # a * b: the product (MSL spec), as simdgroup_multiply makes it
+            out.append('%s simdgroup_matrix<%s, 8, 8> operator*(simdgroup_matrix<%s, 8, 8> a, simdgroup_matrix<%s, 8, 8> b) { simdgroup_matrix<%s, 8, 8> r; simdgroup_multiply(r, a, b); return r; }'
+                       % (AI, d, a, a, d))
     # bfloat operands: the two forms Xcode's MLX output declares (float result and accumulator; MLX fills
     # bfloat matrices through thread_elements(), never by simdgroup_load)
     out.append('typedef simdgroup_matrix<bfloat, 8, 8> simdgroup_bfloat8x8;')

@@ -322,7 +322,10 @@ pub fn lower(ir: &str, xcode: &HashMap<String, Xcode>, keep_flat: &[String]) -> 
 /// Xcode's modules have no comdats.
 pub fn strip_comdats(ir: &str) -> String {
     let ir = regex!(r"(?m)^\$[^\n]* = comdat any\n\n?").replace_all(ir, "");
-    regex!(r"(?m)^(define .*?) comdat(?:\(\$[^)]*\))?(.*)$").replace_all(&ir, "$1$2").to_string()
+    let ir = regex!(r"(?m)^(define .*?) comdat(?:\(\$[^)]*\))?(.*)$").replace_all(&ir, "$1$2");
+    // and a global's (a static member's definition, `@_ZN18WinogradTransforms...E12in_transformE = linkonce_odr
+    // ... constant [8 x [8 x float]] [...], comdat, align 4` in MLX's conv.metal)
+    regex!(r"(?m)^(@[^\n]*?), comdat(?:\(\$[^)]*\))?(,[^\n]*|)$").replace_all(&ir, "$1$2").to_string()
 }
 
 /// Xcode's SpecializeAddressSpaces, for a user function with generic parameters
@@ -422,6 +425,14 @@ pub fn specialize_generic(ir: &str, generic: &HashMap<String, Vec<usize>>) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comdats_go_from_functions_and_globals() {
+        let ir = "$f = comdat any\n$g = comdat any\n\n@g = linkonce_odr constant [2 x float] [float 1.0, float 2.0], comdat, align 4\n@h = weak_odr constant i32 1, comdat($f)\ndefine linkonce_odr void @f() comdat {\n  ret void\n}\n";
+        let out = strip_comdats(ir);
+        assert!(!out.contains("comdat"), "{out}");
+        assert!(out.contains("@g = linkonce_odr constant [2 x float] [float 1.0, float 2.0], align 4\n@h = weak_odr constant i32 1\n"), "{out}");
+    }
 
     #[test]
     fn an_argument_is_its_type_attributes_and_value() {

@@ -224,7 +224,7 @@ fn joined_literals(p: &str) -> String {
 /// `template [[host_name("n")]] kernel F_t f<args>;` -> an explicit instantiation;
 /// the entry point named n calls f<args> (llama.cpp and MLX declare kernels this way).
 fn host_names(src: &str, out: &mut Vec<Instance>, bodies: bool) -> String {
-    let pat = regex!(r#"\btemplate\s+__MSL_ATTR\("msl:host_name\(\s*\\"([^"\\]+)\\"\s*\)"\)\s*__msl_stage_(?:kernel|vertex|fragment)\s+([\w:]+|decltype\s*\((?:[^()]|\([^()]*\))*\))\s+([\w:]+)\s*<"#);
+    let pat = regex!(r#"\btemplate\s+__MSL_ATTR\("msl:host_name\(\s*\\"([^"\\]+)\\"\s*\)"\)\s*__msl_stage_(?:kernel|vertex|fragment)\s+([\w:]+|decltype\s*\((?:[^()]|\([^()]*\))*\))\s+([\w:]+)\s*([<(])"#);
     let b = src.as_bytes();
     let (mut res, mut pos) = (String::new(), 0);
     for c in pat.captures_iter(src) {
@@ -232,7 +232,12 @@ fn host_names(src: &str, out: &mut Vec<Instance>, bodies: bool) -> String {
         if m.start() < pos {
             continue;
         }
-        let (mut j, mut d) = (m.end(), 1i32);
+        // (`void f(params);`, its template arguments deduced: MLX's conv.metal)
+        let deduced = &c[4] == "(";
+        let (mut j, mut d) = (m.end(), if deduced { 0 } else { 1i32 });
+        if deduced {
+            j = m.end() - 1;
+        }
         while j < b.len() && d > 0 {
             match b[j] {
                 b'<' | b'(' => d += 1,
@@ -259,7 +264,7 @@ fn host_names(src: &str, out: &mut Vec<Instance>, bodies: bool) -> String {
         } else if !rest[semi..].starts_with(';') {
             continue;
         }
-        let args = src[m.end()..j - 1].to_string();
+        let args = if deduced { String::new() } else { src[m.end()..j - 1].to_string() };
         out.push(Instance { host_name: c[1].to_string(), template: c[3].to_string(), args: args.clone() });
         res.push_str(&src[pos..m.start()]);
         // the static_assert names the specialization for ast::program, which
@@ -270,7 +275,13 @@ fn host_names(src: &str, out: &mut Vec<Instance>, bodies: bool) -> String {
             res.push_str(&format!("template {ty} {f}<{args}>{params}; "));
         }
         // the address as the declared function type, where one is (`F_t f<args>;`), to pick among overloads
-        let address = if params.is_empty() { format!("static_cast<{ty} *>(&{f}<{args}>)") } else { format!("&{f}<{args}>") };
+        let address = if params.is_empty() {
+            format!("static_cast<{ty} *>(&{f}<{args}>)")
+        } else if deduced {
+            format!("static_cast<{ty} (*){params}>(&{f})")
+        } else {
+            format!("&{f}<{args}>")
+        };
         res.push_str(&format!("static_assert(sizeof({address}) > 0, \"msl.instance:{}\");", &c[1]));
         pos = j + semi + 1;
     }
@@ -312,8 +323,13 @@ fn program_scope_constants(src: &str) -> String {
                 let program_scope = parens == 0 && !braces.iter().any(|s| *s);
                 // static rather than const: internal as Xcode's, without clang's invariant.start after a dynamic initialiser
                 let already = regex!(r"\bstatic\s*$").is_match(&out);
+                // (nor on a static member's definition outside its class: `constant constexpr const
+                // float T<6, 3, 8>::wt[8][8];` in MLX's conv.metal, whose storage the member has)
+                let stmt = &src[i + MARK.len()..src[i..].find(';').map_or(src.len(), |e| i + e)];
+                let declarator = stmt.split(['=', '{']).next().unwrap_or("").trim_end();
+                let member = regex!(r"[A-Za-z_]\w*(?:\s*<[^;]*?>)?\s*::\s*[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)*$").is_match(declarator);
                 // elsewhere read-only (MSL's constant memory is): a pointer to it takes a constant array
-                out.push_str(if program_scope { if already { "" } else { "static" } } else { "const" });
+                out.push_str(if program_scope { if already || member { "" } else { "static" } } else { "const" });
                 i += MARK.len();
                 last = i;
                 continue;
@@ -999,6 +1015,24 @@ mod tests {
         assert_eq!(r.constants[0].index, 322);
         assert!(out.contains("__msl_fcinit_322_nsg"), "{out}");
         assert!(function_constants("constant int n __MSL_ATTR(\"msl:function_constant(kIndex)\");\n", &mut Rewritten::default()).is_err());
+    }
+
+    #[test]
+    fn a_static_members_definition_takes_no_static() {
+        let out = program_scope_constants("__msl_constant constexpr const float W<6, 3, 8>::wt[8][8];\n__msl_constant float k = 1.0f;\n__msl_constant int j = F::bar;\n");
+        assert!(out.contains(" constexpr const float W<6, 3, 8>::wt[8][8];") && !out.contains("static constexpr"), "{out}");
+        assert!(out.contains("static float k = 1.0f;") && out.contains("static int j = F::bar;"), "{out}");
+    }
+
+    #[test]
+    fn a_host_name_instance_may_deduce_its_template_arguments() {
+        // MLX's conv.metal: template [[host_name("...")]] [[kernel]] void f(params);
+        let src = "template __MSL_ATTR(\"msl:host_name(\\\"unfold_f32\\\")\") __msl_stage_kernel void unfold(const device float *in __MSL_ATTR(\"msl:buffer(0)\"), uint3 gid);";
+        let mut inst = Vec::new();
+        let out = host_names(src, &mut inst, true);
+        assert_eq!((inst.len(), inst[0].args.as_str()), (1, ""), "{out}");
+        assert!(out.contains("template void unfold<>(const device float *in"), "{out}");
+        assert!(out.contains("static_assert(sizeof(static_cast<void (*)(const device float *in"), "{out}");
     }
 
     #[test]
