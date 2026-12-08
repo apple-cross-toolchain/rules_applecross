@@ -3,6 +3,8 @@
 # metallib run (opt, llvm-as, llvm-dis), packed as OUT_DIR/clang+llvm-15.0.6-bf16-<host>.tar.xz in
 # the layout of LLVM's release archives (bin/, lib/clang/15.0.6/include) so toolchains_llvm's `llvm` rule takes it.
 # Needs cmake, ninja, python3 and a C++ compiler. No backends are built: metal only emits IR for spir64.
+# On Linux the binaries link libstdc++ statically and must need no glibc newer than GLIBC_FLOOR (2.31: Ubuntu
+# 20.04, Debian 11), so build where the C library is that old (metal-clang.yml builds Linux in an ubuntu:20.04 container).
 set -euo pipefail
 out=$(cd "${1:?usage: build.sh OUT_DIR}" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
@@ -34,7 +36,7 @@ cmake -G Ninja -S llvm-project-$version.src/llvm -B build \
   -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_LIBXML2=OFF \
   -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF -DLLVM_ENABLE_Z3_SOLVER=OFF \
   -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
-  -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+  -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DLLVM_STATIC_LINK_CXX_STDLIB=ON \
   -DCMAKE_C_FLAGS="$map" -DCMAKE_CXX_FLAGS="$map" ${extra[@]+"${extra[@]}"}
 ninja -C build clang opt llvm-as llvm-dis clang-resource-headers
 "$here/tests/check.sh" build/bin/clang-15
@@ -48,6 +50,16 @@ mkdir -p "$name/include" && cp -R llvm-project-$version.src/llvm/include/llvm-c 
 cp llvm-project-$version.src/llvm/LICENSE.TXT "$name/LICENSE.TXT"
 cp "$here/bf16-spir.patch" "$here/msl-semantics.patch" "$name/"
 if [ "$(uname -s)" = Darwin ]; then strip -x "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; else strip "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; fi
+if [ "$(uname -s)" = Linux ]; then
+  floor=${GLIBC_FLOOR:-2.31}
+  for t in clang-15 opt llvm-as llvm-dis; do
+    need=$(objdump -T "$name/bin/$t" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -uV | tail -1)
+    if [ "$(printf '%s\n%s\n' "$need" "$floor" | sort -V | tail -1)" != "$floor" ]; then
+      echo "build.sh: $t needs glibc $need, newer than $floor: build on an older system" >&2; exit 1
+    fi
+    if objdump -p "$name/bin/$t" | grep -q 'NEEDED.*libstdc++'; then echo "build.sh: $t links libstdc++ dynamically" >&2; exit 1; fi
+  done
+fi
 find "$name" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + 2>/dev/null || find "$name" -exec touch -h -t 202212090000 {} +
 tar --version 2>/dev/null | grep -q GNU && tar_opts=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH") || tar_opts=()
 # (macOS's bash 3.2 calls an empty array unbound under set -u)
