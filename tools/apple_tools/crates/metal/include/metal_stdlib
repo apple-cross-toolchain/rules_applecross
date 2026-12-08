@@ -379,6 +379,57 @@ template <class T, int N> using vec = typename __vec_alias<T, N>::type;
 #define ULONG_MAX 18446744073709551615ul
 #define MAXHALF ((half)65504.0f)
 #define INFINITY __builtin_inff()
+
+// numeric_limits (MSL specification, metal_types; the values are those of the C++ <limits>
+// contract for each type's IEEE 754-2019 format or integer width). bfloat is our __fp16 stand-in,
+// which holds a half's range: its members whose values half holds exactly (infinity, quiet_NaN,
+// epsilon 2^-7, round_error) are here; max, min, lowest and denorm_min, outside half's range, are a
+// compile error rather than a wrong constant.
+template <class T> struct numeric_limits { static constexpr bool is_specialized = false; };
+#define __MSL_INT_LIMITS(T, MIN, MAX, DIGITS, SIGNED) \
+  template <> struct numeric_limits<T> { \
+    static constexpr bool is_specialized = true, is_signed = SIGNED, is_integer = true, is_exact = true, has_infinity = false, has_quiet_NaN = false; \
+    static constexpr int digits = DIGITS, radix = 2; \
+    static constexpr T min() { return MIN; } static constexpr T max() { return MAX; } static constexpr T lowest() { return MIN; } \
+    static constexpr T epsilon() { return 0; } static constexpr T infinity() { return 0; } static constexpr T quiet_NaN() { return 0; } \
+  };
+__MSL_INT_LIMITS(bool, false, true, 1, false)
+__MSL_INT_LIMITS(char, (char)-128, (char)127, 7, true)
+__MSL_INT_LIMITS(uchar, (uchar)0, (uchar)255, 8, false)
+__MSL_INT_LIMITS(short, (short)-32768, (short)32767, 15, true)
+__MSL_INT_LIMITS(ushort, (ushort)0, (ushort)65535, 16, false)
+__MSL_INT_LIMITS(int, -2147483647 - 1, 2147483647, 31, true)
+__MSL_INT_LIMITS(uint, 0u, 4294967295u, 32, false)
+__MSL_INT_LIMITS(long, -9223372036854775807l - 1, 9223372036854775807l, 63, true)
+__MSL_INT_LIMITS(ulong, 0ul, 18446744073709551615ul, 64, false)
+#undef __MSL_INT_LIMITS
+template <> struct numeric_limits<signed char> : numeric_limits<char> {};
+#define __MSL_FLOAT_LIMITS(T, DIGITS, MINEXP, MAXEXP) \
+  static constexpr bool is_specialized = true, is_signed = true, is_integer = false, is_exact = false, has_infinity = true, has_quiet_NaN = true; \
+  static constexpr int digits = DIGITS, radix = 2, min_exponent = MINEXP, max_exponent = MAXEXP;
+template <> struct numeric_limits<float> {
+  __MSL_FLOAT_LIMITS(float, 24, -125, 128)
+  static constexpr float min() { return 0x1p-126f; } static constexpr float max() { return 0x1.fffffep127f; } static constexpr float lowest() { return -0x1.fffffep127f; }
+  static constexpr float epsilon() { return 0x1p-23f; } static constexpr float round_error() { return 0.5f; } static constexpr float denorm_min() { return 0x1p-149f; }
+  static constexpr float infinity() { return __builtin_inff(); } static constexpr float quiet_NaN() { return __builtin_nanf(""); }
+};
+template <> struct numeric_limits<half> {
+  __MSL_FLOAT_LIMITS(half, 11, -13, 16)
+  static constexpr half min() { return (half)0x1p-14f; } static constexpr half max() { return (half)0x1.ffcp15f; } static constexpr half lowest() { return (half)-0x1.ffcp15f; }
+  static constexpr half epsilon() { return (half)0x1p-10f; } static constexpr half round_error() { return (half)0.5f; } static constexpr half denorm_min() { return (half)0x1p-24f; }
+  static constexpr half infinity() { return (half)__builtin_inff(); } static constexpr half quiet_NaN() { return (half)__builtin_nanf(""); }
+};
+template <class T> struct __msl_bfloat_limit_out_of_range { static constexpr bool value = false; };
+template <> struct numeric_limits<bfloat> {
+  __MSL_FLOAT_LIMITS(bfloat, 8, -125, 128)
+  static constexpr bfloat epsilon() { return (bfloat)0x1p-7f; } static constexpr bfloat round_error() { return (bfloat)0.5f; }
+  static constexpr bfloat infinity() { return (bfloat)__builtin_inff(); } static constexpr bfloat quiet_NaN() { return (bfloat)__builtin_nanf(""); }
+  template <class U = void> static constexpr bfloat max() { static_assert(__msl_bfloat_limit_out_of_range<U>::value, "numeric_limits<bfloat>::max() is outside the range our bfloat stand-in (__fp16) holds at compile time"); return 0; }
+  template <class U = void> static constexpr bfloat min() { static_assert(__msl_bfloat_limit_out_of_range<U>::value, "numeric_limits<bfloat>::min() is outside the range our bfloat stand-in (__fp16) holds at compile time"); return 0; }
+  template <class U = void> static constexpr bfloat lowest() { static_assert(__msl_bfloat_limit_out_of_range<U>::value, "numeric_limits<bfloat>::lowest() is outside the range our bfloat stand-in (__fp16) holds at compile time"); return 0; }
+  template <class U = void> static constexpr bfloat denorm_min() { static_assert(__msl_bfloat_limit_out_of_range<U>::value, "numeric_limits<bfloat>::denorm_min() is outside the range our bfloat stand-in (__fp16) holds at compile time"); return 0; }
+};
+#undef __MSL_FLOAT_LIMITS
 #define NAN __builtin_nanf("")
 
 // ---- math: generated from the observed AIR names (gen_math.py)

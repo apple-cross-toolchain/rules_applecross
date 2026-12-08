@@ -55,6 +55,9 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
     s = host_names(&s, &mut r.instances, !(ast_mode && !mangle));
     s = member_address_spaces(&s);
     s = threadgroup_locals(&s, ast_mode);
+    if !ast_mode {
+        s = flat_duplicates(&s);
+    }
     // the attribute form of a stage qualifier (`[[kernel]] void f(...)`, MLX)
     s = replace_all(&s, regex!(r"\[\[\s*__msl_stage_(kernel|vertex|fragment)\s*\]\]"), |c| format!("__msl_stage_{}", &c[1]));
     s = replace_all(&s, regex!(r"\b__msl_stage_(kernel|vertex|fragment)\b"), |c| {
@@ -1057,4 +1060,80 @@ fn member_address_spaces(src: &str) -> String {
     }
     out.push_str(&src[pos..]);
     replace_all(&out, q, |c| format!("{}({}) {}{}{}", &c[1], &c[2], c.get(3).map_or("", |m| m.as_str()), &c[5], &c[6]))
+}
+
+/// In codegen, where `thread` and `device` are nothing and `threadgroup` resolves to nothing in a
+/// signature, functions overloaded by their parameters' address spaces (MLX's complex.h: `operator+=`
+/// on `thread`, `threadgroup` and `device complex_t<T>&`) become one signature defined several times.
+/// Valid MSL has no other way to define one signature twice, so the later definitions go (codegen is
+/// flat; one serves). The AST pass, which keeps the spaces, sees them all.
+fn flat_duplicates(src: &str) -> String {
+    let b = src.as_bytes();
+    let mut drop: Vec<(usize, usize)> = Vec::new();
+    // (enclosing scope's opening brace, normalised head) seen
+    let mut seen: std::collections::HashSet<(usize, String)> = std::collections::HashSet::new();
+    let mut scopes: Vec<usize> = vec![usize::MAX];
+    let mut decl_start = 0usize;
+    let mut i = 0usize;
+    let mut in_str: Option<u8> = None;
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = in_str {
+            if c == b'\\' {
+                i += 2;
+                continue;
+            }
+            if c == q {
+                in_str = None;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'"' | b'\'' => in_str = Some(c),
+            b';' => decl_start = i + 1,
+            b'}' => {
+                scopes.pop();
+                decl_start = i + 1;
+            }
+            b'{' => {
+                let head = &src[decl_start..i];
+                let trimmed = head.trim_end();
+                // a function body: its head ends with the parameter list (and maybe const or a
+                // constructor's initializers), not an `=` or a type's name
+                let is_fn = (trimmed.ends_with(')') || trimmed.ends_with("const") || regex!(r"\)\s*(?:const\s*)?:[^;{}]*\)$").is_match(trimmed)) && !trimmed.contains('=') || regex!(r"\boperator\b").is_match(trimmed) && trimmed.ends_with(')');
+                if is_fn && regex!(r"\(").is_match(trimmed) {
+                    let key = (*scopes.last().unwrap(), regex!(r"\s+").replace_all(trimmed.trim(), " ").to_string());
+                    if !seen.insert(key) {
+                        let end = balanced(b, i, b'{', b'}');
+                        let mut e = end;
+                        while e < b.len() && (b[e] == b';' || b[e] == b' ') {
+                            e += 1;
+                        }
+                        drop.push((decl_start, e));
+                        i = e;
+                        decl_start = e;
+                        continue;
+                    }
+                }
+                scopes.push(i);
+                decl_start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if drop.is_empty() {
+        return src.to_string();
+    }
+    let mut out = String::with_capacity(src.len());
+    let mut pos = 0;
+    for (s0, e0) in drop {
+        out.push_str(&src[pos..s0]);
+        // (lines kept, for clang's line numbers)
+        out.push_str(&"\n".repeat(src[s0..e0].matches('\n').count()));
+        pos = e0;
+    }
+    out.push_str(&src[pos..]);
+    out
 }

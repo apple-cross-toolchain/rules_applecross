@@ -148,7 +148,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         rewrite(&text, ast_mode, mangle, air)
     };
     let base = |c: &mut Command| {
-        c.args(["-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-fno-builtin", "-fno-exceptions", "-Wno-unknown-attributes", "-nostdinc++", "-Xclang", "-fallow-half-arguments-and-returns"]);
+        c.args(["-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-fno-builtin", "-fno-exceptions", "-Wno-unknown-attributes", "-nostdinc++", "-Xclang", "-fallow-half-arguments-and-returns", "-Wno-c++11-narrowing"]);
     };
     // The AST pass (address spaces as attributes; its errors are address-space
     // checks codegen doesn't have, so they don't stop us).
