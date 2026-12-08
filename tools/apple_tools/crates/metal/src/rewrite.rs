@@ -608,7 +608,13 @@ fn typed_casts(src: &str) -> String {
         pos = close;
     }
     out.push_str(&src[pos..]);
-    out
+    // and the declarations `frag_t a(x, y);` (MLX's quantized.h)
+    if vectors.is_empty() {
+        return out;
+    }
+    let alts: Vec<String> = vectors.iter().map(|n| regex::escape(n)).collect();
+    let decl = Regex::new(&format!(r"\b({})\s+([A-Za-z_]\w*)\s*\(", alts.join("|"))).unwrap();
+    direct_init_of(&out, &decl, |t| format!("metal::__vec<{t}>"))
 }
 
 fn vector_casts(src: &str) -> String {
@@ -886,9 +892,17 @@ fn in_function_body(src: &str, i: usize) -> bool {
 }
 
 fn direct_init(src: &str) -> String {
+    direct_init_of(src, regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\("), |t| {
+        if t.contains('x') && t.len() > 3 && t.as_bytes()[t.len() - 2] == b'x' { format!("metal::__mat<metal::{t}>") } else { format!("metal::__vec<{t}>") }
+    })
+}
+
+/// `T v(args);` for the types `pattern` matches (its groups: the type, the variable) as
+/// `T v = ctor(T)(args);`.
+fn direct_init_of(src: &str, pattern: &Regex, ctor: impl Fn(&str) -> String) -> String {
     let b = src.as_bytes();
     let (mut out, mut pos) = (String::new(), 0);
-    for c in regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\(").captures_iter(src) {
+    for c in pattern.captures_iter(src) {
         let m = c.get(0).unwrap();
         if m.start() < pos || b"<,:".contains(&before(src, m.start())) || is_word(before(src, m.start())) || c[2].starts_with("__") {
             continue;
@@ -912,7 +926,7 @@ fn direct_init(src: &str) -> String {
             continue;
         }
         let t = &c[1];
-        let f = if t.contains('x') && t.len() > 3 && t.as_bytes()[t.len() - 2] == b'x' { format!("metal::__mat<metal::{t}>") } else { format!("metal::__vec<{t}>") };
+        let f = ctor(t);
         out.push_str(&src[pos..m.start()]);
         out.push_str(&format!("{t} {} = {f}({})", &c[2], &src[open + 1..close - 1]));
         pos = close;
@@ -1065,8 +1079,8 @@ mod tests {
 
     #[test]
     fn a_vector_typedef_takes_several_arguments() {
-        let out = typed_casts("typedef vec<float, 2> frag_t;\nvoid f() { x = frag_t(a, b); y = frag_t(a); }");
-        assert!(out.contains("x = metal::__vec<frag_t>(a, b); y = metal::__cast<frag_t>(a);"), "{out}");
+        let out = typed_casts("typedef vec<float, 2> frag_t;\nvoid f() { x = frag_t(a, b); y = frag_t(a); frag_t z(a, b); }");
+        assert!(out.contains("x = metal::__vec<frag_t>(a, b); y = metal::__cast<frag_t>(a); frag_t z = metal::__vec<frag_t>(a, b);"), "{out}");
     }
 
     #[test]

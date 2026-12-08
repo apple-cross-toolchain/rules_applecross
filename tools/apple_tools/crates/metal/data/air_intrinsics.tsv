@@ -1247,3 +1247,5 @@ air.atomic.local.store.f32	void	float addrspace(3)* nocapture, float, i32, i32, 
 air.atomic.local.xchg.f32	float	float addrspace(3)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
 air.atomic.local.cmpxchg.weak.f32	float	float addrspace(3)* nocapture, float* nocapture, float, i32, i32, i32, i1	mustprogress nounwind willreturn
 air.atomic.local.add.f32	float	float addrspace(3)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
+air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64bf16.v64bf16.v64f32	<64 x float>	<64 x bfloat>, <64 x bfloat>, <64 x float>	convergent mustprogress nounwind willreturn
+air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f32.v64bf16.v64f32	<64 x float>	<64 x float>, <64 x bfloat>, <64 x float>	convergent mustprogress nounwind willreturn
