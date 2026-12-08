@@ -1,0 +1,174 @@
+# bf16-spir.patch: LLVM 15.0.6's clang with __bf16 as an arithmetic type on SPIR targets.
+#
+# A backport of open-source clang (llvm-project, Apache-2.0 WITH LLVM-exception), nothing of Apple's.
+# Applied with `patch -p1` in llvm-project-15.0.6.src by toolchain/metal_clang/build.sh. Its sources:
+#
+#   llvm-project e62175736551abf40a3410bc246f58e650eb8158 (https://reviews.llvm.org/D150913, clang 17,
+#   2023-05-27), "[Clang][BFloat16] Upgrade __bf16 to arithmetic type, change mangling, and extend excess
+#   precision support": __bf16 an arithmetic type (Type::isArithmeticType), casts to and from it (SemaCast,
+#   the two diagnostics), its standard conversions with other floating types except half and with integers
+#   (SemaOverload), vector operands of it (SemaExpr), TargetInfo's HasFullBFloat16 and hasFullBFloat16Type,
+#   and the default mangling DF16b (TargetInfo::getBFloat16Mangling). Left out: its excess-precision option
+#   (-fbfloat16-excess-precision, built on clang 16's -fexcess-precision, which 15 lacks) and the X86/ARM
+#   feature plumbing. Without excess precision, arithmetic on __bf16 is emitted in bfloat itself.
+#
+#   llvm-project c4254cd9bb52fb8ef101dcfbcec048447e6c99bb (https://github.com/llvm/llvm-project/pull/169012,
+#   clang 22, 2025-11-24), "[Clang] Support __bf16 type for SPIR/SPIR-V": HasBFloat16, HasFullBFloat16 and
+#   the BFloat format in BaseSPIRTargetInfo (lib/Basic/Targets/SPIR.h), so spir, spir64, spirv32 and spirv64.
+#
+# Why: MSL's bfloat. rules_applecross's metal compiles MSL to AIR with this clang for spir64, and Xcode's AIR
+# has LLVM's bfloat type with arithmetic in it; clang 15 has no __bf16 on spir64, and a stand-in 16-bit type
+# would fold bfloat constants through another format's range and precision.
+diff --git a/clang/include/clang/Basic/DiagnosticSemaKinds.td b/clang/include/clang/Basic/DiagnosticSemaKinds.td
+--- a/clang/include/clang/Basic/DiagnosticSemaKinds.td
++++ b/clang/include/clang/Basic/DiagnosticSemaKinds.td
+@@ -8676,8 +8676,6 @@
+   InGroup<CastFunctionType>, DefaultIgnore;
+ def err_cast_pointer_to_non_pointer_int : Error<
+   "pointer cannot be cast to type %0">;
+-def err_cast_to_bfloat16 : Error<"cannot type-cast to __bf16">;
+-def err_cast_from_bfloat16 : Error<"cannot type-cast from __bf16">;
+ def err_typecheck_expect_scalar_operand : Error<
+   "operand of type %0 where arithmetic or pointer type is required">;
+ def err_typecheck_cond_incompatible_operands : Error<
+diff --git a/clang/include/clang/Basic/TargetInfo.h b/clang/include/clang/Basic/TargetInfo.h
+--- a/clang/include/clang/Basic/TargetInfo.h
++++ b/clang/include/clang/Basic/TargetInfo.h
+@@ -203,6 +203,8 @@
+   bool HasFloat128;
+   bool HasFloat16;
+   bool HasBFloat16;
++  bool HasFullBFloat16; // True if the backend supports native bfloat16
++                        // arithmetic.
+   bool HasIbm128;
+   bool HasLongDouble;
+   bool HasFPReturn;
+@@ -624,7 +626,13 @@
+   virtual bool hasFloat16Type() const { return HasFloat16; }
+ 
+   /// Determine whether the _BFloat16 type is supported on this target.
+-  virtual bool hasBFloat16Type() const { return HasBFloat16; }
++  virtual bool hasBFloat16Type() const {
++    return HasBFloat16 || HasFullBFloat16;
++  }
++
++  /// Determine whether the BFloat type is fully supported on this target, i.e
++  /// arithemtic operations.
++  virtual bool hasFullBFloat16Type() const { return HasFullBFloat16; }
+ 
+   /// Determine whether the __ibm128 type is supported on this target.
+   virtual bool hasIbm128Type() const { return HasIbm128; }
+@@ -732,9 +740,7 @@
+   }
+ 
+   /// Return the mangled code of bfloat.
+-  virtual const char *getBFloat16Mangling() const {
+-    llvm_unreachable("bfloat not implemented on this target");
+-  }
++  virtual const char *getBFloat16Mangling() const { return "DF16b"; }
+ 
+   /// Return the value for the C99 FLT_EVAL_METHOD macro.
+   virtual LangOptions::FPEvalMethodKind getFPEvalMethod() const {
+diff --git a/clang/lib/AST/Type.cpp b/clang/lib/AST/Type.cpp
+--- a/clang/lib/AST/Type.cpp
++++ b/clang/lib/AST/Type.cpp
+@@ -2152,8 +2152,7 @@
+ bool Type::isArithmeticType() const {
+   if (const auto *BT = dyn_cast<BuiltinType>(CanonicalType))
+     return BT->getKind() >= BuiltinType::Bool &&
+-           BT->getKind() <= BuiltinType::Ibm128 &&
+-           BT->getKind() != BuiltinType::BFloat16;
++           BT->getKind() <= BuiltinType::Ibm128;
+   if (const auto *ET = dyn_cast<EnumType>(CanonicalType))
+     // GCC allows forward declaration of enum types (forbid by C99 6.7.2.3p2).
+     // If a body isn't seen by the time we get here, return false.
+diff --git a/clang/lib/Basic/TargetInfo.cpp b/clang/lib/Basic/TargetInfo.cpp
+--- a/clang/lib/Basic/TargetInfo.cpp
++++ b/clang/lib/Basic/TargetInfo.cpp
+@@ -37,6 +37,7 @@
+   HasIbm128 = false;
+   HasFloat16 = false;
+   HasBFloat16 = false;
++  HasFullBFloat16 = false;
+   HasLongDouble = true;
+   HasFPReturn = true;
+   HasStrictFP = false;
+diff --git a/clang/lib/Basic/Targets/SPIR.h b/clang/lib/Basic/Targets/SPIR.h
+--- a/clang/lib/Basic/Targets/SPIR.h
++++ b/clang/lib/Basic/Targets/SPIR.h
+@@ -92,6 +92,10 @@
+     UseAddrSpaceMapMangling = true;
+     HasLegalHalfType = true;
+     HasFloat16 = true;
++    HasBFloat16 = true;
++    HasFullBFloat16 = true;
++    BFloat16Width = BFloat16Align = 16;
++    BFloat16Format = &llvm::APFloat::BFloat();
+     // Define available target features
+     // These must be defined in sorted order!
+     NoAsmVariants = true;
+diff --git a/clang/lib/Sema/SemaCast.cpp b/clang/lib/Sema/SemaCast.cpp
+--- a/clang/lib/Sema/SemaCast.cpp
++++ b/clang/lib/Sema/SemaCast.cpp
+@@ -3028,20 +3028,6 @@
+     return;
+   }
+ 
+-  // Can't cast to or from bfloat
+-  if (DestType->isBFloat16Type() && !SrcType->isBFloat16Type()) {
+-    Self.Diag(SrcExpr.get()->getExprLoc(), diag::err_cast_to_bfloat16)
+-        << SrcExpr.get()->getSourceRange();
+-    SrcExpr = ExprError();
+-    return;
+-  }
+-  if (SrcType->isBFloat16Type() && !DestType->isBFloat16Type()) {
+-    Self.Diag(SrcExpr.get()->getExprLoc(), diag::err_cast_from_bfloat16)
+-        << SrcExpr.get()->getSourceRange();
+-    SrcExpr = ExprError();
+-    return;
+-  }
+-
+   // If either type is a pointer, the other type has to be either an
+   // integer or a pointer.
+   if (!DestType->isArithmeticType()) {
+diff --git a/clang/lib/Sema/SemaExpr.cpp b/clang/lib/Sema/SemaExpr.cpp
+--- a/clang/lib/Sema/SemaExpr.cpp
++++ b/clang/lib/Sema/SemaExpr.cpp
+@@ -10416,10 +10416,6 @@
+   const VectorType *RHSVecType = RHSType->getAs<VectorType>();
+   assert(LHSVecType || RHSVecType);
+ 
+-  if ((LHSVecType && LHSVecType->getElementType()->isBFloat16Type()) ||
+-      (RHSVecType && RHSVecType->getElementType()->isBFloat16Type()))
+-    return ReportInvalid ? InvalidOperands(Loc, LHS, RHS) : QualType();
+-
+   // AltiVec-style "vector bool op vector bool" combinations are allowed
+   // for some operators but not others.
+   if (!AllowBothBool &&
+diff --git a/clang/lib/Sema/SemaOverload.cpp b/clang/lib/Sema/SemaOverload.cpp
+--- a/clang/lib/Sema/SemaOverload.cpp
++++ b/clang/lib/Sema/SemaOverload.cpp
+@@ -1872,8 +1872,11 @@
+     // if their representation is different until there is back end support
+     // We of course allow this conversion if long double is really double.
+ 
+-    // Conversions between bfloat and other floats are not permitted.
+-    if (FromType == S.Context.BFloat16Ty || ToType == S.Context.BFloat16Ty)
++    // Conversions between bfloat16 and float16 are currently not supported.
++    if ((FromType->isBFloat16Type() &&
++         (ToType->isFloat16Type() || ToType->isHalfType())) ||
++        (ToType->isBFloat16Type() &&
++         (FromType->isFloat16Type() || FromType->isHalfType())))
+       return false;
+ 
+     // Conversions between IEEE-quad and IBM-extended semantics are not
+@@ -1894,9 +1897,6 @@
+               ToType->isIntegralType(S.Context)) ||
+              (FromType->isIntegralOrUnscopedEnumerationType() &&
+               ToType->isRealFloatingType())) {
+-    // Conversions between bfloat and int are not permitted.
+-    if (FromType->isBFloat16Type() || ToType->isBFloat16Type())
+-      return false;
+ 
+     // Floating-integral conversions (C++ 4.9).
+     SCS.Second = ICK_Floating_Integral;

@@ -1,0 +1,50 @@
+#!/bin/bash
+# build.sh OUT_DIR: LLVM 15.0.6's clang with bf16-spir.patch, and the LLVM tools rules_applecross's metal and
+# metallib run (opt, llvm-as, llvm-dis, llvm-cxxfilt), packed as OUT_DIR/clang+llvm-15.0.6-bf16-<host>.tar.xz in
+# the layout of LLVM's release archives (bin/, lib/clang/15.0.6/include) so toolchains_llvm's `llvm` rule takes it.
+# Needs cmake, ninja, python3 and a C++ compiler. No backends are built: metal only emits IR for spir64.
+set -euo pipefail
+out=$(cd "${1:?usage: build.sh OUT_DIR}" && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+version=15.0.6
+src_sha256=9d53ad04dc60cb7b30e810faf64c5ab8157dadef46c8766f67f286238256ff92
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) host=x86_64-linux-gnu ;;
+  Linux-aarch64) host=aarch64-linux-gnu ;;
+  Darwin-arm64) host=arm64-apple-darwin ;;
+  *) echo "build.sh: unsupported host $(uname -s)-$(uname -m)" >&2; exit 1 ;;
+esac
+name=clang+llvm-$version-bf16-$host
+work=${WORK_DIR:-$(mktemp -d)}
+cd "$work"
+if [ ! -d llvm-project-$version.src ]; then
+  curl -sfL -o src.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/llvm-project-$version.src.tar.xz"
+  echo "$src_sha256  src.tar.xz" | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)
+  tar xJf src.tar.xz
+  (cd llvm-project-$version.src && patch -p1 < "$here/bf16-spir.patch")
+fi
+# deterministic: no VCS revision, source paths mapped, fixed timestamps in archives
+export SOURCE_DATE_EPOCH=1670544000  # 2022-12-09, LLVM 15.0.6's release
+map="-ffile-prefix-map=$work=."
+extra=()
+[ "$(uname -s)" = Darwin ] && extra+=(-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
+cmake -G Ninja -S llvm-project-$version.src/llvm -B build \
+  -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_PROJECTS=clang -DLLVM_TARGETS_TO_BUILD= \
+  -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_APPEND_VC_REV=OFF \
+  -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_LIBXML2=OFF \
+  -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF -DLLVM_ENABLE_Z3_SOLVER=OFF \
+  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF \
+  -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+  -DCMAKE_C_FLAGS="$map" -DCMAKE_CXX_FLAGS="$map" "${extra[@]}"
+ninja -C build clang opt llvm-as llvm-dis llvm-cxxfilt clang-resource-headers
+rm -rf "$name" && mkdir -p "$name/bin" "$name/lib/clang/$version"
+for t in clang-15 opt llvm-as llvm-dis llvm-cxxfilt; do cp "build/bin/$t" "$name/bin/"; done
+ln -s clang-15 "$name/bin/clang"
+cp -R "build/lib/clang/$version/include" "$name/lib/clang/$version/include"
+cp llvm-project-$version.src/llvm/LICENSE.TXT "$name/LICENSE.TXT"
+cp "$here/bf16-spir.patch" "$name/"
+if [ "$(uname -s)" = Darwin ]; then strip -x "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; else strip "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; fi
+find "$name" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + 2>/dev/null || find "$name" -exec touch -h -t 202212090000 {} +
+tar --version 2>/dev/null | grep -q GNU && tar_opts=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH") || tar_opts=()
+LC_ALL=C tar "${tar_opts[@]}" -cf - "$name" | xz -9 -T1 > "$out/$name.tar.xz"
+(cd "$out" && (sha256sum "$name.tar.xz" 2>/dev/null || shasum -a 256 "$name.tar.xz"))
