@@ -211,6 +211,14 @@ impl<'a, 'b> Descriptors<'a, 'b> {
             let aspace = if kind == "threadgroup" { 3 } else { aspace_of(&t) };
             let pt = pointee(&t);
             let mut tname = self.types.msl_name(&pt);
+            // (a template's parameter may be spelled through its dependent names, `vec<typename
+            // Traits<float2, float2>::scalar_T, 2>` in MLX's fft: then its desugared type names it)
+            if self.types.size(&tname).is_err() {
+                let d = self.types.msl_name(&pointee(&p.desugared));
+                if self.types.size(&d).is_ok() {
+                    tname = d;
+                }
+            }
             // a `device const void *` has no size, and Xcode has it read_write all the same (llama.cpp's ssm.metal)
             let untyped = tname == "void";
             let readonly = aspace == 2 || (!untyped && regex!(r"\bconst\b").is_match(&pt));

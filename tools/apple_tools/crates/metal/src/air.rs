@@ -69,7 +69,7 @@ pub fn to_air(ir: &str, x: &Inputs) -> Result<String, String> {
         let mut descs = Vec::new();
         for (k, p) in params.iter().enumerate() {
             let u = *used.get(k).unwrap_or(&true);
-            descs.push(if p.stage_in { d.stage_in(k, p, &f.stage, u) } else { d.argument(k, p, u)? });
+            descs.push(if p.stage_in { d.stage_in(k, p, &f.stage, u) } else { d.argument(k, p, u).map_err(|e| format!("{e} (parameter {} of {}: '{}', desugared '{}')", p.name, f.name, p.ty, p.desugared))? });
         }
         let def = Regex::new(&format!(r"(?m)^define ([^@]*?) ?@{}\(", regex::escape(&f.name))).unwrap();
         let fty = regex!(r"^(?:(?:dso_local|local_unnamed_addr|noundef|zeroext|signext) )*").replace(&def.captures(&ir).unwrap()[1], "").to_string();

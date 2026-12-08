@@ -94,12 +94,23 @@ fn flat(t: &str) -> String {
     regex!(r"\s+").replace_all(&t, " ").trim().to_string()
 }
 
+/// A vector type as C++ takes it: clang prints a template argument's vector type with the attribute
+/// after the declarator (`const device float * __attribute__((ext_vector_type(2)))`, MLX's fft), and
+/// the attribute only applies to typedefs anyway, so `metal::__vector<float, 2>`.
+fn vector_spelled(t: &str) -> String {
+    let t = crate::ast::vector_attr_first(t);
+    regex!(r"\b((?:unsigned |signed )?\w+)\s*__attribute__\(\(ext_vector_type\((\d+)\)\)\)")
+        .replace_all(&t, |c: &regex::Captures| format!("metal::__vector<{}, {}>", &c[1], &c[2]))
+        .to_string()
+}
+
 pub fn entry_points(types: &Types, program: &Program) -> String {
     let mut out = vec!["namespace __air_entry {".to_string()];
     for f in &program.functions {
         let (mut ps, mut args) = (Vec::new(), Vec::new());
         for p in &f.params {
-            let t = p.ty.trim();
+            let spelled = vector_spelled(p.ty.trim());
+            let t = spelled.as_str();
             if p.attrs.iter().any(|a| a == "stage_in") {
                 let sname = types.msl_name(t);
                 let fields = program.records.get(&sname).cloned().unwrap_or_default();
@@ -138,4 +149,20 @@ pub fn entry_points(types: &Types, program: &Program) -> String {
     }
     out.push("}".to_string());
     out.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_template_arguments_vector_type_is_spelled_as_cpp_takes_it() {
+        assert_eq!(vector_spelled("const device float * __attribute__((ext_vector_type(2)))"), "const device metal::__vector<float, 2> *");
+        assert_eq!(vector_spelled("unsigned int __attribute__((ext_vector_type(4)))"), "metal::__vector<unsigned int, 4>");
+        assert_eq!(vector_spelled("device float2 *"), "device float2 *");
+        assert_eq!(
+            vector_spelled("const float __attribute__((address_space(1))) * __attribute__((ext_vector_type(2)))"),
+            "const metal::__vector<float, 2> __attribute__((address_space(1))) *"
+        );
+    }
 }

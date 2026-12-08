@@ -156,6 +156,11 @@ impl<'a> Types<'a> {
         if let Some(l) = self.layouts.get(&name) {
             return Ok((l.size, l.align));
         }
+        // an atomic holds its value only (`_atomic<float>` in MLX's mlx_atomic; its layout isn't
+        // dumped when nothing completes the type)
+        if let Some(c) = regex!(r"^(?:metal::)?_atomic<(.+)>$").captures(&name) {
+            return self.size(c[1].trim());
+        }
         let r = self.msl_name(&self.resolve(&name));
         if r != name {
             return self.size(&r);

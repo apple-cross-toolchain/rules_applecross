@@ -1247,3 +1247,23 @@ air.atomic.local.store.f32	void	float addrspace(3)* nocapture, float, i32, i32, 
 air.atomic.local.xchg.f32	float	float addrspace(3)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
 air.atomic.local.cmpxchg.weak.f32	float	float addrspace(3)* nocapture, float* nocapture, float, i32, i32, i32, i1	mustprogress nounwind willreturn
 air.atomic.local.add.f32	float	float addrspace(3)* nocapture, float, i32, i32, i1	mustprogress nounwind willreturn
+air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64bf16.v64bf16.v64f32	<64 x float>	<64 x bfloat>, <64 x bfloat>, <64 x float>	convergent mustprogress nounwind willreturn
+air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f32.v64bf16.v64f32	<64 x float>	<64 x float>, <64 x bfloat>, <64 x float>	convergent mustprogress nounwind willreturn
+air.simd_shuffle_down.u.i8	i8	i8, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_down.s.i8	i8	i8, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.u.i8	i8	i8, i8, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.s.i8	i8	i8, i8, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle.u.i8	i8	i8, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle.s.i8	i8	i8, i16	convergent mustprogress nounwind willreturn
+air.simd_prefix_inclusive_sum.u.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_prefix_inclusive_sum.s.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_prefix_inclusive_product.u.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_prefix_inclusive_product.s.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_sum.u.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_sum.s.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.u.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_prefix_exclusive_product.s.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_min.u.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_min.s.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_max.u.i8	i8	i8	convergent mustprogress nounwind willreturn
+air.simd_max.s.i8	i8	i8	convergent mustprogress nounwind willreturn

@@ -74,6 +74,7 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
         |s, c| !regex!(r"^\s*[*&]+\s*[A-Za-z_]\w*\s*\)").is_match(&s[c.get(0).unwrap().end()..]),
         |c| format!("metal::__vec<{}>(", &c[1]),
     );
+    s = replace_vec_ctors(&s);
     // the scalar casts half(x) and bfloat(x): a conversion between the two is an intrinsic
     // (not a declarator's parentheses, not a member or qualified name)
     s = replace_where(
@@ -169,10 +170,15 @@ fn attributes(src: &str) -> String {
             cur.push(ch);
         }
         parts.push(cur.trim().to_string());
+        // a stage among other attributes (`[[kernel, max_total_threads_per_threadgroup(n)]]`, MLX)
+        // stays a stage qualifier, not an annotation
         let attrs = parts
             .iter()
             .filter(|p| !p.is_empty())
-            .map(|p| format!("__MSL_ATTR(\"msl:{}\")", joined_literals(p).replace('"', "\\\"")))
+            .map(|p| match regex!(r"^__msl_stage_(kernel|vertex|fragment)$").captures(p) {
+                Some(st) => format!("__msl_stage_{}", &st[1]),
+                None => format!("__MSL_ATTR(\"msl:{}\")", joined_literals(p).replace('"', "\\\"")),
+            })
             .collect::<Vec<_>>()
             .join(" ");
         // set apart from the name it follows (`uint3 tgpig[[threadgroup_position_in_grid]]`)
@@ -349,10 +355,14 @@ fn function_constants(src: &str, r: &mut Rewritten) -> Result<String, String> {
     for c in fc.captures_iter(src) {
         r.constants.push(FunctionConstant { index: index(&c[3])?, name: c[2].to_string() });
     }
+    // (its type without storage words and const, as the plain `constant T x` gives it: MLX's STEEL_CONST
+    // is `static constant constexpr const`, and a const static's dynamic init is an invariant.start
+    // on the constant address space, which LLVM 15's typed pointers reject)
+    let ty = |t: &str| regex!(r"\b(?:static|constexpr|constant|__msl_constant|const)\b\s*").replace_all(t, "").trim().to_string();
     let s = replace_all(src, fc, |c| {
         format!(
             "extern \"C\" {AS2} {t} __msl_fcinit_{i}_{n}; static {AS2} {t} {n} = __msl_fcinit_{i}_{n};",
-            t = &c[1],
+            t = ty(&c[1]),
             i = index(&c[3]).unwrap_or_default(),
             n = &c[2]
         )
@@ -500,7 +510,14 @@ fn in_spans(spans: &[(usize, usize)], i: usize) -> bool {
 /// `metal::__cast<T>(x)`, which converts a vector element by element as MSL does.
 fn typed_casts(src: &str) -> String {
     let mut names: BTreeSet<String> = BTreeSet::new();
+    // (the typedefs' and aliases' names, which take MSL's vector constructor `T(a, b)` too)
+    let mut vectors: BTreeSet<String> = BTreeSet::new();
+    // (names from the user's source only: a type parameter of our headers' can be a user's class)
+    let ours = our_header_spans(src);
     for c in regex!(r"\btemplate\s*<([^<>]*)>").captures_iter(src) {
+        if in_spans(&ours, c.get(0).unwrap().start()) {
+            continue;
+        }
         for p in regex!(r"\b(?:typename|class)\s+([A-Za-z_]\w*)").captures_iter(&c[1]) {
             names.insert(p[1].to_string());
         }
@@ -509,21 +526,27 @@ fn typed_casts(src: &str) -> String {
     // type that may be one: `using q4_t = typename value_type_4<q_t>::type` in llama.cpp)
     let vector = regex!(r"\b(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)[234](?:x[234])?\b|ext_vector_type|__vector<|\bmatrix<|\bvec<|\btypename\b|::type\b");
     for c in regex!(r"\btypedef\s+([^;{}()]*?)\b([A-Za-z_]\w*)\s*;").captures_iter(src) {
-        if vector.is_match(&c[1]) {
+        if vector.is_match(&c[1]) && !in_spans(&ours, c.get(0).unwrap().start()) {
             names.insert(c[2].to_string());
+            vectors.insert(c[2].to_string());
         }
     }
     for c in regex!(r"\busing\s+([A-Za-z_]\w*)\s*=\s*([^;]*);").captures_iter(src) {
-        if vector.is_match(&c[2]) {
+        if vector.is_match(&c[2]) && !in_spans(&ours, c.get(0).unwrap().start()) {
             names.insert(c[1].to_string());
+            vectors.insert(c[1].to_string());
         }
     }
     // (MSL's own vector and matrix names have rewrites of their own)
     names.retain(|n| !regex!(r"^(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)[234](?:x[234])?$").is_match(n));
+    // (a class's own name, defined or declared, is its constructors', never a cast; not `class T`
+    // among template parameters)
+    for c in regex!(r"\b(?:struct|class|union)\s+([A-Za-z_]\w*)\s*(?:final\s*)?(?:[{;]|:[^:])").captures_iter(src) {
+        names.remove(&c[1]);
+    }
     if names.is_empty() {
         return src.to_string();
     }
-    let ours = our_header_spans(src);
     let b = src.as_bytes();
     let (mut out, mut pos) = (String::new(), 0);
     for c in regex!(r"\(\s*([A-Za-z_]\w*)\s*\)").captures_iter(src) {
@@ -567,21 +590,35 @@ fn typed_casts(src: &str) -> String {
         while p > 0 && b[p - 1].is_ascii_whitespace() {
             p -= 1;
         }
-        if p > 0 && (is_word(b[p - 1]) || b".>:~#".contains(&b[p - 1])) {
+        // (after a word, a declaration's type: `T f(`; but `return T(x)` is a cast)
+        let keyword = regex!(r"\b(?:return|case|else|do|throw)$").is_match(&src[..p]);
+        if p > 0 && ((is_word(b[p - 1]) && !keyword) || b".>:~#".contains(&b[p - 1])) {
             continue;
         }
         let open = m.end() - 1;
         let close = balanced(b, open, b'(', b')');
         let inner = &src[open + 1..close - 1];
-        if inner.trim().is_empty() || split_args(inner).len() != 1 {
+        let n = split_args(inner).len();
+        if inner.trim().is_empty() || (n != 1 && !vectors.contains(&c[1])) {
             continue;
         }
         out.push_str(&src[pos..m.start()]);
-        out.push_str(&format!("metal::__cast<{}>({})", &c[1], inner.trim()));
+        if n == 1 {
+            out.push_str(&format!("metal::__cast<{}>({})", &c[1], inner.trim()));
+        } else {
+            // `frag_t(float(a), float(b))` (MLX's quantized.h)
+            out.push_str(&format!("metal::__vec<{}>({})", &c[1], inner.trim()));
+        }
         pos = close;
     }
     out.push_str(&src[pos..]);
-    out
+    // and the declarations `frag_t a(x, y);` (MLX's quantized.h)
+    if vectors.is_empty() {
+        return out;
+    }
+    let alts: Vec<String> = vectors.iter().map(|n| regex::escape(n)).collect();
+    let decl = Regex::new(&format!(r"\b({})\s+([A-Za-z_]\w*)\s*\(", alts.join("|"))).unwrap();
+    direct_init_of(&out, &decl, |t| format!("metal::__vec<{t}>"))
 }
 
 fn vector_casts(src: &str) -> String {
@@ -821,10 +858,55 @@ fn samplers(src: &str, air: (u32, u32), out: &mut Vec<u64>) -> Result<String, St
 /// A vector or matrix declared with its constructor's arguments (`float4x4 m(s);`) is
 /// initialised from the constructor as written (`float4x4 m = float4x4(s);`); a function
 /// declaration (parameters a type and a name each, or none) is left alone.
+/// MSL's vector constructor spelled `vec<T, N>(...)` (MLX's `vec<AccT, 4>(w4[i])`, a conversion of a
+/// half4), as for `float4(...)`.
+fn replace_vec_ctors(s: &str) -> String {
+    replace_where(
+        s,
+        regex!(r"\b(?:metal::)?vec\s*<([^<>()]*)>\s*\("),
+        // (not a declarator's parentheses, nor a conversion operator's name: `operator vec<T, 2>() const`)
+        |s, c| !regex!(r"^\s*[*&]+\s*[A-Za-z_]\w*\s*\)").is_match(&s[c.get(0).unwrap().end()..]) && !s[..c.get(0).unwrap().start()].trim_end().ends_with("operator"),
+        |c| format!("metal::__vec<metal::vec<{}>>(", &c[1]),
+    )
+}
+
+/// Whether `i` is in a function's body: the innermost brace open before it opens a function's
+/// body or a block in one (after `)`, `else`, `do`, a trailing return type, or a bare block),
+/// not a class, a namespace, an enum or an initializer list.
+fn in_function_body(src: &str, i: usize) -> bool {
+    let b = src.as_bytes();
+    let (mut depth, mut k) = (0i32, i);
+    while k > 0 {
+        k -= 1;
+        match b[k] {
+            b'}' => depth += 1,
+            b'{' if depth > 0 => depth -= 1,
+            b'{' => {
+                let head = src[..k].trim_end();
+                let h = &head[head.rfind([';', '{', '}']).map_or(0, |j| j + 1)..];
+                if regex!(r"\b(?:struct|class|union|enum|namespace)\b").is_match(h) {
+                    return false;
+                }
+                return h.trim().is_empty() || regex!(r"(?:\)\s*(?:const|noexcept|mutable)?|\belse|\bdo|->\s*[\w:<>, *&]+)$").is_match(h);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn direct_init(src: &str) -> String {
+    direct_init_of(src, regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\("), |t| {
+        if t.contains('x') && t.len() > 3 && t.as_bytes()[t.len() - 2] == b'x' { format!("metal::__mat<metal::{t}>") } else { format!("metal::__vec<{t}>") }
+    })
+}
+
+/// `T v(args);` for the types `pattern` matches (its groups: the type, the variable) as
+/// `T v = ctor(T)(args);`.
+fn direct_init_of(src: &str, pattern: &Regex, ctor: impl Fn(&str) -> String) -> String {
     let b = src.as_bytes();
     let (mut out, mut pos) = (String::new(), 0);
-    for c in regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\(").captures_iter(src) {
+    for c in pattern.captures_iter(src) {
         let m = c.get(0).unwrap();
         if m.start() < pos || b"<,:".contains(&before(src, m.start())) || is_word(before(src, m.start())) || c[2].starts_with("__") {
             continue;
@@ -837,14 +919,18 @@ fn direct_init(src: &str) -> String {
         let open = m.end() - 1;
         let close = balanced(b, open, b'(', b')');
         let args = split_args(&src[open + 1..close - 1]);
+        // (`a * b` reads as a parameter `a *b` too: in a function's body it is an expression,
+        // `short2 out_offset(simd_group_id * n_outputs, simd_lane_id);` in MLX)
         let declaration = args.iter().all(|a| a.trim().is_empty())
-            || args.iter().any(|a| a.contains("[[") || regex!(r"^\s*(?:(?:const|constant|device|thread|threadgroup|volatile)\s+)*[\w:]+(?:<[^()]*>)?\s*[&*]*\s*[A-Za-z_]\w*\s*(?:=.*)?$").is_match(a) && !regex!(r"^\s*[A-Za-z_]\w*\s*$").is_match(a));
+            || args.iter().any(|a| a.contains("[["))
+            || args.iter().any(|a| regex!(r"^\s*(?:(?:const|constant|device|thread|threadgroup|volatile)\s+)*[\w:]+(?:<[^()]*>)?\s*[&*]*\s*[A-Za-z_]\w*\s*(?:=.*)?$").is_match(a) && !regex!(r"^\s*[A-Za-z_]\w*\s*$").is_match(a))
+                && !in_function_body(src, m.start());
         let after = src[close..].trim_start();
         if declaration || !(after.starts_with(';') || after.starts_with(',')) {
             continue;
         }
         let t = &c[1];
-        let f = if t.contains('x') && t.len() > 3 && t.as_bytes()[t.len() - 2] == b'x' { format!("metal::__mat<metal::{t}>") } else { format!("metal::__vec<{t}>") };
+        let f = ctor(t);
         out.push_str(&src[pos..m.start()]);
         out.push_str(&format!("{t} {} = {f}({})", &c[2], &src[open + 1..close - 1]));
         pos = close;
@@ -965,6 +1051,47 @@ mod tests {
         let out = attributes("template [[host_name(\"k_\" \"q4_0\"  \"_f32\")]] kernel f_t f<1>;");
         assert!(out.contains(r#"__MSL_ATTR("msl:host_name(\"k_q4_0_f32\")")"#), "{out}");
         assert_eq!(joined_literals(r#"a("x\"" "y", "z")"#), r#"a("x\"y", "z")"#);
+    }
+
+    #[test]
+    fn a_stage_among_other_attributes_stays_a_stage() {
+        let out = attributes("template <int WM> [[__msl_stage_kernel, max_total_threads_per_threadgroup(WM * 32)]] void k(device float *o)");
+        assert!(out.contains(r#"__msl_stage_kernel __MSL_ATTR("msl:max_total_threads_per_threadgroup(WM * 32)") void k"#), "{out}");
+    }
+
+    #[test]
+    fn a_class_name_or_a_header_template_parameter_is_no_cast() {
+        // a type parameter named S in our headers, a user's class S with a vector constructor
+        let src = "# 1 \"/x/include/metal_stdlib\" 1\ntemplate <class S> S h(S x);\n# 2 \"k.metal\" 2\nstruct S { float4 v; S(float4 x) : v(x) {} };\ntemplate <typename T> T g(float4 a) { T r = T(a.x); return r + (T) a.y; }\ntemplate <typename T> T k(float a) { return T(a); }\n";
+        let out = typed_casts(src);
+        assert!(out.contains("S(float4 x) : v(x)"), "{out}");
+        assert!(out.contains("T r = metal::__cast<T>(a.x); return r + metal::__cast<T>(a.y);"), "{out}");
+        assert!(out.contains("{ return metal::__cast<T>(a); }"), "{out}");
+    }
+
+    #[test]
+    fn a_product_in_a_function_body_is_an_argument_not_a_parameter() {
+        let out = direct_init("short2 g(a * b);\nvoid f() { short2 o(a * b, c); }");
+        assert!(out.contains("void f() { short2 o = metal::__vec<short2>(a * b, c); }"), "{out}");
+        assert!(out.contains("short2 g(a * b);"), "{out}");
+    }
+
+    #[test]
+    fn vec_of_t_constructs_but_names_no_conversion_operator() {
+        let out = replace_vec_ctors("struct C { operator vec<T, 2>() const { return vec<T, 2>(a, b); } };");
+        assert!(out.contains("operator vec<T, 2>() const { return metal::__vec<metal::vec<T, 2>>(a, b); }"), "{out}");
+    }
+
+    #[test]
+    fn a_vector_typedef_takes_several_arguments() {
+        let out = typed_casts("typedef vec<float, 2> frag_t;\nvoid f() { x = frag_t(a, b); y = frag_t(a); frag_t z(a, b); }");
+        assert!(out.contains("x = metal::__vec<frag_t>(a, b); y = metal::__cast<frag_t>(a); frag_t z = metal::__vec<frag_t>(a, b);"), "{out}");
+    }
+
+    #[test]
+    fn a_static_constexpr_function_constant() {
+        let out = function_constants("static __msl_constant constexpr const bool inv_ __MSL_ATTR(\"msl:function_constant(0)\");\n", &mut Rewritten::default()).unwrap();
+        assert!(out.contains(" bool __msl_fcinit_0_inv_;") && !out.contains("const bool") && !out.contains("static __msl_constant") && !out.contains("constexpr"), "{out}");
     }
 
     #[test]

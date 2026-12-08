@@ -6,7 +6,8 @@ usage: python3 gen_simd.py > include/__metal_simd.h  (included inside namespace 
 
 AI = '__attribute__((always_inline)) inline'
 CV = 'extern "C" __attribute__((convergent))'
-ELEMS = [('float', 'f32'), ('half', 'f16'), ('int', 's.i32'), ('uint', 'u.i32'), ('short', 's.i16'), ('ushort', 'u.i16')]
+ELEMS = [('float', 'f32'), ('half', 'f16'), ('int', 's.i32'), ('uint', 'u.i32'), ('short', 's.i16'), ('ushort', 'u.i16'),
+         ('char', 's.i8'), ('uchar', 'u.i8')]  # (i8 as observed in Xcode's MLX output: air.simd_shuffle_down.u.i8)
 REDUCE = ['simd_sum', 'simd_product', 'simd_max', 'simd_min', 'simd_prefix_inclusive_sum', 'simd_prefix_exclusive_sum',
           'simd_prefix_inclusive_product', 'simd_prefix_exclusive_product', 'simd_broadcast_first', 'quad_sum', 'quad_max', 'quad_broadcast_first']
 # (data, filling, delta, modulo); the modulo defaults to the simdgroup's size (probes6 q18)
@@ -42,6 +43,13 @@ def emit():
                 out.append('%s %s __air_%s_%s(%s, %s, ushort, ushort) __AIR("air.%s.%s");' % (CV, ty, fn, c, ty, ty, fn, s))
                 # (a default argument: the size is read in the caller, as Xcode's is)
                 out.append('%s %s %s(%s x, %s f, ushort d, ushort m = __air_get_simdgroup_size()) { return __air_%s_%s(x, f, d, m); }' % (AI, ty, fn, ty, ty, fn, c))
+    # int8_t is signed char, a type of its own in C++: its scalar functions are char's
+    for fn in REDUCE + BITWISE:
+        out.append('%s signed char %s(signed char x) { return (signed char)%s((char)x); }' % (AI, fn, fn))
+    for fn in LANE:
+        out.append('%s signed char %s(signed char x, ushort l) { return (signed char)%s((char)x, l); }' % (AI, fn, fn))
+    for fn in FILL:
+        out.append('%s signed char %s(signed char x, signed char f, ushort d, ushort m = __air_get_simdgroup_size()) { return (signed char)%s((char)x, (char)f, d, m); }' % (AI, fn, fn))
     # simd_ballot: one bit per lane as an i64 (observed in llama.cpp's argsort);
     # simd_vote holds it and converts to its vote_t explicitly
     out.append('struct simd_vote { typedef uint64_t vote_t; vote_t __v;'
@@ -56,10 +64,12 @@ def emit():
     out.append('%s bool simd_all(bool b) { return __air_simd_all(b); }' % AI)
     # 8x8 simdgroup matrices: a <64 x T> per thread; load/store name the pointer's
     # address space (p1 device, p3 threadgroup): %AS% is filled in by the driver.
-    # thread_elements()[k] is element k of the per-thread vector (observed: extractelement)
-    out.append('template <class T> struct __sgm_elements { T *p; __attribute__((always_inline)) T &operator[](int k) const { return p[k]; } };')
+    # thread_elements(): a reference to the thread's vec<T, 2> (MSL spec), here the per-thread vector's first
+    # two elements (observed: extractelement, and MLX's reinterpret_cast<vec<T, 2>&>(m.thread_elements())
+    # stores into elements 0 and 1)
     out.append('template <class T, int R, int C> struct simdgroup_matrix { __vector<T, R * C> __m;'
-               ' __attribute__((always_inline)) __sgm_elements<T> thread_elements() { return {(T *)&__m}; } };')
+               ' __attribute__((always_inline)) __vector<T, 2> &thread_elements() { return *(__vector<T, 2> *)&__m; }'
+               ' __attribute__((always_inline)) const __vector<T, 2> &thread_elements() const { return *(const __vector<T, 2> *)&__m; } };')
     for t, e in (('float', 'f32'), ('half', 'f16')):
         v = 'v64%s' % e
         out.append('typedef simdgroup_matrix<%s, 8, 8> simdgroup_%s8x8;' % (t, t))
@@ -91,6 +101,16 @@ def emit():
             # the accumulator a zero matrix, as Xcode's header passes it (a constant, not a fill)
             out.append('%s void simdgroup_multiply(thread simdgroup_matrix<%s, 8, 8> &r, simdgroup_matrix<%s, 8, 8> a, simdgroup_matrix<%s, 8, 8> b) { r.__m = %s(a.__m, b.__m, (__vector<%s, 64>)0); }'
                        % (AI, d, a, a, fn, c))
+    # bfloat operands: the two forms Xcode's MLX output declares (float result and accumulator; MLX fills
+    # bfloat matrices through thread_elements(), never by simdgroup_load)
+    out.append('typedef simdgroup_matrix<bfloat, 8, 8> simdgroup_bfloat8x8;')
+    for a, b in (('bfloat', 'bfloat'), ('float', 'bfloat')):
+        el = {'float': 'v64f32', 'bfloat': 'v64bf16'}
+        fn = '__air_sgm_mac_float_%s_%s_float' % (a, b)
+        out.append('extern "C" __attribute__((convergent)) __vector<float, 64> %s(__vector<%s, 64>, __vector<%s, 64>, __vector<float, 64>) __AIR("air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.%s.%s.v64f32");'
+                   % (fn, a, b, el[a], el[b]))
+        out.append('%s void simdgroup_multiply_accumulate(thread simdgroup_matrix<float, 8, 8> &r, simdgroup_matrix<%s, 8, 8> a, simdgroup_matrix<%s, 8, 8> b, simdgroup_matrix<float, 8, 8> c) { r.__m = %s(a.__m, b.__m, c.__m); }'
+                   % (AI, a, b, fn))
     return '\n'.join(out) + '\n'
 
 
