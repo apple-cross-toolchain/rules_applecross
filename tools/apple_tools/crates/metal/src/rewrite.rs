@@ -53,7 +53,10 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
     // the AST pass reads instances' signatures alone: their bodies, in address spaces our
     // stdlib's flat functions don't take, would make the specializations invalid
     s = host_names(&s, &mut r.instances, !(ast_mode && !mangle));
+    s = member_address_spaces(&s);
     s = threadgroup_locals(&s, ast_mode);
+    // the attribute form of a stage qualifier (`[[kernel]] void f(...)`, MLX)
+    s = replace_all(&s, regex!(r"\[\[\s*__msl_stage_(kernel|vertex|fragment)\s*\]\]"), |c| format!("__msl_stage_{}", &c[1]));
     s = replace_all(&s, regex!(r"\b__msl_stage_(kernel|vertex|fragment)\b"), |c| {
         format!("static __MSL_ATTR(\"msl.stage:{}\") __attribute__((always_inline, used))", &c[1])
     });
@@ -64,7 +67,7 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
     s = replace_where(
         &s,
         regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float)[234])\s*\("),
-        |s, c| !matches!(s[c.get(0).unwrap().end()..].trim_start().as_bytes().first(), Some(b'*' | b'&')),
+        |s, c| !regex!(r"^\s*[*&]+\s*[A-Za-z_]\w*\s*\)").is_match(&s[c.get(0).unwrap().end()..]),
         |c| format!("metal::__vec<{}>(", &c[1]),
     );
     s = vector_casts(&s);
@@ -129,6 +132,10 @@ fn attributes(src: &str) -> String {
         if body.trim_start().starts_with('(') {
             // [[threadgroup(0)]] with `threadgroup` expanded to nothing
             body = format!("threadgroup{}", body.trim_start());
+        }
+        // the attribute form of a stage qualifier (`[[kernel]] void f(...)`, MLX)
+        if let Some(st) = regex!(r"^__msl_stage_(kernel|vertex|fragment)$").captures(body.trim()) {
+            return format!(" __msl_stage_{} ", &st[1]);
         }
         let mut parts = Vec::new();
         let (mut depth, mut cur) = (0i32, String::new());
@@ -195,7 +202,7 @@ fn joined_literals(p: &str) -> String {
 /// `template [[host_name("n")]] kernel F_t f<args>;` -> an explicit instantiation;
 /// the entry point named n calls f<args> (llama.cpp and MLX declare kernels this way).
 fn host_names(src: &str, out: &mut Vec<Instance>, bodies: bool) -> String {
-    let pat = regex!(r#"\btemplate\s+__MSL_ATTR\("msl:host_name\(\s*\\"([^"\\]+)\\"\s*\)"\)\s+__msl_stage_(?:kernel|vertex|fragment)\s+([\w:]+)\s+([\w:]+)\s*<"#);
+    let pat = regex!(r#"\btemplate\s+__MSL_ATTR\("msl:host_name\(\s*\\"([^"\\]+)\\"\s*\)"\)\s*__msl_stage_(?:kernel|vertex|fragment)\s+([\w:]+)\s+([\w:]+)\s*<"#);
     let b = src.as_bytes();
     let (mut res, mut pos) = (String::new(), 0);
     for c in pat.captures_iter(src) {
@@ -482,8 +489,9 @@ fn typed_casts(src: &str) -> String {
             names.insert(p[1].to_string());
         }
     }
-    // (a typedef's or alias's name only when it names a vector or a matrix)
-    let vector = regex!(r"\b(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)[234](?:x[234])?\b|ext_vector_type|__vector<|\bmatrix<|\bvec<");
+    // (a typedef's or alias's name only when it names a vector or a matrix, or a dependent
+    // type that may be one: `using q4_t = typename value_type_4<q_t>::type` in llama.cpp)
+    let vector = regex!(r"\b(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)[234](?:x[234])?\b|ext_vector_type|__vector<|\bmatrix<|\bvec<|\btypename\b|::type\b");
     for c in regex!(r"\btypedef\s+([^;{}()]*?)\b([A-Za-z_]\w*)\s*;").captures_iter(src) {
         if vector.is_match(&c[1]) {
             names.insert(c[2].to_string());
@@ -919,4 +927,122 @@ mod tests {
         assert!(out.contains("typedef float float2 __attribute__((ext_vector_type(2)));"), "{out}");
     }
 
+}
+
+/// A member function's address-space qualifier (`complex_t() thread : ...`, MLX's
+/// complex.h; the preprocessor made `threadgroup` and `constant` markers, `thread`
+/// and `device` nothing): dropped; a definition qualified for another space beside
+/// the same signature's `thread` one is left out, and so is a second unqualified
+/// definition of one signature in a class (the `device` twin), as codegen is flat
+/// and one definition serves.
+fn member_address_spaces(src: &str) -> String {
+    // (the name: a function's, or a conversion operator's `operator vec<T, 2>`)
+    let q = regex!(r"\b(operator\s+[^(){};]*?|[A-Za-z_]\w*)\s*\(([^()]*)\)\s*(const\s+)?(__msl_threadgroup|__msl_device|__msl_constant|__attribute__\(\(address_space\(\d\)\)\))(\s*)(:|\{|const\b|;)");
+    if !q.is_match(src) {
+        return src.to_string();
+    }
+    let b = src.as_bytes();
+    // the definition around a signature's end: from the start of its line (or its template
+    // header's) to its closing brace
+    let definition = |sig_start: usize, after: usize| -> Option<(usize, usize)> {
+        let mut start = src[..sig_start].rfind(['\n', ';', '}', '{']).map_or(0, |i| i + 1);
+        let mut p = start;
+        while p > 0 && b[p - 1].is_ascii_whitespace() {
+            p -= 1;
+        }
+        if p > 0 && b[p - 1] == b'>' {
+            let (mut qq, mut d) = (p, 0i32);
+            while qq > 0 {
+                qq -= 1;
+                match b[qq] {
+                    b'>' => d += 1,
+                    b'<' => {
+                        d -= 1;
+                        if d == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let head = src[..qq].trim_end();
+            if d == 0 && head.ends_with("template") {
+                let t = head.len() - "template".len();
+                start = src[..t].rfind(['\n', ';', '}', '{']).map_or(0, |i| i + 1).min(t);
+            }
+        }
+        let open = src[after..].find('{').map(|i| after + i)?;
+        if src[after..open].contains(';') {
+            return None;
+        }
+        let close = balanced(b, open, b'{', b'}');
+        let mut end = close;
+        while end < b.len() && (b[end] == b';' || b[end] == b' ') {
+            end += 1;
+        }
+        Some((start, end))
+    };
+    let mut drop: Vec<(usize, usize)> = Vec::new();
+    for c in q.captures_iter(src) {
+        if &c[4] == "__attribute__((address_space(9)))" {
+            continue;
+        }
+        let sig = format!(
+            r"\b{}\s*\({}\)\s*{}(?:__attribute__\(\(address_space\(9\)\)\)\s*)?(:|\{{|;)",
+            regex::escape(c[1].trim()).replace(r"\ ", r"\s+"),
+            regex::escape(c[2].trim()),
+            if c.get(3).is_some() { r"const\s*" } else { "" }
+        );
+        let twin = Regex::new(&sig).unwrap();
+        if !twin.is_match(src) {
+            continue;
+        }
+        if let Some(r) = definition(c.get(0).unwrap().start(), c.get(5).unwrap().start()) {
+            drop.push(r);
+        }
+        // the enclosing class body, for a second unqualified definition of the signature
+        let (mut at, mut d) = (c.get(0).unwrap().start(), 0i32);
+        let mut body_start = None;
+        while at > 0 {
+            at -= 1;
+            match b[at] {
+                b'}' => d += 1,
+                b'{' => {
+                    if d == 0 {
+                        body_start = Some(at);
+                        break;
+                    }
+                    d -= 1;
+                }
+                _ => {}
+            }
+        }
+        if let Some(bs) = body_start {
+            let be = balanced(b, bs, b'{', b'}');
+            let mut first = true;
+            for t in twin.captures_iter(&src[bs..be]) {
+                if first {
+                    first = false;
+                    continue;
+                }
+                let m = t.get(0).unwrap();
+                if let Some(r) = definition(bs + m.start(), bs + t.get(1).unwrap().start()) {
+                    drop.push(r);
+                }
+            }
+        }
+    }
+    drop.sort();
+    drop.dedup();
+    let mut out = String::new();
+    let mut pos = 0;
+    for (s0, e0) in drop {
+        if s0 < pos {
+            continue;
+        }
+        out.push_str(&src[pos..s0]);
+        pos = e0;
+    }
+    out.push_str(&src[pos..]);
+    replace_all(&out, q, |c| format!("{}({}) {}{}{}", &c[1], &c[2], c.get(3).map_or("", |m| m.as_str()), &c[5], &c[6]))
 }

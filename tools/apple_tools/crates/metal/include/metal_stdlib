@@ -76,6 +76,7 @@ template <int N, int... I> struct __mkseq : __mkseq<N - 1, N - 1, I...> {};
 template <int... I> struct __mkseq<0, I...> { typedef __seq<I...> type; };
 template <bool B, class T = void> struct enable_if {};
 template <class T> struct enable_if<true, T> { typedef T type; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
 template <class T, int N> struct __packed;
 template <class T, int N> struct __elem<__packed<T, N>> { typedef T type; static constexpr int n = N; };
 template <class V, class A, int... K> __attribute__((always_inline)) constexpr V __convert_each(A a, __seq<K...> *) { V r; ((r[K] = (typename __elem<V>::type)a[K]), ...); return r; }
@@ -154,6 +155,37 @@ __attribute__((always_inline)) inline void simdgroup_barrier(mem_flags f) { __ai
 
 // ---- simdgroup and quadgroup functions, 8x8 simdgroup matrices: generated (gen_simd.py)
 #include "__metal_simd.h"
+// the simd builtins MLX's bf16_math.h calls directly
+// (and the simdgroup queries it passes as a shuffle's modulo: a simdgroup is 32 wide on
+// every GPU Metal 3 targets; the lane index as the attribute gives it. Not probed: Xcode
+// may lower them to intrinsics of their own.)
+__attribute__((always_inline)) inline ushort __metal_get_simdgroup_size(ushort) { return 32; }
+extern "C" ushort __air_get_thread_index_in_simdgroup_i16(ushort) __AIR("air.get_thread_index_in_simdgroup.i16");
+__attribute__((always_inline)) inline ushort __metal_get_thread_index_in_simdgroup(ushort x) { return __air_get_thread_index_in_simdgroup_i16(x); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_broadcast(A... a) { return simd_broadcast(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_shuffle(A... a) { return simd_shuffle(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_shuffle_and_fill_down(A... a) { return simd_shuffle_and_fill_down(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_shuffle_and_fill_up(A... a) { return simd_shuffle_and_fill_up(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_shuffle_down(A... a) { return simd_shuffle_down(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_shuffle_up(A... a) { return simd_shuffle_up(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_shuffle_rotate_down(A... a) { return simd_shuffle_rotate_down(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_shuffle_rotate_up(A... a) { return simd_shuffle_rotate_up(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_shuffle_xor(A... a) { return simd_shuffle_xor(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_max(A... a) { return simd_max(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_min(A... a) { return simd_min(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_prefix_exclusive_product(A... a) { return simd_prefix_exclusive_product(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_prefix_exclusive_sum(A... a) { return simd_prefix_exclusive_sum(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_prefix_inclusive_product(A... a) { return simd_prefix_inclusive_product(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_prefix_inclusive_sum(A... a) { return simd_prefix_inclusive_sum(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_product(A... a) { return simd_product(a...); }
+template <class... A> __attribute__((always_inline)) inline auto __metal_simd_sum(A... a) { return simd_sum(a...); }
+template <class T> __attribute__((always_inline)) inline T __metal_simd_xor(T x) {
+  // (a float's bits, as MLX's bf16 math asks for one; not probed)
+  if constexpr (__is_same(T, float)) return __builtin_bit_cast(float, simd_xor(__builtin_bit_cast(uint, x)));
+  else if constexpr (__is_same(T, half)) return __builtin_bit_cast(half, simd_xor(__builtin_bit_cast(ushort, x)));
+  else return simd_xor(x);
+}
+
 
 // ---- fragment functions
 extern "C" void __air_discard_fragment() __AIR("air.discard_fragment");
@@ -165,6 +197,7 @@ extern "C" bool __air_is_function_constant_defined(__MSL_CONSTANT void *) __AIR(
 // ---- atomics (observed: air.atomic.global.<op>.<u|s>.i32(ptr, value, order, scope 2, 0, volatile))
 enum memory_order { memory_order_relaxed = 0 };
 template <class T> struct _atomic { T __s; };
+template <class T> using atomic = _atomic<T>;
 typedef _atomic<uint> atomic_uint;
 typedef _atomic<int> atomic_int;
 // The driver turns __msl_atomic_* calls into air.atomic.global.* or .local.*
@@ -263,6 +296,25 @@ template <class T> struct vec_elements { static constexpr int value = __elem<T>:
 template <class T> struct is_floating_point { static constexpr bool value = is_same<T, float>::value || is_same<T, half>::value; };
 template <class T> struct is_integral { static constexpr bool value = !is_floating_point<T>::value && __elem<T>::n == 1 && !is_same<T, bool>::value; };
 template <class T> struct is_scalar { static constexpr bool value = __elem<T>::n == 1; };
+template <class T> inline constexpr bool is_floating_point_v = is_floating_point<T>::value;
+template <class T> inline constexpr bool is_integral_v = is_integral<T>::value;
+template <class T> inline constexpr bool is_scalar_v = is_scalar<T>::value;
+template <class T> inline constexpr bool is_vector_v = is_vector<T>::value;
+template <class From, class To> struct is_convertible { static constexpr bool value = __is_convertible_to(From, To); };
+template <class From, class To> inline constexpr bool is_convertible_v = is_convertible<From, To>::value;
+template <class T, class U> inline constexpr bool is_same_v = is_same<T, U>::value;
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+typedef bool_constant<true> true_type; typedef bool_constant<false> false_type;
+template <class... B> struct conjunction : true_type {};
+template <class B1> struct conjunction<B1> : B1 {};
+template <class B1, class... Bn> struct conjunction<B1, Bn...> : conditional<bool(B1::value), conjunction<Bn...>, B1>::type {};
+template <class... B> struct disjunction : false_type {};
+template <class B1> struct disjunction<B1> : B1 {};
+template <class B1, class... Bn> struct disjunction<B1, Bn...> : conditional<bool(B1::value), B1, disjunction<Bn...>>::type {};
+template <class B> struct negation : bool_constant<!bool(B::value)> {};
+// (the names Xcode's header keeps under `#pragma METAL internals : enable`, used by MLX)
+template <class... B> using _conjunction = conjunction<B...>;
+template <class... B> using _disjunction = disjunction<B...>;
 template <class T, int N> struct __vec_alias { typedef __vector<T, N> type; };
 template <class T> struct __vec_alias<T, 1> { typedef T type; };
 template <class T, int N> using vec = typename __vec_alias<T, N>::type;
@@ -324,8 +376,8 @@ __MSL_BUILTIN1(acos) __MSL_BUILTIN1(acosh) __MSL_BUILTIN1(asin) __MSL_BUILTIN1(a
 __MSL_BUILTIN1(ceil) __MSL_BUILTIN1(cos) __MSL_BUILTIN1(cosh) __MSL_BUILTIN1(cospi) __MSL_BUILTIN1(exp) __MSL_BUILTIN1(fabs)
 __MSL_BUILTIN1(floor) __MSL_BUILTIN1(fract) __MSL_BUILTIN1(log) __MSL_BUILTIN1(rint) __MSL_BUILTIN1(round) __MSL_BUILTIN1(rsqrt)
 __MSL_BUILTIN1(sin) __MSL_BUILTIN1(sinh) __MSL_BUILTIN1(sinpi) __MSL_BUILTIN1(sqrt) __MSL_BUILTIN1(tan) __MSL_BUILTIN1(tanh)
-__MSL_BUILTIN1(tanpi) __MSL_BUILTIN1(trunc)
-__MSL_BUILTIN2(fmax) __MSL_BUILTIN2(fmin) __MSL_BUILTIN2(fmod) __MSL_BUILTIN2(pow) __MSL_BUILTIN2(powr)
+__MSL_BUILTIN1(tanpi) __MSL_BUILTIN1(trunc) __MSL_BUILTIN1(exp2) __MSL_BUILTIN1(exp10) __MSL_BUILTIN1(log2) __MSL_BUILTIN1(log10) __MSL_BUILTIN1(saturate) __MSL_BUILTIN1(sign)
+__MSL_BUILTIN2(fmax) __MSL_BUILTIN2(fmin) __MSL_BUILTIN2(fmod) __MSL_BUILTIN2(pow) __MSL_BUILTIN2(powr) __MSL_BUILTIN2(atan2)
 #undef __MSL_BUILTIN1
 #undef __MSL_BUILTIN2
 template <typename T> __attribute__((always_inline)) inline T __metal_divide(T x, T y, int) { return x / y; }
@@ -344,6 +396,10 @@ half2 __msl_fast_fdiv(half2, half2); half3 __msl_fast_fdiv(half3, half3); half4 
 namespace precise { template <typename T> __attribute__((always_inline)) inline T divide(T x, T y) { return __msl_precise_fdiv(x, y); } }
 namespace fast { template <typename T> __attribute__((always_inline)) inline T divide(T x, T y) { return __msl_fast_fdiv(x, y); } }
 template <typename T> __attribute__((always_inline)) inline T __metal_fma(T a, T b, T c, int) { return fma(a, b, c); }
+template <typename T> __attribute__((always_inline)) inline T __metal_fma(T a, T b, T c) { return fma(a, b, c); }
+#define __MSL_BUILTIN3(f) template <typename T> __attribute__((always_inline)) inline T __metal_##f(T x, T y, T z, int) { return f(x, y, z); }
+__MSL_BUILTIN3(fmax3) __MSL_BUILTIN3(fmin3) __MSL_BUILTIN3(fmedian3)
+#undef __MSL_BUILTIN3
 // nextafter and sincos (probes of 2026-12-07, float and half nextafter, float
 // sincos): air.nextafter (not fast) and air.fast_sincos with the cosine
 // written through a pointer; vector forms by the probed pattern, unprobed.

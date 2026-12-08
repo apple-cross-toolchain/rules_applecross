@@ -14,6 +14,8 @@ extern "C" __attribute__((convergent)) float __air_simd_prefix_exclusive_sum_f32
 __attribute__((always_inline)) inline float simd_prefix_exclusive_sum(float x) { return __air_simd_prefix_exclusive_sum_f32(x); }
 extern "C" __attribute__((convergent)) float __air_simd_prefix_inclusive_product_f32(float) __AIR("air.simd_prefix_inclusive_product.f32");
 __attribute__((always_inline)) inline float simd_prefix_inclusive_product(float x) { return __air_simd_prefix_inclusive_product_f32(x); }
+extern "C" __attribute__((convergent)) float __air_simd_prefix_exclusive_product_f32(float) __AIR("air.simd_prefix_exclusive_product.f32");
+__attribute__((always_inline)) inline float simd_prefix_exclusive_product(float x) { return __air_simd_prefix_exclusive_product_f32(x); }
 extern "C" __attribute__((convergent)) float __air_simd_broadcast_first_f32(float) __AIR("air.simd_broadcast_first.f32");
 __attribute__((always_inline)) inline float simd_broadcast_first(float x) { return __air_simd_broadcast_first_f32(x); }
 extern "C" __attribute__((convergent)) float __air_quad_sum_f32(float) __AIR("air.quad_sum.f32");
@@ -42,6 +44,10 @@ extern "C" __attribute__((convergent)) float __air_quad_shuffle_xor_f32(float, u
 __attribute__((always_inline)) inline float quad_shuffle_xor(float x, ushort l) { return __air_quad_shuffle_xor_f32(x, l); }
 extern "C" __attribute__((convergent)) float __air_quad_broadcast_f32(float, ushort) __AIR("air.quad_broadcast.f32");
 __attribute__((always_inline)) inline float quad_broadcast(float x, ushort l) { return __air_quad_broadcast_f32(x, l); }
+extern "C" __attribute__((convergent)) float __air_simd_shuffle_and_fill_up_f32(float, float, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.f32");
+__attribute__((always_inline)) inline float simd_shuffle_and_fill_up(float x, float f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_f32(x, f, d, m); }
+extern "C" __attribute__((convergent)) float __air_simd_shuffle_and_fill_down_f32(float, float, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.f32");
+__attribute__((always_inline)) inline float simd_shuffle_and_fill_down(float x, float f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_f32(x, f, d, m); }
 extern "C" __attribute__((convergent)) float2 __air_simd_sum_v2f32(float2) __AIR("air.simd_sum.v2f32");
 __attribute__((always_inline)) inline float2 simd_sum(float2 x) { return __air_simd_sum_v2f32(x); }
 extern "C" __attribute__((convergent)) float2 __air_simd_product_v2f32(float2) __AIR("air.simd_product.v2f32");
@@ -56,6 +62,8 @@ extern "C" __attribute__((convergent)) float2 __air_simd_prefix_exclusive_sum_v2
 __attribute__((always_inline)) inline float2 simd_prefix_exclusive_sum(float2 x) { return __air_simd_prefix_exclusive_sum_v2f32(x); }
 extern "C" __attribute__((convergent)) float2 __air_simd_prefix_inclusive_product_v2f32(float2) __AIR("air.simd_prefix_inclusive_product.v2f32");
 __attribute__((always_inline)) inline float2 simd_prefix_inclusive_product(float2 x) { return __air_simd_prefix_inclusive_product_v2f32(x); }
+extern "C" __attribute__((convergent)) float2 __air_simd_prefix_exclusive_product_v2f32(float2) __AIR("air.simd_prefix_exclusive_product.v2f32");
+__attribute__((always_inline)) inline float2 simd_prefix_exclusive_product(float2 x) { return __air_simd_prefix_exclusive_product_v2f32(x); }
 extern "C" __attribute__((convergent)) float2 __air_simd_broadcast_first_v2f32(float2) __AIR("air.simd_broadcast_first.v2f32");
 __attribute__((always_inline)) inline float2 simd_broadcast_first(float2 x) { return __air_simd_broadcast_first_v2f32(x); }
 extern "C" __attribute__((convergent)) float2 __air_quad_sum_v2f32(float2) __AIR("air.quad_sum.v2f32");
@@ -84,6 +92,10 @@ extern "C" __attribute__((convergent)) float2 __air_quad_shuffle_xor_v2f32(float
 __attribute__((always_inline)) inline float2 quad_shuffle_xor(float2 x, ushort l) { return __air_quad_shuffle_xor_v2f32(x, l); }
 extern "C" __attribute__((convergent)) float2 __air_quad_broadcast_v2f32(float2, ushort) __AIR("air.quad_broadcast.v2f32");
 __attribute__((always_inline)) inline float2 quad_broadcast(float2 x, ushort l) { return __air_quad_broadcast_v2f32(x, l); }
+extern "C" __attribute__((convergent)) float2 __air_simd_shuffle_and_fill_up_v2f32(float2, float2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.v2f32");
+__attribute__((always_inline)) inline float2 simd_shuffle_and_fill_up(float2 x, float2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_v2f32(x, f, d, m); }
+extern "C" __attribute__((convergent)) float2 __air_simd_shuffle_and_fill_down_v2f32(float2, float2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.v2f32");
+__attribute__((always_inline)) inline float2 simd_shuffle_and_fill_down(float2 x, float2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_v2f32(x, f, d, m); }
 extern "C" __attribute__((convergent)) float3 __air_simd_sum_v3f32(float3) __AIR("air.simd_sum.v3f32");
 __attribute__((always_inline)) inline float3 simd_sum(float3 x) { return __air_simd_sum_v3f32(x); }
 extern "C" __attribute__((convergent)) float3 __air_simd_product_v3f32(float3) __AIR("air.simd_product.v3f32");
@@ -98,6 +110,8 @@ extern "C" __attribute__((convergent)) float3 __air_simd_prefix_exclusive_sum_v3
 __attribute__((always_inline)) inline float3 simd_prefix_exclusive_sum(float3 x) { return __air_simd_prefix_exclusive_sum_v3f32(x); }
 extern "C" __attribute__((convergent)) float3 __air_simd_prefix_inclusive_product_v3f32(float3) __AIR("air.simd_prefix_inclusive_product.v3f32");
 __attribute__((always_inline)) inline float3 simd_prefix_inclusive_product(float3 x) { return __air_simd_prefix_inclusive_product_v3f32(x); }
+extern "C" __attribute__((convergent)) float3 __air_simd_prefix_exclusive_product_v3f32(float3) __AIR("air.simd_prefix_exclusive_product.v3f32");
+__attribute__((always_inline)) inline float3 simd_prefix_exclusive_product(float3 x) { return __air_simd_prefix_exclusive_product_v3f32(x); }
 extern "C" __attribute__((convergent)) float3 __air_simd_broadcast_first_v3f32(float3) __AIR("air.simd_broadcast_first.v3f32");
 __attribute__((always_inline)) inline float3 simd_broadcast_first(float3 x) { return __air_simd_broadcast_first_v3f32(x); }
 extern "C" __attribute__((convergent)) float3 __air_quad_sum_v3f32(float3) __AIR("air.quad_sum.v3f32");
@@ -126,6 +140,10 @@ extern "C" __attribute__((convergent)) float3 __air_quad_shuffle_xor_v3f32(float
 __attribute__((always_inline)) inline float3 quad_shuffle_xor(float3 x, ushort l) { return __air_quad_shuffle_xor_v3f32(x, l); }
 extern "C" __attribute__((convergent)) float3 __air_quad_broadcast_v3f32(float3, ushort) __AIR("air.quad_broadcast.v3f32");
 __attribute__((always_inline)) inline float3 quad_broadcast(float3 x, ushort l) { return __air_quad_broadcast_v3f32(x, l); }
+extern "C" __attribute__((convergent)) float3 __air_simd_shuffle_and_fill_up_v3f32(float3, float3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.v3f32");
+__attribute__((always_inline)) inline float3 simd_shuffle_and_fill_up(float3 x, float3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_v3f32(x, f, d, m); }
+extern "C" __attribute__((convergent)) float3 __air_simd_shuffle_and_fill_down_v3f32(float3, float3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.v3f32");
+__attribute__((always_inline)) inline float3 simd_shuffle_and_fill_down(float3 x, float3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_v3f32(x, f, d, m); }
 extern "C" __attribute__((convergent)) float4 __air_simd_sum_v4f32(float4) __AIR("air.simd_sum.v4f32");
 __attribute__((always_inline)) inline float4 simd_sum(float4 x) { return __air_simd_sum_v4f32(x); }
 extern "C" __attribute__((convergent)) float4 __air_simd_product_v4f32(float4) __AIR("air.simd_product.v4f32");
@@ -140,6 +158,8 @@ extern "C" __attribute__((convergent)) float4 __air_simd_prefix_exclusive_sum_v4
 __attribute__((always_inline)) inline float4 simd_prefix_exclusive_sum(float4 x) { return __air_simd_prefix_exclusive_sum_v4f32(x); }
 extern "C" __attribute__((convergent)) float4 __air_simd_prefix_inclusive_product_v4f32(float4) __AIR("air.simd_prefix_inclusive_product.v4f32");
 __attribute__((always_inline)) inline float4 simd_prefix_inclusive_product(float4 x) { return __air_simd_prefix_inclusive_product_v4f32(x); }
+extern "C" __attribute__((convergent)) float4 __air_simd_prefix_exclusive_product_v4f32(float4) __AIR("air.simd_prefix_exclusive_product.v4f32");
+__attribute__((always_inline)) inline float4 simd_prefix_exclusive_product(float4 x) { return __air_simd_prefix_exclusive_product_v4f32(x); }
 extern "C" __attribute__((convergent)) float4 __air_simd_broadcast_first_v4f32(float4) __AIR("air.simd_broadcast_first.v4f32");
 __attribute__((always_inline)) inline float4 simd_broadcast_first(float4 x) { return __air_simd_broadcast_first_v4f32(x); }
 extern "C" __attribute__((convergent)) float4 __air_quad_sum_v4f32(float4) __AIR("air.quad_sum.v4f32");
@@ -168,6 +188,10 @@ extern "C" __attribute__((convergent)) float4 __air_quad_shuffle_xor_v4f32(float
 __attribute__((always_inline)) inline float4 quad_shuffle_xor(float4 x, ushort l) { return __air_quad_shuffle_xor_v4f32(x, l); }
 extern "C" __attribute__((convergent)) float4 __air_quad_broadcast_v4f32(float4, ushort) __AIR("air.quad_broadcast.v4f32");
 __attribute__((always_inline)) inline float4 quad_broadcast(float4 x, ushort l) { return __air_quad_broadcast_v4f32(x, l); }
+extern "C" __attribute__((convergent)) float4 __air_simd_shuffle_and_fill_up_v4f32(float4, float4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.v4f32");
+__attribute__((always_inline)) inline float4 simd_shuffle_and_fill_up(float4 x, float4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_v4f32(x, f, d, m); }
+extern "C" __attribute__((convergent)) float4 __air_simd_shuffle_and_fill_down_v4f32(float4, float4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.v4f32");
+__attribute__((always_inline)) inline float4 simd_shuffle_and_fill_down(float4 x, float4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_v4f32(x, f, d, m); }
 extern "C" __attribute__((convergent)) half __air_simd_sum_f16(half) __AIR("air.simd_sum.f16");
 __attribute__((always_inline)) inline half simd_sum(half x) { return __air_simd_sum_f16(x); }
 extern "C" __attribute__((convergent)) half __air_simd_product_f16(half) __AIR("air.simd_product.f16");
@@ -182,6 +206,8 @@ extern "C" __attribute__((convergent)) half __air_simd_prefix_exclusive_sum_f16(
 __attribute__((always_inline)) inline half simd_prefix_exclusive_sum(half x) { return __air_simd_prefix_exclusive_sum_f16(x); }
 extern "C" __attribute__((convergent)) half __air_simd_prefix_inclusive_product_f16(half) __AIR("air.simd_prefix_inclusive_product.f16");
 __attribute__((always_inline)) inline half simd_prefix_inclusive_product(half x) { return __air_simd_prefix_inclusive_product_f16(x); }
+extern "C" __attribute__((convergent)) half __air_simd_prefix_exclusive_product_f16(half) __AIR("air.simd_prefix_exclusive_product.f16");
+__attribute__((always_inline)) inline half simd_prefix_exclusive_product(half x) { return __air_simd_prefix_exclusive_product_f16(x); }
 extern "C" __attribute__((convergent)) half __air_simd_broadcast_first_f16(half) __AIR("air.simd_broadcast_first.f16");
 __attribute__((always_inline)) inline half simd_broadcast_first(half x) { return __air_simd_broadcast_first_f16(x); }
 extern "C" __attribute__((convergent)) half __air_quad_sum_f16(half) __AIR("air.quad_sum.f16");
@@ -210,6 +236,10 @@ extern "C" __attribute__((convergent)) half __air_quad_shuffle_xor_f16(half, ush
 __attribute__((always_inline)) inline half quad_shuffle_xor(half x, ushort l) { return __air_quad_shuffle_xor_f16(x, l); }
 extern "C" __attribute__((convergent)) half __air_quad_broadcast_f16(half, ushort) __AIR("air.quad_broadcast.f16");
 __attribute__((always_inline)) inline half quad_broadcast(half x, ushort l) { return __air_quad_broadcast_f16(x, l); }
+extern "C" __attribute__((convergent)) half __air_simd_shuffle_and_fill_up_f16(half, half, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.f16");
+__attribute__((always_inline)) inline half simd_shuffle_and_fill_up(half x, half f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_f16(x, f, d, m); }
+extern "C" __attribute__((convergent)) half __air_simd_shuffle_and_fill_down_f16(half, half, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.f16");
+__attribute__((always_inline)) inline half simd_shuffle_and_fill_down(half x, half f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_f16(x, f, d, m); }
 extern "C" __attribute__((convergent)) half2 __air_simd_sum_v2f16(half2) __AIR("air.simd_sum.v2f16");
 __attribute__((always_inline)) inline half2 simd_sum(half2 x) { return __air_simd_sum_v2f16(x); }
 extern "C" __attribute__((convergent)) half2 __air_simd_product_v2f16(half2) __AIR("air.simd_product.v2f16");
@@ -224,6 +254,8 @@ extern "C" __attribute__((convergent)) half2 __air_simd_prefix_exclusive_sum_v2f
 __attribute__((always_inline)) inline half2 simd_prefix_exclusive_sum(half2 x) { return __air_simd_prefix_exclusive_sum_v2f16(x); }
 extern "C" __attribute__((convergent)) half2 __air_simd_prefix_inclusive_product_v2f16(half2) __AIR("air.simd_prefix_inclusive_product.v2f16");
 __attribute__((always_inline)) inline half2 simd_prefix_inclusive_product(half2 x) { return __air_simd_prefix_inclusive_product_v2f16(x); }
+extern "C" __attribute__((convergent)) half2 __air_simd_prefix_exclusive_product_v2f16(half2) __AIR("air.simd_prefix_exclusive_product.v2f16");
+__attribute__((always_inline)) inline half2 simd_prefix_exclusive_product(half2 x) { return __air_simd_prefix_exclusive_product_v2f16(x); }
 extern "C" __attribute__((convergent)) half2 __air_simd_broadcast_first_v2f16(half2) __AIR("air.simd_broadcast_first.v2f16");
 __attribute__((always_inline)) inline half2 simd_broadcast_first(half2 x) { return __air_simd_broadcast_first_v2f16(x); }
 extern "C" __attribute__((convergent)) half2 __air_quad_sum_v2f16(half2) __AIR("air.quad_sum.v2f16");
@@ -252,6 +284,10 @@ extern "C" __attribute__((convergent)) half2 __air_quad_shuffle_xor_v2f16(half2,
 __attribute__((always_inline)) inline half2 quad_shuffle_xor(half2 x, ushort l) { return __air_quad_shuffle_xor_v2f16(x, l); }
 extern "C" __attribute__((convergent)) half2 __air_quad_broadcast_v2f16(half2, ushort) __AIR("air.quad_broadcast.v2f16");
 __attribute__((always_inline)) inline half2 quad_broadcast(half2 x, ushort l) { return __air_quad_broadcast_v2f16(x, l); }
+extern "C" __attribute__((convergent)) half2 __air_simd_shuffle_and_fill_up_v2f16(half2, half2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.v2f16");
+__attribute__((always_inline)) inline half2 simd_shuffle_and_fill_up(half2 x, half2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_v2f16(x, f, d, m); }
+extern "C" __attribute__((convergent)) half2 __air_simd_shuffle_and_fill_down_v2f16(half2, half2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.v2f16");
+__attribute__((always_inline)) inline half2 simd_shuffle_and_fill_down(half2 x, half2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_v2f16(x, f, d, m); }
 extern "C" __attribute__((convergent)) half3 __air_simd_sum_v3f16(half3) __AIR("air.simd_sum.v3f16");
 __attribute__((always_inline)) inline half3 simd_sum(half3 x) { return __air_simd_sum_v3f16(x); }
 extern "C" __attribute__((convergent)) half3 __air_simd_product_v3f16(half3) __AIR("air.simd_product.v3f16");
@@ -266,6 +302,8 @@ extern "C" __attribute__((convergent)) half3 __air_simd_prefix_exclusive_sum_v3f
 __attribute__((always_inline)) inline half3 simd_prefix_exclusive_sum(half3 x) { return __air_simd_prefix_exclusive_sum_v3f16(x); }
 extern "C" __attribute__((convergent)) half3 __air_simd_prefix_inclusive_product_v3f16(half3) __AIR("air.simd_prefix_inclusive_product.v3f16");
 __attribute__((always_inline)) inline half3 simd_prefix_inclusive_product(half3 x) { return __air_simd_prefix_inclusive_product_v3f16(x); }
+extern "C" __attribute__((convergent)) half3 __air_simd_prefix_exclusive_product_v3f16(half3) __AIR("air.simd_prefix_exclusive_product.v3f16");
+__attribute__((always_inline)) inline half3 simd_prefix_exclusive_product(half3 x) { return __air_simd_prefix_exclusive_product_v3f16(x); }
 extern "C" __attribute__((convergent)) half3 __air_simd_broadcast_first_v3f16(half3) __AIR("air.simd_broadcast_first.v3f16");
 __attribute__((always_inline)) inline half3 simd_broadcast_first(half3 x) { return __air_simd_broadcast_first_v3f16(x); }
 extern "C" __attribute__((convergent)) half3 __air_quad_sum_v3f16(half3) __AIR("air.quad_sum.v3f16");
@@ -294,6 +332,10 @@ extern "C" __attribute__((convergent)) half3 __air_quad_shuffle_xor_v3f16(half3,
 __attribute__((always_inline)) inline half3 quad_shuffle_xor(half3 x, ushort l) { return __air_quad_shuffle_xor_v3f16(x, l); }
 extern "C" __attribute__((convergent)) half3 __air_quad_broadcast_v3f16(half3, ushort) __AIR("air.quad_broadcast.v3f16");
 __attribute__((always_inline)) inline half3 quad_broadcast(half3 x, ushort l) { return __air_quad_broadcast_v3f16(x, l); }
+extern "C" __attribute__((convergent)) half3 __air_simd_shuffle_and_fill_up_v3f16(half3, half3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.v3f16");
+__attribute__((always_inline)) inline half3 simd_shuffle_and_fill_up(half3 x, half3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_v3f16(x, f, d, m); }
+extern "C" __attribute__((convergent)) half3 __air_simd_shuffle_and_fill_down_v3f16(half3, half3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.v3f16");
+__attribute__((always_inline)) inline half3 simd_shuffle_and_fill_down(half3 x, half3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_v3f16(x, f, d, m); }
 extern "C" __attribute__((convergent)) half4 __air_simd_sum_v4f16(half4) __AIR("air.simd_sum.v4f16");
 __attribute__((always_inline)) inline half4 simd_sum(half4 x) { return __air_simd_sum_v4f16(x); }
 extern "C" __attribute__((convergent)) half4 __air_simd_product_v4f16(half4) __AIR("air.simd_product.v4f16");
@@ -308,6 +350,8 @@ extern "C" __attribute__((convergent)) half4 __air_simd_prefix_exclusive_sum_v4f
 __attribute__((always_inline)) inline half4 simd_prefix_exclusive_sum(half4 x) { return __air_simd_prefix_exclusive_sum_v4f16(x); }
 extern "C" __attribute__((convergent)) half4 __air_simd_prefix_inclusive_product_v4f16(half4) __AIR("air.simd_prefix_inclusive_product.v4f16");
 __attribute__((always_inline)) inline half4 simd_prefix_inclusive_product(half4 x) { return __air_simd_prefix_inclusive_product_v4f16(x); }
+extern "C" __attribute__((convergent)) half4 __air_simd_prefix_exclusive_product_v4f16(half4) __AIR("air.simd_prefix_exclusive_product.v4f16");
+__attribute__((always_inline)) inline half4 simd_prefix_exclusive_product(half4 x) { return __air_simd_prefix_exclusive_product_v4f16(x); }
 extern "C" __attribute__((convergent)) half4 __air_simd_broadcast_first_v4f16(half4) __AIR("air.simd_broadcast_first.v4f16");
 __attribute__((always_inline)) inline half4 simd_broadcast_first(half4 x) { return __air_simd_broadcast_first_v4f16(x); }
 extern "C" __attribute__((convergent)) half4 __air_quad_sum_v4f16(half4) __AIR("air.quad_sum.v4f16");
@@ -336,6 +380,10 @@ extern "C" __attribute__((convergent)) half4 __air_quad_shuffle_xor_v4f16(half4,
 __attribute__((always_inline)) inline half4 quad_shuffle_xor(half4 x, ushort l) { return __air_quad_shuffle_xor_v4f16(x, l); }
 extern "C" __attribute__((convergent)) half4 __air_quad_broadcast_v4f16(half4, ushort) __AIR("air.quad_broadcast.v4f16");
 __attribute__((always_inline)) inline half4 quad_broadcast(half4 x, ushort l) { return __air_quad_broadcast_v4f16(x, l); }
+extern "C" __attribute__((convergent)) half4 __air_simd_shuffle_and_fill_up_v4f16(half4, half4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.v4f16");
+__attribute__((always_inline)) inline half4 simd_shuffle_and_fill_up(half4 x, half4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_v4f16(x, f, d, m); }
+extern "C" __attribute__((convergent)) half4 __air_simd_shuffle_and_fill_down_v4f16(half4, half4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.v4f16");
+__attribute__((always_inline)) inline half4 simd_shuffle_and_fill_down(half4 x, half4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_v4f16(x, f, d, m); }
 extern "C" __attribute__((convergent)) int __air_simd_sum_s_i32(int) __AIR("air.simd_sum.s.i32");
 __attribute__((always_inline)) inline int simd_sum(int x) { return __air_simd_sum_s_i32(x); }
 extern "C" __attribute__((convergent)) int __air_simd_product_s_i32(int) __AIR("air.simd_product.s.i32");
@@ -350,6 +398,8 @@ extern "C" __attribute__((convergent)) int __air_simd_prefix_exclusive_sum_s_i32
 __attribute__((always_inline)) inline int simd_prefix_exclusive_sum(int x) { return __air_simd_prefix_exclusive_sum_s_i32(x); }
 extern "C" __attribute__((convergent)) int __air_simd_prefix_inclusive_product_s_i32(int) __AIR("air.simd_prefix_inclusive_product.s.i32");
 __attribute__((always_inline)) inline int simd_prefix_inclusive_product(int x) { return __air_simd_prefix_inclusive_product_s_i32(x); }
+extern "C" __attribute__((convergent)) int __air_simd_prefix_exclusive_product_s_i32(int) __AIR("air.simd_prefix_exclusive_product.s.i32");
+__attribute__((always_inline)) inline int simd_prefix_exclusive_product(int x) { return __air_simd_prefix_exclusive_product_s_i32(x); }
 extern "C" __attribute__((convergent)) int __air_simd_broadcast_first_s_i32(int) __AIR("air.simd_broadcast_first.s.i32");
 __attribute__((always_inline)) inline int simd_broadcast_first(int x) { return __air_simd_broadcast_first_s_i32(x); }
 extern "C" __attribute__((convergent)) int __air_quad_sum_s_i32(int) __AIR("air.quad_sum.s.i32");
@@ -384,6 +434,10 @@ extern "C" __attribute__((convergent)) int __air_quad_shuffle_xor_s_i32(int, ush
 __attribute__((always_inline)) inline int quad_shuffle_xor(int x, ushort l) { return __air_quad_shuffle_xor_s_i32(x, l); }
 extern "C" __attribute__((convergent)) int __air_quad_broadcast_s_i32(int, ushort) __AIR("air.quad_broadcast.s.i32");
 __attribute__((always_inline)) inline int quad_broadcast(int x, ushort l) { return __air_quad_broadcast_s_i32(x, l); }
+extern "C" __attribute__((convergent)) int __air_simd_shuffle_and_fill_up_s_i32(int, int, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.i32");
+__attribute__((always_inline)) inline int simd_shuffle_and_fill_up(int x, int f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_s_i32(x, f, d, m); }
+extern "C" __attribute__((convergent)) int __air_simd_shuffle_and_fill_down_s_i32(int, int, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.i32");
+__attribute__((always_inline)) inline int simd_shuffle_and_fill_down(int x, int f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_s_i32(x, f, d, m); }
 extern "C" __attribute__((convergent)) int2 __air_simd_sum_s_v2i32(int2) __AIR("air.simd_sum.s.v2i32");
 __attribute__((always_inline)) inline int2 simd_sum(int2 x) { return __air_simd_sum_s_v2i32(x); }
 extern "C" __attribute__((convergent)) int2 __air_simd_product_s_v2i32(int2) __AIR("air.simd_product.s.v2i32");
@@ -398,6 +452,8 @@ extern "C" __attribute__((convergent)) int2 __air_simd_prefix_exclusive_sum_s_v2
 __attribute__((always_inline)) inline int2 simd_prefix_exclusive_sum(int2 x) { return __air_simd_prefix_exclusive_sum_s_v2i32(x); }
 extern "C" __attribute__((convergent)) int2 __air_simd_prefix_inclusive_product_s_v2i32(int2) __AIR("air.simd_prefix_inclusive_product.s.v2i32");
 __attribute__((always_inline)) inline int2 simd_prefix_inclusive_product(int2 x) { return __air_simd_prefix_inclusive_product_s_v2i32(x); }
+extern "C" __attribute__((convergent)) int2 __air_simd_prefix_exclusive_product_s_v2i32(int2) __AIR("air.simd_prefix_exclusive_product.s.v2i32");
+__attribute__((always_inline)) inline int2 simd_prefix_exclusive_product(int2 x) { return __air_simd_prefix_exclusive_product_s_v2i32(x); }
 extern "C" __attribute__((convergent)) int2 __air_simd_broadcast_first_s_v2i32(int2) __AIR("air.simd_broadcast_first.s.v2i32");
 __attribute__((always_inline)) inline int2 simd_broadcast_first(int2 x) { return __air_simd_broadcast_first_s_v2i32(x); }
 extern "C" __attribute__((convergent)) int2 __air_quad_sum_s_v2i32(int2) __AIR("air.quad_sum.s.v2i32");
@@ -432,6 +488,10 @@ extern "C" __attribute__((convergent)) int2 __air_quad_shuffle_xor_s_v2i32(int2,
 __attribute__((always_inline)) inline int2 quad_shuffle_xor(int2 x, ushort l) { return __air_quad_shuffle_xor_s_v2i32(x, l); }
 extern "C" __attribute__((convergent)) int2 __air_quad_broadcast_s_v2i32(int2, ushort) __AIR("air.quad_broadcast.s.v2i32");
 __attribute__((always_inline)) inline int2 quad_broadcast(int2 x, ushort l) { return __air_quad_broadcast_s_v2i32(x, l); }
+extern "C" __attribute__((convergent)) int2 __air_simd_shuffle_and_fill_up_s_v2i32(int2, int2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v2i32");
+__attribute__((always_inline)) inline int2 simd_shuffle_and_fill_up(int2 x, int2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_s_v2i32(x, f, d, m); }
+extern "C" __attribute__((convergent)) int2 __air_simd_shuffle_and_fill_down_s_v2i32(int2, int2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v2i32");
+__attribute__((always_inline)) inline int2 simd_shuffle_and_fill_down(int2 x, int2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_s_v2i32(x, f, d, m); }
 extern "C" __attribute__((convergent)) int3 __air_simd_sum_s_v3i32(int3) __AIR("air.simd_sum.s.v3i32");
 __attribute__((always_inline)) inline int3 simd_sum(int3 x) { return __air_simd_sum_s_v3i32(x); }
 extern "C" __attribute__((convergent)) int3 __air_simd_product_s_v3i32(int3) __AIR("air.simd_product.s.v3i32");
@@ -446,6 +506,8 @@ extern "C" __attribute__((convergent)) int3 __air_simd_prefix_exclusive_sum_s_v3
 __attribute__((always_inline)) inline int3 simd_prefix_exclusive_sum(int3 x) { return __air_simd_prefix_exclusive_sum_s_v3i32(x); }
 extern "C" __attribute__((convergent)) int3 __air_simd_prefix_inclusive_product_s_v3i32(int3) __AIR("air.simd_prefix_inclusive_product.s.v3i32");
 __attribute__((always_inline)) inline int3 simd_prefix_inclusive_product(int3 x) { return __air_simd_prefix_inclusive_product_s_v3i32(x); }
+extern "C" __attribute__((convergent)) int3 __air_simd_prefix_exclusive_product_s_v3i32(int3) __AIR("air.simd_prefix_exclusive_product.s.v3i32");
+__attribute__((always_inline)) inline int3 simd_prefix_exclusive_product(int3 x) { return __air_simd_prefix_exclusive_product_s_v3i32(x); }
 extern "C" __attribute__((convergent)) int3 __air_simd_broadcast_first_s_v3i32(int3) __AIR("air.simd_broadcast_first.s.v3i32");
 __attribute__((always_inline)) inline int3 simd_broadcast_first(int3 x) { return __air_simd_broadcast_first_s_v3i32(x); }
 extern "C" __attribute__((convergent)) int3 __air_quad_sum_s_v3i32(int3) __AIR("air.quad_sum.s.v3i32");
@@ -480,6 +542,10 @@ extern "C" __attribute__((convergent)) int3 __air_quad_shuffle_xor_s_v3i32(int3,
 __attribute__((always_inline)) inline int3 quad_shuffle_xor(int3 x, ushort l) { return __air_quad_shuffle_xor_s_v3i32(x, l); }
 extern "C" __attribute__((convergent)) int3 __air_quad_broadcast_s_v3i32(int3, ushort) __AIR("air.quad_broadcast.s.v3i32");
 __attribute__((always_inline)) inline int3 quad_broadcast(int3 x, ushort l) { return __air_quad_broadcast_s_v3i32(x, l); }
+extern "C" __attribute__((convergent)) int3 __air_simd_shuffle_and_fill_up_s_v3i32(int3, int3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v3i32");
+__attribute__((always_inline)) inline int3 simd_shuffle_and_fill_up(int3 x, int3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_s_v3i32(x, f, d, m); }
+extern "C" __attribute__((convergent)) int3 __air_simd_shuffle_and_fill_down_s_v3i32(int3, int3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v3i32");
+__attribute__((always_inline)) inline int3 simd_shuffle_and_fill_down(int3 x, int3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_s_v3i32(x, f, d, m); }
 extern "C" __attribute__((convergent)) int4 __air_simd_sum_s_v4i32(int4) __AIR("air.simd_sum.s.v4i32");
 __attribute__((always_inline)) inline int4 simd_sum(int4 x) { return __air_simd_sum_s_v4i32(x); }
 extern "C" __attribute__((convergent)) int4 __air_simd_product_s_v4i32(int4) __AIR("air.simd_product.s.v4i32");
@@ -494,6 +560,8 @@ extern "C" __attribute__((convergent)) int4 __air_simd_prefix_exclusive_sum_s_v4
 __attribute__((always_inline)) inline int4 simd_prefix_exclusive_sum(int4 x) { return __air_simd_prefix_exclusive_sum_s_v4i32(x); }
 extern "C" __attribute__((convergent)) int4 __air_simd_prefix_inclusive_product_s_v4i32(int4) __AIR("air.simd_prefix_inclusive_product.s.v4i32");
 __attribute__((always_inline)) inline int4 simd_prefix_inclusive_product(int4 x) { return __air_simd_prefix_inclusive_product_s_v4i32(x); }
+extern "C" __attribute__((convergent)) int4 __air_simd_prefix_exclusive_product_s_v4i32(int4) __AIR("air.simd_prefix_exclusive_product.s.v4i32");
+__attribute__((always_inline)) inline int4 simd_prefix_exclusive_product(int4 x) { return __air_simd_prefix_exclusive_product_s_v4i32(x); }
 extern "C" __attribute__((convergent)) int4 __air_simd_broadcast_first_s_v4i32(int4) __AIR("air.simd_broadcast_first.s.v4i32");
 __attribute__((always_inline)) inline int4 simd_broadcast_first(int4 x) { return __air_simd_broadcast_first_s_v4i32(x); }
 extern "C" __attribute__((convergent)) int4 __air_quad_sum_s_v4i32(int4) __AIR("air.quad_sum.s.v4i32");
@@ -528,6 +596,10 @@ extern "C" __attribute__((convergent)) int4 __air_quad_shuffle_xor_s_v4i32(int4,
 __attribute__((always_inline)) inline int4 quad_shuffle_xor(int4 x, ushort l) { return __air_quad_shuffle_xor_s_v4i32(x, l); }
 extern "C" __attribute__((convergent)) int4 __air_quad_broadcast_s_v4i32(int4, ushort) __AIR("air.quad_broadcast.s.v4i32");
 __attribute__((always_inline)) inline int4 quad_broadcast(int4 x, ushort l) { return __air_quad_broadcast_s_v4i32(x, l); }
+extern "C" __attribute__((convergent)) int4 __air_simd_shuffle_and_fill_up_s_v4i32(int4, int4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v4i32");
+__attribute__((always_inline)) inline int4 simd_shuffle_and_fill_up(int4 x, int4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_s_v4i32(x, f, d, m); }
+extern "C" __attribute__((convergent)) int4 __air_simd_shuffle_and_fill_down_s_v4i32(int4, int4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v4i32");
+__attribute__((always_inline)) inline int4 simd_shuffle_and_fill_down(int4 x, int4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_s_v4i32(x, f, d, m); }
 extern "C" __attribute__((convergent)) uint __air_simd_sum_u_i32(uint) __AIR("air.simd_sum.u.i32");
 __attribute__((always_inline)) inline uint simd_sum(uint x) { return __air_simd_sum_u_i32(x); }
 extern "C" __attribute__((convergent)) uint __air_simd_product_u_i32(uint) __AIR("air.simd_product.u.i32");
@@ -542,6 +614,8 @@ extern "C" __attribute__((convergent)) uint __air_simd_prefix_exclusive_sum_u_i3
 __attribute__((always_inline)) inline uint simd_prefix_exclusive_sum(uint x) { return __air_simd_prefix_exclusive_sum_u_i32(x); }
 extern "C" __attribute__((convergent)) uint __air_simd_prefix_inclusive_product_u_i32(uint) __AIR("air.simd_prefix_inclusive_product.u.i32");
 __attribute__((always_inline)) inline uint simd_prefix_inclusive_product(uint x) { return __air_simd_prefix_inclusive_product_u_i32(x); }
+extern "C" __attribute__((convergent)) uint __air_simd_prefix_exclusive_product_u_i32(uint) __AIR("air.simd_prefix_exclusive_product.u.i32");
+__attribute__((always_inline)) inline uint simd_prefix_exclusive_product(uint x) { return __air_simd_prefix_exclusive_product_u_i32(x); }
 extern "C" __attribute__((convergent)) uint __air_simd_broadcast_first_u_i32(uint) __AIR("air.simd_broadcast_first.u.i32");
 __attribute__((always_inline)) inline uint simd_broadcast_first(uint x) { return __air_simd_broadcast_first_u_i32(x); }
 extern "C" __attribute__((convergent)) uint __air_quad_sum_u_i32(uint) __AIR("air.quad_sum.u.i32");
@@ -576,6 +650,10 @@ extern "C" __attribute__((convergent)) uint __air_quad_shuffle_xor_u_i32(uint, u
 __attribute__((always_inline)) inline uint quad_shuffle_xor(uint x, ushort l) { return __air_quad_shuffle_xor_u_i32(x, l); }
 extern "C" __attribute__((convergent)) uint __air_quad_broadcast_u_i32(uint, ushort) __AIR("air.quad_broadcast.u.i32");
 __attribute__((always_inline)) inline uint quad_broadcast(uint x, ushort l) { return __air_quad_broadcast_u_i32(x, l); }
+extern "C" __attribute__((convergent)) uint __air_simd_shuffle_and_fill_up_u_i32(uint, uint, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.i32");
+__attribute__((always_inline)) inline uint simd_shuffle_and_fill_up(uint x, uint f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_u_i32(x, f, d, m); }
+extern "C" __attribute__((convergent)) uint __air_simd_shuffle_and_fill_down_u_i32(uint, uint, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.i32");
+__attribute__((always_inline)) inline uint simd_shuffle_and_fill_down(uint x, uint f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_u_i32(x, f, d, m); }
 extern "C" __attribute__((convergent)) uint2 __air_simd_sum_u_v2i32(uint2) __AIR("air.simd_sum.u.v2i32");
 __attribute__((always_inline)) inline uint2 simd_sum(uint2 x) { return __air_simd_sum_u_v2i32(x); }
 extern "C" __attribute__((convergent)) uint2 __air_simd_product_u_v2i32(uint2) __AIR("air.simd_product.u.v2i32");
@@ -590,6 +668,8 @@ extern "C" __attribute__((convergent)) uint2 __air_simd_prefix_exclusive_sum_u_v
 __attribute__((always_inline)) inline uint2 simd_prefix_exclusive_sum(uint2 x) { return __air_simd_prefix_exclusive_sum_u_v2i32(x); }
 extern "C" __attribute__((convergent)) uint2 __air_simd_prefix_inclusive_product_u_v2i32(uint2) __AIR("air.simd_prefix_inclusive_product.u.v2i32");
 __attribute__((always_inline)) inline uint2 simd_prefix_inclusive_product(uint2 x) { return __air_simd_prefix_inclusive_product_u_v2i32(x); }
+extern "C" __attribute__((convergent)) uint2 __air_simd_prefix_exclusive_product_u_v2i32(uint2) __AIR("air.simd_prefix_exclusive_product.u.v2i32");
+__attribute__((always_inline)) inline uint2 simd_prefix_exclusive_product(uint2 x) { return __air_simd_prefix_exclusive_product_u_v2i32(x); }
 extern "C" __attribute__((convergent)) uint2 __air_simd_broadcast_first_u_v2i32(uint2) __AIR("air.simd_broadcast_first.u.v2i32");
 __attribute__((always_inline)) inline uint2 simd_broadcast_first(uint2 x) { return __air_simd_broadcast_first_u_v2i32(x); }
 extern "C" __attribute__((convergent)) uint2 __air_quad_sum_u_v2i32(uint2) __AIR("air.quad_sum.u.v2i32");
@@ -624,6 +704,10 @@ extern "C" __attribute__((convergent)) uint2 __air_quad_shuffle_xor_u_v2i32(uint
 __attribute__((always_inline)) inline uint2 quad_shuffle_xor(uint2 x, ushort l) { return __air_quad_shuffle_xor_u_v2i32(x, l); }
 extern "C" __attribute__((convergent)) uint2 __air_quad_broadcast_u_v2i32(uint2, ushort) __AIR("air.quad_broadcast.u.v2i32");
 __attribute__((always_inline)) inline uint2 quad_broadcast(uint2 x, ushort l) { return __air_quad_broadcast_u_v2i32(x, l); }
+extern "C" __attribute__((convergent)) uint2 __air_simd_shuffle_and_fill_up_u_v2i32(uint2, uint2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v2i32");
+__attribute__((always_inline)) inline uint2 simd_shuffle_and_fill_up(uint2 x, uint2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_u_v2i32(x, f, d, m); }
+extern "C" __attribute__((convergent)) uint2 __air_simd_shuffle_and_fill_down_u_v2i32(uint2, uint2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v2i32");
+__attribute__((always_inline)) inline uint2 simd_shuffle_and_fill_down(uint2 x, uint2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_u_v2i32(x, f, d, m); }
 extern "C" __attribute__((convergent)) uint3 __air_simd_sum_u_v3i32(uint3) __AIR("air.simd_sum.u.v3i32");
 __attribute__((always_inline)) inline uint3 simd_sum(uint3 x) { return __air_simd_sum_u_v3i32(x); }
 extern "C" __attribute__((convergent)) uint3 __air_simd_product_u_v3i32(uint3) __AIR("air.simd_product.u.v3i32");
@@ -638,6 +722,8 @@ extern "C" __attribute__((convergent)) uint3 __air_simd_prefix_exclusive_sum_u_v
 __attribute__((always_inline)) inline uint3 simd_prefix_exclusive_sum(uint3 x) { return __air_simd_prefix_exclusive_sum_u_v3i32(x); }
 extern "C" __attribute__((convergent)) uint3 __air_simd_prefix_inclusive_product_u_v3i32(uint3) __AIR("air.simd_prefix_inclusive_product.u.v3i32");
 __attribute__((always_inline)) inline uint3 simd_prefix_inclusive_product(uint3 x) { return __air_simd_prefix_inclusive_product_u_v3i32(x); }
+extern "C" __attribute__((convergent)) uint3 __air_simd_prefix_exclusive_product_u_v3i32(uint3) __AIR("air.simd_prefix_exclusive_product.u.v3i32");
+__attribute__((always_inline)) inline uint3 simd_prefix_exclusive_product(uint3 x) { return __air_simd_prefix_exclusive_product_u_v3i32(x); }
 extern "C" __attribute__((convergent)) uint3 __air_simd_broadcast_first_u_v3i32(uint3) __AIR("air.simd_broadcast_first.u.v3i32");
 __attribute__((always_inline)) inline uint3 simd_broadcast_first(uint3 x) { return __air_simd_broadcast_first_u_v3i32(x); }
 extern "C" __attribute__((convergent)) uint3 __air_quad_sum_u_v3i32(uint3) __AIR("air.quad_sum.u.v3i32");
@@ -672,6 +758,10 @@ extern "C" __attribute__((convergent)) uint3 __air_quad_shuffle_xor_u_v3i32(uint
 __attribute__((always_inline)) inline uint3 quad_shuffle_xor(uint3 x, ushort l) { return __air_quad_shuffle_xor_u_v3i32(x, l); }
 extern "C" __attribute__((convergent)) uint3 __air_quad_broadcast_u_v3i32(uint3, ushort) __AIR("air.quad_broadcast.u.v3i32");
 __attribute__((always_inline)) inline uint3 quad_broadcast(uint3 x, ushort l) { return __air_quad_broadcast_u_v3i32(x, l); }
+extern "C" __attribute__((convergent)) uint3 __air_simd_shuffle_and_fill_up_u_v3i32(uint3, uint3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v3i32");
+__attribute__((always_inline)) inline uint3 simd_shuffle_and_fill_up(uint3 x, uint3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_u_v3i32(x, f, d, m); }
+extern "C" __attribute__((convergent)) uint3 __air_simd_shuffle_and_fill_down_u_v3i32(uint3, uint3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v3i32");
+__attribute__((always_inline)) inline uint3 simd_shuffle_and_fill_down(uint3 x, uint3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_u_v3i32(x, f, d, m); }
 extern "C" __attribute__((convergent)) uint4 __air_simd_sum_u_v4i32(uint4) __AIR("air.simd_sum.u.v4i32");
 __attribute__((always_inline)) inline uint4 simd_sum(uint4 x) { return __air_simd_sum_u_v4i32(x); }
 extern "C" __attribute__((convergent)) uint4 __air_simd_product_u_v4i32(uint4) __AIR("air.simd_product.u.v4i32");
@@ -686,6 +776,8 @@ extern "C" __attribute__((convergent)) uint4 __air_simd_prefix_exclusive_sum_u_v
 __attribute__((always_inline)) inline uint4 simd_prefix_exclusive_sum(uint4 x) { return __air_simd_prefix_exclusive_sum_u_v4i32(x); }
 extern "C" __attribute__((convergent)) uint4 __air_simd_prefix_inclusive_product_u_v4i32(uint4) __AIR("air.simd_prefix_inclusive_product.u.v4i32");
 __attribute__((always_inline)) inline uint4 simd_prefix_inclusive_product(uint4 x) { return __air_simd_prefix_inclusive_product_u_v4i32(x); }
+extern "C" __attribute__((convergent)) uint4 __air_simd_prefix_exclusive_product_u_v4i32(uint4) __AIR("air.simd_prefix_exclusive_product.u.v4i32");
+__attribute__((always_inline)) inline uint4 simd_prefix_exclusive_product(uint4 x) { return __air_simd_prefix_exclusive_product_u_v4i32(x); }
 extern "C" __attribute__((convergent)) uint4 __air_simd_broadcast_first_u_v4i32(uint4) __AIR("air.simd_broadcast_first.u.v4i32");
 __attribute__((always_inline)) inline uint4 simd_broadcast_first(uint4 x) { return __air_simd_broadcast_first_u_v4i32(x); }
 extern "C" __attribute__((convergent)) uint4 __air_quad_sum_u_v4i32(uint4) __AIR("air.quad_sum.u.v4i32");
@@ -720,6 +812,10 @@ extern "C" __attribute__((convergent)) uint4 __air_quad_shuffle_xor_u_v4i32(uint
 __attribute__((always_inline)) inline uint4 quad_shuffle_xor(uint4 x, ushort l) { return __air_quad_shuffle_xor_u_v4i32(x, l); }
 extern "C" __attribute__((convergent)) uint4 __air_quad_broadcast_u_v4i32(uint4, ushort) __AIR("air.quad_broadcast.u.v4i32");
 __attribute__((always_inline)) inline uint4 quad_broadcast(uint4 x, ushort l) { return __air_quad_broadcast_u_v4i32(x, l); }
+extern "C" __attribute__((convergent)) uint4 __air_simd_shuffle_and_fill_up_u_v4i32(uint4, uint4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v4i32");
+__attribute__((always_inline)) inline uint4 simd_shuffle_and_fill_up(uint4 x, uint4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_u_v4i32(x, f, d, m); }
+extern "C" __attribute__((convergent)) uint4 __air_simd_shuffle_and_fill_down_u_v4i32(uint4, uint4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v4i32");
+__attribute__((always_inline)) inline uint4 simd_shuffle_and_fill_down(uint4 x, uint4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_u_v4i32(x, f, d, m); }
 extern "C" __attribute__((convergent)) short __air_simd_sum_s_i16(short) __AIR("air.simd_sum.s.i16");
 __attribute__((always_inline)) inline short simd_sum(short x) { return __air_simd_sum_s_i16(x); }
 extern "C" __attribute__((convergent)) short __air_simd_product_s_i16(short) __AIR("air.simd_product.s.i16");
@@ -734,6 +830,8 @@ extern "C" __attribute__((convergent)) short __air_simd_prefix_exclusive_sum_s_i
 __attribute__((always_inline)) inline short simd_prefix_exclusive_sum(short x) { return __air_simd_prefix_exclusive_sum_s_i16(x); }
 extern "C" __attribute__((convergent)) short __air_simd_prefix_inclusive_product_s_i16(short) __AIR("air.simd_prefix_inclusive_product.s.i16");
 __attribute__((always_inline)) inline short simd_prefix_inclusive_product(short x) { return __air_simd_prefix_inclusive_product_s_i16(x); }
+extern "C" __attribute__((convergent)) short __air_simd_prefix_exclusive_product_s_i16(short) __AIR("air.simd_prefix_exclusive_product.s.i16");
+__attribute__((always_inline)) inline short simd_prefix_exclusive_product(short x) { return __air_simd_prefix_exclusive_product_s_i16(x); }
 extern "C" __attribute__((convergent)) short __air_simd_broadcast_first_s_i16(short) __AIR("air.simd_broadcast_first.s.i16");
 __attribute__((always_inline)) inline short simd_broadcast_first(short x) { return __air_simd_broadcast_first_s_i16(x); }
 extern "C" __attribute__((convergent)) short __air_quad_sum_s_i16(short) __AIR("air.quad_sum.s.i16");
@@ -768,6 +866,10 @@ extern "C" __attribute__((convergent)) short __air_quad_shuffle_xor_s_i16(short,
 __attribute__((always_inline)) inline short quad_shuffle_xor(short x, ushort l) { return __air_quad_shuffle_xor_s_i16(x, l); }
 extern "C" __attribute__((convergent)) short __air_quad_broadcast_s_i16(short, ushort) __AIR("air.quad_broadcast.s.i16");
 __attribute__((always_inline)) inline short quad_broadcast(short x, ushort l) { return __air_quad_broadcast_s_i16(x, l); }
+extern "C" __attribute__((convergent)) short __air_simd_shuffle_and_fill_up_s_i16(short, short, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.i16");
+__attribute__((always_inline)) inline short simd_shuffle_and_fill_up(short x, short f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_s_i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) short __air_simd_shuffle_and_fill_down_s_i16(short, short, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.i16");
+__attribute__((always_inline)) inline short simd_shuffle_and_fill_down(short x, short f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_s_i16(x, f, d, m); }
 extern "C" __attribute__((convergent)) short2 __air_simd_sum_s_v2i16(short2) __AIR("air.simd_sum.s.v2i16");
 __attribute__((always_inline)) inline short2 simd_sum(short2 x) { return __air_simd_sum_s_v2i16(x); }
 extern "C" __attribute__((convergent)) short2 __air_simd_product_s_v2i16(short2) __AIR("air.simd_product.s.v2i16");
@@ -782,6 +884,8 @@ extern "C" __attribute__((convergent)) short2 __air_simd_prefix_exclusive_sum_s_
 __attribute__((always_inline)) inline short2 simd_prefix_exclusive_sum(short2 x) { return __air_simd_prefix_exclusive_sum_s_v2i16(x); }
 extern "C" __attribute__((convergent)) short2 __air_simd_prefix_inclusive_product_s_v2i16(short2) __AIR("air.simd_prefix_inclusive_product.s.v2i16");
 __attribute__((always_inline)) inline short2 simd_prefix_inclusive_product(short2 x) { return __air_simd_prefix_inclusive_product_s_v2i16(x); }
+extern "C" __attribute__((convergent)) short2 __air_simd_prefix_exclusive_product_s_v2i16(short2) __AIR("air.simd_prefix_exclusive_product.s.v2i16");
+__attribute__((always_inline)) inline short2 simd_prefix_exclusive_product(short2 x) { return __air_simd_prefix_exclusive_product_s_v2i16(x); }
 extern "C" __attribute__((convergent)) short2 __air_simd_broadcast_first_s_v2i16(short2) __AIR("air.simd_broadcast_first.s.v2i16");
 __attribute__((always_inline)) inline short2 simd_broadcast_first(short2 x) { return __air_simd_broadcast_first_s_v2i16(x); }
 extern "C" __attribute__((convergent)) short2 __air_quad_sum_s_v2i16(short2) __AIR("air.quad_sum.s.v2i16");
@@ -816,6 +920,10 @@ extern "C" __attribute__((convergent)) short2 __air_quad_shuffle_xor_s_v2i16(sho
 __attribute__((always_inline)) inline short2 quad_shuffle_xor(short2 x, ushort l) { return __air_quad_shuffle_xor_s_v2i16(x, l); }
 extern "C" __attribute__((convergent)) short2 __air_quad_broadcast_s_v2i16(short2, ushort) __AIR("air.quad_broadcast.s.v2i16");
 __attribute__((always_inline)) inline short2 quad_broadcast(short2 x, ushort l) { return __air_quad_broadcast_s_v2i16(x, l); }
+extern "C" __attribute__((convergent)) short2 __air_simd_shuffle_and_fill_up_s_v2i16(short2, short2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v2i16");
+__attribute__((always_inline)) inline short2 simd_shuffle_and_fill_up(short2 x, short2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_s_v2i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) short2 __air_simd_shuffle_and_fill_down_s_v2i16(short2, short2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v2i16");
+__attribute__((always_inline)) inline short2 simd_shuffle_and_fill_down(short2 x, short2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_s_v2i16(x, f, d, m); }
 extern "C" __attribute__((convergent)) short3 __air_simd_sum_s_v3i16(short3) __AIR("air.simd_sum.s.v3i16");
 __attribute__((always_inline)) inline short3 simd_sum(short3 x) { return __air_simd_sum_s_v3i16(x); }
 extern "C" __attribute__((convergent)) short3 __air_simd_product_s_v3i16(short3) __AIR("air.simd_product.s.v3i16");
@@ -830,6 +938,8 @@ extern "C" __attribute__((convergent)) short3 __air_simd_prefix_exclusive_sum_s_
 __attribute__((always_inline)) inline short3 simd_prefix_exclusive_sum(short3 x) { return __air_simd_prefix_exclusive_sum_s_v3i16(x); }
 extern "C" __attribute__((convergent)) short3 __air_simd_prefix_inclusive_product_s_v3i16(short3) __AIR("air.simd_prefix_inclusive_product.s.v3i16");
 __attribute__((always_inline)) inline short3 simd_prefix_inclusive_product(short3 x) { return __air_simd_prefix_inclusive_product_s_v3i16(x); }
+extern "C" __attribute__((convergent)) short3 __air_simd_prefix_exclusive_product_s_v3i16(short3) __AIR("air.simd_prefix_exclusive_product.s.v3i16");
+__attribute__((always_inline)) inline short3 simd_prefix_exclusive_product(short3 x) { return __air_simd_prefix_exclusive_product_s_v3i16(x); }
 extern "C" __attribute__((convergent)) short3 __air_simd_broadcast_first_s_v3i16(short3) __AIR("air.simd_broadcast_first.s.v3i16");
 __attribute__((always_inline)) inline short3 simd_broadcast_first(short3 x) { return __air_simd_broadcast_first_s_v3i16(x); }
 extern "C" __attribute__((convergent)) short3 __air_quad_sum_s_v3i16(short3) __AIR("air.quad_sum.s.v3i16");
@@ -864,6 +974,10 @@ extern "C" __attribute__((convergent)) short3 __air_quad_shuffle_xor_s_v3i16(sho
 __attribute__((always_inline)) inline short3 quad_shuffle_xor(short3 x, ushort l) { return __air_quad_shuffle_xor_s_v3i16(x, l); }
 extern "C" __attribute__((convergent)) short3 __air_quad_broadcast_s_v3i16(short3, ushort) __AIR("air.quad_broadcast.s.v3i16");
 __attribute__((always_inline)) inline short3 quad_broadcast(short3 x, ushort l) { return __air_quad_broadcast_s_v3i16(x, l); }
+extern "C" __attribute__((convergent)) short3 __air_simd_shuffle_and_fill_up_s_v3i16(short3, short3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v3i16");
+__attribute__((always_inline)) inline short3 simd_shuffle_and_fill_up(short3 x, short3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_s_v3i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) short3 __air_simd_shuffle_and_fill_down_s_v3i16(short3, short3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v3i16");
+__attribute__((always_inline)) inline short3 simd_shuffle_and_fill_down(short3 x, short3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_s_v3i16(x, f, d, m); }
 extern "C" __attribute__((convergent)) short4 __air_simd_sum_s_v4i16(short4) __AIR("air.simd_sum.s.v4i16");
 __attribute__((always_inline)) inline short4 simd_sum(short4 x) { return __air_simd_sum_s_v4i16(x); }
 extern "C" __attribute__((convergent)) short4 __air_simd_product_s_v4i16(short4) __AIR("air.simd_product.s.v4i16");
@@ -878,6 +992,8 @@ extern "C" __attribute__((convergent)) short4 __air_simd_prefix_exclusive_sum_s_
 __attribute__((always_inline)) inline short4 simd_prefix_exclusive_sum(short4 x) { return __air_simd_prefix_exclusive_sum_s_v4i16(x); }
 extern "C" __attribute__((convergent)) short4 __air_simd_prefix_inclusive_product_s_v4i16(short4) __AIR("air.simd_prefix_inclusive_product.s.v4i16");
 __attribute__((always_inline)) inline short4 simd_prefix_inclusive_product(short4 x) { return __air_simd_prefix_inclusive_product_s_v4i16(x); }
+extern "C" __attribute__((convergent)) short4 __air_simd_prefix_exclusive_product_s_v4i16(short4) __AIR("air.simd_prefix_exclusive_product.s.v4i16");
+__attribute__((always_inline)) inline short4 simd_prefix_exclusive_product(short4 x) { return __air_simd_prefix_exclusive_product_s_v4i16(x); }
 extern "C" __attribute__((convergent)) short4 __air_simd_broadcast_first_s_v4i16(short4) __AIR("air.simd_broadcast_first.s.v4i16");
 __attribute__((always_inline)) inline short4 simd_broadcast_first(short4 x) { return __air_simd_broadcast_first_s_v4i16(x); }
 extern "C" __attribute__((convergent)) short4 __air_quad_sum_s_v4i16(short4) __AIR("air.quad_sum.s.v4i16");
@@ -912,6 +1028,10 @@ extern "C" __attribute__((convergent)) short4 __air_quad_shuffle_xor_s_v4i16(sho
 __attribute__((always_inline)) inline short4 quad_shuffle_xor(short4 x, ushort l) { return __air_quad_shuffle_xor_s_v4i16(x, l); }
 extern "C" __attribute__((convergent)) short4 __air_quad_broadcast_s_v4i16(short4, ushort) __AIR("air.quad_broadcast.s.v4i16");
 __attribute__((always_inline)) inline short4 quad_broadcast(short4 x, ushort l) { return __air_quad_broadcast_s_v4i16(x, l); }
+extern "C" __attribute__((convergent)) short4 __air_simd_shuffle_and_fill_up_s_v4i16(short4, short4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.s.v4i16");
+__attribute__((always_inline)) inline short4 simd_shuffle_and_fill_up(short4 x, short4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_s_v4i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) short4 __air_simd_shuffle_and_fill_down_s_v4i16(short4, short4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.s.v4i16");
+__attribute__((always_inline)) inline short4 simd_shuffle_and_fill_down(short4 x, short4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_s_v4i16(x, f, d, m); }
 extern "C" __attribute__((convergent)) ushort __air_simd_sum_u_i16(ushort) __AIR("air.simd_sum.u.i16");
 __attribute__((always_inline)) inline ushort simd_sum(ushort x) { return __air_simd_sum_u_i16(x); }
 extern "C" __attribute__((convergent)) ushort __air_simd_product_u_i16(ushort) __AIR("air.simd_product.u.i16");
@@ -926,6 +1046,8 @@ extern "C" __attribute__((convergent)) ushort __air_simd_prefix_exclusive_sum_u_
 __attribute__((always_inline)) inline ushort simd_prefix_exclusive_sum(ushort x) { return __air_simd_prefix_exclusive_sum_u_i16(x); }
 extern "C" __attribute__((convergent)) ushort __air_simd_prefix_inclusive_product_u_i16(ushort) __AIR("air.simd_prefix_inclusive_product.u.i16");
 __attribute__((always_inline)) inline ushort simd_prefix_inclusive_product(ushort x) { return __air_simd_prefix_inclusive_product_u_i16(x); }
+extern "C" __attribute__((convergent)) ushort __air_simd_prefix_exclusive_product_u_i16(ushort) __AIR("air.simd_prefix_exclusive_product.u.i16");
+__attribute__((always_inline)) inline ushort simd_prefix_exclusive_product(ushort x) { return __air_simd_prefix_exclusive_product_u_i16(x); }
 extern "C" __attribute__((convergent)) ushort __air_simd_broadcast_first_u_i16(ushort) __AIR("air.simd_broadcast_first.u.i16");
 __attribute__((always_inline)) inline ushort simd_broadcast_first(ushort x) { return __air_simd_broadcast_first_u_i16(x); }
 extern "C" __attribute__((convergent)) ushort __air_quad_sum_u_i16(ushort) __AIR("air.quad_sum.u.i16");
@@ -960,6 +1082,10 @@ extern "C" __attribute__((convergent)) ushort __air_quad_shuffle_xor_u_i16(ushor
 __attribute__((always_inline)) inline ushort quad_shuffle_xor(ushort x, ushort l) { return __air_quad_shuffle_xor_u_i16(x, l); }
 extern "C" __attribute__((convergent)) ushort __air_quad_broadcast_u_i16(ushort, ushort) __AIR("air.quad_broadcast.u.i16");
 __attribute__((always_inline)) inline ushort quad_broadcast(ushort x, ushort l) { return __air_quad_broadcast_u_i16(x, l); }
+extern "C" __attribute__((convergent)) ushort __air_simd_shuffle_and_fill_up_u_i16(ushort, ushort, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.i16");
+__attribute__((always_inline)) inline ushort simd_shuffle_and_fill_up(ushort x, ushort f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_u_i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) ushort __air_simd_shuffle_and_fill_down_u_i16(ushort, ushort, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.i16");
+__attribute__((always_inline)) inline ushort simd_shuffle_and_fill_down(ushort x, ushort f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_u_i16(x, f, d, m); }
 extern "C" __attribute__((convergent)) ushort2 __air_simd_sum_u_v2i16(ushort2) __AIR("air.simd_sum.u.v2i16");
 __attribute__((always_inline)) inline ushort2 simd_sum(ushort2 x) { return __air_simd_sum_u_v2i16(x); }
 extern "C" __attribute__((convergent)) ushort2 __air_simd_product_u_v2i16(ushort2) __AIR("air.simd_product.u.v2i16");
@@ -974,6 +1100,8 @@ extern "C" __attribute__((convergent)) ushort2 __air_simd_prefix_exclusive_sum_u
 __attribute__((always_inline)) inline ushort2 simd_prefix_exclusive_sum(ushort2 x) { return __air_simd_prefix_exclusive_sum_u_v2i16(x); }
 extern "C" __attribute__((convergent)) ushort2 __air_simd_prefix_inclusive_product_u_v2i16(ushort2) __AIR("air.simd_prefix_inclusive_product.u.v2i16");
 __attribute__((always_inline)) inline ushort2 simd_prefix_inclusive_product(ushort2 x) { return __air_simd_prefix_inclusive_product_u_v2i16(x); }
+extern "C" __attribute__((convergent)) ushort2 __air_simd_prefix_exclusive_product_u_v2i16(ushort2) __AIR("air.simd_prefix_exclusive_product.u.v2i16");
+__attribute__((always_inline)) inline ushort2 simd_prefix_exclusive_product(ushort2 x) { return __air_simd_prefix_exclusive_product_u_v2i16(x); }
 extern "C" __attribute__((convergent)) ushort2 __air_simd_broadcast_first_u_v2i16(ushort2) __AIR("air.simd_broadcast_first.u.v2i16");
 __attribute__((always_inline)) inline ushort2 simd_broadcast_first(ushort2 x) { return __air_simd_broadcast_first_u_v2i16(x); }
 extern "C" __attribute__((convergent)) ushort2 __air_quad_sum_u_v2i16(ushort2) __AIR("air.quad_sum.u.v2i16");
@@ -1008,6 +1136,10 @@ extern "C" __attribute__((convergent)) ushort2 __air_quad_shuffle_xor_u_v2i16(us
 __attribute__((always_inline)) inline ushort2 quad_shuffle_xor(ushort2 x, ushort l) { return __air_quad_shuffle_xor_u_v2i16(x, l); }
 extern "C" __attribute__((convergent)) ushort2 __air_quad_broadcast_u_v2i16(ushort2, ushort) __AIR("air.quad_broadcast.u.v2i16");
 __attribute__((always_inline)) inline ushort2 quad_broadcast(ushort2 x, ushort l) { return __air_quad_broadcast_u_v2i16(x, l); }
+extern "C" __attribute__((convergent)) ushort2 __air_simd_shuffle_and_fill_up_u_v2i16(ushort2, ushort2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v2i16");
+__attribute__((always_inline)) inline ushort2 simd_shuffle_and_fill_up(ushort2 x, ushort2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_u_v2i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) ushort2 __air_simd_shuffle_and_fill_down_u_v2i16(ushort2, ushort2, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v2i16");
+__attribute__((always_inline)) inline ushort2 simd_shuffle_and_fill_down(ushort2 x, ushort2 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_u_v2i16(x, f, d, m); }
 extern "C" __attribute__((convergent)) ushort3 __air_simd_sum_u_v3i16(ushort3) __AIR("air.simd_sum.u.v3i16");
 __attribute__((always_inline)) inline ushort3 simd_sum(ushort3 x) { return __air_simd_sum_u_v3i16(x); }
 extern "C" __attribute__((convergent)) ushort3 __air_simd_product_u_v3i16(ushort3) __AIR("air.simd_product.u.v3i16");
@@ -1022,6 +1154,8 @@ extern "C" __attribute__((convergent)) ushort3 __air_simd_prefix_exclusive_sum_u
 __attribute__((always_inline)) inline ushort3 simd_prefix_exclusive_sum(ushort3 x) { return __air_simd_prefix_exclusive_sum_u_v3i16(x); }
 extern "C" __attribute__((convergent)) ushort3 __air_simd_prefix_inclusive_product_u_v3i16(ushort3) __AIR("air.simd_prefix_inclusive_product.u.v3i16");
 __attribute__((always_inline)) inline ushort3 simd_prefix_inclusive_product(ushort3 x) { return __air_simd_prefix_inclusive_product_u_v3i16(x); }
+extern "C" __attribute__((convergent)) ushort3 __air_simd_prefix_exclusive_product_u_v3i16(ushort3) __AIR("air.simd_prefix_exclusive_product.u.v3i16");
+__attribute__((always_inline)) inline ushort3 simd_prefix_exclusive_product(ushort3 x) { return __air_simd_prefix_exclusive_product_u_v3i16(x); }
 extern "C" __attribute__((convergent)) ushort3 __air_simd_broadcast_first_u_v3i16(ushort3) __AIR("air.simd_broadcast_first.u.v3i16");
 __attribute__((always_inline)) inline ushort3 simd_broadcast_first(ushort3 x) { return __air_simd_broadcast_first_u_v3i16(x); }
 extern "C" __attribute__((convergent)) ushort3 __air_quad_sum_u_v3i16(ushort3) __AIR("air.quad_sum.u.v3i16");
@@ -1056,6 +1190,10 @@ extern "C" __attribute__((convergent)) ushort3 __air_quad_shuffle_xor_u_v3i16(us
 __attribute__((always_inline)) inline ushort3 quad_shuffle_xor(ushort3 x, ushort l) { return __air_quad_shuffle_xor_u_v3i16(x, l); }
 extern "C" __attribute__((convergent)) ushort3 __air_quad_broadcast_u_v3i16(ushort3, ushort) __AIR("air.quad_broadcast.u.v3i16");
 __attribute__((always_inline)) inline ushort3 quad_broadcast(ushort3 x, ushort l) { return __air_quad_broadcast_u_v3i16(x, l); }
+extern "C" __attribute__((convergent)) ushort3 __air_simd_shuffle_and_fill_up_u_v3i16(ushort3, ushort3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v3i16");
+__attribute__((always_inline)) inline ushort3 simd_shuffle_and_fill_up(ushort3 x, ushort3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_u_v3i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) ushort3 __air_simd_shuffle_and_fill_down_u_v3i16(ushort3, ushort3, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v3i16");
+__attribute__((always_inline)) inline ushort3 simd_shuffle_and_fill_down(ushort3 x, ushort3 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_u_v3i16(x, f, d, m); }
 extern "C" __attribute__((convergent)) ushort4 __air_simd_sum_u_v4i16(ushort4) __AIR("air.simd_sum.u.v4i16");
 __attribute__((always_inline)) inline ushort4 simd_sum(ushort4 x) { return __air_simd_sum_u_v4i16(x); }
 extern "C" __attribute__((convergent)) ushort4 __air_simd_product_u_v4i16(ushort4) __AIR("air.simd_product.u.v4i16");
@@ -1070,6 +1208,8 @@ extern "C" __attribute__((convergent)) ushort4 __air_simd_prefix_exclusive_sum_u
 __attribute__((always_inline)) inline ushort4 simd_prefix_exclusive_sum(ushort4 x) { return __air_simd_prefix_exclusive_sum_u_v4i16(x); }
 extern "C" __attribute__((convergent)) ushort4 __air_simd_prefix_inclusive_product_u_v4i16(ushort4) __AIR("air.simd_prefix_inclusive_product.u.v4i16");
 __attribute__((always_inline)) inline ushort4 simd_prefix_inclusive_product(ushort4 x) { return __air_simd_prefix_inclusive_product_u_v4i16(x); }
+extern "C" __attribute__((convergent)) ushort4 __air_simd_prefix_exclusive_product_u_v4i16(ushort4) __AIR("air.simd_prefix_exclusive_product.u.v4i16");
+__attribute__((always_inline)) inline ushort4 simd_prefix_exclusive_product(ushort4 x) { return __air_simd_prefix_exclusive_product_u_v4i16(x); }
 extern "C" __attribute__((convergent)) ushort4 __air_simd_broadcast_first_u_v4i16(ushort4) __AIR("air.simd_broadcast_first.u.v4i16");
 __attribute__((always_inline)) inline ushort4 simd_broadcast_first(ushort4 x) { return __air_simd_broadcast_first_u_v4i16(x); }
 extern "C" __attribute__((convergent)) ushort4 __air_quad_sum_u_v4i16(ushort4) __AIR("air.quad_sum.u.v4i16");
@@ -1104,6 +1244,10 @@ extern "C" __attribute__((convergent)) ushort4 __air_quad_shuffle_xor_u_v4i16(us
 __attribute__((always_inline)) inline ushort4 quad_shuffle_xor(ushort4 x, ushort l) { return __air_quad_shuffle_xor_u_v4i16(x, l); }
 extern "C" __attribute__((convergent)) ushort4 __air_quad_broadcast_u_v4i16(ushort4, ushort) __AIR("air.quad_broadcast.u.v4i16");
 __attribute__((always_inline)) inline ushort4 quad_broadcast(ushort4 x, ushort l) { return __air_quad_broadcast_u_v4i16(x, l); }
+extern "C" __attribute__((convergent)) ushort4 __air_simd_shuffle_and_fill_up_u_v4i16(ushort4, ushort4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_up.u.v4i16");
+__attribute__((always_inline)) inline ushort4 simd_shuffle_and_fill_up(ushort4 x, ushort4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_up_u_v4i16(x, f, d, m); }
+extern "C" __attribute__((convergent)) ushort4 __air_simd_shuffle_and_fill_down_u_v4i16(ushort4, ushort4, ushort, ushort) __AIR("air.simd_shuffle_and_fill_down.u.v4i16");
+__attribute__((always_inline)) inline ushort4 simd_shuffle_and_fill_down(ushort4 x, ushort4 f, ushort d, ushort m = 32) { return __air_simd_shuffle_and_fill_down_u_v4i16(x, f, d, m); }
 struct simd_vote { typedef uint64_t vote_t; vote_t __v; __attribute__((always_inline)) explicit constexpr simd_vote(vote_t v = 0) : __v(v) {} __attribute__((always_inline)) explicit constexpr operator vote_t() const { return __v; } };
 extern "C" __attribute__((convergent)) ulong __air_simd_ballot(bool) __AIR("air.simd_ballot.i64");
 __attribute__((always_inline)) inline simd_vote simd_ballot(bool b) { return simd_vote(__air_simd_ballot(b)); }

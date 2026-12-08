@@ -157,6 +157,11 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let cpp_name = o.source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or("source.metal".into());
     let cpp = tmp.0.join(&cpp_name);
     std::fs::write(&cpp, &ast_src.code).map_err(|e| e.to_string())?;
+    if let Some(k) = &o.keep {
+        // the rewritten source, kept before clang sees it
+        let _ = std::fs::create_dir_all(k);
+        let _ = std::fs::copy(&cpp, k.join(format!("{cpp_name}.cpp")));
+    }
     let mut c = Command::new(&clang);
     base(&mut c);
     // (every error: a fatal "too many errors" would leave the rest of the file unread)

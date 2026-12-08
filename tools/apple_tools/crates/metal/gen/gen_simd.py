@@ -8,7 +8,10 @@ AI = '__attribute__((always_inline)) inline'
 CV = 'extern "C" __attribute__((convergent))'
 ELEMS = [('float', 'f32'), ('half', 'f16'), ('int', 's.i32'), ('uint', 'u.i32'), ('short', 's.i16'), ('ushort', 'u.i16')]
 REDUCE = ['simd_sum', 'simd_product', 'simd_max', 'simd_min', 'simd_prefix_inclusive_sum', 'simd_prefix_exclusive_sum',
-          'simd_prefix_inclusive_product', 'simd_broadcast_first', 'quad_sum', 'quad_max', 'quad_broadcast_first']
+          'simd_prefix_inclusive_product', 'simd_prefix_exclusive_product', 'simd_broadcast_first', 'quad_sum', 'quad_max', 'quad_broadcast_first']
+# (data, filling, delta, modulo): the AIR name and signature follow the pattern of the
+# others (MLX's bf16_math.h calls them; not probed yet)
+FILL = ['simd_shuffle_and_fill_up', 'simd_shuffle_and_fill_down']
 BITWISE = ['simd_and', 'simd_or', 'simd_xor']          # integers only
 LANE = ['simd_shuffle', 'simd_shuffle_xor', 'simd_shuffle_up', 'simd_shuffle_down', 'simd_broadcast',
         'simd_shuffle_rotate_up', 'simd_shuffle_rotate_down', 'quad_shuffle', 'quad_shuffle_xor', 'quad_broadcast']
@@ -35,6 +38,9 @@ def emit():
             for fn in LANE:
                 out.append('%s %s __air_%s_%s(%s, ushort) __AIR("air.%s.%s");' % (CV, ty, fn, c, ty, fn, s))
                 out.append('%s %s %s(%s x, ushort l) { return __air_%s_%s(x, l); }' % (AI, ty, fn, ty, fn, c))
+            for fn in FILL:
+                out.append('%s %s __air_%s_%s(%s, %s, ushort, ushort) __AIR("air.%s.%s");' % (CV, ty, fn, c, ty, ty, fn, s))
+                out.append('%s %s %s(%s x, %s f, ushort d, ushort m = 32) { return __air_%s_%s(x, f, d, m); }' % (AI, ty, fn, ty, ty, fn, c))
     # simd_ballot: one bit per lane as an i64 (observed in llama.cpp's argsort);
     # simd_vote holds it and converts to its vote_t explicitly
     out.append('struct simd_vote { typedef uint64_t vote_t; vote_t __v;'
