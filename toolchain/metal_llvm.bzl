@@ -28,7 +28,7 @@ _HOSTS = {
 def _metal_llvm_impl(module_ctx):
     pins = {}
     for line in module_ctx.read(Label("//toolchain:metal_clang.sha256")).splitlines():
-        fields = line.split()
+        fields = [f for f in line.split(" ") if f]  # (sha256sum's lines: hash, two spaces, name)
         if len(fields) == 2:
             pins[fields[1]] = fields[0]
     urls, sha256, strip_prefix = {}, {}, {}
