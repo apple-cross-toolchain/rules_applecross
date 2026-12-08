@@ -1251,6 +1251,10 @@ __attribute__((always_inline)) inline ushort4 simd_shuffle_and_fill_down(ushort4
 struct simd_vote { typedef uint64_t vote_t; vote_t __v; __attribute__((always_inline)) explicit constexpr simd_vote(vote_t v = 0) : __v(v) {} __attribute__((always_inline)) explicit constexpr operator vote_t() const { return __v; } };
 extern "C" __attribute__((convergent)) ulong __air_simd_ballot(bool) __AIR("air.simd_ballot.i64");
 __attribute__((always_inline)) inline simd_vote simd_ballot(bool b) { return simd_vote(__air_simd_ballot(b)); }
+extern "C" __attribute__((convergent)) bool __air_simd_any(bool) __AIR("air.simd_any");
+extern "C" __attribute__((convergent)) bool __air_simd_all(bool) __AIR("air.simd_all");
+__attribute__((always_inline)) inline bool simd_any(bool b) { return __air_simd_any(b); }
+__attribute__((always_inline)) inline bool simd_all(bool b) { return __air_simd_all(b); }
 template <class T> struct __sgm_elements { T *p; __attribute__((always_inline)) T &operator[](int k) const { return p[k]; } };
 template <class T, int R, int C> struct simdgroup_matrix { __vector<T, R * C> __m; __attribute__((always_inline)) __sgm_elements<T> thread_elements() { return {(T *)&__m}; } };
 typedef simdgroup_matrix<float, 8, 8> simdgroup_float8x8;
