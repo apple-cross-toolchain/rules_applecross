@@ -1069,7 +1069,7 @@ pub fn constant_inits(ir: &str) -> String {
 fn scalar_layout(t: &str) -> Option<(u64, u64)> {
     let s = |e: &str| match e {
         "i1" | "i8" => Some(1),
-        "half" | "i16" => Some(2),
+        "half" | "bfloat" | "i16" => Some(2),
         "float" | "i32" => Some(4),
         "double" | "i64" => Some(8),
         _ => None,
@@ -1557,6 +1557,7 @@ pub fn vector_tbaa(ir: &str, structs: &[Vec<(u32, u32, Option<String>)>]) -> Str
             let name = match elem {
                 "float" => "float",
                 "half" => "half",
+                "bfloat" => "bfloat",
                 "i32" => "int",
                 "i16" => "short",
                 "i64" => "long",
@@ -1591,6 +1592,7 @@ pub fn vector_tbaa(ir: &str, structs: &[Vec<(u32, u32, Option<String>)>]) -> Str
             let name = match elem.as_deref() {
                 Some("float") => "float",
                 Some("half") => "half",
+                Some("bfloat") => "bfloat",
                 Some("int") | Some("uint") => "int",
                 Some("short") | Some("ushort") => "short",
                 Some("long") | Some("ulong") => "long",
@@ -1637,6 +1639,7 @@ pub fn vector_tbaa(ir: &str, structs: &[Vec<(u32, u32, Option<String>)>]) -> Str
             let name = match elem.as_deref() {
                 Some("float") => "float",
                 Some("half") => "half",
+                Some("bfloat") => "bfloat",
                 Some("int") | Some("uint") => "int",
                 Some("short") | Some("ushort") => "short",
                 Some("long") | Some("ulong") => "long",
@@ -2320,7 +2323,8 @@ pub fn unwrap_packed(ir: &str) -> String {
         for (id, mangled) in nodes {
             let name = match mangled.as_str() {
                 "f" => "float",
-                "Dh" | "DF16_" => "half",
+                "DF16_" => "half",
+                "Dh" | "DF16b" => "bfloat",
                 "i" | "j" => "int",
                 "s" | "t" => "short",
                 "l" | "m" => "long",

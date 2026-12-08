@@ -121,7 +121,8 @@ fn generic_indices(fn_type: &str) -> Vec<usize> {
 /// substitution candidates, so nothing else renumbers).
 pub fn xcode_spelling(mangled: &str) -> String {
     let s = regex!(r"U3AS2(K?)").replace_all(mangled, "U11MTLconstantK");
-    s.replace("U3AS1", "U9MTLdevice").replace("U3AS3", "U14MTLthreadgroup").replace("U3AS9", "U9MTLthread").replace("DF16_", "Dh")
+    // (bfloat is our __fp16, clang's Dh, Xcode's DF16b: renamed before half takes Dh)
+    s.replace("U3AS1", "U9MTLdevice").replace("U3AS3", "U14MTLthreadgroup").replace("U3AS9", "U9MTLthread").replace("Dh", "DF16b").replace("DF16_", "Dh")
 }
 
 /// The functions of `ir` renamed.

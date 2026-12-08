@@ -66,9 +66,21 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
     // (not a declarator's parentheses: `thread float2 (*b)[2]`)
     s = replace_where(
         &s,
-        regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float)[234])\s*\("),
+        regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234])\s*\("),
         |s, c| !regex!(r"^\s*[*&]+\s*[A-Za-z_]\w*\s*\)").is_match(&s[c.get(0).unwrap().end()..]),
         |c| format!("metal::__vec<{}>(", &c[1]),
+    );
+    // the scalar casts half(x) and bfloat(x): a conversion between the two is an intrinsic
+    // (not a declarator's parentheses, not a member or qualified name)
+    s = replace_where(
+        &s,
+        regex!(r"\b(half|bfloat)\s*\("),
+        |s, c| {
+            let m = c.get(0).unwrap();
+            let before = s[..m.start()].chars().last().unwrap_or(' ');
+            !(before == ':' || before == '.' || before == '>' || before == '_' || before.is_alphanumeric()) && !regex!(r"^\s*[*&]+\s*[A-Za-z_]\w*\s*\)").is_match(&s[m.end()..])
+        },
+        |c| format!("metal::__{}(", &c[1]),
     );
     s = vector_casts(&s);
     s = typed_casts(&s);
@@ -570,7 +582,7 @@ fn typed_casts(src: &str) -> String {
 
 fn vector_casts(src: &str) -> String {
     let ours = our_header_spans(src);
-    let cast = regex!(r"\(\s*((?:metal::)?(?:(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float)[234](?:x[234])?))\s*\)");
+    let cast = regex!(r"\(\s*((?:metal::)?(?:(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234](?:x[234])?))\s*\)");
     let b = src.as_bytes();
     let (mut out, mut pos) = (String::new(), 0);
     for c in cast.captures_iter(src) {
@@ -808,7 +820,7 @@ fn samplers(src: &str, air: (u32, u32), out: &mut Vec<u64>) -> Result<String, St
 fn direct_init(src: &str) -> String {
     let b = src.as_bytes();
     let (mut out, mut pos) = (String::new(), 0);
-    for c in regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float)[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\(").captures_iter(src) {
+    for c in regex!(r"\b((?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|bfloat|float)[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\(").captures_iter(src) {
         let m = c.get(0).unwrap();
         if m.start() < pos || b"<,:".contains(&before(src, m.start())) || is_word(before(src, m.start())) || c[2].starts_with("__") {
             continue;

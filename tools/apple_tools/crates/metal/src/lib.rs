@@ -4,6 +4,7 @@
 //! bitcode as Xcode's front end and metallib write them.
 
 pub mod abi;
+pub mod bfloat;
 pub mod air;
 pub mod ast;
 pub mod bitcode;

@@ -1124,3 +1124,83 @@ air.ldexp.v3f32	<3 x float>	<3 x float>, <3 x i32>	mustprogress nofree nosync no
 air.ldexp.v4f32	<4 x float>	<4 x float>, <4 x i32>	mustprogress nofree nosync nounwind readnone willreturn
 air.sincos.f32	float	float, float* nocapture writeonly	argmemonly mustprogress nounwind willreturn
 air.sincos.f16	half	half, half* nocapture writeonly	argmemonly mustprogress nounwind willreturn
+air.convert.f.f32.f.bf16	float	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.f.f32	bfloat	float	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.f16.f.bf16	half	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.f.f16	bfloat	half	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.s.i32	bfloat	i32	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.u.i32	bfloat	i32	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.i32.f.bf16	i32	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.i32.f.bf16	i32	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.s.i16	bfloat	i16	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.u.i16	bfloat	i16	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.i16.f.bf16	i16	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.i16.f.bf16	i16	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.s.i8	bfloat	i8	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.u.i8	bfloat	i8	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.i8.f.bf16	i8	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.i8.f.bf16	i8	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.s.i64	bfloat	i64	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.bf16.u.i64	bfloat	i64	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.i64.f.bf16	i64	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.i64.f.bf16	i64	bfloat	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2f32.f.v2bf16	<2 x float>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.f.v2f32	<2 x bfloat>	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2f16.f.v2bf16	<2 x half>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.f.v2f16	<2 x bfloat>	<2 x half>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.s.v2i32	<2 x bfloat>	<2 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.u.v2i32	<2 x bfloat>	<2 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v2i32.f.v2bf16	<2 x i32>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v2i32.f.v2bf16	<2 x i32>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.s.v2i16	<2 x bfloat>	<2 x i16>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.u.v2i16	<2 x bfloat>	<2 x i16>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v2i16.f.v2bf16	<2 x i16>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v2i16.f.v2bf16	<2 x i16>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.s.v2i8	<2 x bfloat>	<2 x i8>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.u.v2i8	<2 x bfloat>	<2 x i8>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v2i8.f.v2bf16	<2 x i8>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v2i8.f.v2bf16	<2 x i8>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.s.v2i64	<2 x bfloat>	<2 x i64>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v2bf16.u.v2i64	<2 x bfloat>	<2 x i64>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v2i64.f.v2bf16	<2 x i64>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v2i64.f.v2bf16	<2 x i64>	<2 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3f32.f.v3bf16	<3 x float>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.f.v3f32	<3 x bfloat>	<3 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3f16.f.v3bf16	<3 x half>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.f.v3f16	<3 x bfloat>	<3 x half>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.s.v3i32	<3 x bfloat>	<3 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.u.v3i32	<3 x bfloat>	<3 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v3i32.f.v3bf16	<3 x i32>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v3i32.f.v3bf16	<3 x i32>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.s.v3i16	<3 x bfloat>	<3 x i16>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.u.v3i16	<3 x bfloat>	<3 x i16>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v3i16.f.v3bf16	<3 x i16>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v3i16.f.v3bf16	<3 x i16>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.s.v3i8	<3 x bfloat>	<3 x i8>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.u.v3i8	<3 x bfloat>	<3 x i8>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v3i8.f.v3bf16	<3 x i8>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v3i8.f.v3bf16	<3 x i8>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.s.v3i64	<3 x bfloat>	<3 x i64>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v3bf16.u.v3i64	<3 x bfloat>	<3 x i64>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v3i64.f.v3bf16	<3 x i64>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v3i64.f.v3bf16	<3 x i64>	<3 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4f32.f.v4bf16	<4 x float>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.f.v4f32	<4 x bfloat>	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4f16.f.v4bf16	<4 x half>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.f.v4f16	<4 x bfloat>	<4 x half>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.s.v4i32	<4 x bfloat>	<4 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.u.v4i32	<4 x bfloat>	<4 x i32>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v4i32.f.v4bf16	<4 x i32>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v4i32.f.v4bf16	<4 x i32>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.s.v4i16	<4 x bfloat>	<4 x i16>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.u.v4i16	<4 x bfloat>	<4 x i16>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v4i16.f.v4bf16	<4 x i16>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v4i16.f.v4bf16	<4 x i16>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.s.v4i8	<4 x bfloat>	<4 x i8>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.u.v4i8	<4 x bfloat>	<4 x i8>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v4i8.f.v4bf16	<4 x i8>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v4i8.f.v4bf16	<4 x i8>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.s.v4i64	<4 x bfloat>	<4 x i64>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.f.v4bf16.u.v4i64	<4 x bfloat>	<4 x i64>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.s.v4i64.f.v4bf16	<4 x i64>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn
+air.convert.u.v4i64.f.v4bf16	<4 x i64>	<4 x bfloat>	mustprogress nofree nosync nounwind readnone willreturn

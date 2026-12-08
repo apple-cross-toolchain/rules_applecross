@@ -55,7 +55,8 @@ typedef _Float16 half;
   typedef T T##3 __attribute__((ext_vector_type(3))); \
   typedef T T##4 __attribute__((ext_vector_type(4)));
 __MSL_VEC(char) __MSL_VEC(uchar) __MSL_VEC(short) __MSL_VEC(ushort) __MSL_VEC(int) __MSL_VEC(uint)
-__MSL_VEC(long) __MSL_VEC(ulong) __MSL_VEC(half) __MSL_VEC(float)
+typedef __fp16 bfloat;  // see the note on bfloat below
+__MSL_VEC(long) __MSL_VEC(ulong) __MSL_VEC(half) __MSL_VEC(float) __MSL_VEC(bfloat)
 
 namespace metal {
 template <class T, int N> using __vector = T __attribute__((ext_vector_type(N)));
@@ -65,7 +66,7 @@ template <class T> struct __elem { typedef T type; static constexpr int n = 1; }
   template <> struct __elem<T##3> { typedef T type; static constexpr int n = 3; }; \
   template <> struct __elem<T##4> { typedef T type; static constexpr int n = 4; };
 __MSL_ELEM(char) __MSL_ELEM(uchar) __MSL_ELEM(short) __MSL_ELEM(ushort) __MSL_ELEM(int) __MSL_ELEM(uint)
-__MSL_ELEM(long) __MSL_ELEM(ulong) __MSL_ELEM(half) __MSL_ELEM(float)
+__MSL_ELEM(long) __MSL_ELEM(ulong) __MSL_ELEM(half) __MSL_ELEM(float) __MSL_ELEM(bfloat)
 
 // Vector constructors: T4(a, b, ...) takes scalars and vectors in order;
 // T4(s) splats a scalar; T4(v) converts a vector of the same width.
@@ -85,12 +86,34 @@ template <class V> __attribute__((always_inline)) constexpr V __vec() { return V
 template <class V, int... I, class S> constexpr V __splat(__seq<I...> *, S s) { return V{((void)I, (typename __elem<V>::type)s)...}; }
 // As Xcode builds vectors: a scalar splats (insert and shuffle), a vector of the
 // same width converts as a whole, and a leading vector widens by a shuffle
+// half <-> bfloat conversions are intrinsics in Xcode's output (air.convert.f.f16.f.bf16 and back,
+// probes5 of 2026-12-08); in the IR both types are `half`, so the stdlib calls these markers,
+// which bfloat.rs turns into the intrinsics (a value flowing between the two kinds without one
+// fails the compile).
+extern "C" half __msl_bf16_to_f16(bfloat);
+extern "C" bfloat __msl_f16_to_bf16(half);
+extern "C" half2 __msl_bf16_to_f16_v2(bfloat2); extern "C" half3 __msl_bf16_to_f16_v3(bfloat3); extern "C" half4 __msl_bf16_to_f16_v4(bfloat4);
+extern "C" bfloat2 __msl_f16_to_bf16_v2(half2); extern "C" bfloat3 __msl_f16_to_bf16_v3(half3); extern "C" bfloat4 __msl_f16_to_bf16_v4(half4);
+template <int N> __attribute__((always_inline)) inline __vector<half, N> __msl_bf16_to_f16_v(__vector<bfloat, N> a) {
+  if constexpr (N == 2) return __msl_bf16_to_f16_v2(a); else if constexpr (N == 3) return __msl_bf16_to_f16_v3(a); else return __msl_bf16_to_f16_v4(a);
+}
+template <int N> __attribute__((always_inline)) inline __vector<bfloat, N> __msl_f16_to_bf16_v(__vector<half, N> a) {
+  if constexpr (N == 2) return __msl_f16_to_bf16_v2(a); else if constexpr (N == 3) return __msl_f16_to_bf16_v3(a); else return __msl_f16_to_bf16_v4(a);
+}
+// the scalar casts half(x) and bfloat(x) (the rewriter names them so)
+template <class T> __attribute__((always_inline)) inline half __half(T x) { return (half)x; }
+__attribute__((always_inline)) inline half __half(bfloat x) { return __msl_bf16_to_f16(x); }
+template <class T> __attribute__((always_inline)) inline bfloat __bfloat(T x) { return (bfloat)x; }
+__attribute__((always_inline)) inline bfloat __bfloat(half x) { return __msl_f16_to_bf16(x); }
 // before the rest is inserted.
 // A scalar converts at the call (in the user's code, as Xcode converts it), then splats.
 template <class V> __attribute__((always_inline)) constexpr V __vec(typename __elem<V>::type e) { return (V)e; }
 template <class V, class A, class = typename enable_if<(__elem<A>::n > 1)>::type> __attribute__((always_inline)) constexpr V __vec(A a) {
   typedef typename __elem<V>::type E;
   if constexpr (__is_same(A, V)) return a;
+  // half <-> bfloat: through the marker (both are `half` to the IR; bfloat.rs makes the air.convert of it)
+  else if constexpr (__is_same(typename __elem<A>::type, bfloat) && __is_same(E, half)) return __msl_bf16_to_f16_v<__elem<V>::n>(a);
+  else if constexpr (__is_same(typename __elem<A>::type, half) && __is_same(E, bfloat)) return __msl_f16_to_bf16_v<__elem<V>::n>(a);
   else if constexpr (__is_same(A, __vector<typename __elem<A>::type, __elem<A>::n>)) return __builtin_convertvector(a, V);
   else if constexpr (__is_same(typename __elem<A>::type, bool)) return (V)a;   // a bool vector converts as a whole
   else return __convert_each<V>(a, (typename __mkseq<__elem<V>::n>::type *)0);
@@ -272,15 +295,11 @@ __attribute__((always_inline)) inline float2 unpack_snorm2x16_to_float(uint v) {
 
 // bfloat: clang 15 has no __bf16 on this target, so 16 bits with IEEE
 // conversions (round to nearest even from float, NaN kept quiet).
-struct bfloat {
-  ushort __b;
-  bfloat() = default;
-  __attribute__((always_inline)) bfloat(float f) {
-    uint u = __builtin_bit_cast(uint, f);
-    __b = (u & 0x7fffffffu) > 0x7f800000u ? (ushort)((u >> 16) | 0x40u) : (ushort)((u + 0x7fffu + ((u >> 16) & 1u)) >> 16);
-  }
-  __attribute__((always_inline)) operator float() const { return __builtin_bit_cast(float, (uint)__b << 16); }
-};
+// bfloat: __fp16, the tag the compiler carries explicitly (TBAA names its accesses "__fp16",
+// mangled names spell it Dh where half is DF16_); bfloat.rs turns every value proven of that kind
+// into LLVM's bfloat, as Xcode's output has it (probes5 of 2026-12-08), and fails where a half-typed
+// value's kind can't be proven. Arithmetic between bfloats stays bfloat (fadd fast bfloat); math
+// functions take bfloat through float, as Xcode's do.
 
 // as_type: reinterpret the bits (same size)
 template <class T, class U> __attribute__((always_inline)) inline T as_type(U u) { return __builtin_bit_cast(T, u); }
