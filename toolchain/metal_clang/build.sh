@@ -3,7 +3,7 @@
 # metallib run (opt, llvm-as, llvm-dis), packed as OUT_DIR/clang+llvm-15.0.6-bf16-<host>.tar.xz in
 # the layout of LLVM's release archives (bin/, lib/clang/15.0.6/include) so toolchains_llvm's `llvm` rule takes it.
 # Needs cmake, ninja, python3 and a C++ compiler. No backends are built: metal only emits IR for spir64.
-# On Linux the binaries link libstdc++ statically and must need no glibc newer than GLIBC_FLOOR (2.31: Ubuntu
+# On Linux the binaries link libstdc++ statically (no GLIBCXX/CXXABI symbols) and must need no glibc newer than GLIBC_FLOOR (2.31: Ubuntu
 # 20.04, Debian 11), so build where the C library is that old (metal-clang.yml builds Linux in an ubuntu:20.04 container).
 set -euo pipefail
 out=$(cd "${1:?usage: build.sh OUT_DIR}" && pwd)
@@ -58,6 +58,8 @@ if [ "$(uname -s)" = Linux ]; then
       echo "build.sh: $t needs glibc $need, newer than $floor: build on an older system" >&2; exit 1
     fi
     if objdump -p "$name/bin/$t" | grep -q 'NEEDED.*libstdc++'; then echo "build.sh: $t links libstdc++ dynamically" >&2; exit 1; fi
+    # (and no versioned libstdc++ or C++ ABI symbol slipped past the static link)
+    if objdump -T "$name/bin/$t" | grep -qE 'GLIBCXX_|CXXABI_'; then echo "build.sh: $t needs GLIBCXX/CXXABI symbols" >&2; exit 1; fi
   done
 fi
 find "$name" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + 2>/dev/null || find "$name" -exec touch -h -t 202212090000 {} +
