@@ -5,7 +5,14 @@ MSL's `bfloat` needs a 16-bit bfloat type with arithmetic, conversions and const
 format; clang 15 has none on spir64. `bf16-spir.patch` backports it from later open-source clang (the
 patch's header names the two llvm-project commits; nothing of Apple's).
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the patch and the LLVM tools `metal` and `metallib`
+`msl-semantics.patch` is ours, not a backport: two MSL rules no clang has, under a new cc1 flag,
+`-fmsl-semantics`, which `metal` passes (ordinary C++ through this clang is unchanged without it). An
+initializer list converts to a vector parameter when it has exactly as many scalar elements as the vector
+(MLX's `elem_to_loc_2_nd({N * index.x, index.y, index.z}, ...)`), and half and bfloat convert by explicit
+casts. The rules are what Xcode's compiler was observed to accept and reject in black-box probes (the
+patch's header cites them); `tests/` checks the probed cases in both modes, and build.sh runs it.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with both patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on

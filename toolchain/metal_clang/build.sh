@@ -1,5 +1,5 @@
 #!/bin/bash
-# build.sh OUT_DIR: LLVM 15.0.6's clang with bf16-spir.patch, and the LLVM tools rules_applecross's metal and
+# build.sh OUT_DIR: LLVM 15.0.6's clang with bf16-spir.patch and msl-semantics.patch, and the LLVM tools rules_applecross's metal and
 # metallib run (opt, llvm-as, llvm-dis), packed as OUT_DIR/clang+llvm-15.0.6-bf16-<host>.tar.xz in
 # the layout of LLVM's release archives (bin/, lib/clang/15.0.6/include) so toolchains_llvm's `llvm` rule takes it.
 # Needs cmake, ninja, python3 and a C++ compiler. No backends are built: metal only emits IR for spir64.
@@ -21,7 +21,7 @@ if [ ! -d llvm-project-$version.src ]; then
   curl -sfL -o src.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/llvm-project-$version.src.tar.xz"
   echo "$src_sha256  src.tar.xz" | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)
   tar xJf src.tar.xz
-  (cd llvm-project-$version.src && patch -p1 < "$here/bf16-spir.patch")
+  (cd llvm-project-$version.src && patch -p1 < "$here/bf16-spir.patch" && patch -p1 < "$here/msl-semantics.patch")
 fi
 # deterministic: no VCS revision, source paths mapped, fixed timestamps in archives
 export SOURCE_DATE_EPOCH=1670544000  # 2022-12-09, LLVM 15.0.6's release
@@ -37,6 +37,7 @@ cmake -G Ninja -S llvm-project-$version.src/llvm -B build \
   -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
   -DCMAKE_C_FLAGS="$map" -DCMAKE_CXX_FLAGS="$map" ${extra[@]+"${extra[@]}"}
 ninja -C build clang opt llvm-as llvm-dis clang-resource-headers
+"$here/tests/check.sh" build/bin/clang-15
 rm -rf "$name" && mkdir -p "$name/bin" "$name/lib/clang/$version"
 for t in clang-15 opt llvm-as llvm-dis; do cp "build/bin/$t" "$name/bin/"; done
 ln -s clang-15 "$name/bin/clang"
@@ -45,7 +46,7 @@ cp -R "build/lib/clang/$version/include" "$name/lib/clang/$version/include"
 # release archives have them
 mkdir -p "$name/include" && cp -R llvm-project-$version.src/llvm/include/llvm-c "$name/include/llvm-c"
 cp llvm-project-$version.src/llvm/LICENSE.TXT "$name/LICENSE.TXT"
-cp "$here/bf16-spir.patch" "$name/"
+cp "$here/bf16-spir.patch" "$here/msl-semantics.patch" "$name/"
 if [ "$(uname -s)" = Darwin ]; then strip -x "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; else strip "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; fi
 find "$name" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + 2>/dev/null || find "$name" -exec touch -h -t 202212090000 {} +
 tar --version 2>/dev/null | grep -q GNU && tar_opts=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH") || tar_opts=()

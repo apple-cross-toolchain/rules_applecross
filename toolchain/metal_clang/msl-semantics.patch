@@ -1,0 +1,143 @@
+# msl-semantics.patch: two rules of the Metal Shading Language for LLVM 15.0.6's clang, under a new cc1 flag,
+# -fmsl-semantics, which rules_applecross's metal passes. Without the flag clang is unchanged (ordinary C++
+# through this clang behaves as before; tests/msl-semantics.cpp checks both modes).
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport, and nothing of Apple's. The behaviour is
+# what Apple's Metal compiler was observed to accept and reject in black-box probes: small MSL sources compiled
+# with Xcode's metal and their diagnostics and AIR read back (rules_applecross's metal-air-research branch,
+# .research/metal-air/probes6: q19_bf16_conv, q20_bf16_implicit, q21_braced_vec, q22_a..q22_r). The
+# implementation is ours; no Apple code, binaries' contents or disassembly were used. Applied with `patch -p1`
+# after bf16-spir.patch by toolchain/metal_clang/build.sh.
+#
+# 1. An initializer list as a vector argument (SemaOverload's TryListConversion; MLX passes
+#    `{N * index.x, index.y, index.z}` to a uint3 parameter). Clang 15 (and later clang) has no implicit
+#    conversion sequence from a list to an ext_vector parameter. With the flag: the list converts when it has
+#    exactly as many elements as the vector and each element, not itself a list, converts to the element type;
+#    the sequence is the worst element conversion, so overloads by width (q22j) and element type (q22k) resolve.
+#    Not viable, as the probes show: fewer or more elements (q22d, q22e), a vector or a list as an element
+#    (q22f, q22g), one element for a wider vector (q22o), an empty list (q22p), and template deduction from a
+#    list stays impossible (q22l). Narrowing is diagnosed after the candidate is chosen, by the existing list
+#    initialization (q22c, q22h, q22i, q22m). Constructors and member functions take lists the same way (q22q).
+#
+# 2. Explicit casts between half and bfloat (SemaCast's TryStaticCast, CGExprScalar's EmitScalarConversion).
+#    bf16-spir.patch keeps clang 17's rule of no conversion between _Float16 and __bf16; MSL allows static_cast,
+#    C-style and functional casts between them (q19) and still rejects an implicit one (q20). With the flag such
+#    a cast is a floating cast, emitted as a call to __msl_f16_to_bf16 or __msl_bf16_to_f16, which metal lowers
+#    to AIR's conversion (crates/metal/src/bfloat.rs), as it does for the stdlib's vector conversions.
+diff --git a/clang/include/clang/Basic/LangOptions.def b/clang/include/clang/Basic/LangOptions.def
+--- a/clang/include/clang/Basic/LangOptions.def
++++ b/clang/include/clang/Basic/LangOptions.def
+@@ -271,6 +271,8 @@
+ LANGOPT(GPUExcludeWrongSideOverloads, 1, 0, "always exclude wrong side overloads in overloading resolution for CUDA/HIP")
+ LANGOPT(OffloadingNewDriver, 1, 0, "use the new driver for generating offloading code.")
+ 
++LANGOPT(MSLSemantics, 1, 0, "Metal Shading Language rules for vector arguments and half/bfloat casts")
++
+ LANGOPT(SYCLIsDevice      , 1, 0, "Generate code for SYCL device")
+ LANGOPT(SYCLIsHost        , 1, 0, "SYCL host compilation")
+ ENUM_LANGOPT(SYCLVersion  , SYCLMajorVersion, 2, SYCL_None, "Version of the SYCL standard used")
+diff --git a/clang/include/clang/Driver/Options.td b/clang/include/clang/Driver/Options.td
+--- a/clang/include/clang/Driver/Options.td
++++ b/clang/include/clang/Driver/Options.td
+@@ -6281,6 +6281,10 @@
+   HelpText<"Generate code for SYCL device.">,
+   Flags<[CC1Option, NoDriverOption]>,
+   MarshallingInfoFlag<LangOpts<"SYCLIsDevice">>;
++def fmsl_semantics : Flag<["-"], "fmsl-semantics">,
++  HelpText<"Metal Shading Language rules: an initializer list as a vector argument, explicit half/bfloat casts">,
++  Flags<[CC1Option, NoDriverOption]>,
++  MarshallingInfoFlag<LangOpts<"MSLSemantics">>;
+ def fsycl_is_host : Flag<["-"], "fsycl-is-host">,
+   HelpText<"SYCL host compilation">,
+   Flags<[CC1Option, NoDriverOption]>,
+diff --git a/clang/lib/CodeGen/CGExprScalar.cpp b/clang/lib/CodeGen/CGExprScalar.cpp
+--- a/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -1313,6 +1313,17 @@
+ 
+   llvm::Type *DstTy = ConvertType(DstType);
+ 
++  // MSL (-fmsl-semantics): half <-> bfloat (an explicit cast, see SemaCast) is a call to
++  // __msl_f16_to_bf16 or __msl_bf16_to_f16, which rules_applecross's metal lowers after clang.
++  if (CGF.getLangOpts().MSLSemantics &&
++      ((SrcType->isFloat16Type() && DstType->isBFloat16Type()) ||
++       (SrcType->isBFloat16Type() && DstType->isFloat16Type()))) {
++    llvm::FunctionType *FTy = llvm::FunctionType::get(DstTy, {SrcTy}, false);
++    llvm::FunctionCallee F = CGF.CGM.CreateRuntimeFunction(
++        FTy, DstType->isBFloat16Type() ? "__msl_f16_to_bf16" : "__msl_bf16_to_f16");
++    return Builder.CreateCall(F, Src, "conv");
++  }
++
+   // Cast from half through float if half isn't a native type.
+   if (SrcType->isHalfType() && !CGF.getContext().getLangOpts().NativeHalfType) {
+     // Cast to FP using the intrinsic if the half type itself isn't supported.
+diff --git a/clang/lib/Sema/SemaCast.cpp b/clang/lib/Sema/SemaCast.cpp
+--- a/clang/lib/Sema/SemaCast.cpp
++++ b/clang/lib/Sema/SemaCast.cpp
+@@ -1284,6 +1284,21 @@
+ 
+   TryCastResult tcr;
+ 
++  // MSL (-fmsl-semantics): half and bfloat convert to each other by an explicit cast (static_cast,
++  // C-style or functional), never implicitly.
++  if (Self.getLangOpts().MSLSemantics) {
++    QualType SrcType = SrcExpr.get()->getType();
++    if ((SrcType->isFloat16Type() && DestType->isBFloat16Type()) ||
++        (SrcType->isBFloat16Type() && DestType->isFloat16Type())) {
++      if (SrcExpr.get()->isGLValue())
++        SrcExpr = Self.DefaultLvalueConversion(SrcExpr.get());
++      if (SrcExpr.isInvalid())
++        return TC_Failed;
++      Kind = CK_FloatingCast;
++      return TC_Success;
++    }
++  }
++
+   // C++ 5.2.9p5, reference downcast.
+   // See the function for details.
+   // DR 427 specifies that this is to be applied before paragraph 2.
+diff --git a/clang/lib/Sema/SemaOverload.cpp b/clang/lib/Sema/SemaOverload.cpp
+--- a/clang/lib/Sema/SemaOverload.cpp
++++ b/clang/lib/Sema/SemaOverload.cpp
+@@ -5271,6 +5271,41 @@
+     return Result;
+   }
+ 
++  // MSL (-fmsl-semantics): an initializer list converts to a vector parameter when it has exactly as
++  // many elements as the vector and each element, not itself a list, converts to the vector's element
++  // type; the sequence is the worst of the element conversions. Fewer or more elements, a single element
++  // and an empty list make the candidate not viable. Narrowing is not checked here: it is diagnosed when
++  // the chosen candidate's argument is initialized from the list.
++  if (S.getLangOpts().MSLSemantics && ToType->isExtVectorType()) {
++    const auto *VT = ToType->castAs<ExtVectorType>();
++    if (From->getNumInits() != VT->getNumElements())
++      return Result;
++    QualType ElTy = VT->getElementType();
++    Result.setStandard();
++    Result.Standard.setAsIdentityConversion();
++    Result.Standard.setFromType(ElTy);
++    Result.Standard.setAllToTypes(ElTy);
++    for (unsigned i = 0, e = From->getNumInits(); i < e; ++i) {
++      Expr *Init = From->getInit(i);
++      ImplicitConversionSequence ICS;
++      if (isa<InitListExpr>(Init))
++        ICS.setBad(BadConversionSequence::no_conversion, Init, ElTy);
++      else
++        ICS = TryCopyInitialization(S, Init, ElTy, SuppressUserConversions,
++                                    InOverloadResolution,
++                                    AllowObjCWritebackConversion);
++      if (ICS.isBad()) {
++        Result.setBad(BadConversionSequence::no_conversion, From, ToType);
++        return Result;
++      }
++      if (CompareImplicitConversionSequences(S, From->getBeginLoc(), ICS,
++                                             Result) ==
++          ImplicitConversionSequence::Worse)
++        Result = ICS;
++    }
++    return Result;
++  }
++
+   // C++14 [over.ics.list]p7:
+   // C++11 [over.ics.list]p6:
+   //   Otherwise, if the parameter type is not a class:
