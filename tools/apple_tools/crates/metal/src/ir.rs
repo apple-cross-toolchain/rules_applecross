@@ -493,7 +493,8 @@ fn global_space(expr: &str) -> Option<String> {
 /// scope, 0, false); load (p, order, scope, 0, false); cmpxchg.weak (p, expected*, desired, order,
 /// order, scope, 0, false).
 pub fn resolve_atomics(ir: &str) -> Result<String, String> {
-    let mut decls: BTreeSet<(String, String, String, String)> = BTreeSet::new();
+    // (in the order of their first use, as Xcode declares them)
+    let mut decls: Vec<(String, String, String, String)> = Vec::new();
     let mut err = None;
     let mut n = 0;
     let pat = regex!(r"(?m)^(\s*)(?:(%[\w.]+) = )?(?:tail )?call (?:(?:spir_func|noundef|fast|nnan|ninf|nsz|arcp|contract|afn|reassoc) )*(?:i32|float|void) @__msl_atomic_(\w+?)_([usn])_(i32|f32)\(((?:i32|float)\* .*)\)(?: #\d+)?(?:, ![\w.]+ !\d+)*$");
@@ -520,19 +521,21 @@ pub fn resolve_atomics(ir: &str) -> Result<String, String> {
             let p = format!("%__atomp{n}");
             let pre = format!("{indent}{p} = addrspacecast {lt}* {ptr} to {lt} addrspace({space})*\n");
             let res = c.get(2).map(|m| format!("{} = ", m.as_str())).unwrap_or_default();
+            // (pointer, [operands], memory orders, scope, i1 true): every atomic in the reference
+            // corpus has these, on every target (probes6 q18 of 2026-12-08 for the float forms)
+            let fast = if lt == "float" && op != "store" && regex!(r"\bcall (?:\w+ )*?fast ").is_match(&c[0]) { "fast " } else { "" };
             let call = if op == "cmpxchg" {
-                let name = format!("air.atomic.{kind}.cmpxchg.weak.i32");
-                decls.insert((name.clone(), space.clone(), op.to_string(), lt.to_string()));
-                format!("call i32 @{name}(i32 addrspace({space})* {p}, i32* {}, i32 {}, i32 {}, i32 {}, i32 {scope}, i32 0, i1 false)", args[0], args[1], args[2], args[3])
+                let name = format!("air.atomic.{kind}.cmpxchg.weak.{ty}");
+                { let d = (name.clone(), space.clone(), op.to_string(), lt.to_string()); if !decls.contains(&d) { decls.push(d); } }
+                format!("call {fast}{lt} @{name}({lt} addrspace({space})* {p}, {lt}* {}, {lt} {}, i32 {}, i32 {}, i32 {scope}, i1 true)", args[0], args[1], args[2], args[3])
             } else {
                 let name = format!("air.atomic.{kind}.{op}{}.{ty}", if sg == "n" { String::new() } else { format!(".{sg}") });
-                decls.insert((name.clone(), space.clone(), op.to_string(), lt.to_string()));
+                { let d = (name.clone(), space.clone(), op.to_string(), lt.to_string()); if !decls.contains(&d) { decls.push(d); } }
                 if op == "load" {
-                    format!("call {lt} @{name}({lt} addrspace({space})* {p}, i32 {}, i32 {scope}, i32 0, i1 false)", args[0])
+                    format!("call {fast}{lt} @{name}({lt} addrspace({space})* {p}, i32 {}, i32 {scope}, i1 true)", args[0])
                 } else {
-                    // a float result keeps the call's fast-math flag, as Xcode's call has it
-                    let fast = if lt == "float" && op != "store" && regex!(r"\bcall (?:\w+ )*?fast ").is_match(&c[0]) { "fast " } else { "" };
-                    format!("call {fast}{} @{name}({lt} addrspace({space})* {p}, {lt} {}, i32 {}, i32 {scope}, i32 0, i1 false)", if op == "store" { "void" } else { lt }, args[0], args[1])
+                    // (a float result keeps the call's fast-math flag, as Xcode's call has it)
+                    format!("call {fast}{} @{name}({lt} addrspace({space})* {p}, {lt} {}, i32 {}, i32 {scope}, i1 true)", if op == "store" { "void" } else { lt }, args[0], args[1])
                 }
             };
             format!("{pre}{indent}{res}{call}")
@@ -544,9 +547,9 @@ pub fn resolve_atomics(ir: &str) -> Result<String, String> {
     let mut out = regex!(r"(?m)^declare [^\n]*@__msl_atomic_\w+\([^\n]*\n").replace_all(&out, "").to_string();
     for (name, space, op, lt) in decls {
         out += &match op.as_str() {
-            "load" => format!("\ndeclare {lt} @{name}({lt} addrspace({space})*, i32, i32, i32, i1)\n"),
-            "cmpxchg" => format!("\ndeclare i32 @{name}(i32 addrspace({space})*, i32*, i32, i32, i32, i32, i32, i1)\n"),
-            _ => format!("\ndeclare {} @{name}({lt} addrspace({space})*, {lt}, i32, i32, i32, i1)\n", if op == "store" { "void" } else { &lt }),
+            "load" => format!("\ndeclare {lt} @{name}({lt} addrspace({space})*, i32, i32, i1)\n"),
+            "cmpxchg" => format!("\ndeclare {lt} @{name}({lt} addrspace({space})*, {lt}*, {lt}, i32, i32, i32, i1)\n"),
+            _ => format!("\ndeclare {} @{name}({lt} addrspace({space})*, {lt}, i32, i32, i1)\n", if op == "store" { "void" } else { &lt }),
         };
     }
     Ok(out)
