@@ -147,11 +147,13 @@ enum class mem_flags { mem_none = 0, mem_device = 1, mem_threadgroup = 2, mem_te
 // flags combined (`mem_flags::mem_device | mem_flags::mem_threadgroup`)
 __attribute__((always_inline)) constexpr mem_flags operator|(mem_flags a, mem_flags b) { return mem_flags(int(a) | int(b)); }
 __attribute__((always_inline)) constexpr mem_flags operator&(mem_flags a, mem_flags b) { return mem_flags(int(a) & int(b)); }
-// Barriers: (memory flags, 5, execution scope: 1 threadgroup, 4 simdgroup).
-extern "C" __attribute__((convergent)) void __air_wg_barrier(int, int, int) __AIR("air.wg.barrier");
-extern "C" __attribute__((convergent)) void __air_simdgroup_barrier(int, int, int) __AIR("air.simdgroup.barrier");
-__attribute__((always_inline)) inline void threadgroup_barrier(mem_flags f) { __air_wg_barrier(int(f), 5, 1); }
-__attribute__((always_inline)) inline void simdgroup_barrier(mem_flags f) { __air_simdgroup_barrier(int(f), 5, 4); }
+// Barriers: (memory flags, 1), for threadgroup and simdgroup alike, as every barrier in the
+// reference corpus has them (Xcode 27.2, AIR 2.6 to 2.8: wg.barrier (0|1|2|3, 1), simdgroup.barrier
+// (0|2, 1); probes5 q16 k_tg).
+extern "C" __attribute__((convergent)) void __air_wg_barrier(int, int) __AIR("air.wg.barrier");
+extern "C" __attribute__((convergent)) void __air_simdgroup_barrier(int, int) __AIR("air.simdgroup.barrier");
+__attribute__((always_inline)) inline void threadgroup_barrier(mem_flags f) { __air_wg_barrier(int(f), 1); }
+__attribute__((always_inline)) inline void simdgroup_barrier(mem_flags f) { __air_simdgroup_barrier(int(f), 1); }
 
 // ---- simdgroup and quadgroup functions, 8x8 simdgroup matrices: generated (gen_simd.py)
 #include "__metal_simd.h"
