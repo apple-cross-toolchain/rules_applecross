@@ -103,11 +103,19 @@ pub fn apply(ir: &str) -> String {
             let v = strip_attrs(rest).trim().to_string();
             // opt's nonnull on a pointer argument stays beside the declared attributes (sincos's cosine, a probe)
             let at = if rest.contains(" nonnull ") && !at.contains("nonnull") { format!("{at} nonnull").trim().to_string() } else { at.to_string() };
+            // and its alignment (a coherent buffer's access keeps the load's or store's, probes7 q25)
+            let at = match regex!(r" (align \d+) ").captures(rest) {
+                Some(a) if !at.contains("align ") && name.contains("_coherent") => format!("{at} {}", &a[1]).trim().to_string(),
+                _ => at,
+            };
             out.push(with_attrs(t, &at, Some(&v)));
         }
         let head = regex!(r"\b(?:noundef|zeroext|signext) ").replace_all(head, "");
         // the call site carries the declaration's attributes but those opt infers; nothing in Metal unwinds
-        let mut site: Vec<&str> = d.fn_attrs.split(' ').filter(|a| !matches!(*a, "mustprogress" | "nofree" | "nosync")).collect();
+        // (nofree stays where the declaration neither reads nor writes nothing: the coherent loads and
+        // stores, probes7 q25)
+        let touches = !d.fn_attrs.split(' ').any(|a| a == "readnone" || a == "readonly");
+        let mut site: Vec<&str> = d.fn_attrs.split(' ').filter(|a| !matches!(*a, "mustprogress" | "nosync") && !(*a == "nofree" && !touches)).collect();
         if !site.contains(&"nounwind") {
             site.push("nounwind");
         }

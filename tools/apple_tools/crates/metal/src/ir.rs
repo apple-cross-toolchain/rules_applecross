@@ -375,8 +375,9 @@ pub fn prepare_flat(ir: &str, entries: &[String], stages: &[String]) -> String {
         }
         let ty = global_type(&rest).to_string();
         ir = ir.replace(&whole, &format!("@{name} = {link}{ua}addrspace(2) {kind} {rest}, align {align}"));
-        let re = Regex::new(&format!(r"{}\*((?: (?:noundef|nonnull|readonly|nocapture|align \d+|dereferenceable\(\d+\)))*) @{}\b", regex::escape(&ty), regex::escape(&name))).unwrap();
-        ir = replace_all(&ir, &re, |u| format!("{ty}*{} addrspacecast ({ty} addrspace(2)* @{name} to {ty}*)", &u[1]));
+        // (the whole name: `@.str` isn't `@.str.1`'s start)
+        let re = Regex::new(&format!(r"{}\*((?: (?:noundef|nonnull|readonly|nocapture|align \d+|dereferenceable\(\d+\)))*) @{}([^\w.$]|$)", regex::escape(&ty), regex::escape(&name))).unwrap();
+        ir = replace_all(&ir, &re, |u| format!("{ty}*{} addrspacecast ({ty} addrspace(2)* @{name} to {ty}*){}", &u[1], &u[2]));
     }
     ir
 }
@@ -1807,9 +1808,149 @@ pub fn vector_access_tbaa(ir: &str) -> String {
 }
 
 
+/// Metal 3.2's coherent buffers (probes7 q25): each load and store through a `coherent(system)` or
+/// `coherent(device)` parameter of an entry point, and the pointers derived from it, is AIR's call
+/// `air.load.<scope>_coherent[.volatile].<T>.p1<T>` / `air.store...`, `.volatile` where the parameter
+/// is; the parameter's metadata is a buffer's as before. `coherent`: (entry, parameter index, scope,
+/// volatile). Runs where the entry's accesses are SSA values of its parameters (after O2's first pass).
+pub fn coherent_accesses(ir: &str, coherent: &[(String, usize, String, bool)]) -> Result<String, String> {
+    if coherent.is_empty() {
+        return Ok(ir.to_string());
+    }
+    let mut out = ir.to_string();
+    let mut declares: Vec<String> = Vec::new();
+    let mut placed_all: Vec<String> = Vec::new();
+    let mut placed = 0;
+    let suffix = |t: &str| -> Option<String> {
+        match t {
+            "float" => Some("f32".into()),
+            "half" => Some("f16".into()),
+            _ if regex!(r"^i(8|16|32|64)$").is_match(t) => Some(t.to_string()),
+            _ => None,
+        }
+    };
+    let mut entries: Vec<&str> = coherent.iter().map(|c| c.0.as_str()).collect();
+    entries.dedup();
+    for entry in entries {
+        let Some((sig, body)) = crate::text::find_define(&out, entry) else { return Err(format!("coherent: no function {entry}")) };
+        let (sig, body) = (sig.to_string(), body.to_string());
+        let (sig, body) = (sig.as_str(), body.as_str());
+        let args: Vec<String> = split_args(sig).iter().map(|a| a.rsplit(' ').next().unwrap_or("").to_string()).collect();
+        // each coherent parameter's pointers: (value, scope, volatile)
+        let mut derived: Vec<(String, String, bool)> = Vec::new();
+        for (_, k, scope, vol) in coherent.iter().filter(|c| c.0 == entry) {
+            let a = args.get(*k).ok_or_else(|| format!("coherent: {entry} has no parameter {k}"))?;
+            derived.push((a.clone(), scope.clone(), *vol));
+        }
+        let of = |v: &str, d: &[(String, String, bool)]| d.iter().find(|x| x.0 == v).map(|x| (x.1.clone(), x.2));
+        loop {
+            let before = derived.len();
+            for c in regex!(r"(?m)^\s*(%[\w.]+) = (?:getelementptr|bitcast|addrspacecast|select|phi)\b(.*)$").captures_iter(body) {
+                if derived.iter().any(|x| x.0 == c[1]) {
+                    continue;
+                }
+                let srcs: Vec<(String, bool)> = regex!(r"%[\w.]+").find_iter(&c[2]).filter_map(|m| of(m.as_str(), &derived)).collect();
+                if let Some(first) = srcs.first() {
+                    if srcs.iter().any(|s| s != first) {
+                        return Err(format!("coherent: {} in {entry} mixes coherent buffers of different kinds", &c[1]));
+                    }
+                    derived.push((c[1].to_string(), first.0.clone(), first.1));
+                }
+            }
+            if derived.len() == before {
+                break;
+            }
+        }
+        let mut fail = None;
+        let name = |scope: &str, vol: bool, t: &str| format!("{scope}_coherent{}.{t}.p1{t}", if vol { ".volatile" } else { "" });
+        // (a volatile access keeps the flat pointer InferAddressSpaces leaves it: cast back to the
+        // buffer's space for the call, which the next InferAddressSpaces folds)
+        let mut casts = 0;
+        let mut ptr = |ind: &str, t: &str, space: &str, v: &str| -> (String, String) {
+            if !space.is_empty() {
+                return (String::new(), v.to_string());
+            }
+            casts += 1;
+            let n = format!("%coherent.{casts}");
+            (format!("{ind}{n} = addrspacecast {t}* {v} to {t} addrspace(1)*\n"), n)
+        };
+        let body2 = replace_all(body, regex!(r"(?m)^(\s*)(%[\w.]+) = load (?:volatile )?(\w+), (\w+)( addrspace\(1\))?\* (%[\w.]+)(?:, align (\d+))?[^\n]*$"), |c| {
+            let Some((scope, vol)) = of(&c[6], &derived) else { return c[0].to_string() };
+            let Some(t) = suffix(&c[3]) else {
+                fail.get_or_insert(format!("coherent: a load of {} in {entry}", &c[3]));
+                return c[0].to_string();
+            };
+            let n = name(&scope, vol, &t);
+            let d = format!("declare {} @air.load.{n}({} addrspace(1)*)", &c[3], &c[3]);
+            if !declares.contains(&d) {
+                declares.push(d);
+            }
+            let (cast, p) = ptr(&c[1], &c[3], c.get(5).map_or("", |m| m.as_str()), &c[6]);
+            let align = c.get(7).map_or(String::new(), |a| format!(" align {}", a.as_str()));
+            format!("{cast}{}{} = tail call {} @air.load.{n}({} addrspace(1)* nonnull{align} {p})", &c[1], &c[2], &c[3], &c[3])
+        });
+        let body2 = replace_all(&body2, regex!(r"(?m)^(\s*)store (?:volatile )?(\w+) ([^,]+), (\w+)( addrspace\(1\))?\* (%[\w.]+)(?:, align (\d+))?[^\n]*$"), |c| {
+            let Some((scope, vol)) = of(&c[6], &derived) else { return c[0].to_string() };
+            let Some(t) = suffix(&c[2]) else {
+                fail.get_or_insert(format!("coherent: a store of {} in {entry}", &c[2]));
+                return c[0].to_string();
+            };
+            let n = name(&scope, vol, &t);
+            let d = format!("declare void @air.store.{n}({}, {} addrspace(1)*)", &c[2], &c[2]);
+            if !declares.contains(&d) {
+                declares.push(d);
+            }
+            let (cast, p) = ptr(&c[1], &c[2], c.get(5).map_or("", |m| m.as_str()), &c[6]);
+            let align = c.get(7).map_or(String::new(), |a| format!(" align {}", a.as_str()));
+            format!("{cast}{}tail call void @air.store.{n}({} {}, {} addrspace(1)* nonnull{align} {p})", &c[1], &c[2], &c[3], &c[2])
+        });
+        if let Some(e) = fail {
+            return Err(e);
+        }
+        // anything else on such a pointer (an atomic, a memcpy, a call) isn't one we know
+        for l in body2.lines() {
+            let t = l.trim_start();
+            if regex!(r"\btail call [^@]*@air\.(?:load|store)\.\w+_coherent|^%coherent\.\d+ = addrspacecast").is_match(t) {
+                continue;
+            }
+            for x in &derived {
+                // (whole values: `%i1` isn't `%i1.i`)
+                if regex!(r"\b(?:load|store|call|atomicrmw|cmpxchg)\b").is_match(t) && regex!(r"%[\w.$]+").find_iter(t).any(|m| m.as_str() == x.0) && !regex!(r"^%[\w.]+ = (?:getelementptr|bitcast|addrspacecast|select|phi)\b").is_match(t) {
+                    return Err(format!("coherent: `{}` in {entry}: an access to a coherent buffer ({}) we don't lower", t.trim(), x.0));
+                }
+            }
+        }
+        out = out.replacen(body, &body2, 1);
+        // what this entry first declares follows it, as Xcode's declarations follow their first use
+        let fresh: Vec<String> = declares.drain(placed..).collect();
+        if !fresh.is_empty() {
+            let at = out.find(&body2).map(|i| i + body2.len()).and_then(|i| out[i..].find("\n}\n").map(|e| i + e + 3)).unwrap_or(out.len());
+            let block: String = fresh.iter().map(|d| format!("\n{d}\n")).collect();
+            out.insert_str(at, &block);
+            placed_all.extend(fresh);
+        }
+        declares = placed_all.clone();
+        placed = declares.len();
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_coherent_buffers_loads_and_stores_are_airs() {
+        let ir = "define void @k(i32 addrspace(1)* noundef %p, i32 addrspace(2)* %v, i32 %i) {\n  %a = getelementptr inbounds i32, i32 addrspace(1)* %p, i64 1\n  %x = load volatile i32, i32 addrspace(1)* %a, align 4, !tbaa !3\n  %y = load i32, i32 addrspace(2)* %v, align 4\n  store volatile i32 %y, i32 addrspace(1)* %p, align 4, !tbaa !3\n  ret void\n}\n";
+        let out = coherent_accesses(ir, &[("k".into(), 0, "system".into(), true)]).unwrap();
+        assert!(out.contains("%x = tail call i32 @air.load.system_coherent.volatile.i32.p1i32(i32 addrspace(1)* nonnull align 4 %a)"), "{out}");
+        assert!(out.contains("tail call void @air.store.system_coherent.volatile.i32.p1i32(i32 %y, i32 addrspace(1)* nonnull align 4 %p)"), "{out}");
+        assert!(out.contains("%y = load i32, i32 addrspace(2)* %v"), "{out}");
+        assert!(out.contains("declare i32 @air.load.system_coherent.volatile.i32.p1i32(i32 addrspace(1)*)"), "{out}");
+        // an access we don't lower fails
+        let bad = "define void @k(i32 addrspace(1)* %p) {\n  %r = atomicrmw add i32 addrspace(1)* %p, i32 1 seq_cst\n  ret void\n}\n";
+        assert!(coherent_accesses(bad, &[("k".into(), 0, "device".into(), false)]).is_err());
+    }
 
     #[test]
     fn only_the_frontends_layers_inline_first() {
@@ -1979,7 +2120,7 @@ mod tests {
     #[test]
     fn struct_pointer_fields_get_their_address_spaces() {
         let ir = "%struct.Args = type { float*, i32*, float }\ndefine void @f(%struct.Args* %a) {\n  %d = getelementptr inbounds %struct.Args, %struct.Args* %a, i32 0, i32 0\n  %p = load float*, float** %d, align 8, !tbaa !1\n  %v = load float, float* %p, align 4\n  ret void\n}\n";
-        let field = |ty: &str| crate::ast::Param { name: String::new(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false };
+        let field = |ty: &str| crate::ast::Param { name: String::new(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None };
         let records = [("Args".to_string(), vec![field("__attribute__((address_space(1))) float *"), field("__attribute__((address_space(2))) uint &"), field("float")])].into_iter().collect();
         let out = field_address_spaces(ir, &records);
         assert!(out.contains("%struct.Args = type { float addrspace(1)*, i32 addrspace(2)*, float }"), "{out}");

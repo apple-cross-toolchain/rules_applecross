@@ -36,7 +36,7 @@ const HEADERS: &[(&str, &str)] = &[
 const ALIASES: &[&str] = &[
     "metal_integer", "metal_common", "metal_math", "metal_texture", "metal_graphics", "metal_geometric", "metal_relational",
     "metal_atomic", "metal_compute", "metal_matrix", "metal_simdgroup", "metal_types", "metal_pack", "metal_numeric",
-    "metal_quadgroup", "metal_simdgroup_matrix",
+    "metal_quadgroup", "metal_simdgroup_matrix", "metal_logging",
 ];
 
 pub struct Options {
@@ -280,6 +280,13 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let text = intrinsics::apply(&ir::air_conversions(&text));
     let text = ir::freeze_moved_values(&ir::resolve_as_markers(&ir::resolve_atomics(&ir::drop_scope_decls(&text))?)?);
     let text = step(&text, "infer", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])?;
+    // Metal 3.2's coherent buffers: their loads and stores, SSA values of the entry's parameters in their address space by now
+    let coherent: Vec<(String, usize, String, bool)> = program
+        .functions
+        .iter()
+        .flat_map(|f| types.flat_params(f).into_iter().enumerate().filter_map(|(k, p)| p.coherent.clone().map(|s| (f.name.clone(), k, s, p.ty.contains("volatile") || p.desugared.contains("volatile")))).collect::<Vec<_>>())
+        .collect();
+    let text = if coherent.is_empty() { text } else { step(&ir::coherent_accesses(&text, &coherent)?, "coherent", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };
     // from here the entry points' accesses have Xcode's alias scopes (its AIRAliasScopePropagation
     // runs in the inliner's walk, after the module simplification; written again on what O2 left),
     // and constant memory is invariant and immutable to O2 (its attribute inference ignores it) while nothing writes it, as Xcode's alias analysis has it
