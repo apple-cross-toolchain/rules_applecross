@@ -56,7 +56,7 @@ pub fn renumber_types(ir: &str) -> String {
 
 /// A kernel's threadgroup variables, statics in rewrite::threadgroup_locals' section:
 /// in address space 3 with no initial value, as Xcode's (`@_ZZ<kernel>E6shared =
-/// internal addrspace(3) global [16 x float] undef`), each use cast to the flat
+/// internal addrspace(3) global [16 x float] undef`; one of structs zeroed), each use cast to the flat
 /// pointer codegen has (inferring address spaces takes the casts away).
 pub fn threadgroup_statics(ir: &str) -> Result<String, String> {
     // (in one pass over the module: MLX's have hundreds of these variables)
@@ -70,7 +70,12 @@ pub fn threadgroup_statics(ir: &str) -> Result<String, String> {
     if let Some(name) = defs.keys().filter(|n| n.len() > 2 && guards.contains(&n[2..])).min() {
         return Err(format!("threadgroup variable {name} needs a constructor run"));
     }
-    let out = replace_all(ir, def, |c: &Captures| format!("@{} = internal addrspace(3) global {} undef, align {}", &c[1], &c[2], &c[3]));
+    // (one of structs zero-initialised: Xcode's are, all 422 in the corpus' iOS 17 modules
+    // and probes8 q27c-e, where its 8167 of scalars and vectors are undef)
+    let out = replace_all(ir, def, |c: &Captures| {
+        let init = if c[2].trim_start_matches(|ch: char| ch == '[' || ch.is_ascii_digit() || ch == ' ' || ch == 'x').starts_with('%') { "zeroinitializer" } else { "undef" };
+        format!("@{} = internal addrspace(3) global {} {init}, align {}", &c[1], &c[2], &c[3])
+    });
     // each use `<type>* @name`: the variable through a cast to the flat space
     let (mut res, mut pos) = (String::with_capacity(out.len()), 0);
     for c in regex!(r"\* @([\w.$]+)").captures_iter(&out) {
@@ -408,22 +413,53 @@ pub fn prepare_flat(ir: &str, entries: &[String], stages: &[String]) -> String {
     res
 }
 
-/// Tag each call to a user's function with the function it's written in
-/// (`home` maps our layers around an entry point's body to the entry point),
-/// for `nounwind_inlined_calls`.
+/// Tag each call to a user's function, and each memcpy, memmove and memset, with the
+/// function it's written in (`home` maps our layers around an entry point's body to
+/// the entry point), for `nounwind_inlined_calls`: Xcode's inliner marks an inlined
+/// copy's or fill's call too, not one left where it was written (probes8 q27a-d).
+/// A call already tagged keeps its tag: tagged again before the inliner's walk, a copy
+/// the optimiser has made since (SROA's) is at home where it is, as Xcode's inliner sees it.
 pub fn tag_user_calls(ir: &str, home: &std::collections::HashMap<String, String>) -> String {
     let defined: BTreeSet<String> = regex!(r#"(?m)^define [^\n]*?@("?[\w.$]+"?)\("#).captures_iter(ir).map(|c| c[1].to_string()).collect();
     map_functions(ir, |f| {
         let Some(name) = regex!(r#"@("?[\w.$]+"?)\("#).captures(f).map(|c| c[1].to_string()) else { return f.to_string() };
         let at = home.get(&name).cloned().unwrap_or(name);
         replace_all(f, regex!(r#"(?m)^(\s+(?:%[\w.]+ = )?(?:tail )?call [^@\n]*@("?[\w.$]+"?)\(.*)$"#), |c| {
-            if crate::abi::is_user(&c[2]) && defined.contains(&c[2]) {
+            if c[1].contains("!msl.home") {
+                c[0].to_string()
+            } else if crate::abi::is_user(&c[2]) && defined.contains(&c[2]) || regex!(r"^llvm\.mem(?:cpy|move|set)\.").is_match(&c[2]) {
                 format!("{}, !msl.home !{{!\"{}\"}}", &c[1], at.trim_matches('"'))
             } else {
                 c[0].to_string()
             }
         })
     })
+}
+
+/// The `tag_user_calls` tags of the memcpy, memmove and memset calls in `before`, put
+/// back on `after`'s: infer-address-spaces makes each call into a new one with its
+/// pointers' address spaces, in place, keeping its TBAA and scopes but not the tag.
+/// (Xcode's front end has the address spaces from the start: no copy is remade.)
+/// Matched in order; `after` as it is when the counts differ.
+pub fn carry_mem_tags(before: &str, after: &str) -> String {
+    let call = regex!(r"(?m)^\s+(?:tail )?call void @llvm\.mem(?:cpy|move|set)\..*$");
+    let home = regex!(r"!msl\.home (![0-9]+)");
+    let nodes: std::collections::HashMap<&str, &str> = regex!(r"(?m)^(![0-9]+) = (!\{![^}]*\})$").captures_iter(before).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
+    let tags: Vec<Option<String>> = call.find_iter(before).map(|m| home.captures(m.as_str()).and_then(|c| nodes.get(&c[1]).map(|n| n.to_string()))).collect();
+    if tags.len() != call.find_iter(after).count() || tags.iter().all(Option::is_none) {
+        return after.to_string();
+    }
+    let mut k = 0;
+    call.replace_all(after, |c: &Captures| {
+        let line = &c[0];
+        let tag = &tags[k];
+        k += 1;
+        match tag {
+            Some(t) if !line.contains("!msl.home") => format!("{line}, !msl.home {t}"),
+            _ => line.to_string(),
+        }
+    })
+    .to_string()
 }
 
 /// A call inlined from a function that can't unwind can't either: newer
@@ -1132,12 +1168,82 @@ pub fn vector_compares_as_bools(ir: &str) -> String {
     })
 }
 
+/// A memmove between two address spaces (device and threadgroup, say) as a memcpy:
+/// they're disjoint, so the copies can't overlap. Xcode's alias analysis knows that, and
+/// MemCpyOpt there forwards a copy through a temporary as a memcpy; LLVM 15 has nothing
+/// that knows it for spir64, so its MemCpyOpt makes a memmove (probes8 q27e).
+pub fn disjoint_memmoves(ir: &str) -> String {
+    let pair = regex!(r"@llvm\.memmove\.p([1-3])i8\.p([1-3])i8\.i(32|64)");
+    let spaces: BTreeSet<(String, String, String)> = pair.captures_iter(ir).filter(|c| c[1] != c[2]).map(|c| (c[1].to_string(), c[2].to_string(), c[3].to_string())).collect();
+    if spaces.is_empty() {
+        return ir.to_string();
+    }
+    let mut out = ir.to_string();
+    for (d, s, w) in spaces {
+        let (from, to) = (format!("@llvm.memmove.p{d}i8.p{s}i8.i{w}"), format!("@llvm.memcpy.p{d}i8.p{s}i8.i{w}"));
+        let declared = out.contains(&format!("declare void {to}("));
+        let decl = Regex::new(&format!(r"(?m)^declare void {}\(i8 addrspace\({d}\)\* nocapture writeonly, i8 addrspace\({s}\)\* nocapture readonly, (.*)$\n", regex::escape(&from))).unwrap();
+        out = if declared {
+            decl.replace(&out, "").to_string()
+        } else {
+            decl.replace(&out, format!("declare void {to}(i8 addrspace({d})* noalias nocapture writeonly, i8 addrspace({s})* noalias nocapture readonly, $1\n").as_str()).to_string()
+        };
+        out = out.replace(&format!("{from}("), &format!("{to}("));
+    }
+    out
+}
+
+/// A shift's amount taken modulo its operand's width (`and` with width - 1), as Xcode's
+/// front end has every `<<` and `>>` (binary.metal's shift kernels: `and i32 %b, 31`
+/// on the promoted int, `and i64 %b, 63`): clang does it for OpenCL only (OpenCL 6.3j,
+/// its ConstrainShiftValue). Clang names the shifts it emits for the operators `%shl` and
+/// `%shr` (a bit-field's are `bf.*`); a constant amount is masked in place.
+pub fn shift_masks(ir: &str) -> String {
+    let mut out = String::with_capacity(ir.len() + ir.len() / 64);
+    for line in ir.split_inclusive('\n') {
+        let Some(c) = regex!(r"^(\s+)(%sh[lr]\d*) = (shl|ashr|lshr)((?: nuw| nsw| exact)*) (i\d+|<(\d+) x (i\d+)>) (%[\w.]+|-?\d+), (%[\w.]+|-?\d+|<[^>]*>|zeroinitializer)(.*)$").captures(line.trim_end_matches('\n')) else {
+            out += line;
+            continue;
+        };
+        let (ind, name, op, flags, ty, lhs, rhs, rest) = (&c[1], &c[2], &c[3], &c[4], &c[5], &c[8], &c[9], &c[10]);
+        let elem = c.get(7).map(|m| m.as_str()).unwrap_or(ty);
+        let width: u64 = elem[1..].parse().unwrap_or(0);
+        if !width.is_power_of_two() {
+            out += line;
+            continue;
+        }
+        let mask = width - 1;
+        let masked = if rhs.starts_with('%') {
+            let m = c.get(6).map(|n| format!("<{}>", vec![format!("{elem} {mask}"); n.as_str().parse().unwrap_or(0)].join(", "))).unwrap_or(mask.to_string());
+            out += &format!("{ind}{name}.mask = and {ty} {rhs}, {m}\n");
+            format!("{name}.mask")
+        } else if rhs == "zeroinitializer" {
+            rhs.to_string()
+        } else if let Some(lanes) = rhs.strip_prefix('<').and_then(|r| r.strip_suffix('>')) {
+            let lanes: Option<Vec<String>> = crate::text::split_args(lanes).iter().map(|l| l.strip_prefix(&format!("{elem} ")).and_then(|v| v.parse::<i64>().ok()).map(|v| format!("{elem} {}", v as u64 & mask))).collect();
+            match lanes {
+                Some(l) => format!("<{}>", l.join(", ")),
+                None => {
+                    out += line;
+                    continue;
+                }
+            }
+        } else {
+            (rhs.parse::<i64>().unwrap() as u64 & mask).to_string()
+        };
+        out += &format!("{ind}{name} = {op}{flags} {ty} {lhs}, {masked}{rest}\n");
+    }
+    out
+}
+
 /// Xcode's front end initialises a local aggregate from constants in place, where clang
 /// 15 copies it from a private constant (`@__const.f.v`): element by element (vectors
 /// whole, zeros too) or, when at most a quarter of more than 16 bytes isn't zero, a
 /// memset and the non-zero scalars. Done here for arrays of scalars or vectors and for
-/// a struct holding one (a matrix); other copies stay.
+/// a struct holding one (a matrix); any other aggregate of at most 64 bytes is stored
+/// field by field (`split_constant_stores`); larger copies stay.
 pub fn constant_inits(ir: &str) -> String {
+    let types: std::collections::HashMap<&str, &str> = regex!(r"(?m)^(%[\w.]+|%\x22[^\x22]+\x22) = type \{ (.*) \}$").captures_iter(ir).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
     let consts: std::collections::HashMap<String, String> = regex!(r#"(?m)^@(__const\.[\w.$"]+) = private unnamed_addr constant (.*), align \d+$"#).captures_iter(ir).map(|c| (c[1].to_string(), c[2].to_string())).collect();
     if consts.is_empty() {
         return ir.to_string();
@@ -1153,7 +1259,15 @@ pub fn constant_inits(ir: &str) -> String {
                 return keep;
             }
             n += 1;
-            constant_init_stores(ind, align, dest, ty, var, size, init, n).unwrap_or(keep)
+            constant_init_stores(ind, align, dest, ty, var, size, init, n)
+                .or_else(|| {
+                    let (_, value) = typed(init)?;
+                    let mut out = String::new();
+                    (size <= 64).then_some(())?;
+                    split_constant_stores(&mut out, &types, ind, &format!("%__ci{n}"), var, ty, value, align)?;
+                    Some(out.trim_end_matches('\n').to_string())
+                })
+                .unwrap_or(keep)
         })
         .to_string()
     })
@@ -1255,6 +1369,108 @@ fn constant_init_stores(ind: &str, align: u64, dest: &str, ty: &str, var: &str, 
         }
     }
     Some(out.trim_end_matches('\n').to_string())
+}
+
+/// A typed constant (`T v`) as its type and value; None for a pointer.
+fn typed(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim();
+    let end = match s.chars().next()? {
+        open @ ('<' | '[' | '{') => {
+            let close = match open { '<' => '>', '[' => ']', _ => '}' };
+            let mut depth = 0;
+            let mut end = None;
+            for (i, ch) in s.char_indices() {
+                if ch == open {
+                    depth += 1;
+                } else if ch == close {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i + 1);
+                        break;
+                    }
+                }
+            }
+            end?
+        }
+        '%' if s[1..].starts_with('"') => s[2..].find('"')? + 3,
+        _ => s.find(' ')?,
+    };
+    let (ty, rest) = s.split_at(end);
+    let value = rest.strip_prefix(' ')?;
+    if value.starts_with('*') || value.starts_with("addrspace") || ty.ends_with('*') {
+        return None;
+    }
+    Some((ty, value))
+}
+
+/// (byte size, alignment) of a type as AIR lays it out: scalars, vectors, arrays and
+/// (unpacked) structs.
+fn type_layout(types: &std::collections::HashMap<&str, &str>, t: &str) -> Option<(u64, u64)> {
+    if let Some(l) = scalar_layout(t) {
+        return Some(l);
+    }
+    if let Some(c) = regex!(r"^\[(\d+) x (.+)\]$").captures(t) {
+        let (size, align) = type_layout(types, &c[2])?;
+        return Some((c[1].parse::<u64>().ok()? * size, align));
+    }
+    let fields = crate::text::split_args(types.get(t)?);
+    let (mut size, mut align) = (0u64, 1u64);
+    for f in &fields {
+        let (s, a) = type_layout(types, f)?;
+        size = size.div_ceil(a) * a + s;
+        align = align.max(a);
+    }
+    Some((size.div_ceil(align) * align, align))
+}
+
+/// Stores initialising `ptr` (a `ty`, aligned to `align`) with the constant `value`: what
+/// clang's emitStoresForConstant makes of an aggregate of at most 64 bytes when the address
+/// keeps its type (clang 15 passes it as an i8*, so copies from a constant instead): a
+/// store per scalar or vector, through a GEP per struct field or array element. None for
+/// a shape it doesn't know.
+#[allow(clippy::too_many_arguments)]
+fn split_constant_stores(out: &mut String, types: &std::collections::HashMap<&str, &str>, ind: &str, p: &str, ptr: &str, ty: &str, value: &str, align: u64) -> Option<()> {
+    let whole = matches!(value, "zeroinitializer" | "undef" | "poison");
+    // the elements' types and values, and the GEP's indices
+    let (elems, struct_ty): (Vec<(String, String)>, bool) = if let Some(c) = regex!(r"^\[(\d+) x (.+)\]$").captures(ty) {
+        let (count, elem) = (c[1].parse::<usize>().ok()?, c[2].to_string());
+        let values: Vec<String> = if whole {
+            vec![value.to_string(); count]
+        } else {
+            let inner = value.strip_prefix('[')?.strip_suffix(']')?;
+            crate::text::split_args(inner).iter().map(|v| v.strip_prefix(&format!("{elem} ")).map(str::to_string)).collect::<Option<_>>()?
+        };
+        (values.into_iter().map(|v| (elem.clone(), v)).collect(), false)
+    } else if let Some(fields) = types.get(ty) {
+        let fields = crate::text::split_args(fields);
+        let values: Vec<(String, String)> = if whole {
+            fields.iter().map(|f| (f.clone(), value.to_string())).collect()
+        } else {
+            let inner = value.strip_prefix("{ ")?.strip_suffix(" }")?;
+            crate::text::split_args(inner).iter().map(|v| typed(v).map(|(t, x)| (t.to_string(), x.to_string()))).collect::<Option<_>>()?
+        };
+        if values.len() != fields.len() || values.iter().zip(&fields).any(|((t, _), f)| t != f) {
+            return None;
+        }
+        (values, true)
+    } else {
+        // a scalar or vector: one store
+        scalar_layout(ty)?;
+        *out += &format!("{ind}store {ty} {value}, {ty}* {ptr}, align {align}\n");
+        return Some(());
+    };
+    let mut offset = 0u64;
+    for (i, (t, v)) in elems.iter().enumerate() {
+        let (size, a) = type_layout(types, t)?;
+        offset = offset.div_ceil(a) * a;
+        let at = if offset == 0 { align } else { align.min(1 << offset.trailing_zeros()) };
+        let e = format!("{p}.{i}");
+        let index = if struct_ty { format!("i32 0, i32 {i}") } else { format!("i64 0, i64 {i}") };
+        *out += &format!("{ind}{e} = getelementptr inbounds {ty}, {ty}* {ptr}, {index}\n");
+        split_constant_stores(out, types, ind, &e, &e, t, v, at)?;
+        offset += size;
+    }
+    Some(())
 }
 
 /// Local arrays of pointers into an address space (`device const half *pm[NQ];`): codegen's
@@ -2201,6 +2417,45 @@ mod tests {
     }
 
     #[test]
+    fn mem_tags_survive_a_remade_copy() {
+        let before = "define void @k() {\n  call void @llvm.memcpy.p0i8.p1i8.i64(i8* align 4 %a, i8 addrspace(1)* align 4 %b, i64 16, i1 false), !tbaa.struct !3, !msl.home !7\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n  ret void\n}\n!7 = !{!\"h\"}\n";
+        let after = "define void @k() {\n  call void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %a, i8 addrspace(1)* align 4 %b, i64 16, i1 false), !tbaa.struct !3\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n  ret void\n}\n";
+        let out = carry_mem_tags(before, after);
+        assert!(out.contains("i64 16, i1 false), !tbaa.struct !3, !msl.home !{!\"h\"}\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n"), "{out}");
+    }
+
+    #[test]
+    fn a_memmove_between_spaces_is_a_memcpy() {
+        let ir = "define void @k(i8 addrspace(3)* %t, i8 addrspace(1)* %x, i8 addrspace(1)* %y) {\n  call void @llvm.memmove.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %t, i8 addrspace(1)* align 4 %x, i64 16, i1 false)\n  call void @llvm.memmove.p1i8.p1i8.i64(i8 addrspace(1)* align 4 %y, i8 addrspace(1)* align 4 %x, i64 16, i1 false)\n  ret void\n}\n\n; Function Attrs: argmemonly nocallback nofree nounwind willreturn\ndeclare void @llvm.memmove.p3i8.p1i8.i64(i8 addrspace(3)* nocapture writeonly, i8 addrspace(1)* nocapture readonly, i64, i1 immarg) #1\n";
+        let out = disjoint_memmoves(ir);
+        assert!(out.contains("  call void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %t"), "{out}");
+        assert!(out.contains("  call void @llvm.memmove.p1i8.p1i8.i64("), "{out}");
+        assert!(out.contains("declare void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* noalias nocapture writeonly, i8 addrspace(1)* noalias nocapture readonly, i64, i1 immarg) #1\n"), "{out}");
+    }
+
+    #[test]
+    fn shift_amounts_are_masked_to_the_width() {
+        let ir = "define void @f(i32 %a, i32 %b, i64 %c, i64 %d, <2 x i32> %v, <2 x i32> %w) {\n  %shl = shl i32 %a, %b\n  %shr = ashr i64 %c, %d\n  %shr3 = lshr <2 x i32> %v, %w\n  %shl4 = shl i32 %a, 33\n  %shr5 = lshr <2 x i32> %v, <i32 1, i32 35>\n  %bf.shl = shl i32 %a, %b\n  ret void\n}\n";
+        let out = shift_masks(ir);
+        assert!(out.contains("  %shl.mask = and i32 %b, 31\n  %shl = shl i32 %a, %shl.mask\n"), "{out}");
+        assert!(out.contains("  %shr.mask = and i64 %d, 63\n  %shr = ashr i64 %c, %shr.mask\n"), "{out}");
+        assert!(out.contains("  %shr3.mask = and <2 x i32> %w, <i32 31, i32 31>\n  %shr3 = lshr <2 x i32> %v, %shr3.mask\n"), "{out}");
+        assert!(out.contains("  %shl4 = shl i32 %a, 1\n"), "{out}");
+        assert!(out.contains("  %shr5 = lshr <2 x i32> %v, <i32 1, i32 3>\n"), "{out}");
+        assert!(out.contains("  %bf.shl = shl i32 %a, %b\n"), "{out}");
+    }
+
+    #[test]
+    fn small_constant_structs_are_stored_field_by_field() {
+        let ir = "%struct.P = type { i32, bfloat }\n%struct.Q = type { %struct.P, [2 x i8] }\n@__const.f.p = private unnamed_addr constant %struct.P { i32 0, bfloat 0xR7F80 }, align 4\n@__const.g.q = private unnamed_addr constant %struct.Q { %struct.P zeroinitializer, [2 x i8] c\"\\01\\02\" }, align 4\n@__const.h.q = private unnamed_addr constant %struct.Q { %struct.P { i32 3, bfloat 0xR0000 }, [2 x i8] [i8 1, i8 2] }, align 4\ndefine void @f() {\n  %p = alloca %struct.P, align 4\n  %0 = bitcast %struct.P* %p to i8*\n  call void @llvm.memcpy.p0i8.p0i8.i64(i8* align 4 %0, i8* align 4 bitcast (%struct.P* @__const.f.p to i8*), i64 8, i1 false)\n  ret void\n}\ndefine void @g() {\n  %q = alloca %struct.Q, align 4\n  %0 = bitcast %struct.Q* %q to i8*\n  call void @llvm.memcpy.p0i8.p0i8.i64(i8* align 4 %0, i8* align 4 bitcast (%struct.Q* @__const.g.q to i8*), i64 12, i1 false)\n  ret void\n}\ndefine void @h() {\n  %q = alloca %struct.Q, align 4\n  %0 = bitcast %struct.Q* %q to i8*\n  call void @llvm.memcpy.p0i8.p0i8.i64(i8* align 4 %0, i8* align 4 bitcast (%struct.Q* @__const.h.q to i8*), i64 12, i1 false)\n  ret void\n}\n";
+        let out = constant_inits(ir);
+        assert!(out.contains("  %__ci1.0 = getelementptr inbounds %struct.P, %struct.P* %p, i32 0, i32 0\n  store i32 0, i32* %__ci1.0, align 4\n  %__ci1.1 = getelementptr inbounds %struct.P, %struct.P* %p, i32 0, i32 1\n  store bfloat 0xR7F80, bfloat* %__ci1.1, align 4\n"), "{out}");
+        // (a string initialiser isn't one of its shapes: the copy stays)
+        assert!(out.contains("bitcast (%struct.Q* @__const.g.q to i8*)"), "{out}");
+        assert!(out.contains("  %__ci3.0.1 = getelementptr inbounds %struct.P, %struct.P* %__ci3.0, i32 0, i32 1\n  store bfloat 0xR0000, bfloat* %__ci3.0.1, align 4\n  %__ci3.1 = getelementptr inbounds %struct.Q, %struct.Q* %q, i32 0, i32 1\n  %__ci3.1.0 = getelementptr inbounds [2 x i8], [2 x i8]* %__ci3.1, i64 0, i64 0\n  store i8 1, i8* %__ci3.1.0, align 4\n  %__ci3.1.1 = getelementptr inbounds [2 x i8], [2 x i8]* %__ci3.1, i64 0, i64 1\n  store i8 2, i8* %__ci3.1.1, align 1\n"), "{out}");
+    }
+
+    #[test]
     fn constant_locals_are_initialised_in_place() {
         let ir = "@__const.f.m = private unnamed_addr constant %M { [4 x <2 x float>] [<2 x float> <float 0.000000e+00, float 1.000000e+00>, <2 x float> <float 1.000000e+00, float 1.000000e+00>, <2 x float> zeroinitializer, <2 x float> <float 1.000000e+00, float 0.000000e+00>] }, align 8\n@__const.g.w = private unnamed_addr constant [12 x float] [float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 3.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00, float 0.000000e+00], align 4\ndefine void @f() {\n  %m = alloca %M, align 8\n  %0 = bitcast %M* %m to i8*\n  call void @llvm.memcpy.p0i8.p0i8.i64(i8* align 8 %0, i8* align 8 bitcast (%M* @__const.f.m to i8*), i64 32, i1 false)\n  ret void\n}\ndefine void @g() {\n  %w = alloca [12 x float], align 4\n  %0 = bitcast [12 x float]* %w to i8*\n  call void @llvm.memcpy.p0i8.p0i8.i64(i8* align 4 %0, i8* align 4 bitcast ([12 x float]* @__const.g.w to i8*), i64 48, i1 false)\n  ret void\n}\n";
         let out = constant_inits(ir);
@@ -2335,9 +2590,10 @@ mod tests {
 
     #[test]
     fn threadgroup_statics_are_in_address_space_3() {
-        let ir = "@_ZZL1kPfE6shared = internal global [16 x float] zeroinitializer, section \"msl.threadgroup\", align 4\n@_ZZL1kPfE4hits = internal global i32 0, section \"msl.threadgroup\", align 4\ndefine void @_ZL1kPf(float* %p) {\n  %a = getelementptr inbounds [16 x float], [16 x float]* @_ZZL1kPfE6shared, i64 0, i64 1\n  store i32 1, i32* @_ZZL1kPfE4hits, align 4\n  ret void\n}\n";
+        let ir = "@_ZZL1kPfE6shared = internal global [16 x float] zeroinitializer, section \"msl.threadgroup\", align 4\n@_ZZL1kPfE5pairs = internal global [4 x [2 x %struct.P]] zeroinitializer, section \"msl.threadgroup\", align 4\n@_ZZL1kPfE4hits = internal global i32 0, section \"msl.threadgroup\", align 4\ndefine void @_ZL1kPf(float* %p) {\n  %a = getelementptr inbounds [16 x float], [16 x float]* @_ZZL1kPfE6shared, i64 0, i64 1\n  store i32 1, i32* @_ZZL1kPfE4hits, align 4\n  ret void\n}\n";
         let out = threadgroup_statics(ir).unwrap();
         assert!(out.starts_with("@_ZZL1kPfE6shared = internal addrspace(3) global [16 x float] undef, align 4\n"), "{out}");
+        assert!(out.contains("@_ZZL1kPfE5pairs = internal addrspace(3) global [4 x [2 x %struct.P]] zeroinitializer, align 4\n"), "{out}");
         assert!(out.contains("[16 x float]* addrspacecast ([16 x float] addrspace(3)* @_ZZL1kPfE6shared to [16 x float]*), i64 0, i64 1"), "{out}");
         assert!(out.contains("store i32 1, i32* addrspacecast (i32 addrspace(3)* @_ZZL1kPfE4hits to i32*), align 4"), "{out}");
     }
@@ -2411,14 +2667,6 @@ pub fn splat_poison(ir: &str) -> String {
         }
     }
     out.join("\n") + if ir.ends_with('\n') { "\n" } else { "" }
-}
-
-/// A scalar access split from a struct copy keeps no !tbaa.struct in Xcode's
-/// modules (a packed vector's element, say).
-pub fn scalar_tbaa_struct(ir: &str) -> String {
-    regex!(r"(?m)^(\s+(?:%[\w.]+ = load (?:float|half|double|i\d+), |store (?:float|half|double|i\d+) ).*?), !tbaa\.struct !\d+")
-        .replace_all(ir, "$1")
-        .to_string()
 }
 
 /// Xcode lays out a packed vector (packed_float3 ...) as a bare array; ours is a
