@@ -1,0 +1,75 @@
+# llvm-mem-intrinsic-attrs.patch: LLVM 15.0.6's InferAddressSpaces keeps a memcpy's, memmove's or memset's call
+# attributes, metadata and tail-call kind when it remakes the call with its pointers' inferred address spaces.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport. handleMemIntrinsicPtrUse
+# (llvm/lib/Transforms/Scalar/InferAddressSpaces.cpp) replaces such a call with a new one from IRBuilder's
+# CreateMemSet/CreateMemCpy/CreateMemCpyInline/CreateMemMove, passing on only the TBAA, !tbaa.struct and alias
+# scope metadata. Upstream llvm-project's main still does (it passes getAAMetadata() since; nothing else carries
+# over), so there is no later fix to backport. The call attributes (a `nounwind` the inliner put on an inlined
+# call, the operands' noundef/align/dereferenceable), any other metadata and `tail` were lost.
+# An operand that changed address space doesn't keep `nonnull` (null may be an address there; Xcode's have none).
+#
+# Why it matters to rules_applecross: metal's front end gives a helper function's pointers the flat address
+# space, which this pass resolves after inlining; Xcode's front end gives them their address spaces, so in its
+# pipeline the call is never remade. Observed in black-box probes (rules_applecross's metal-air-research branch,
+# .research/metal-air/probes8, q27c/d: an inlined copy is `nounwind` in Xcode's output) and in MLX's
+# fp_quantized.metal, where 249 of 579 copies lost the mark. No Apple code, binaries' contents or disassembly
+# were used. Applied with `patch -p1` after msl-semantics.patch by toolchain/metal_clang/build.sh;
+# tests/infer-mem-attrs.ll checks it.
+--- a/llvm/lib/Transforms/Scalar/InferAddressSpaces.cpp
++++ b/llvm/lib/Transforms/Scalar/InferAddressSpaces.cpp
+@@ -1020,8 +1020,9 @@
+   MDNode *ScopeMD = MI->getMetadata(LLVMContext::MD_alias_scope);
+   MDNode *NoAliasMD = MI->getMetadata(LLVMContext::MD_noalias);
+ 
++  CallInst *New;
+   if (auto *MSI = dyn_cast<MemSetInst>(MI)) {
+-    B.CreateMemSet(NewV, MSI->getValue(), MSI->getLength(), MSI->getDestAlign(),
++    New = B.CreateMemSet(NewV, MSI->getValue(), MSI->getLength(), MSI->getDestAlign(),
+                    false, // isVolatile
+                    TBAA, ScopeMD, NoAliasMD);
+   } else if (auto *MTI = dyn_cast<MemTransferInst>(MI)) {
+@@ -1037,19 +1038,19 @@
+ 
+     if (isa<MemCpyInlineInst>(MTI)) {
+       MDNode *TBAAStruct = MTI->getMetadata(LLVMContext::MD_tbaa_struct);
+-      B.CreateMemCpyInline(Dest, MTI->getDestAlign(), Src,
++      New = B.CreateMemCpyInline(Dest, MTI->getDestAlign(), Src,
+                            MTI->getSourceAlign(), MTI->getLength(),
+                            false, // isVolatile
+                            TBAA, TBAAStruct, ScopeMD, NoAliasMD);
+     } else if (isa<MemCpyInst>(MTI)) {
+       MDNode *TBAAStruct = MTI->getMetadata(LLVMContext::MD_tbaa_struct);
+-      B.CreateMemCpy(Dest, MTI->getDestAlign(), Src, MTI->getSourceAlign(),
++      New = B.CreateMemCpy(Dest, MTI->getDestAlign(), Src, MTI->getSourceAlign(),
+                      MTI->getLength(),
+                      false, // isVolatile
+                      TBAA, TBAAStruct, ScopeMD, NoAliasMD);
+     } else {
+       assert(isa<MemMoveInst>(MTI));
+-      B.CreateMemMove(Dest, MTI->getDestAlign(), Src, MTI->getSourceAlign(),
++      New = B.CreateMemMove(Dest, MTI->getDestAlign(), Src, MTI->getSourceAlign(),
+                       MTI->getLength(),
+                       false, // isVolatile
+                       TBAA, ScopeMD, NoAliasMD);
+@@ -1057,6 +1058,20 @@
+   } else
+     llvm_unreachable("unhandled MemIntrinsic");
+ 
++  // The new call stands for the old one, whose pointer operands only changed
++  // address space: keep its call attributes (nounwind, the operands' noundef,
++  // align and dereferenceable, ...), the rest of its metadata and its tail-call
++  // kind, which the builder calls above don't carry over. An operand now in
++  // another address space isn't nonnull: null may be an address there.
++  AttributeList Attrs = MI->getAttributes();
++  for (unsigned I = 0, E = New->arg_size(); I != E; ++I)
++    if (New->getArgOperand(I)->getType() != MI->getArgOperand(I)->getType())
++      Attrs = Attrs.removeParamAttribute(MI->getContext(), I,
++                                         Attribute::NonNull);
++  New->setAttributes(Attrs);
++  New->copyMetadata(*MI);
++  New->setTailCallKind(MI->getTailCallKind());
++
+   MI->eraseFromParent();
+   return true;
+ }

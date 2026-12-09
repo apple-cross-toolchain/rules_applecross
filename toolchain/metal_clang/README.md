@@ -12,7 +12,13 @@ initializer list converts to a vector parameter when it has exactly as many scal
 casts. The rules are what Xcode's compiler was observed to accept and reject in black-box probes (the
 patch's header cites them); `tests/` checks the probed cases in both modes, and build.sh runs it.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with both patches and the LLVM tools `metal` and `metallib`
+`llvm-mem-intrinsic-attrs.patch` is ours too, for `opt`: when InferAddressSpaces remakes a memcpy, memmove or
+memset with its pointers' address spaces, the new call keeps the old one's attributes, metadata and tail-call
+kind (LLVM 15 and upstream since keep only the alias metadata). Xcode's front end gives pointers their address
+spaces, so its pipeline never remakes such a call; ours does, after inlining, and an inlined copy lost the
+`nounwind` Xcode's has. `tests/infer-mem-attrs.ll` checks it.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the three patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
