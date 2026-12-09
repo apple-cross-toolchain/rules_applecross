@@ -419,6 +419,8 @@ pub fn prepare_flat(ir: &str, entries: &[String], stages: &[String]) -> String {
 /// copy's or fill's call too, not one left where it was written (probes8 q27a-d).
 /// A call already tagged keeps its tag: tagged again before the inliner's walk, a copy
 /// the optimiser has made since (SROA's) is at home where it is, as Xcode's inliner sees it.
+/// (A copy infer-address-spaces remakes keeps its tag: our opt's llvm-mem-intrinsic-attrs.patch,
+/// from metal-clang 15.0.6-bf16.5.)
 pub fn tag_user_calls(ir: &str, home: &std::collections::HashMap<String, String>) -> String {
     let defined: BTreeSet<String> = regex!(r#"(?m)^define [^\n]*?@("?[\w.$]+"?)\("#).captures_iter(ir).map(|c| c[1].to_string()).collect();
     map_functions(ir, |f| {
@@ -434,32 +436,6 @@ pub fn tag_user_calls(ir: &str, home: &std::collections::HashMap<String, String>
             }
         })
     })
-}
-
-/// The `tag_user_calls` tags of the memcpy, memmove and memset calls in `before`, put
-/// back on `after`'s: infer-address-spaces makes each call into a new one with its
-/// pointers' address spaces, in place, keeping its TBAA and scopes but not the tag.
-/// (Xcode's front end has the address spaces from the start: no copy is remade.)
-/// Matched in order; `after` as it is when the counts differ.
-pub fn carry_mem_tags(before: &str, after: &str) -> String {
-    let call = regex!(r"(?m)^\s+(?:tail )?call void @llvm\.mem(?:cpy|move|set)\..*$");
-    let home = regex!(r"!msl\.home (![0-9]+)");
-    let nodes: std::collections::HashMap<&str, &str> = regex!(r"(?m)^(![0-9]+) = (!\{![^}]*\})$").captures_iter(before).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
-    let tags: Vec<Option<String>> = call.find_iter(before).map(|m| home.captures(m.as_str()).and_then(|c| nodes.get(&c[1]).map(|n| n.to_string()))).collect();
-    if tags.len() != call.find_iter(after).count() || tags.iter().all(Option::is_none) {
-        return after.to_string();
-    }
-    let mut k = 0;
-    call.replace_all(after, |c: &Captures| {
-        let line = &c[0];
-        let tag = &tags[k];
-        k += 1;
-        match tag {
-            Some(t) if !line.contains("!msl.home") => format!("{line}, !msl.home {t}"),
-            _ => line.to_string(),
-        }
-    })
-    .to_string()
 }
 
 /// A call inlined from a function that can't unwind can't either: newer
@@ -2458,14 +2434,6 @@ mod tests {
         let out = vector_compares_as_bools(ir);
         assert!(out.contains("%s = zext <4 x i1> %c to <4 x i32>"), "{out}");
         assert!(out.contains("%t = sext <4 x i1> %m to <4 x i32>"), "{out}");
-    }
-
-    #[test]
-    fn mem_tags_survive_a_remade_copy() {
-        let before = "define void @k() {\n  call void @llvm.memcpy.p0i8.p1i8.i64(i8* align 4 %a, i8 addrspace(1)* align 4 %b, i64 16, i1 false), !tbaa.struct !3, !msl.home !7\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n  ret void\n}\n!7 = !{!\"h\"}\n";
-        let after = "define void @k() {\n  call void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %a, i8 addrspace(1)* align 4 %b, i64 16, i1 false), !tbaa.struct !3\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n  ret void\n}\n";
-        let out = carry_mem_tags(before, after);
-        assert!(out.contains("i64 16, i1 false), !tbaa.struct !3, !msl.home !{!\"h\"}\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n"), "{out}");
     }
 
     #[test]
