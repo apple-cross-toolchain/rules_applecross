@@ -113,7 +113,7 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "$tag" \
             --notes "Built from $GITHUB_SHA." \
-            --latest=false \
+            --latest \
             -- *.tar.zst SHA256.txt
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
   # One pin PR, on one branch, moved to each new release: its build runs by
