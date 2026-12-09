@@ -1136,8 +1136,10 @@ pub fn vector_compares_as_bools(ir: &str) -> String {
 /// 15 copies it from a private constant (`@__const.f.v`): element by element (vectors
 /// whole, zeros too) or, when at most a quarter of more than 16 bytes isn't zero, a
 /// memset and the non-zero scalars. Done here for arrays of scalars or vectors and for
-/// a struct holding one (a matrix); other copies stay.
+/// a struct holding one (a matrix); any other aggregate of at most 64 bytes is stored
+/// field by field (`split_constant_stores`); larger copies stay.
 pub fn constant_inits(ir: &str) -> String {
+    let types: std::collections::HashMap<&str, &str> = regex!(r"(?m)^(%[\w.]+|%\x22[^\x22]+\x22) = type \{ (.*) \}$").captures_iter(ir).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
     let consts: std::collections::HashMap<String, String> = regex!(r#"(?m)^@(__const\.[\w.$"]+) = private unnamed_addr constant (.*), align \d+$"#).captures_iter(ir).map(|c| (c[1].to_string(), c[2].to_string())).collect();
     if consts.is_empty() {
         return ir.to_string();
@@ -1153,7 +1155,15 @@ pub fn constant_inits(ir: &str) -> String {
                 return keep;
             }
             n += 1;
-            constant_init_stores(ind, align, dest, ty, var, size, init, n).unwrap_or(keep)
+            constant_init_stores(ind, align, dest, ty, var, size, init, n)
+                .or_else(|| {
+                    let (_, value) = typed(init)?;
+                    let mut out = String::new();
+                    (size <= 64).then_some(())?;
+                    split_constant_stores(&mut out, &types, ind, &format!("%__ci{n}"), var, ty, value, align)?;
+                    Some(out.trim_end_matches('\n').to_string())
+                })
+                .unwrap_or(keep)
         })
         .to_string()
     })
@@ -1255,6 +1265,108 @@ fn constant_init_stores(ind: &str, align: u64, dest: &str, ty: &str, var: &str, 
         }
     }
     Some(out.trim_end_matches('\n').to_string())
+}
+
+/// A typed constant (`T v`) as its type and value; None for a pointer.
+fn typed(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim();
+    let end = match s.chars().next()? {
+        open @ ('<' | '[' | '{') => {
+            let close = match open { '<' => '>', '[' => ']', _ => '}' };
+            let mut depth = 0;
+            let mut end = None;
+            for (i, ch) in s.char_indices() {
+                if ch == open {
+                    depth += 1;
+                } else if ch == close {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i + 1);
+                        break;
+                    }
+                }
+            }
+            end?
+        }
+        '%' if s[1..].starts_with('"') => s[2..].find('"')? + 3,
+        _ => s.find(' ')?,
+    };
+    let (ty, rest) = s.split_at(end);
+    let value = rest.strip_prefix(' ')?;
+    if value.starts_with('*') || value.starts_with("addrspace") || ty.ends_with('*') {
+        return None;
+    }
+    Some((ty, value))
+}
+
+/// (byte size, alignment) of a type as AIR lays it out: scalars, vectors, arrays and
+/// (unpacked) structs.
+fn type_layout(types: &std::collections::HashMap<&str, &str>, t: &str) -> Option<(u64, u64)> {
+    if let Some(l) = scalar_layout(t) {
+        return Some(l);
+    }
+    if let Some(c) = regex!(r"^\[(\d+) x (.+)\]$").captures(t) {
+        let (size, align) = type_layout(types, &c[2])?;
+        return Some((c[1].parse::<u64>().ok()? * size, align));
+    }
+    let fields = crate::text::split_args(types.get(t)?);
+    let (mut size, mut align) = (0u64, 1u64);
+    for f in &fields {
+        let (s, a) = type_layout(types, f)?;
+        size = size.div_ceil(a) * a + s;
+        align = align.max(a);
+    }
+    Some((size.div_ceil(align) * align, align))
+}
+
+/// Stores initialising `ptr` (a `ty`, aligned to `align`) with the constant `value`: what
+/// clang's emitStoresForConstant makes of an aggregate of at most 64 bytes when the address
+/// keeps its type (clang 15 passes it as an i8*, so copies from a constant instead): a
+/// store per scalar or vector, through a GEP per struct field or array element. None for
+/// a shape it doesn't know.
+#[allow(clippy::too_many_arguments)]
+fn split_constant_stores(out: &mut String, types: &std::collections::HashMap<&str, &str>, ind: &str, p: &str, ptr: &str, ty: &str, value: &str, align: u64) -> Option<()> {
+    let whole = matches!(value, "zeroinitializer" | "undef" | "poison");
+    // the elements' types and values, and the GEP's indices
+    let (elems, struct_ty): (Vec<(String, String)>, bool) = if let Some(c) = regex!(r"^\[(\d+) x (.+)\]$").captures(ty) {
+        let (count, elem) = (c[1].parse::<usize>().ok()?, c[2].to_string());
+        let values: Vec<String> = if whole {
+            vec![value.to_string(); count]
+        } else {
+            let inner = value.strip_prefix('[')?.strip_suffix(']')?;
+            crate::text::split_args(inner).iter().map(|v| v.strip_prefix(&format!("{elem} ")).map(str::to_string)).collect::<Option<_>>()?
+        };
+        (values.into_iter().map(|v| (elem.clone(), v)).collect(), false)
+    } else if let Some(fields) = types.get(ty) {
+        let fields = crate::text::split_args(fields);
+        let values: Vec<(String, String)> = if whole {
+            fields.iter().map(|f| (f.clone(), value.to_string())).collect()
+        } else {
+            let inner = value.strip_prefix("{ ")?.strip_suffix(" }")?;
+            crate::text::split_args(inner).iter().map(|v| typed(v).map(|(t, x)| (t.to_string(), x.to_string()))).collect::<Option<_>>()?
+        };
+        if values.len() != fields.len() || values.iter().zip(&fields).any(|((t, _), f)| t != f) {
+            return None;
+        }
+        (values, true)
+    } else {
+        // a scalar or vector: one store
+        scalar_layout(ty)?;
+        *out += &format!("{ind}store {ty} {value}, {ty}* {ptr}, align {align}\n");
+        return Some(());
+    };
+    let mut offset = 0u64;
+    for (i, (t, v)) in elems.iter().enumerate() {
+        let (size, a) = type_layout(types, t)?;
+        offset = offset.div_ceil(a) * a;
+        let at = if offset == 0 { align } else { align.min(1 << offset.trailing_zeros()) };
+        let e = format!("{p}.{i}");
+        let index = if struct_ty { format!("i32 0, i32 {i}") } else { format!("i64 0, i64 {i}") };
+        *out += &format!("{ind}{e} = getelementptr inbounds {ty}, {ty}* {ptr}, {index}\n");
+        split_constant_stores(out, types, ind, &e, &e, t, v, at)?;
+        offset += size;
+    }
+    Some(())
 }
 
 /// Local arrays of pointers into an address space (`device const half *pm[NQ];`): codegen's
@@ -2198,6 +2310,16 @@ mod tests {
         let out = vector_compares_as_bools(ir);
         assert!(out.contains("%s = zext <4 x i1> %c to <4 x i32>"), "{out}");
         assert!(out.contains("%t = sext <4 x i1> %m to <4 x i32>"), "{out}");
+    }
+
+    #[test]
+    fn small_constant_structs_are_stored_field_by_field() {
+        let ir = "%struct.P = type { i32, bfloat }\n%struct.Q = type { %struct.P, [2 x i8] }\n@__const.f.p = private unnamed_addr constant %struct.P { i32 0, bfloat 0xR7F80 }, align 4\n@__const.g.q = private unnamed_addr constant %struct.Q { %struct.P zeroinitializer, [2 x i8] c\"\\01\\02\" }, align 4\n@__const.h.q = private unnamed_addr constant %struct.Q { %struct.P { i32 3, bfloat 0xR0000 }, [2 x i8] [i8 1, i8 2] }, align 4\ndefine void @f() {\n  %p = alloca %struct.P, align 4\n  %0 = bitcast %struct.P* %p to i8*\n  call void @llvm.memcpy.p0i8.p0i8.i64(i8* align 4 %0, i8* align 4 bitcast (%struct.P* @__const.f.p to i8*), i64 8, i1 false)\n  ret void\n}\ndefine void @g() {\n  %q = alloca %struct.Q, align 4\n  %0 = bitcast %struct.Q* %q to i8*\n  call void @llvm.memcpy.p0i8.p0i8.i64(i8* align 4 %0, i8* align 4 bitcast (%struct.Q* @__const.g.q to i8*), i64 12, i1 false)\n  ret void\n}\ndefine void @h() {\n  %q = alloca %struct.Q, align 4\n  %0 = bitcast %struct.Q* %q to i8*\n  call void @llvm.memcpy.p0i8.p0i8.i64(i8* align 4 %0, i8* align 4 bitcast (%struct.Q* @__const.h.q to i8*), i64 12, i1 false)\n  ret void\n}\n";
+        let out = constant_inits(ir);
+        assert!(out.contains("  %__ci1.0 = getelementptr inbounds %struct.P, %struct.P* %p, i32 0, i32 0\n  store i32 0, i32* %__ci1.0, align 4\n  %__ci1.1 = getelementptr inbounds %struct.P, %struct.P* %p, i32 0, i32 1\n  store bfloat 0xR7F80, bfloat* %__ci1.1, align 4\n"), "{out}");
+        // (a string initialiser isn't one of its shapes: the copy stays)
+        assert!(out.contains("bitcast (%struct.Q* @__const.g.q to i8*)"), "{out}");
+        assert!(out.contains("  %__ci3.0.1 = getelementptr inbounds %struct.P, %struct.P* %__ci3.0, i32 0, i32 1\n  store bfloat 0xR0000, bfloat* %__ci3.0.1, align 4\n  %__ci3.1 = getelementptr inbounds %struct.Q, %struct.Q* %q, i32 0, i32 1\n  %__ci3.1.0 = getelementptr inbounds [2 x i8], [2 x i8]* %__ci3.1, i64 0, i64 0\n  store i8 1, i8* %__ci3.1.0, align 4\n  %__ci3.1.1 = getelementptr inbounds [2 x i8], [2 x i8]* %__ci3.1, i64 0, i64 1\n  store i8 2, i8* %__ci3.1.1, align 1\n"), "{out}");
     }
 
     #[test]
