@@ -1193,6 +1193,50 @@ pub fn disjoint_memmoves(ir: &str) -> String {
     out
 }
 
+/// A method's `this` as Xcode's front end has it: `noundef` alone, on the definition and on
+/// the calls (binary.metal's LogAddExp and Power, which O2 leaves uninlined; the calls'
+/// `nonnull` is the optimiser's, from the object's alloca). Clang 15's ConstructAttributeList
+/// gives an instance method's `this` nonnull, align and dereferenceable too.
+pub fn this_attrs(ir: &str) -> String {
+    let attr = regex!(r" (?:nonnull|align \d+|dereferenceable(?:_or_null)?\(\d+\))");
+    let def = regex!(r#"(?m)^(define [^@\n]*@("?[\w.$]+"?)\()((?:[^,()]|\(\d+\))*? %this)([,)])"#);
+    let methods: BTreeSet<String> = def.captures_iter(ir).filter(|c| attr.is_match(&c[3])).map(|c| c[2].to_string()).collect();
+    if methods.is_empty() {
+        return ir.to_string();
+    }
+    let ir = def.replace_all(ir, |c: &Captures| format!("{}{}{}", &c[1], attr.replace_all(&c[3], ""), &c[4]));
+    regex!(r#"(?m)^(\s+(?:%[\w.]+ = )?(?:tail )?call [^@\n]*@("?[\w.$]+"?)\()((?:[^,()]|\(\d+\))*)"#)
+        .replace_all(&ir, |c: &Captures| if methods.contains(&c[2]) { format!("{}{}", &c[1], attr.replace_all(&c[3], "")) } else { c[0].to_string() })
+        .to_string()
+}
+
+/// A threadgroup variable declared in a function that isn't a stage's (an entry point's body,
+/// `stages`) is an error, as
+/// Xcode has it (probes8 q27f: "variables in the threadgroup address space cannot be declared
+/// in a non-qualified function"). Each variable is `@_ZZ<function's encoding>E<length><name>`.
+pub fn threadgroup_outside_stages(ir: &str, stages: &[String]) -> Result<(), String> {
+    let stages: BTreeSet<&str> = stages.iter().map(String::as_str).collect();
+    // (one in a template function is linkonce_odr, which threadgroup_statics leaves with its section mark)
+    for c in regex!(r#"(?m)^@_ZZ([\w$]+) = [^\n]*?(?:addrspace\(3\) global|section "msl\.threadgroup")"#).captures_iter(ir) {
+        let all = &c[1];
+        // the split whose length prefix is the rest's length (a discriminator `_<n>` aside)
+        let Some((enc, name)) = all.match_indices('E').rev().find_map(|(i, _)| {
+            let rest = &all[i + 1..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            let len: usize = rest[..digits].parse().ok()?;
+            let ident = regex!(r"_\d*_?$").replace(&rest[digits..], "");
+            (ident.len() == len || rest.len() - digits == len).then(|| (&all[..i], rest[digits..digits + len.min(rest.len() - digits)].to_string()))
+        }) else {
+            continue;
+        };
+        let function = format!("_Z{enc}");
+        if !stages.contains(function.as_str()) && ir.contains(&format!("@{function}(")) {
+            return Err(format!("variables in the threadgroup address space cannot be declared in a non-qualified function: `{name}` in {function}"));
+        }
+    }
+    Ok(())
+}
+
 /// A shift's amount taken modulo its operand's width (`and` with width - 1), as Xcode's
 /// front end has every `<<` and `>>` (binary.metal's shift kernels: `and i32 %b, 31`
 /// on the promoted int, `and i64 %b, 63`): clang does it for OpenCL only (OpenCL 6.3j,
@@ -2431,6 +2475,24 @@ mod tests {
         assert!(out.contains("  call void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %t"), "{out}");
         assert!(out.contains("  call void @llvm.memmove.p1i8.p1i8.i64("), "{out}");
         assert!(out.contains("declare void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* noalias nocapture writeonly, i8 addrspace(1)* noalias nocapture readonly, i64, i1 immarg) #1\n"), "{out}");
+    }
+
+    #[test]
+    fn this_is_noundef_alone() {
+        let ir = "define linkonce_odr float @_ZN1AclEf(%struct.A* noundef nonnull align 1 dereferenceable(1) %this, float noundef %x) #1 align 2 {\n  ret float %x\n}\ndefine void @k(%struct.A* %a, float* noundef nonnull align 4 dereferenceable(4) %p) {\n  %y = call noundef float @_ZN1AclEf(%struct.A* noundef nonnull align 1 dereferenceable(1) %a, float noundef 1.0) #2\n  %z = call float @f(float* noundef nonnull align 4 dereferenceable(4) %p)\n  ret void\n}\n";
+        let out = this_attrs(ir);
+        assert!(out.contains("@_ZN1AclEf(%struct.A* noundef %this, float noundef %x) #1 align 2 {"), "{out}");
+        assert!(out.contains("call noundef float @_ZN1AclEf(%struct.A* noundef %a, float noundef 1.0) #2"), "{out}");
+        assert!(out.contains("@f(float* noundef nonnull align 4 dereferenceable(4) %p)"), "{out}");
+        assert!(out.contains("define void @k(%struct.A* %a, float* noundef nonnull align 4 dereferenceable(4) %p)"), "{out}");
+    }
+
+    #[test]
+    fn threadgroup_variables_only_in_stages() {
+        let ir = "@_ZZL1kPfE6shared = internal addrspace(3) global [16 x float] undef, align 4\n@_ZZ5pairsIfEvPKT_E1t = linkonce_odr dso_local global [32 x %struct.Pair] zeroinitializer, section \"msl.threadgroup\", comdat, align 4\ndefine internal void @_ZL1kPf(float* %p) {\n  ret void\n}\ndefine linkonce_odr void @_Z5pairsIfEvPKT_(float* %x) {\n  ret void\n}\n";
+        assert!(threadgroup_outside_stages(ir, &["_ZL1kPf".into(), "_Z5pairsIfEvPKT_".into()]).is_ok());
+        let e = threadgroup_outside_stages(ir, &["_ZL1kPf".into()]).unwrap_err();
+        assert!(e.contains("cannot be declared in a non-qualified function: `t` in _Z5pairsIfEvPKT_"), "{e}");
     }
 
     #[test]
