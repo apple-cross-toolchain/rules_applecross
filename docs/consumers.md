@@ -92,6 +92,15 @@ Without either, the fetch fails looking up `apple-sdks.invalid`. Once
 fetched, the archive is in the repository cache by its SHA-256 and neither is
 consulted again.
 
+The Linux sysroots rules_swift's C++ toolchains link against (its Ubuntu
+packages and their package index) come from snapshot.ubuntu.com alone. This
+repository keeps a copy of those files as the release
+`ubuntu-snapshot-20261001T000000Z`, and its own builds fall back to it through
+`tools/ubuntu-snapshot-mirror.cfg` (in `.bazelrc`). Bazel takes one
+`--downloader_config`, so a consumer that wants the same fallback copies those
+`rewrite` lines into its own config, beside any for the SDK archive. The files
+are the same, so Bazel's pinned checksums don't change.
+
 ### Ported tools newer than their release
 
 The toolchain downloads its ported Apple tools (the clean-room actool, ibtool
