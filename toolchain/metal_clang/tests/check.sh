@@ -1,6 +1,7 @@
 #!/bin/bash
 # check.sh CLANG: msl-semantics.patch's rules, with -fmsl-semantics and without it (ordinary C++, which the
-# patch leaves unchanged), by clang's -verify; and the IR of explicit half/bfloat casts. build.sh runs it.
+# patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
+# CLANG, llvm-mem-intrinsic-attrs.patch's remade calls. build.sh runs it.
 set -euo pipefail
 clang=${1:?usage: check.sh CLANG}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,4 +17,16 @@ if [ "$n_h2b" != 3 ] || [ "$n_b2h" != 2 ] || printf '%s\n' "$ir" | grep -qE 'fp(
   printf '%s\n' "$ir" >&2
   exit 1
 fi
+# the calls infer-address-spaces remakes keep their attributes, metadata and tail-call kind (group numbers aside)
+opt="$(dirname "$clang")/opt"
+ll=$("$opt" -S -passes=infer-address-spaces -assume-default-is-flat-addrspace "$here/infer-mem-attrs.ll" | sed -E 's/ #[0-9]+/ #N/')
+for want in '  tail call void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* noundef align 4 dereferenceable(16) %l, i8 addrspace(1)* noundef align 4 dereferenceable(16) %g, i64 16, i1 false) #N, !tbaa.struct !0, !home !2' \
+    '  call void @llvm.memmove.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %l, i8 addrspace(1)* align 4 %g, i64 16, i1 false) #N, !home !2' \
+    '  call void @llvm.memset.p3i8.i64(i8 addrspace(3)* align 4 %l, i8 0, i64 16, i1 false) #N, !home !2'; do
+  if ! printf '%s\n' "$ll" | grep -qxF "$want"; then
+    echo "check.sh: infer-address-spaces: no line $want" >&2
+    printf '%s\n' "$ll" >&2
+    exit 1
+  fi
+done
 echo "check.sh: ok"
