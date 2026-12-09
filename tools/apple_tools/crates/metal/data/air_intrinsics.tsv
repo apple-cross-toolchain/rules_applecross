@@ -1274,3 +1274,25 @@ air.load.device_coherent.volatile.i32.p1i32	i32	i32 addrspace(1)* noundef	mustpr
 air.store.device_coherent.volatile.i32.p1i32	void	i32, i32 addrspace(1)* noundef	mustprogress nofree nounwind willreturn
 air.load.system_coherent.i32.p1i32	i32	i32 addrspace(1)* nocapture noundef readonly	mustprogress nofree nounwind willreturn
 air.store.system_coherent.i32.p1i32	void	i32, i32 addrspace(1)* nocapture noundef writeonly	mustprogress nofree nounwind willreturn
+air.abs.s.i64	i64	i64	mustprogress nofree nosync nounwind readnone willreturn
+air.atomic.global.add.s.i32	i32	i32 addrspace(1)* nocapture, i32, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.local.add.u.i32	i32	i32 addrspace(3)* nocapture, i32, i32, i32, i1	mustprogress nounwind willreturn
+air.atomic.local.store.i32	void	i32 addrspace(3)* nocapture, i32, i32, i32, i1	mustprogress nounwind willreturn
+air.ctz.i64	i64	i64, i1	mustprogress nofree nosync nounwind readnone willreturn
+air.is_uniform.i1	i1	i1	mustprogress nofree nosync nounwind readnone willreturn
+air.is_uniform.i32	i1	i32	mustprogress nofree nosync nounwind readnone willreturn
+air.max.s.i64	i64	i64, i64	mustprogress nofree nosync nounwind readnone willreturn
+air.max.u.i16	i16	i16, i16	mustprogress nofree nosync nounwind readnone willreturn
+air.max.u.i64	i64	i64, i64	mustprogress nofree nosync nounwind readnone willreturn
+air.max.u.i8	i8	i8, i8	mustprogress nofree nosync nounwind readnone willreturn
+air.min.s.i64	i64	i64, i64	mustprogress nofree nosync nounwind readnone willreturn
+air.min.u.i16	i16	i16, i16	mustprogress nofree nosync nounwind readnone willreturn
+air.min.u.i64	i64	i64, i64	mustprogress nofree nosync nounwind readnone willreturn
+air.min.u.i8	i8	i8, i8	mustprogress nofree nosync nounwind readnone willreturn
+air.normalize_function_constant_predicate.i8	i8	i8	mustprogress nofree nosync nounwind readnone willreturn
+air.simd_ballot.i64	i64	i1	convergent mustprogress nounwind willreturn
+air.simd_shuffle.u.v2i32	<2 x i32>	<2 x i32>, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_and_fill_up.u.v2i32	<2 x i32>	<2 x i32>, <2 x i32>, i16, i16	convergent mustprogress nounwind willreturn
+air.simd_shuffle_down.u.v2i32	<2 x i32>	<2 x i32>, i16	convergent mustprogress nounwind willreturn
+air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f16.v64f32.v64f32	<64 x float>	<64 x half>, <64 x float>, <64 x float>	convergent mustprogress nounwind willreturn
+air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f32.v64f16.v64f32	<64 x float>	<64 x float>, <64 x half>, <64 x float>	convergent mustprogress nounwind willreturn
