@@ -1,0 +1,7 @@
+# Pins tools/check_download_mirrors.py skips: <file, * for any characters> <URL regex>  # why no copy is needed
+bazel_linux_packages+/MODULE.bazel snapshot\.ubuntu\.com/ubuntu/20250219T154000Z  # index_integrities, a dev_dependency
+bazel_linux_packages+/apt/private/integrities.bzl .  # those indexes' checksums, for bazel_linux_packages's own tests
+bazel_linux_packages+/apt/extensions.bzl .  # the default uri, used only by an apt tag without one; rules_swift's set one
+bazel_linux_packages+/e2e/* .  # bazel_linux_packages's own end-to-end tests
+bazel_linux_packages+/README.md .  # documentation
+bazel_linux_packages+/docs/* .  # documentation

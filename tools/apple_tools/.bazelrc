@@ -1,0 +1,2 @@
+# Pinned Ubuntu and Debian files: their own URLs, or this repository's copies when those services are down (../ubuntu-snapshot-mirror.cfg)
+common --downloader_config=../ubuntu-snapshot-mirror.cfg

@@ -92,14 +92,18 @@ Without either, the fetch fails looking up `apple-sdks.invalid`. Once
 fetched, the archive is in the repository cache by its SHA-256 and neither is
 consulted again.
 
-The Linux sysroots rules_swift's C++ toolchains link against (its Ubuntu
-packages and their package index) come from snapshot.ubuntu.com alone. This
-repository keeps a copy of those files as the release
-`ubuntu-snapshot-20261001T000000Z`, and its own builds fall back to it through
-`tools/ubuntu-snapshot-mirror.cfg` (in `.bazelrc`). Bazel takes one
-`--downloader_config`, so a consumer that wants the same fallback copies those
-`rewrite` lines into its own config, beside any for the SDK archive. The files
-are the same, so Bazel's pinned checksums don't change.
+Some of what the toolchain fetches is pinned at snapshot.ubuntu.com,
+snapshot.debian.org or launchpad.net alone: the Linux sysroots rules_swift's
+C++ toolchains link against (Ubuntu packages and their package index),
+rules_rs's zlib for its Linux rustc, the Swift host libraries, and a few more.
+This repository keeps a copy of every such file as a release per snapshot
+(`ubuntu-snapshot-<snapshot>`, `debian-snapshot-<snapshot>`) and one for
+launchpad's (`ubuntu-launchpad-files`), and its own builds fall back to them
+through `tools/ubuntu-snapshot-mirror.cfg` (in each workspace's `.bazelrc`).
+`tools/check-download-mirrors.sh`, run by CI, fails when a pinned file has no
+copy. Bazel takes one `--downloader_config`, so a consumer that wants the same
+fallback copies those `rewrite` lines into its own config, beside any for the
+SDK archive. The files are the same, so Bazel's pinned checksums don't change.
 
 ### Ported tools newer than their release
 
@@ -260,7 +264,7 @@ register_toolchains("@apple_cross_toolchain//linux:cc_toolchain")
 
 It then compiles and links all C and C++ for Linux too. Its sysroot is
 rules_swift's, which fetches Ubuntu's packages, and their index, from
-snapshot.ubuntu.com alone.
+snapshot.ubuntu.com alone (see above for this repository's copy).
 
 ## Swift toolchain settings
 
