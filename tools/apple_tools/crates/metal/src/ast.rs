@@ -62,7 +62,12 @@ fn annotations(n: &Node) -> Vec<String> {
 }
 
 fn msl_attrs(n: &Node) -> Vec<String> {
-    annotations(n).into_iter().filter_map(|a| a.strip_prefix("msl:").map(str::to_string)).collect()
+    annotations(n).into_iter().filter_map(|a| a.strip_prefix("msl:").map(str::to_string)).filter(|a| !a.starts_with("coherent(")).collect()
+}
+
+/// A buffer parameter's `coherent(system)` or `coherent(device)` (Metal 3.2): its scope.
+fn coherence(n: &Node) -> Option<String> {
+    annotations(n).into_iter().find_map(|a| regex!(r"^msl:coherent\((\w+)\)$").captures(&a).map(|c| c[1].to_string()))
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +78,8 @@ pub struct Param {
     pub attrs: Vec<String>,
     /// A field of a [[stage_in]] struct (after flattening).
     pub stage_in: bool,
+    /// `coherent(system)` or `coherent(device)` (Metal 3.2): the scope its loads and stores have.
+    pub coherent: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -142,7 +149,7 @@ fn params(n: &Node) -> Vec<Param> {
         .filter(|p| p.kind == "ParmVarDecl")
         .filter_map(|p| {
             let (name, ty, desugared) = decl(&p.rest)?;
-            Some(Param { name, ty, desugared, attrs: msl_attrs(p), stage_in: false })
+            Some(Param { name, ty, desugared, attrs: msl_attrs(p), stage_in: false, coherent: coherence(p) })
         })
         .collect()
 }
@@ -233,7 +240,7 @@ fn walk(n: &Node, ns: &str, instances: &[Instance], specs: &HashMap<String, Stri
                     .filter(|f| f.kind == "FieldDecl")
                     .filter_map(|f| {
                         let (name, ty, desugared) = decl(&f.rest)?;
-                        Some(Param { name, ty, desugared, attrs: msl_attrs(f), stage_in: false })
+                        Some(Param { name, ty, desugared, attrs: msl_attrs(f), stage_in: false, coherent: None })
                     })
                     .collect();
                 if let Some(c) = regex!(r" (?:struct|class) (\w+) definition").captures(&k.rest) {

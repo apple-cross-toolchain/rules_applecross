@@ -58,6 +58,12 @@ __MSL_VEC(char) __MSL_VEC(uchar) __MSL_VEC(short) __MSL_VEC(ushort) __MSL_VEC(in
 typedef __bf16 bfloat;  // see the note on bfloat below
 __MSL_VEC(long) __MSL_VEC(ulong) __MSL_VEC(half) __MSL_VEC(float) __MSL_VEC(bfloat)
 
+// the memory scopes' values, which Metal's headers define in every version (probes7 q24c)
+#define __METAL_MEMORY_SCOPE_THREAD__ 0
+#define __METAL_MEMORY_SCOPE_THREADGROUP__ 1
+#define __METAL_MEMORY_SCOPE_DEVICE__ 2
+#define __METAL_MEMORY_SCOPE_SYSTEM__ 3
+#define __METAL_MEMORY_SCOPE_SIMDGROUP__ 4
 namespace metal {
 template <class T, int N> using __vector = T __attribute__((ext_vector_type(N)));
 template <class T> struct __elem { typedef T type; static constexpr int n = 1; };
@@ -165,6 +171,12 @@ template <class V, class A, class B, class... R> __attribute__((always_inline)) 
     __vpart<V, 0> v; return __vchain(v, a, b, r...);
   }
 }
+// `T(a, b, ...)` or `T x(a, b, ...)` through a name the rewriter can't tell a vector by (a dependent alias,
+// `typedef typename BaseMMAFrag<...>::frag_type frag_t` in MLX): MSL's vector constructor for a vector, else T's own
+// (its arguments by value, decayed as a constructor call's would be: an array, a threadgroup one, is its pointer)
+template <class T, class... A> __attribute__((always_inline)) constexpr T __construct(A... a) {
+  if constexpr (__elem<T>::n > 1) return __vec<T>(a...); else return T(a...);
+}
 
 enum class mem_flags { mem_none = 0, mem_device = 1, mem_threadgroup = 2, mem_texture = 4, mem_threadgroup_imageblock = 8, mem_object_data = 16 };
 // flags combined (`mem_flags::mem_device | mem_flags::mem_threadgroup`)
@@ -219,7 +231,36 @@ __attribute__((always_inline)) inline void discard_fragment() { __air_discard_fr
 extern "C" bool __air_is_function_constant_defined(__MSL_CONSTANT void *) __AIR("air.is_function_constant_defined");
 
 // ---- atomics (observed: air.atomic.global.<op>.<u|s>.i32(ptr, value, order, scope 2, 0, volatile))
-enum memory_order { memory_order_relaxed = 0 };
+enum memory_order {
+  memory_order_relaxed = 0,
+#if __METAL_VERSION__ >= 320
+  // Metal 3.2: seq_cst (5); acquire, release and acq_rel aren't MSL's even on 26 (probes7 q24d)
+  memory_order_seq_cst = 5,
+#endif
+};
+#if __METAL_VERSION__ >= 320
+// Metal 3.2's thread scopes and fence (probes7 q24, 3.2 and 4.0 alike; not in 3.1): atomic_thread_fence is
+// air.atomic.fence(flags, order, scope), the scope device's when none is given; system's (3) has no enumerator, only
+// __METAL_MEMORY_SCOPE_SYSTEM__ (MLX's fence.metal casts it)
+enum thread_scope { thread_scope_thread = 0, thread_scope_threadgroup = 1, thread_scope_device = 2, thread_scope_simdgroup = 4 };
+extern "C" void __air_atomic_fence(int, int, int) __AIR("air.atomic.fence");
+__attribute__((always_inline)) inline void atomic_thread_fence(mem_flags f, memory_order o, thread_scope s = thread_scope_device) { __air_atomic_fence(int(f), int(o), int(s)); }
+// Metal 3.2's os_log (metal_logging): without -fmetal-enable-logging, which rules_applecross's metal doesn't take,
+// Xcode emits nothing for it, neither the log object nor its calls (probes7 q26)
+// (nothing of it reaches the IR, so it holds nothing; its constructor isn't constexpr, so a log object at program
+// scope has a dynamic initialiser, which the optimiser removes, leaving an empty llvm.global_ctors as Xcode's does)
+struct __os_log_default_t {};
+struct os_log {
+  os_log(constant char *, constant char *) constant {}
+  constexpr os_log(__os_log_default_t) constant {}
+#define __MSL_OS_LOG_LEVEL(f) \
+  template <class... A> __attribute__((always_inline)) void f(constant char *, A...) const thread {} \
+  template <class... A> __attribute__((always_inline)) void f(constant char *, A...) const constant {}
+  __MSL_OS_LOG_LEVEL(log) __MSL_OS_LOG_LEVEL(log_debug) __MSL_OS_LOG_LEVEL(log_info) __MSL_OS_LOG_LEVEL(log_error) __MSL_OS_LOG_LEVEL(log_fault)
+#undef __MSL_OS_LOG_LEVEL
+};
+constant os_log os_log_default{__os_log_default_t{}};
+#endif
 template <class T> struct _atomic { T __s; };
 template <class T> using atomic = _atomic<T>;
 typedef _atomic<uint> atomic_uint;

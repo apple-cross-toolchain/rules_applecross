@@ -49,6 +49,12 @@ macro_rules! regex {
 /// annotations); `mangle`: the one of those for Xcode's mangled names.
 pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Result<Rewritten, String> {
     let mut r = Rewritten::default();
+    // Metal 3.2's `coherent(system)` / `coherent(device)` on a buffer: an annotation the AST pass reads
+    // (ir::coherent_accesses then makes its loads and stores AIR's coherent ones)
+    // (`device` is a macro, expanded by now: to an address space, or to nothing)
+    let src = &replace_all(src, regex!(r"\bcoherent\s*\(\s*(system|device|__attribute__\(\(address_space\(1\)\)\)|)\s*\)"), |c| {
+        format!("__MSL_ATTR(\"msl:coherent({})\")", if &c[1] == "system" { "system" } else { "device" })
+    });
     let mut s = attributes(src);
     // the AST pass reads instances' signatures alone: their bodies, in address spaces our
     // stdlib's flat functions don't take, would make the specializations invalid
@@ -528,6 +534,8 @@ fn typed_casts(src: &str) -> String {
     let mut names: BTreeSet<String> = BTreeSet::new();
     // (the typedefs' and aliases' names, which take MSL's vector constructor `T(a, b)` too)
     let mut vectors: BTreeSet<String> = BTreeSet::new();
+    // (and those that may be a vector or a class: metal::__construct, which tells them apart)
+    let mut dependent: BTreeSet<String> = BTreeSet::new();
     // (names from the user's source only: a type parameter of our headers' can be a user's class)
     let ours = our_header_spans(src);
     for c in regex!(r"\btemplate\s*<([^<>]*)>").captures_iter(src) {
@@ -541,16 +549,27 @@ fn typed_casts(src: &str) -> String {
     // (a typedef's or alias's name only when it names a vector or a matrix, or a dependent
     // type that may be one: `using q4_t = typename value_type_4<q_t>::type` in llama.cpp)
     let vector = regex!(r"\b(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)[234](?:x[234])?\b|ext_vector_type|__vector<|\bmatrix<|\bvec<|\btypename\b|::type\b");
+    // (a vector for certain, which takes MSL's vector constructor: not a dependent name, which may be a
+    // class, `using loader_a_t = typename ...` in MLX's steel kernels)
+    let certain = regex!(r"\b(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)[234]\b|ext_vector_type|__vector<|\bvec<");
     for c in regex!(r"\btypedef\s+([^;{}()]*?)\b([A-Za-z_]\w*)\s*;").captures_iter(src) {
         if vector.is_match(&c[1]) && !in_spans(&ours, c.get(0).unwrap().start()) {
             names.insert(c[2].to_string());
-            vectors.insert(c[2].to_string());
+            if certain.is_match(&c[1]) && !regex!(r"\btypename\b|::").is_match(&c[1]) {
+                vectors.insert(c[2].to_string());
+            } else {
+                dependent.insert(c[2].to_string());
+            }
         }
     }
     for c in regex!(r"\busing\s+([A-Za-z_]\w*)\s*=\s*([^;]*);").captures_iter(src) {
         if vector.is_match(&c[2]) && !in_spans(&ours, c.get(0).unwrap().start()) {
             names.insert(c[1].to_string());
-            vectors.insert(c[1].to_string());
+            if certain.is_match(&c[2]) && !regex!(r"\btypename\b|::").is_match(&c[2]) {
+                vectors.insert(c[1].to_string());
+            } else {
+                dependent.insert(c[1].to_string());
+            }
         }
     }
     // (MSL's own vector and matrix names have rewrites of their own)
@@ -615,26 +634,32 @@ fn typed_casts(src: &str) -> String {
         let close = balanced(b, open, b'(', b')');
         let inner = &src[open + 1..close - 1];
         let n = split_args(inner).len();
-        if inner.trim().is_empty() || (n != 1 && !vectors.contains(&c[1])) {
+        if inner.trim().is_empty() || (n != 1 && !vectors.contains(&c[1]) && !dependent.contains(&c[1])) {
             continue;
         }
         out.push_str(&src[pos..m.start()]);
         if n == 1 {
             out.push_str(&format!("metal::__cast<{}>({})", &c[1], inner.trim()));
-        } else {
-            // `frag_t(float(a), float(b))` (MLX's quantized.h)
+        } else if vectors.contains(&c[1]) {
             out.push_str(&format!("metal::__vec<{}>({})", &c[1], inner.trim()));
+        } else {
+            // `frag_t(float(a), float(b))` (MLX's quantized.h, frag_t a dependent alias)
+            out.push_str(&format!("metal::__construct<{}>({})", &c[1], inner.trim()));
         }
         pos = close;
     }
     out.push_str(&src[pos..]);
     // and the declarations `frag_t a(x, y);` (MLX's quantized.h)
-    if vectors.is_empty() {
-        return out;
+    let mut out = out;
+    for (set, ctor) in [(&vectors, "metal::__vec"), (&dependent, "metal::__construct")] {
+        if set.is_empty() {
+            continue;
+        }
+        let alts: Vec<String> = set.iter().map(|n| regex::escape(n)).collect();
+        let decl = Regex::new(&format!(r"\b({})\s+([A-Za-z_]\w*)\s*\(", alts.join("|"))).unwrap();
+        out = direct_init_of(&out, &decl, |t| format!("{ctor}<{t}>"));
     }
-    let alts: Vec<String> = vectors.iter().map(|n| regex::escape(n)).collect();
-    let decl = Regex::new(&format!(r"\b({})\s+([A-Za-z_]\w*)\s*\(", alts.join("|"))).unwrap();
-    direct_init_of(&out, &decl, |t| format!("metal::__vec<{t}>"))
+    out
 }
 
 fn vector_casts(src: &str) -> String {
@@ -1114,6 +1139,14 @@ mod tests {
     fn vec_of_t_constructs_but_names_no_conversion_operator() {
         let out = replace_vec_ctors("struct C { operator vec<T, 2>() const { return vec<T, 2>(a, b); } };");
         assert!(out.contains("operator vec<T, 2>() const { return metal::__vec<metal::vec<T, 2>>(a, b); }"), "{out}");
+    }
+
+    #[test]
+    fn a_dependent_alias_constructs_whatever_it_names() {
+        // MLX's steel kernels: `using loader_a_t = typename gemm_kernel::loader_a_t;` names a class
+        let out = typed_casts("template <typename T> struct G { using loader_a_t = typename T::loader_a_t; void f() { loader_a_t loader_a(a, b, c); x = loader_a_t(a, b); } };");
+        assert!(out.contains("loader_a_t loader_a = metal::__construct<loader_a_t>(a, b, c);"), "{out}");
+        assert!(out.contains("x = metal::__construct<loader_a_t>(a, b);"), "{out}");
     }
 
     #[test]

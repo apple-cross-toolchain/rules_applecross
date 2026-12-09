@@ -94,7 +94,12 @@ by LLVM 15, the last LLVM with the typed pointers AIR uses, with headers of our 
 from Xcode's output for our own shaders. The shaders work, and many are
 Xcode's bytes, but not yet all, so the compile stays relaxed until it matches
 Xcode across a measured corpus. Only that config (its `--@rules_applecross//toolchain:relax_metal`)
-fetches LLVM 15, from toolchains_llvm. String
+fetches LLVM 15: our build of its clang ([toolchain/metal_clang](toolchain/metal_clang/README.md)),
+through toolchains_llvm. Not supported: MetalPerformancePrimitives
+(`#include <MetalPerformancePrimitives/...>`, a framework of the Metal SDK's), and so MLX's `*_nax`
+kernels, its optional fast paths for the newest GPUs. Build MLX's Metal library without them, with
+`MLX_METAL_NO_NAX` defined in its host code (or a deployment target below 26.2, where MLX builds and
+uses none): its regular kernels cover the same operations. String
 Catalogs compile as Xcode compiles them; the few it can't yet reproduce, it
 refuses unless `--config=relax_xcstrings`
 ([docs/clean-room/xcstringstool.md](docs/clean-room/xcstringstool.md)). Each

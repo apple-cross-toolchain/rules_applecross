@@ -66,13 +66,6 @@ pub fn to_air(ir: &str, x: &Inputs) -> Result<String, String> {
         let params = x.types.flat_params(f);
         let names: Vec<String> = split_args(&sig).iter().map(|a| a.rsplit(' ').next().unwrap().to_string()).collect();
         let used: Vec<bool> = names.iter().map(|n| Regex::new(&format!(r"{}\b", regex::escape(n))).unwrap().is_match(&body)).collect();
-        let mut descs = Vec::new();
-        for (k, p) in params.iter().enumerate() {
-            let u = *used.get(k).unwrap_or(&true);
-            descs.push(if p.stage_in { d.stage_in(k, p, &f.stage, u) } else { d.argument(k, p, u).map_err(|e| format!("{e} (parameter {} of {}: '{}', desugared '{}')", p.name, f.name, p.ty, p.desugared))? });
-        }
-        let def = Regex::new(&format!(r"(?m)^define ([^@]*?) ?@{}\(", regex::escape(&f.name))).unwrap();
-        let fty = regex!(r"^(?:(?:dso_local|local_unnamed_addr|noundef|zeroext|signext) )*").replace(&def.captures(&ir).unwrap()[1], "").to_string();
         let argtys: Vec<String> = split_args(&sig)
             .iter()
             .map(|a| {
@@ -80,6 +73,25 @@ pub fn to_air(ir: &str, x: &Inputs) -> Result<String, String> {
                 a.rsplit_once(" %").map(|(t, _)| t.to_string()).unwrap_or(a.to_string())
             })
             .collect();
+        let mut descs = Vec::new();
+        for (k, p) in params.iter().enumerate() {
+            let u = *used.get(k).unwrap_or(&true);
+            // a parameter clang names only through dependent names, `device const vec<typename
+            // Traits<float2, float2>::scalar_T, 2> *` (MLX's fft), has its type from the IR's
+            let resolved;
+            let p = match argtys.get(k).and_then(|t| ir_pointee_type(t)) {
+                Some(t) if p.ty.contains("typename ") => {
+                    let mut q = p.clone();
+                    q.desugared = t;
+                    resolved = q;
+                    &resolved
+                }
+                _ => p,
+            };
+            descs.push(if p.stage_in { d.stage_in(k, p, &f.stage, u) } else { d.argument(k, p, u).map_err(|e| format!("{e} (parameter {} of {}: '{}', desugared '{}')", p.name, f.name, p.ty, p.desugared))? });
+        }
+        let def = Regex::new(&format!(r"(?m)^define ([^@]*?) ?@{}\(", regex::escape(&f.name))).unwrap();
+        let fty = regex!(r"^(?:(?:dso_local|local_unnamed_addr|noundef|zeroext|signext) )*").replace(&def.captures(&ir).unwrap()[1], "").to_string();
         let mut extra = String::new();
         let mut fn_attrs = String::new();
         for a in &f.attrs {
@@ -324,3 +336,26 @@ fn readnone_calls(ir: &str) -> String {
         .to_string()
 }
 
+
+/// A buffer parameter's type from its IR type, for the floating-point element types IR
+/// names unambiguously: `<2 x float> addrspace(1)*` is `float __attribute__((ext_vector_type(2))) *`.
+fn ir_pointee_type(t: &str) -> Option<String> {
+    let c = regex!(r"^(?:<(\d+) x (float|half|bfloat)>|(float|half|bfloat))(?: addrspace\(\d\))?\*$").captures(t.trim())?;
+    Some(match (c.get(1), c.get(2), c.get(3)) {
+        (Some(n), Some(e), _) => format!("{} __attribute__((ext_vector_type({}))) *", e.as_str(), n.as_str()),
+        (_, _, Some(e)) => format!("{} *", e.as_str()),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod ir_type_tests {
+    use super::*;
+
+    #[test]
+    fn a_buffers_floating_type_from_its_ir_type() {
+        assert_eq!(ir_pointee_type("<2 x float> addrspace(1)*").as_deref(), Some("float __attribute__((ext_vector_type(2))) *"));
+        assert_eq!(ir_pointee_type("half addrspace(3)*").as_deref(), Some("half *"));
+        assert_eq!(ir_pointee_type("i32 addrspace(1)*"), None);
+    }
+}
