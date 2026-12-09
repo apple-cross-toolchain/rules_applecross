@@ -60,8 +60,17 @@ pub fn to_air(ir: &str, x: &Inputs) -> Result<String, String> {
         }
     }
     let mut stages: Vec<(&str, Vec<String>)> = vec![("kernel", vec![]), ("vertex", vec![]), ("fragment", vec![])];
+    // each function's text by name, found once (a search of the whole module per entry point was
+    // quadratic: MLX's modules have thousands); the entry points' edits go in after, each to its own
+    let index: std::collections::HashMap<String, (usize, usize)> = crate::text::functions(&ir)
+        .into_iter()
+        // (with the newline after its `}`, which find_define reads as the body's end)
+        .filter_map(|(s, e)| regex!(r#"^define [^@\n]*@([\w.$]+)\("#).captures(&ir[s..e]).map(|c| (c[1].to_string(), (s, (e + 1).min(ir.len())))))
+        .collect();
+    let mut edits: std::collections::HashMap<String, (String, String, String)> = std::collections::HashMap::new();
     for f in &x.program.functions {
-        let (sig, body) = find_define(&ir, &f.name).ok_or_else(|| format!("no function {} in the IR", f.name))?;
+        let text = index.get(&f.name).map(|&(s, e)| &ir[s..e]).ok_or_else(|| format!("no function {} in the IR", f.name))?;
+        let (sig, body) = find_define(text, &f.name).ok_or_else(|| format!("no function {} in the IR", f.name))?;
         let (sig, body) = (sig.to_string(), body.to_string());
         let params = x.types.flat_params(f);
         let names: Vec<String> = split_args(&sig).iter().map(|a| a.rsplit(' ').next().unwrap().to_string()).collect();
@@ -90,8 +99,8 @@ pub fn to_air(ir: &str, x: &Inputs) -> Result<String, String> {
             };
             descs.push(if p.stage_in { d.stage_in(k, p, &f.stage, u) } else { d.argument(k, p, u).map_err(|e| format!("{e} (parameter {} of {}: '{}', desugared '{}')", p.name, f.name, p.ty, p.desugared))? });
         }
-        let def = Regex::new(&format!(r"(?m)^define ([^@]*?) ?@{}\(", regex::escape(&f.name))).unwrap();
-        let fty = regex!(r"^(?:(?:dso_local|local_unnamed_addr|noundef|zeroext|signext) )*").replace(&def.captures(&ir).unwrap()[1], "").to_string();
+        let head = regex!(r"^define ([^@]*?) ?@").captures(text).map(|c| c[1].to_string()).unwrap_or_default();
+        let fty = regex!(r"^(?:(?:dso_local|local_unnamed_addr|noundef|zeroext|signext) )*").replace(&head, "").to_string();
         let mut extra = String::new();
         let mut fn_attrs = String::new();
         for a in &f.attrs {
@@ -119,12 +128,18 @@ pub fn to_air(ir: &str, x: &Inputs) -> Result<String, String> {
             // no extension attributes on an entry point's parameters
             args[k] = args[k].replace(" zeroext", "").replace(" signext", "");
         }
-        ir = ir.replacen(&format!("@{}({})", f.name, sig), &format!("@{}({})", f.name, args.join(", ")), 1);
-        if !fn_attrs.is_empty() {
-            let def = Regex::new(&format!(r"(?m)^(define [^@]*@{}\(.*\).*?)( \{{)$", regex::escape(&f.name))).unwrap();
-            ir = def.replace(&ir, |c: &regex::Captures| format!("{}{fn_attrs}{}", &c[1], &c[2])).to_string();
-        }
+        edits.insert(f.name.clone(), (sig, args.join(", "), fn_attrs));
     }
+    ir = crate::text::map_functions(&ir, |t| {
+        let Some(name) = regex!(r#"^define [^@\n]*@([\w.$]+)\("#).captures(t).map(|c| c[1].to_string()) else { return t.to_string() };
+        let Some((sig, args, fn_attrs)) = edits.get(&name) else { return t.to_string() };
+        let t = t.replacen(&format!("@{name}({sig})"), &format!("@{name}({args})"), 1);
+        if fn_attrs.is_empty() {
+            return t;
+        }
+        let def = Regex::new(&format!(r"(?m)^(define [^@]*@{}\(.*\).*?)( \{{)$", regex::escape(&name))).unwrap();
+        def.replace(&t, |c: &regex::Captures| format!("{}{fn_attrs}{}", &c[1], &c[2])).to_string()
+    });
     // function constants: name the initializers as Xcode does
     let mut fcnodes = Vec::new();
     let mut constants: Vec<&ConstantEntry> = x.constants.iter().collect();

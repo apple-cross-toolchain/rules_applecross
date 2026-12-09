@@ -18,11 +18,64 @@ macro_rules! regex {
 }
 
 /// Each function declaration's (name, mangled name, type) in a JSON AST dump, in order.
+/// `decls` of clang's JSON AST as it's read, keeping only what isn't scanned yet (an MLX source's AST
+/// is hundreds of megabytes, which read whole and copied came to gigabytes).
+pub fn decls_from(mut r: impl std::io::Read) -> std::io::Result<Vec<(String, String, String)>> {
+    let kind = regex!(r#""kind": "(?:FunctionDecl|CXXMethodDecl)","#);
+    let triple = regex!(r#""name": "([^"]*)",\s*"mangledName": "([^"]*)",\s*"type": \{\s*"qualType": "((?:[^"\\]|\\.)*)""#);
+    let (mut out, mut buf, mut chunk) = (Vec::new(), String::new(), vec![0u8; 1 << 20]);
+    let mut pending: Vec<u8> = Vec::new();
+    let mut eof = false;
+    while !eof {
+        let n = r.read(&mut chunk)?;
+        eof = n == 0;
+        pending.extend_from_slice(&chunk[..n]);
+        // (whole UTF-8 characters only; the rest waits for the next read)
+        let valid = match std::str::from_utf8(&pending) {
+            Ok(t) => t.len(),
+            Err(e) if eof || e.error_len().is_some() => {
+                buf.push_str(&String::from_utf8_lossy(&pending));
+                pending.clear();
+                0
+            }
+            Err(e) => e.valid_up_to(),
+        };
+        buf.push_str(std::str::from_utf8(&pending[..valid]).unwrap());
+        pending.drain(..valid);
+        let mut pos = 0;
+        while let Some(k) = kind.find_at(&buf, pos) {
+            // a function's triple, whole: before the end of what's read (its closing quote may be the last byte), or at the end
+            match triple.captures_at(&buf, k.end()) {
+                Some(c) if eof || c.get(0).unwrap().end() < buf.len() => {
+                    out.push((c[1].to_string(), c[2].to_string(), c[3].replace("\\\"", "\"")));
+                    pos = c.get(0).unwrap().end();
+                }
+                _ => {
+                    pos = k.start();
+                    break;
+                }
+            }
+        }
+        // what's scanned goes; a kind not found yet may begin in the last bytes
+        let keep_from = if kind.find_at(&buf, pos).is_some() { pos } else { pos.max(buf.len().saturating_sub(64)) };
+        let keep_from = (0..=keep_from).rev().find(|&i| buf.is_char_boundary(i)).unwrap_or(0);
+        buf.drain(..keep_from);
+    }
+    Ok(out)
+}
+
 pub fn decls(json: &str) -> Vec<(String, String, String)> {
-    regex!(r#""kind": "(?:FunctionDecl|CXXMethodDecl)",[\s\S]*?"name": "([^"]*)",\s*"mangledName": "([^"]*)",\s*"type": \{\s*"qualType": "((?:[^"\\]|\\.)*)""#)
-        .captures_iter(json)
-        .map(|c| (c[1].to_string(), c[2].to_string(), c[3].replace("\\\"", "\"")))
-        .collect()
+    // each function's kind, then the first name, mangled name and type after it (one regex spanning
+    // both, `[\s\S]*?` between, took minutes on MLX's ASTs)
+    let kind = regex!(r#""kind": "(?:FunctionDecl|CXXMethodDecl)","#);
+    let triple = regex!(r#""name": "([^"]*)",\s*"mangledName": "([^"]*)",\s*"type": \{\s*"qualType": "((?:[^"\\]|\\.)*)""#);
+    let (mut out, mut pos) = (Vec::new(), 0);
+    while let Some(k) = kind.find_at(json, pos) {
+        let Some(c) = triple.captures_at(json, k.end()) else { break };
+        out.push((c[1].to_string(), c[2].to_string(), c[3].replace("\\\"", "\"")));
+        pos = c.get(0).unwrap().end();
+    }
+    out
 }
 
 /// The address space of each parameter of a function type that is a pointer or
@@ -154,18 +207,40 @@ pub fn apply(ir: &str, renames: &HashMap<String, String>) -> String {
 /// function that isn't static (`_ZZ9tg_reduce...E6shared`): we make the stage
 /// functions (`stages`, `_ZL...`) static.
 pub fn kernel_statics(ir: &str, stages: &[String]) -> String {
-    let mut out = ir.to_string();
-    for s in stages {
-        if let Some(enc) = s.strip_prefix("_ZL") {
-            out = out.replace(&format!("@_ZZL{enc}E"), &format!("@_ZZ{enc}E"));
-        }
+    // all at once, in the stages' order (leftmost-first, as replacing one stage after another did):
+    // a whole-module replace per stage was quadratic on MLX's thousands
+    let encs: Vec<&str> = stages.iter().filter_map(|s| s.strip_prefix("_ZL")).collect();
+    if encs.is_empty() {
+        return ir.to_string();
     }
-    out
+    let alts: Vec<String> = encs.iter().map(|e| regex::escape(&format!("@_ZZL{e}E"))).collect();
+    let re = regex::RegexBuilder::new(&alts.join("|")).size_limit(1 << 30).dfa_size_limit(1 << 28).build().unwrap();
+    re.replace_all(ir, |c: &regex::Captures| format!("@_ZZ{}", &c[0][5..])).to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decls_read_as_a_stream_are_decls() {
+        let mut json = String::new();
+        for i in 0..2000 {
+            json.push_str(&format!("{{\n  \"kind\": \"FunctionDecl\",\n  \"loc\": {{}},\n  \"name\": \"f{i}\",\n  \"mangledName\": \"_Z2f{i}v\",\n  \"type\": {{\n    \"qualType\": \"void (const char *\\\"q\\\", int)\"\n  }}\n}},\n{{\n  \"kind\": \"VarDecl\",\n  \"name\": \"v{i}\"\n}},\n"));
+        }
+        struct Slow<'a>(&'a [u8], usize);
+        impl std::io::Read for Slow<'_> {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.1.min(b.len()).min(self.0.len());
+                b[..n].copy_from_slice(&self.0[..n]);
+                self.0 = &self.0[n..];
+                Ok(n)
+            }
+        }
+        for step in [1, 7, 64, 1 << 20] {
+            assert_eq!(decls_from(Slow(json.as_bytes(), step)).unwrap(), decls(&json), "{step}");
+        }
+    }
 
     #[test]
     fn a_kernels_statics_follow_its_name() {

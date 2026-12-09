@@ -59,24 +59,33 @@ pub fn renumber_types(ir: &str) -> String {
 /// internal addrspace(3) global [16 x float] undef`), each use cast to the flat
 /// pointer codegen has (inferring address spaces takes the casts away).
 pub fn threadgroup_statics(ir: &str) -> Result<String, String> {
-    let defs: Vec<(String, String, String)> = regex!(r#"(?m)^@([\w.$]+) = internal global (.*) [^ ,]+, section "msl\.threadgroup", align (\d+)$"#)
-        .captures_iter(ir)
-        .map(|c| (c[1].to_string(), c[2].to_string(), c[3].to_string()))
-        .collect();
-    let mut out = ir.to_string();
-    for (name, ty, align) in defs {
-        // MSL gives a threadgroup variable no initializer: a constructor that runs is one we can't place
-        if out.contains(&format!("@_ZGV{}", &name[2..])) {
-            return Err(format!("threadgroup variable {name} needs a constructor run"));
-        }
-        out = Regex::new(&format!(r#"(?m)^@{} = internal global .*, section "msl\.threadgroup", align \d+$"#, regex::escape(&name)))
-            .unwrap()
-            .replace(&out, format!("@{name} = internal addrspace(3) global {ty} undef, align {align}").as_str())
-            .to_string();
-        let uses = Regex::new(&format!(r"{}\* @{}\b", regex::escape(&ty), regex::escape(&name))).unwrap();
-        out = uses.replace_all(&out, format!("{ty}* addrspacecast ({ty} addrspace(3)* @{name} to {ty}*)").as_str()).to_string();
+    // (in one pass over the module: MLX's have hundreds of these variables)
+    let def = regex!(r#"(?m)^@([\w.$]+) = internal global (.*) [^ ,]+, section "msl\.threadgroup", align (\d+)$"#);
+    let defs: std::collections::HashMap<String, String> = def.captures_iter(ir).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    if defs.is_empty() {
+        return Ok(ir.to_string());
     }
-    Ok(out)
+    // MSL gives a threadgroup variable no initializer: a constructor that runs is one we can't place
+    let guards: BTreeSet<&str> = regex!(r"@_ZGV([\w.$]+)").captures_iter(ir).map(|c| c.get(1).unwrap().as_str()).collect();
+    if let Some(name) = defs.keys().filter(|n| n.len() > 2 && guards.contains(&n[2..])).min() {
+        return Err(format!("threadgroup variable {name} needs a constructor run"));
+    }
+    let out = replace_all(ir, def, |c: &Captures| format!("@{} = internal addrspace(3) global {} undef, align {}", &c[1], &c[2], &c[3]));
+    // each use `<type>* @name`: the variable through a cast to the flat space
+    let (mut res, mut pos) = (String::with_capacity(out.len()), 0);
+    for c in regex!(r"\* @([\w.$]+)").captures_iter(&out) {
+        let (m, name) = (c.get(0).unwrap(), &c[1]);
+        let Some(ty) = defs.get(name) else { continue };
+        if !out[..m.start()].ends_with(ty.as_str()) {
+            continue;
+        }
+        let start = m.start() - ty.len();
+        res.push_str(&out[pos..start]);
+        res.push_str(&format!("{ty}* addrspacecast ({ty} addrspace(3)* @{name} to {ty}*)"));
+        pos = m.end();
+    }
+    res.push_str(&out[pos..]);
+    Ok(res)
 }
 
 /// A null among a flat pointer phi's or select's values whose others all come from one
@@ -350,36 +359,53 @@ fn global_type(rest: &str) -> &str {
 /// Before opt: inline everything into the entry points (address spaces are
 /// inferred within one function), and put program-scope constants in address space 2.
 pub fn prepare_flat(ir: &str, entries: &[String], stages: &[String]) -> String {
-    let mut ir = replace_all(ir, regex!(r"(?m)^(define [^{]*\)[^{#]*)(#\d+)?\s*\{$"), |c| {
-        let is_entry = entries.iter().any(|e| c[1].contains(&format!("@{e}(")));
+    // (sets and one pass each: per function and per global over the whole module was quadratic on MLX's)
+    let entries: std::collections::HashSet<&str> = entries.iter().map(String::as_str).collect();
+    let stages: std::collections::HashSet<&str> = stages.iter().map(String::as_str).collect();
+    let noinline: BTreeSet<String> = regex!(r"(?m)^attributes #(\d+) = \{ (.*) \}$").captures_iter(ir).filter(|a| a[2].split(' ').any(|x| x == "noinline")).map(|a| a[1].to_string()).collect();
+    let ir = replace_all(ir, regex!(r"(?m)^(define [^{]*\)[^{#]*)(#\d+)?\s*\{$"), |c| {
         // the user's functions are inlined as Xcode's inliner decides (their stage functions always)
         let name = regex!(r#"@("?[\w.$]+"?)\("#).captures(&c[1]).map(|n| n[1].to_string()).unwrap_or_default();
-        if crate::abi::is_user(&name) && !stages.contains(&name) {
+        let is_entry = entries.contains(name.as_str());
+        if crate::abi::is_user(&name) && !stages.contains(name.as_str()) {
             return c[0].to_string();
         }
         // the user's [[noinline]] stays a call
-        let noinline = c.get(2).is_some_and(|g| regex!(r"(?m)^attributes #(\d+) = \{ (.*) \}$").captures_iter(ir).any(|a| a[1] == g.as_str()[1..] && a[2].split(' ').any(|x| x == "noinline")));
+        let noinline = c.get(2).is_some_and(|g| noinline.contains(&g.as_str()[1..]));
         if is_entry || noinline {
             c[0].to_string()
         } else {
             format!("{}alwaysinline {} {{", &c[1], c.get(2).map(|m| m.as_str()).unwrap_or(""))
         }
     });
-    let globals: Vec<(String, String, String, String, String, String, String)> = regex!(r"(?m)^@([\w.$]+) = ((?:internal |private |dso_local )*)((?:unnamed_addr |local_unnamed_addr )*)(constant|global) (.*?), align (\d+)$")
-        .captures_iter(&ir)
-        .map(|c| (c[0].to_string(), c[1].to_string(), c[2].to_string(), c[3].to_string(), c[4].to_string(), c[5].to_string(), c[6].to_string()))
-        .collect();
-    for (whole, name, link, ua, kind, rest, align) in globals {
-        if name.starts_with("llvm.") || name.starts_with("__msl_") || rest.starts_with("addrspace(") {
+    let def = regex!(r"(?m)^@([\w.$]+) = ((?:internal |private |dso_local )*)((?:unnamed_addr |local_unnamed_addr )*)(constant|global) (.*?), align (\d+)$");
+    let constant = |name: &str, rest: &str| !(name.starts_with("llvm.") || name.starts_with("__msl_") || rest.starts_with("addrspace("));
+    let types: std::collections::HashMap<String, String> = def.captures_iter(&ir).filter(|c| constant(&c[1], &c[5])).map(|c| (c[1].to_string(), global_type(&c[5]).to_string())).collect();
+    if types.is_empty() {
+        return ir;
+    }
+    let ir = replace_all(&ir, def, |c| {
+        if !constant(&c[1], &c[5]) {
+            return c[0].to_string();
+        }
+        format!("@{} = {}{}addrspace(2) {} {}, align {}", &c[1], &c[2], &c[3], &c[4], &c[5], &c[6])
+    });
+    // each use `<type>*<attributes> @name`: the global through a cast to the flat space
+    // (the whole name: `@.str` isn't `@.str.1`'s start)
+    let (mut res, mut pos) = (String::with_capacity(ir.len()), 0);
+    for c in regex!(r"\*((?: (?:noundef|nonnull|readonly|nocapture|align \d+|dereferenceable\(\d+\)))*) @([\w.$]+)([^\w.$]|$)").captures_iter(&ir) {
+        let (m, name) = (c.get(0).unwrap(), &c[2]);
+        let Some(ty) = types.get(name) else { continue };
+        if !ir[..m.start()].ends_with(ty.as_str()) || m.start() - ty.len() < pos {
             continue;
         }
-        let ty = global_type(&rest).to_string();
-        ir = ir.replace(&whole, &format!("@{name} = {link}{ua}addrspace(2) {kind} {rest}, align {align}"));
-        // (the whole name: `@.str` isn't `@.str.1`'s start)
-        let re = Regex::new(&format!(r"{}\*((?: (?:noundef|nonnull|readonly|nocapture|align \d+|dereferenceable\(\d+\)))*) @{}([^\w.$]|$)", regex::escape(&ty), regex::escape(&name))).unwrap();
-        ir = replace_all(&ir, &re, |u| format!("{ty}*{} addrspacecast ({ty} addrspace(2)* @{name} to {ty}*){}", &u[1], &u[2]));
+        let start = m.start() - ty.len();
+        res.push_str(&ir[pos..start]);
+        res.push_str(&format!("{ty}*{} addrspacecast ({ty} addrspace(2)* @{name} to {ty}*){}", &c[1], &c[3]));
+        pos = m.end();
     }
-    ir
+    res.push_str(&ir[pos..]);
+    res
 }
 
 /// Tag each call to a user's function with the function it's written in
@@ -1000,6 +1026,70 @@ pub fn constant_loads_invariant(ir: &str) -> String {
 /// lifetime markers, say) is declared after it, where ours, a wrapper after the file,
 /// came after its stage function's.
 pub fn entries_at_stages(ir: &str, home: &std::collections::HashMap<String, String>) -> String {
+    // The text as gaps and functions (each with the attributes comment above it, if any), split
+    // once; each entry's move is made on that list, as the text edit it stands for would be
+    // (re-splitting the whole module for each entry was quadratic: MLX's have thousands).
+    enum Part {
+        Gap(String),
+        Fn(usize),
+    }
+    let fns = crate::text::functions(ir);
+    let with_comment = |s: usize| -> usize {
+        let prev = ir[..s.saturating_sub(1)].rfind('\n').map_or(0, |i| i + 1);
+        if s > 0 && ir[prev..s].starts_with("; Function Attrs:") { prev } else { s }
+    };
+    let mut texts: Vec<&str> = Vec::new();
+    let mut names: Vec<Option<String>> = Vec::new();
+    let mut parts: Vec<Part> = Vec::new();
+    let mut pos = 0;
+    for &(s, e) in &fns {
+        let s = with_comment(s).max(pos);
+        parts.push(Part::Gap(ir[pos..s].to_string()));
+        names.push(regex!(r#"^(?:; Function Attrs:[^\n]*\n)?define [^@\n]*@("?[\w.$]+"?)\("#).captures(&ir[s..e]).map(|c| c[1].to_string()));
+        parts.push(Part::Fn(texts.len()));
+        texts.push(&ir[s..e]);
+        pos = e;
+    }
+    parts.push(Part::Gap(ir[pos..].to_string()));
+    let entries: std::collections::BTreeSet<&String> = home.values().collect();
+    for e in entries {
+        let at = |parts: &[Part], want: &dyn Fn(&str) -> bool| parts.iter().position(|p| matches!(p, Part::Fn(i) if names[*i].as_deref().is_some_and(|n| want(n))));
+        let Some(ei) = at(&parts, &|n| n == e.as_str()) else { continue };
+        let Some(ai) = at(&parts, &|n| home.get(n) == Some(e)) else { continue };
+        if ai > ei {
+            continue;
+        }
+        // the entry goes, and the newlines after it; then it goes before the first function it's home to
+        let moved = parts.remove(ei);
+        // (the newlines run on through gaps left empty by earlier moves)
+        let mut k = ei;
+        while let Some(Part::Gap(g)) = parts.get_mut(k) {
+            *g = g.trim_start_matches('\n').to_string();
+            if !g.is_empty() {
+                break;
+            }
+            k += 1;
+        }
+        parts.insert(ai, Part::Gap("\n\n".to_string()));
+        parts.insert(ai, moved);
+    }
+    let mut out = String::with_capacity(ir.len() + 2 * entries_len(home));
+    for p in &parts {
+        match p {
+            Part::Gap(g) => out.push_str(g),
+            Part::Fn(i) => out.push_str(texts[*i]),
+        }
+    }
+    out
+}
+
+fn entries_len(home: &std::collections::HashMap<String, String>) -> usize {
+    home.values().collect::<std::collections::BTreeSet<_>>().len()
+}
+
+#[cfg(test)]
+fn entries_at_stages_by_text(ir: &str, home: &std::collections::HashMap<String, String>) -> String {
+
     let mut ir = ir.to_string();
     let entries: std::collections::BTreeSet<&String> = home.values().collect();
     for e in entries {
@@ -1938,6 +2028,19 @@ pub fn coherent_accesses(ir: &str, coherent: &[(String, usize, String, bool)]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entries_move_as_the_text_edits_did() {
+        let ir = "; ModuleID\n\n; Function Attrs: a\ndefine void @u1() {\n  ret void\n}\n\ndeclare void @x()\n\n; Function Attrs: b\ndefine void @k1() {\n  ret void\n}\n\ndefine void @u2() {\n  ret void\n}\n\n\ndefine void @k2() {\n  ret void\n}\ndefine void @u3() {\n  ret void\n}\n\ndefine void @k3() {\n  ret void\n}\n\nattributes #0 = { }\n";
+        let mut home = std::collections::HashMap::new();
+        for (u, k) in [("u1", "k1"), ("u2", "k2"), ("u3", "k1"), ("k1", "k1"), ("u3x", "k3")] {
+            home.insert(u.to_string(), k.to_string());
+        }
+        assert_eq!(entries_at_stages(ir, &home), entries_at_stages_by_text(ir, &home));
+        home.insert("k2".into(), "k2".into());
+        home.insert("u1".into(), "k2".into());
+        assert_eq!(entries_at_stages(ir, &home), entries_at_stages_by_text(ir, &home));
+    }
 
     #[test]
     fn a_coherent_buffers_loads_and_stores_are_airs() {
