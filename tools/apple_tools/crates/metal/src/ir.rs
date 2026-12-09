@@ -56,7 +56,7 @@ pub fn renumber_types(ir: &str) -> String {
 
 /// A kernel's threadgroup variables, statics in rewrite::threadgroup_locals' section:
 /// in address space 3 with no initial value, as Xcode's (`@_ZZ<kernel>E6shared =
-/// internal addrspace(3) global [16 x float] undef`), each use cast to the flat
+/// internal addrspace(3) global [16 x float] undef`; one of structs zeroed), each use cast to the flat
 /// pointer codegen has (inferring address spaces takes the casts away).
 pub fn threadgroup_statics(ir: &str) -> Result<String, String> {
     // (in one pass over the module: MLX's have hundreds of these variables)
@@ -70,7 +70,12 @@ pub fn threadgroup_statics(ir: &str) -> Result<String, String> {
     if let Some(name) = defs.keys().filter(|n| n.len() > 2 && guards.contains(&n[2..])).min() {
         return Err(format!("threadgroup variable {name} needs a constructor run"));
     }
-    let out = replace_all(ir, def, |c: &Captures| format!("@{} = internal addrspace(3) global {} undef, align {}", &c[1], &c[2], &c[3]));
+    // (one of structs zero-initialised: Xcode's are, all 422 in the corpus' iOS 17 modules
+    // and probes8 q27c-e, where its 8167 of scalars and vectors are undef)
+    let out = replace_all(ir, def, |c: &Captures| {
+        let init = if c[2].trim_start_matches(|ch: char| ch == '[' || ch.is_ascii_digit() || ch == ' ' || ch == 'x').starts_with('%') { "zeroinitializer" } else { "undef" };
+        format!("@{} = internal addrspace(3) global {} {init}, align {}", &c[1], &c[2], &c[3])
+    });
     // each use `<type>* @name`: the variable through a cast to the flat space
     let (mut res, mut pos) = (String::with_capacity(out.len()), 0);
     for c in regex!(r"\* @([\w.$]+)").captures_iter(&out) {
@@ -408,22 +413,53 @@ pub fn prepare_flat(ir: &str, entries: &[String], stages: &[String]) -> String {
     res
 }
 
-/// Tag each call to a user's function with the function it's written in
-/// (`home` maps our layers around an entry point's body to the entry point),
-/// for `nounwind_inlined_calls`.
+/// Tag each call to a user's function, and each memcpy, memmove and memset, with the
+/// function it's written in (`home` maps our layers around an entry point's body to
+/// the entry point), for `nounwind_inlined_calls`: Xcode's inliner marks an inlined
+/// copy's or fill's call too, not one left where it was written (probes8 q27a-d).
+/// A call already tagged keeps its tag: tagged again before the inliner's walk, a copy
+/// the optimiser has made since (SROA's) is at home where it is, as Xcode's inliner sees it.
 pub fn tag_user_calls(ir: &str, home: &std::collections::HashMap<String, String>) -> String {
     let defined: BTreeSet<String> = regex!(r#"(?m)^define [^\n]*?@("?[\w.$]+"?)\("#).captures_iter(ir).map(|c| c[1].to_string()).collect();
     map_functions(ir, |f| {
         let Some(name) = regex!(r#"@("?[\w.$]+"?)\("#).captures(f).map(|c| c[1].to_string()) else { return f.to_string() };
         let at = home.get(&name).cloned().unwrap_or(name);
         replace_all(f, regex!(r#"(?m)^(\s+(?:%[\w.]+ = )?(?:tail )?call [^@\n]*@("?[\w.$]+"?)\(.*)$"#), |c| {
-            if crate::abi::is_user(&c[2]) && defined.contains(&c[2]) {
+            if c[1].contains("!msl.home") {
+                c[0].to_string()
+            } else if crate::abi::is_user(&c[2]) && defined.contains(&c[2]) || regex!(r"^llvm\.mem(?:cpy|move|set)\.").is_match(&c[2]) {
                 format!("{}, !msl.home !{{!\"{}\"}}", &c[1], at.trim_matches('"'))
             } else {
                 c[0].to_string()
             }
         })
     })
+}
+
+/// The `tag_user_calls` tags of the memcpy, memmove and memset calls in `before`, put
+/// back on `after`'s: infer-address-spaces makes each call into a new one with its
+/// pointers' address spaces, in place, keeping its TBAA and scopes but not the tag.
+/// (Xcode's front end has the address spaces from the start: no copy is remade.)
+/// Matched in order; `after` as it is when the counts differ.
+pub fn carry_mem_tags(before: &str, after: &str) -> String {
+    let call = regex!(r"(?m)^\s+(?:tail )?call void @llvm\.mem(?:cpy|move|set)\..*$");
+    let home = regex!(r"!msl\.home (![0-9]+)");
+    let nodes: std::collections::HashMap<&str, &str> = regex!(r"(?m)^(![0-9]+) = (!\{![^}]*\})$").captures_iter(before).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
+    let tags: Vec<Option<String>> = call.find_iter(before).map(|m| home.captures(m.as_str()).and_then(|c| nodes.get(&c[1]).map(|n| n.to_string()))).collect();
+    if tags.len() != call.find_iter(after).count() || tags.iter().all(Option::is_none) {
+        return after.to_string();
+    }
+    let mut k = 0;
+    call.replace_all(after, |c: &Captures| {
+        let line = &c[0];
+        let tag = &tags[k];
+        k += 1;
+        match tag {
+            Some(t) if !line.contains("!msl.home") => format!("{line}, !msl.home {t}"),
+            _ => line.to_string(),
+        }
+    })
+    .to_string()
 }
 
 /// A call inlined from a function that can't unwind can't either: newer
@@ -1130,6 +1166,31 @@ pub fn vector_compares_as_bools(ir: &str) -> String {
         })
         .to_string()
     })
+}
+
+/// A memmove between two address spaces (device and threadgroup, say) as a memcpy:
+/// they're disjoint, so the copies can't overlap. Xcode's alias analysis knows that, and
+/// MemCpyOpt there forwards a copy through a temporary as a memcpy; LLVM 15 has nothing
+/// that knows it for spir64, so its MemCpyOpt makes a memmove (probes8 q27e).
+pub fn disjoint_memmoves(ir: &str) -> String {
+    let pair = regex!(r"@llvm\.memmove\.p([1-3])i8\.p([1-3])i8\.i(32|64)");
+    let spaces: BTreeSet<(String, String, String)> = pair.captures_iter(ir).filter(|c| c[1] != c[2]).map(|c| (c[1].to_string(), c[2].to_string(), c[3].to_string())).collect();
+    if spaces.is_empty() {
+        return ir.to_string();
+    }
+    let mut out = ir.to_string();
+    for (d, s, w) in spaces {
+        let (from, to) = (format!("@llvm.memmove.p{d}i8.p{s}i8.i{w}"), format!("@llvm.memcpy.p{d}i8.p{s}i8.i{w}"));
+        let declared = out.contains(&format!("declare void {to}("));
+        let decl = Regex::new(&format!(r"(?m)^declare void {}\(i8 addrspace\({d}\)\* nocapture writeonly, i8 addrspace\({s}\)\* nocapture readonly, (.*)$\n", regex::escape(&from))).unwrap();
+        out = if declared {
+            decl.replace(&out, "").to_string()
+        } else {
+            decl.replace(&out, format!("declare void {to}(i8 addrspace({d})* noalias nocapture writeonly, i8 addrspace({s})* noalias nocapture readonly, $1\n").as_str()).to_string()
+        };
+        out = out.replace(&format!("{from}("), &format!("{to}("));
+    }
+    out
 }
 
 /// A shift's amount taken modulo its operand's width (`and` with width - 1), as Xcode's
@@ -2356,6 +2417,23 @@ mod tests {
     }
 
     #[test]
+    fn mem_tags_survive_a_remade_copy() {
+        let before = "define void @k() {\n  call void @llvm.memcpy.p0i8.p1i8.i64(i8* align 4 %a, i8 addrspace(1)* align 4 %b, i64 16, i1 false), !tbaa.struct !3, !msl.home !7\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n  ret void\n}\n!7 = !{!\"h\"}\n";
+        let after = "define void @k() {\n  call void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %a, i8 addrspace(1)* align 4 %b, i64 16, i1 false), !tbaa.struct !3\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n  ret void\n}\n";
+        let out = carry_mem_tags(before, after);
+        assert!(out.contains("i64 16, i1 false), !tbaa.struct !3, !msl.home !{!\"h\"}\n  call void @llvm.memset.p0i8.i64(i8* align 4 %c, i8 0, i64 16, i1 false)\n"), "{out}");
+    }
+
+    #[test]
+    fn a_memmove_between_spaces_is_a_memcpy() {
+        let ir = "define void @k(i8 addrspace(3)* %t, i8 addrspace(1)* %x, i8 addrspace(1)* %y) {\n  call void @llvm.memmove.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %t, i8 addrspace(1)* align 4 %x, i64 16, i1 false)\n  call void @llvm.memmove.p1i8.p1i8.i64(i8 addrspace(1)* align 4 %y, i8 addrspace(1)* align 4 %x, i64 16, i1 false)\n  ret void\n}\n\n; Function Attrs: argmemonly nocallback nofree nounwind willreturn\ndeclare void @llvm.memmove.p3i8.p1i8.i64(i8 addrspace(3)* nocapture writeonly, i8 addrspace(1)* nocapture readonly, i64, i1 immarg) #1\n";
+        let out = disjoint_memmoves(ir);
+        assert!(out.contains("  call void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* align 4 %t"), "{out}");
+        assert!(out.contains("  call void @llvm.memmove.p1i8.p1i8.i64("), "{out}");
+        assert!(out.contains("declare void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* noalias nocapture writeonly, i8 addrspace(1)* noalias nocapture readonly, i64, i1 immarg) #1\n"), "{out}");
+    }
+
+    #[test]
     fn shift_amounts_are_masked_to_the_width() {
         let ir = "define void @f(i32 %a, i32 %b, i64 %c, i64 %d, <2 x i32> %v, <2 x i32> %w) {\n  %shl = shl i32 %a, %b\n  %shr = ashr i64 %c, %d\n  %shr3 = lshr <2 x i32> %v, %w\n  %shl4 = shl i32 %a, 33\n  %shr5 = lshr <2 x i32> %v, <i32 1, i32 35>\n  %bf.shl = shl i32 %a, %b\n  ret void\n}\n";
         let out = shift_masks(ir);
@@ -2512,9 +2590,10 @@ mod tests {
 
     #[test]
     fn threadgroup_statics_are_in_address_space_3() {
-        let ir = "@_ZZL1kPfE6shared = internal global [16 x float] zeroinitializer, section \"msl.threadgroup\", align 4\n@_ZZL1kPfE4hits = internal global i32 0, section \"msl.threadgroup\", align 4\ndefine void @_ZL1kPf(float* %p) {\n  %a = getelementptr inbounds [16 x float], [16 x float]* @_ZZL1kPfE6shared, i64 0, i64 1\n  store i32 1, i32* @_ZZL1kPfE4hits, align 4\n  ret void\n}\n";
+        let ir = "@_ZZL1kPfE6shared = internal global [16 x float] zeroinitializer, section \"msl.threadgroup\", align 4\n@_ZZL1kPfE5pairs = internal global [4 x [2 x %struct.P]] zeroinitializer, section \"msl.threadgroup\", align 4\n@_ZZL1kPfE4hits = internal global i32 0, section \"msl.threadgroup\", align 4\ndefine void @_ZL1kPf(float* %p) {\n  %a = getelementptr inbounds [16 x float], [16 x float]* @_ZZL1kPfE6shared, i64 0, i64 1\n  store i32 1, i32* @_ZZL1kPfE4hits, align 4\n  ret void\n}\n";
         let out = threadgroup_statics(ir).unwrap();
         assert!(out.starts_with("@_ZZL1kPfE6shared = internal addrspace(3) global [16 x float] undef, align 4\n"), "{out}");
+        assert!(out.contains("@_ZZL1kPfE5pairs = internal addrspace(3) global [4 x [2 x %struct.P]] zeroinitializer, align 4\n"), "{out}");
         assert!(out.contains("[16 x float]* addrspacecast ([16 x float] addrspace(3)* @_ZZL1kPfE6shared to [16 x float]*), i64 0, i64 1"), "{out}");
         assert!(out.contains("store i32 1, i32* addrspacecast (i32 addrspace(3)* @_ZZL1kPfE4hits to i32*), align 4"), "{out}");
     }
@@ -2588,14 +2667,6 @@ pub fn splat_poison(ir: &str) -> String {
         }
     }
     out.join("\n") + if ir.ends_with('\n') { "\n" } else { "" }
-}
-
-/// A scalar access split from a struct copy keeps no !tbaa.struct in Xcode's
-/// modules (a packed vector's element, say).
-pub fn scalar_tbaa_struct(ir: &str) -> String {
-    regex!(r"(?m)^(\s+(?:%[\w.]+ = load (?:float|half|double|i\d+), |store (?:float|half|double|i\d+) ).*?), !tbaa\.struct !\d+")
-        .replace_all(ir, "$1")
-        .to_string()
 }
 
 /// Xcode lays out a packed vector (packed_float3 ...) as a bare array; ours is a
