@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""check_download_mirrors.py CFG ROOT...: every file pinned at snapshot.ubuntu.com, snapshot.debian.org or
-launchpad.net in the text files under the ROOTs (this repository's workspaces and their Bazel modules' sources, as
+"""check_download_mirrors.py CFG ROOT...: every file pinned at snapshot.ubuntu.com, snapshot.debian.org,
+launchpad.net or musl.libc.org in the text files under the ROOTs (this repository's workspaces and their Bazel modules' sources, as
 tools/check-download-mirrors.sh fetches them) has a copy this repository hosts: a rule of CFG
 (tools/ubuntu-snapshot-mirror.cfg, Bazel's --downloader_config) rewrites its URL to a GitHub release asset, and that
 asset exists. A pin given only as a snapshot's base URL (an apt `uri`, or a URL completed in Starlark) needs its
@@ -8,7 +8,7 @@ snapshot's release. Pins listed in tools/download-mirror-exclusions.txt, each wi
 what's missing and exits 1 if anything is. GITHUB_TOKEN, if set, authenticates the release lookups."""
 import json, os, re, sys, urllib.parse, urllib.request
 
-HOSTS = r"(?:snapshot\.ubuntu\.com/ubuntu/\d{8}T\d{6}Z|snapshot\.debian\.org/archive/debian/\d{8}T\d{6}Z|launchpad\.net/ubuntu/\+archive/primary/\+files)"
+HOSTS = r"(?:snapshot\.ubuntu\.com/ubuntu/\d{8}T\d{6}Z|snapshot\.debian\.org/archive/debian/\d{8}T\d{6}Z|launchpad\.net/ubuntu/\+archive/primary/\+files|musl\.libc\.org/releases)"
 PIN = re.compile(r"https?://(" + HOSTS + r"[^\s\"'<>)\],]*)")
 FILE = re.compile(r".*/[^/]+\.(?:deb|dsc|tar\.\w+)$|.*/Packages\.(?:xz|gz)$")
 ASSET = re.compile(r"github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/(.+)")
@@ -91,7 +91,7 @@ def main():
                 missing.append(f"{where}: {url}: no asset at {', '.join('github.com/' + c[1] + '/releases/download/' + c[2] + '/' + c[3] for c in copies)}")
         else:
             # a base URL: its snapshot's (or launchpad's) release, through the rule for a file there
-            probe = url.rstrip("/") + ("/x.deb" if "launchpad" in url else "/pool/main/x/x/x_1_all.deb")
+            probe = url.rstrip("/") + ("/x.deb" if "launchpad" in url else "/x.tar.gz" if "musl" in url else "/pool/main/x/x/x_1_all.deb")
             copies = [c for c in (ASSET.fullmatch(x) for x in rewrite(probe, rs)) if c]
             if not copies:
                 missing.append(f"{where}: {url}: no rule for files there")
