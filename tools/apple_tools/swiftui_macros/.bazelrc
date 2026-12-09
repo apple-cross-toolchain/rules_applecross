@@ -1,2 +1,2 @@
-# rules_swift's Linux sysroots: snapshot.ubuntu.com, or this repository's copy when that is down (../../ubuntu-snapshot-mirror.cfg)
+# Pinned Ubuntu and Debian files: their own URLs, or this repository's copies when those services are down (../../ubuntu-snapshot-mirror.cfg)
 common --downloader_config=../../ubuntu-snapshot-mirror.cfg

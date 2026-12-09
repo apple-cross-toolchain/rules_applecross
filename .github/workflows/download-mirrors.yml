@@ -1,0 +1,43 @@
+name: download-mirrors
+
+# Every file pinned at snapshot.ubuntu.com, snapshot.debian.org or launchpad.net in this repository's Bazel
+# workspaces and their modules has a copy in this repository's releases, which tools/ubuntu-snapshot-mirror.cfg falls
+# back to when those services are down (tools/check-download-mirrors.sh). Runs when a module, a pin or the mirror
+# changes, and weekly, in case a copy goes missing.
+on:
+  pull_request:
+    paths: &paths
+      - "**/MODULE.bazel"
+      - "**/MODULE.bazel.lock"
+      - "**/*.bzl"
+      - "**/.bazelrc"
+      - "**/.bazelversion"
+      - tools/ubuntu-snapshot-mirror.cfg
+      - tools/check_download_mirrors.py
+      - tools/check-download-mirrors.sh
+      - tools/download-mirror-exclusions.txt
+      - .github/workflows/download-mirrors.yml
+  push:
+    branches:
+      - main
+    paths: *paths
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that every pinned Ubuntu and Debian file has a copy
+        env:
+          # (release lookups: the API's limit without a token is 60 an hour)
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tools/check-download-mirrors.sh
