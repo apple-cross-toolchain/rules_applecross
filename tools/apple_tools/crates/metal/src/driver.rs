@@ -245,6 +245,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let entries: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
     // the user's functions as Xcode calls them (their stage functions are inlined into the entry points)
     let stages = crate::abi::stage_functions(&text, &entries);
+    ir::threadgroup_outside_stages(&text, &stages)?;
     // their statics (threadgroup variables) named in a function that isn't static, as Xcode's
     text = crate::mangle::kernel_statics(&text, &stages);
     // each entry point's own layers (our noalias copy, the user's stage function), for telling inlined calls
@@ -274,6 +275,8 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     };
     text = ir::entries_at_stages(&text, &home);
     text = crate::abi::lower(&text, &user, &stages);
+    // (after the ABI's lowering: `this` follows an sret parameter until then)
+    text = ir::this_attrs(&text);
     text = crate::air::vector_widths(&text, &stages);
     text = ir::prepare_flat(&text, &entries, &stages);
     text = ir::vector_tbaa(&text, &types.tbaa_struct_fields());
