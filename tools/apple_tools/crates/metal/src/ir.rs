@@ -1132,6 +1132,49 @@ pub fn vector_compares_as_bools(ir: &str) -> String {
     })
 }
 
+/// A shift's amount taken modulo its operand's width (`and` with width - 1), as Xcode's
+/// front end has every `<<` and `>>` (binary.metal's shift kernels: `and i32 %b, 31`
+/// on the promoted int, `and i64 %b, 63`): clang does it for OpenCL only (OpenCL 6.3j,
+/// its ConstrainShiftValue). Clang names the shifts it emits for the operators `%shl` and
+/// `%shr` (a bit-field's are `bf.*`); a constant amount is masked in place.
+pub fn shift_masks(ir: &str) -> String {
+    let mut out = String::with_capacity(ir.len() + ir.len() / 64);
+    for line in ir.split_inclusive('\n') {
+        let Some(c) = regex!(r"^(\s+)(%sh[lr]\d*) = (shl|ashr|lshr)((?: nuw| nsw| exact)*) (i\d+|<(\d+) x (i\d+)>) (%[\w.]+|-?\d+), (%[\w.]+|-?\d+|<[^>]*>|zeroinitializer)(.*)$").captures(line.trim_end_matches('\n')) else {
+            out += line;
+            continue;
+        };
+        let (ind, name, op, flags, ty, lhs, rhs, rest) = (&c[1], &c[2], &c[3], &c[4], &c[5], &c[8], &c[9], &c[10]);
+        let elem = c.get(7).map(|m| m.as_str()).unwrap_or(ty);
+        let width: u64 = elem[1..].parse().unwrap_or(0);
+        if !width.is_power_of_two() {
+            out += line;
+            continue;
+        }
+        let mask = width - 1;
+        let masked = if rhs.starts_with('%') {
+            let m = c.get(6).map(|n| format!("<{}>", vec![format!("{elem} {mask}"); n.as_str().parse().unwrap_or(0)].join(", "))).unwrap_or(mask.to_string());
+            out += &format!("{ind}{name}.mask = and {ty} {rhs}, {m}\n");
+            format!("{name}.mask")
+        } else if rhs == "zeroinitializer" {
+            rhs.to_string()
+        } else if let Some(lanes) = rhs.strip_prefix('<').and_then(|r| r.strip_suffix('>')) {
+            let lanes: Option<Vec<String>> = crate::text::split_args(lanes).iter().map(|l| l.strip_prefix(&format!("{elem} ")).and_then(|v| v.parse::<i64>().ok()).map(|v| format!("{elem} {}", v as u64 & mask))).collect();
+            match lanes {
+                Some(l) => format!("<{}>", l.join(", ")),
+                None => {
+                    out += line;
+                    continue;
+                }
+            }
+        } else {
+            (rhs.parse::<i64>().unwrap() as u64 & mask).to_string()
+        };
+        out += &format!("{ind}{name} = {op}{flags} {ty} {lhs}, {masked}{rest}\n");
+    }
+    out
+}
+
 /// Xcode's front end initialises a local aggregate from constants in place, where clang
 /// 15 copies it from a private constant (`@__const.f.v`): element by element (vectors
 /// whole, zeros too) or, when at most a quarter of more than 16 bytes isn't zero, a
@@ -2310,6 +2353,18 @@ mod tests {
         let out = vector_compares_as_bools(ir);
         assert!(out.contains("%s = zext <4 x i1> %c to <4 x i32>"), "{out}");
         assert!(out.contains("%t = sext <4 x i1> %m to <4 x i32>"), "{out}");
+    }
+
+    #[test]
+    fn shift_amounts_are_masked_to_the_width() {
+        let ir = "define void @f(i32 %a, i32 %b, i64 %c, i64 %d, <2 x i32> %v, <2 x i32> %w) {\n  %shl = shl i32 %a, %b\n  %shr = ashr i64 %c, %d\n  %shr3 = lshr <2 x i32> %v, %w\n  %shl4 = shl i32 %a, 33\n  %shr5 = lshr <2 x i32> %v, <i32 1, i32 35>\n  %bf.shl = shl i32 %a, %b\n  ret void\n}\n";
+        let out = shift_masks(ir);
+        assert!(out.contains("  %shl.mask = and i32 %b, 31\n  %shl = shl i32 %a, %shl.mask\n"), "{out}");
+        assert!(out.contains("  %shr.mask = and i64 %d, 63\n  %shr = ashr i64 %c, %shr.mask\n"), "{out}");
+        assert!(out.contains("  %shr3.mask = and <2 x i32> %w, <i32 31, i32 31>\n  %shr3 = lshr <2 x i32> %v, %shr3.mask\n"), "{out}");
+        assert!(out.contains("  %shl4 = shl i32 %a, 1\n"), "{out}");
+        assert!(out.contains("  %shr5 = lshr <2 x i32> %v, <i32 1, i32 3>\n"), "{out}");
+        assert!(out.contains("  %bf.shl = shl i32 %a, %b\n"), "{out}");
     }
 
     #[test]

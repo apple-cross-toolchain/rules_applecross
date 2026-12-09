@@ -228,6 +228,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     text = crate::bfloat::lower(&text)?;
     // (one pass at a time, each input dropped as its output is made: nested, every intermediate
     // module stayed alive to the statement's end)
+    text = ir::shift_masks(&text);
     text = ir::threadgroup_statics(&text)?;
     text = ir::vector_compares_as_bools(&text);
     text = ir::constant_inits(&text);
