@@ -29,18 +29,35 @@ pub fn is_user(name: &str) -> bool {
 
 /// The functions the entry points call: the user's stage functions, always inlined.
 pub fn stage_functions(ir: &str, entries: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    for e in entries {
-        if let Some((_, body)) = crate::text::find_define(ir, e) {
-            for c in regex!(r#"\bcall [^@]*@("?[\w.$]+"?)\("#).captures_iter(body) {
-                let n = c[1].to_string();
-                if is_user(&n) && !out.contains(&n) {
-                    out.push(n);
+    let mut seen = std::collections::HashSet::new();
+    stage_functions_each(ir, entries).into_iter().flatten().filter(|n| seen.insert(n.clone())).collect()
+}
+
+/// Each entry's user functions, as `stage_functions` gives them for that entry alone, from one
+/// index of the module's functions (a search of the whole module per entry was quadratic: MLX's
+/// modules have thousands of entries).
+pub fn stage_functions_each(ir: &str, entries: &[String]) -> Vec<Vec<String>> {
+    // (each with the newline after its `}`, which find_define reads as the body's end)
+    let index: std::collections::HashMap<&str, &str> = crate::text::functions(ir)
+        .into_iter()
+        .filter_map(|(s, e)| regex!(r#"^define [^@\n]*@([\w.$]+)\("#).captures(&ir[s..e]).map(|c| (c.get(1).unwrap().as_str(), &ir[s..(e + 1).min(ir.len())])))
+        .collect();
+    entries
+        .iter()
+        .map(|e| {
+            let mut out = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            if let Some((_, body)) = index.get(e.as_str()).and_then(|text| crate::text::find_define(text, e)) {
+                for c in regex!(r#"\bcall [^@]*@("?[\w.$]+"?)\("#).captures_iter(body) {
+                    let n = c[1].to_string();
+                    if is_user(&n) && seen.insert(n.clone()) {
+                        out.push(n);
+                    }
                 }
             }
-        }
-    }
-    out
+            out
+        })
+        .collect()
 }
 
 /// How one parameter changes.

@@ -23,6 +23,12 @@ use crate::{ast, ir};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// A tool's output as text, without a second copy where it's UTF-8 (clang's JSON AST of an MLX
+/// source is hundreds of megabytes).
+fn utf8(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
 /// Our MSL headers, written to a private directory for each run.
 const HEADERS: &[(&str, &str)] = &[
     ("metal_stdlib", include_str!("../include/metal_stdlib")),
@@ -169,7 +175,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // (every error: a fatal "too many errors" would leave the rest of the file unread)
     c.args(["-fsyntax-only", "-ferror-limit=0", "-Xclang", "-ast-dump", "-fno-color-diagnostics"]).arg(&cpp);
     let dump = c.output().map_err(|e| e.to_string())?;
-    let mut program = ast::program(&String::from_utf8_lossy(&dump.stdout), &ast_src.instances);
+    let mut program = ast::program(&utf8(dump.stdout), &ast_src.instances);
     if !program.unresolved.is_empty() {
         let errors: Vec<String> = String::from_utf8_lossy(&dump.stderr).lines().filter(|l| l.contains("error:")).take(3).map(str::to_string).collect();
         return Err(format!("[[host_name]] instances whose specialization didn't resolve: {}\n{}", program.unresolved.join(", "), errors.join("\n")));
@@ -180,7 +186,11 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         let mut c = Command::new(&clang);
         base(&mut c);
         c.args(["-fsyntax-only", "-ferror-limit=0", "-Xclang", "-ast-dump=json"]).arg(path);
-        Ok(crate::mangle::decls(&String::from_utf8_lossy(&c.output().map_err(|e| e.to_string())?.stdout)))
+        // (read as clang writes it: whole, an MLX source's AST came to gigabytes here)
+        let mut child = c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let decls = crate::mangle::decls_from(child.stdout.take().unwrap()).map_err(|e| e.to_string())?;
+        child.wait().map_err(|e| e.to_string())?;
+        Ok(decls)
     };
     // Xcode's names: from the source with explicit thread and const constant too
     let mangle_src = preprocess(true, true)?;
@@ -207,31 +217,42 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let named = tmp.0.join("out.0n.ll");
     run(Command::new(tool(o, "opt")).args(["-passes=instnamer", "-S", "-o"]).arg(&named).arg(&ll0))?;
     // AIR's data layout from the start: Xcode's optimiser works with its native integer widths
-    let text = regex::Regex::new(r#"target datalayout = ".*""#).unwrap().replace(&std::fs::read_to_string(&named).map_err(|e| e.to_string())?, format!("target datalayout = \"{}\"", crate::air::DATALAYOUT).as_str()).to_string();
+    let mut text = regex::Regex::new(r#"target datalayout = ".*""#).unwrap().replace(&std::fs::read_to_string(&named).map_err(|e| e.to_string())?, format!("target datalayout = \"{}\"", crate::air::DATALAYOUT).as_str()).to_string();
     // the stage functions are `used` so that the front end emits them where they stand (as
     // Xcode's emits the entry points), not after the file: what they call is declared in
     // Xcode's order; the list itself goes
     // and the C calling convention, Xcode's, from the start: GlobalOpt makes an internal function
     // called only directly fastcc, as Xcode's has it (probes/p48 helper_ni), only from C
-    let text = regex::Regex::new(r"(?m)^@llvm\.(?:compiler\.)?used = .*\n").unwrap().replace_all(&text, "").replace("spir_func ", "");
+    text = regex::Regex::new(r"(?m)^@llvm\.(?:compiler\.)?used = .*\n").unwrap().replace_all(&text, "").replace("spir_func ", "");
     // bfloat: Xcode's TBAA name, half<->bfloat conversions as AIR's, and never the old stand-in
-    let text = crate::bfloat::lower(&text)?;
-    let text = ir::direct_struct_returns(&ir::local_pointer_arrays(&ir::field_address_spaces(&ir::renumber_types(&ir::constant_inits(&ir::vector_compares_as_bools(&ir::threadgroup_statics(&text)?))), &program.records), &program.pointer_arrays), &types, &program.functions)?;
-    let (text, constants) = ir::function_constants(&ir::direct_returns(&ir::fp_markers(&text)));
-    let text = ir::order_constants(&text, &code.constants.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
-    let text = ir::samplers(&text, &code.samplers, air);
+    text = crate::bfloat::lower(&text)?;
+    // (one pass at a time, each input dropped as its output is made: nested, every intermediate
+    // module stayed alive to the statement's end)
+    text = ir::threadgroup_statics(&text)?;
+    text = ir::vector_compares_as_bools(&text);
+    text = ir::constant_inits(&text);
+    text = ir::renumber_types(&text);
+    text = ir::field_address_spaces(&text, &program.records);
+    text = ir::local_pointer_arrays(&text, &program.pointer_arrays);
+    text = ir::direct_struct_returns(&text, &types, &program.functions)?;
+    text = ir::fp_markers(&text);
+    text = ir::direct_returns(&text);
+    let (t, constants) = ir::function_constants(&text);
+    text = t;
+    text = ir::order_constants(&text, &code.constants.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
+    text = ir::samplers(&text, &code.samplers, air);
     let entries: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
     // the user's functions as Xcode calls them (their stage functions are inlined into the entry points)
     let stages = crate::abi::stage_functions(&text, &entries);
     // their statics (threadgroup variables) named in a function that isn't static, as Xcode's
-    let text = crate::mangle::kernel_statics(&text, &stages);
+    text = crate::mangle::kernel_statics(&text, &stages);
     // each entry point's own layers (our noalias copy, the user's stage function), for telling inlined calls
     // `constant` matrix globals Xcode initialises at run time, and the entry points whose stage functions read them
     let matrix_globals: Vec<String> = regex::Regex::new(r#"(?m)^@([\w.$]+) = internal (?:unnamed_addr )?(?:addrspace\(2\) )?(?:global|constant) %"struct\.metal::matrix(?:\.\d+)?""#).unwrap().captures_iter(&text).map(|c| c[1].to_string()).collect();
     let matrix_text = text.clone();
     let mut home: std::collections::HashMap<String, String> = Default::default();
-    for e in &entries {
-        for s in crate::abi::stage_functions(&text, std::slice::from_ref(e)) {
+    for (e, each) in entries.iter().zip(crate::abi::stage_functions_each(&text, &entries)) {
+        for s in each {
             home.entry(s).or_insert_with(|| e.clone());
         }
     }
@@ -250,8 +271,14 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         }
         d
     };
-    let text = crate::abi::lower(&ir::entries_at_stages(&text, &home), &user, &stages);
-    let text = intrinsics::apply(&ir::user_scalar_conversions(&ir::handle_tbaa(&ir::vector_tbaa(&ir::prepare_flat(&crate::air::vector_widths(&text, &stages), &entries, &stages), &types.tbaa_struct_fields()))));
+    text = ir::entries_at_stages(&text, &home);
+    text = crate::abi::lower(&text, &user, &stages);
+    text = crate::air::vector_widths(&text, &stages);
+    text = ir::prepare_flat(&text, &entries, &stages);
+    text = ir::vector_tbaa(&text, &types.tbaa_struct_fields());
+    text = ir::handle_tbaa(&text);
+    text = ir::user_scalar_conversions(&text);
+    text = intrinsics::apply(&text);
     let step = |input: &str, name: &str, passes: &[&str]| -> Result<String, String> {
         let i = tmp.0.join(format!("{name}.in.ll"));
         let out = tmp.0.join(format!("{name}.ll"));
@@ -269,24 +296,29 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let keep: std::collections::BTreeSet<String> = home.keys().cloned().collect();
     // the stage functions' blocks simplified first, as Xcode's early passes simplify its entry
     // point (the user's function); where each returns, for its place once inlined
-    let text = step(&ir::only_frontend_inlines(&ir::tag_user_calls(&text, &home), &keep), "fecfg", &["-passes=function(simplifycfg<bonus-inst-threshold=1;no-forward-switch-cond;no-switch-range-to-icmp;no-switch-to-lookup;keep-loops;no-hoist-common-insts;no-sink-common-insts>)"])?;
+    text = step(&ir::only_frontend_inlines(&ir::tag_user_calls(&text, &home), &keep), "fecfg", &["-passes=function(simplifycfg<bonus-inst-threshold=1;no-forward-switch-cond;no-switch-range-to-icmp;no-switch-to-lookup;keep-loops;no-hoist-common-insts;no-sink-common-insts>)"])?;
     let returns = ir::return_places(&text, &home);
-    let text = ir::restore_always_inline(&step(&text, "fe", &["-passes=always-inline", "-enable-noalias-to-md-conversion=false"])?);
-    let text = ir::own_allocas_first(&ir::place_inlined_returns(&ir::drop_inliner_lifetimes(&text), &returns), &entries);
+    text = ir::restore_always_inline(&step(&text, "fe", &["-passes=always-inline", "-enable-noalias-to-md-conversion=false"])?);
+    text = ir::own_allocas_first(&ir::place_inlined_returns(&ir::drop_inliner_lifetimes(&text), &returns), &entries);
+    // (one module text, each step's input dropped as the next is made: a shadowed `let` per step kept
+    // every copy of a module of MLX's size alive at once)
     // the module simplification: the stdlib is inlined and constants folded by its end, so
     // conversions become air.convert calls, the markers resolve and moved values are frozen there,
     // before the inliner's walk and the one attribute inference (as Xcode's frontend has them)
-    let text = step(&ir::conditional_address_spaces(&text), "o2a", &[O2.0.as_str(), "-assume-default-is-flat-addrspace"])?;
-    let text = intrinsics::apply(&ir::air_conversions(&text));
-    let text = ir::freeze_moved_values(&ir::resolve_as_markers(&ir::resolve_atomics(&ir::drop_scope_decls(&text))?)?);
-    let text = step(&text, "infer", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])?;
+    text = step(&ir::conditional_address_spaces(&text), "o2a", &[O2.0.as_str(), "-assume-default-is-flat-addrspace"])?;
+    text = intrinsics::apply(&ir::air_conversions(&text));
+    text = ir::drop_scope_decls(&text);
+    text = ir::resolve_atomics(&text)?;
+    text = ir::resolve_as_markers(&text)?;
+    text = ir::freeze_moved_values(&text);
+    text = step(&text, "infer", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])?;
     // Metal 3.2's coherent buffers: their loads and stores, SSA values of the entry's parameters in their address space by now
     let coherent: Vec<(String, usize, String, bool)> = program
         .functions
         .iter()
         .flat_map(|f| types.flat_params(f).into_iter().enumerate().filter_map(|(k, p)| p.coherent.clone().map(|s| (f.name.clone(), k, s, p.ty.contains("volatile") || p.desugared.contains("volatile")))).collect::<Vec<_>>())
         .collect();
-    let text = if coherent.is_empty() { text } else { step(&ir::coherent_accesses(&text, &coherent)?, "coherent", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };
+    text = if coherent.is_empty() { text } else { step(&ir::coherent_accesses(&text, &coherent)?, "coherent", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };
     // from here the entry points' accesses have Xcode's alias scopes (its AIRAliasScopePropagation
     // runs in the inliner's walk, after the module simplification; written again on what O2 left),
     // and constant memory is invariant and immutable to O2 (its attribute inference ignores it) while nothing writes it, as Xcode's alias analysis has it
@@ -296,17 +328,28 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // the intrinsics resolved since (atomics) get their attributes; Xcode keeps no local value names
     let scoped = ir::xcode_alias_scopes(&text, &entries);
     let o2b_in = if ir::constant_memory_immutable(&text) { ir::constant_tbaa(&intrinsics::apply(&ir::constant_loads_invariant(&scoped))) } else { intrinsics::apply(&scoped) };
-    let text = ir::place_scalar_conversions(&ir::splat_poison(&ir::scalar_tbaa_struct(&ir::unwrap_packed(&ir::xcode_alias_scopes_kept(&ir::strip_invariant_loads(&intrinsics::apply(&ir::air_conversions(&ir::nounwind_inlined_calls(&ir::restore_constant_tbaa(&step(&o2b_in, "o2b", &[O2.1.as_str(), "-assume-default-is-flat-addrspace", "-enable-noalias-to-md-conversion=false"])?))))), &entries)))));
-    let text = crate::abi::strip_comdats(&crate::mangle::apply(&text, &renames));
+    text = step(&o2b_in, "o2b", &[O2.1.as_str(), "-assume-default-is-flat-addrspace", "-enable-noalias-to-md-conversion=false"])?;
+    drop(o2b_in);
+    text = ir::restore_constant_tbaa(&text);
+    text = ir::nounwind_inlined_calls(&text);
+    text = ir::air_conversions(&text);
+    text = intrinsics::apply(&text);
+    text = ir::strip_invariant_loads(&text);
+    text = ir::xcode_alias_scopes_kept(&text, &entries);
+    text = ir::unwrap_packed(&text);
+    text = ir::scalar_tbaa_struct(&text);
+    text = ir::splat_poison(&text);
+    text = ir::place_scalar_conversions(&text);
+    text = crate::abi::strip_comdats(&crate::mangle::apply(&text, &renames));
     // generic pointer parameters: address space 8, and a copy for each space the calls pass
     let specialized = crate::abi::specialize_generic(&text, &crate::mangle::generic_params(&spaced));
-    let text = if specialized == text { text } else { step(&specialized, "generic", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };
+    text = if specialized == text { text } else { step(&specialized, "generic", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };
     let order: Vec<String> = code.constants.iter().map(|c| c.name.clone()).collect();
     // The path made absolute against the working directory, symlinks kept:
     // Xcode records it so (probes through a symlinked directory and with a
     // relative path).
     let source_path = if o.source.is_absolute() { o.source.clone() } else { std::env::current_dir().map(|d| d.join(&o.source)).unwrap_or(o.source.clone()) };
-    let air_ir = to_air(
+    let mut air_ir = to_air(
         &text,
         &Inputs {
             types: &types,
@@ -319,7 +362,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
             samplers: code.samplers.len(),
         },
     )?;
-    let air_ir = ir::vector_access_tbaa(&air_ir);
+    air_ir = ir::vector_access_tbaa(&air_ir);
     let matrix_readers: Vec<String> = {
         let mut r: Vec<String> = Vec::new();
         for (stage, entry) in &home {
@@ -331,12 +374,12 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         }
         r
     };
-    let air_ir = ir::matrix_constant_marks(&air_ir, !matrix_globals.is_empty(), &matrix_readers);
-    let air_ir = ir::direct_builtin_declares(&air_ir, &direct);
+    air_ir = ir::matrix_constant_marks(&air_ir, !matrix_globals.is_empty(), &matrix_readers);
+    air_ir = ir::direct_builtin_declares(&air_ir, &direct);
     let qualified: Vec<(String, String)> = program.functions.iter().filter(|f| !f.ns.is_empty()).map(|f| (f.name.clone(), format!("{}{}", f.ns, f.name))).collect();
-    let air_ir = ir::qualify_entries(&air_ir, &qualified);
+    air_ir = ir::qualify_entries(&air_ir, &qualified);
     // Xcode keeps no local value names
-    let air_ir = crate::text::discard_value_names(&air_ir);
+    air_ir = crate::text::discard_value_names(&air_ir);
     let ll = tmp.0.join("air.ll");
     std::fs::write(&ll, &air_ir).map_err(|e| e.to_string())?;
     let bc = tmp.0.join("air.bc");
