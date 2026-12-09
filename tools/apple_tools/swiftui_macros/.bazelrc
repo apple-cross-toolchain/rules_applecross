@@ -1,0 +1,2 @@
+# rules_swift's Linux sysroots: snapshot.ubuntu.com, or this repository's copy when that is down (../../ubuntu-snapshot-mirror.cfg)
+common --downloader_config=../../ubuntu-snapshot-mirror.cfg
