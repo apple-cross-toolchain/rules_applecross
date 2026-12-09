@@ -306,25 +306,20 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // the module simplification: the stdlib is inlined and constants folded by its end, so
     // conversions become air.convert calls, the markers resolve and moved values are frozen there,
     // before the inliner's walk and the one attribute inference (as Xcode's frontend has them)
-    // (in three runs: its address-space inference remakes the front end's flat copies, which
-    // Xcode's front end makes in their spaces, so their tags are carried across it)
-    let (o2a0, o2a1) = O2.0.split_once(",function(infer-address-spaces),").ok_or("O2's address-space inference")?;
-    text = step(&ir::conditional_address_spaces(&text), "o2a", &[o2a0, "-assume-default-is-flat-addrspace"])?;
-    text = ir::carry_mem_tags(&text, &step(&text, "o2ai", &["-passes=function(infer-address-spaces)", "-assume-default-is-flat-addrspace"])?);
-    text = step(&text, "o2az", &[&format!("-passes={o2a1}"), "-assume-default-is-flat-addrspace"])?;
+    text = step(&ir::conditional_address_spaces(&text), "o2a", &[O2.0.as_str(), "-assume-default-is-flat-addrspace"])?;
     text = intrinsics::apply(&ir::air_conversions(&text));
     text = ir::drop_scope_decls(&text);
     text = ir::resolve_atomics(&text)?;
     text = ir::resolve_as_markers(&text)?;
     text = ir::freeze_moved_values(&text);
-    text = ir::carry_mem_tags(&text, &step(&text, "infer", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])?);
+    text = step(&text, "infer", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])?;
     // Metal 3.2's coherent buffers: their loads and stores, SSA values of the entry's parameters in their address space by now
     let coherent: Vec<(String, usize, String, bool)> = program
         .functions
         .iter()
         .flat_map(|f| types.flat_params(f).into_iter().enumerate().filter_map(|(k, p)| p.coherent.clone().map(|s| (f.name.clone(), k, s, p.ty.contains("volatile") || p.desugared.contains("volatile")))).collect::<Vec<_>>())
         .collect();
-    text = if coherent.is_empty() { text } else { ir::carry_mem_tags(&text, &step(&ir::coherent_accesses(&text, &coherent)?, "coherent", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])?) };
+    text = if coherent.is_empty() { text } else { step(&ir::coherent_accesses(&text, &coherent)?, "coherent", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };
     // from here the entry points' accesses have Xcode's alias scopes (its AIRAliasScopePropagation
     // runs in the inliner's walk, after the module simplification; written again on what O2 left),
     // and constant memory is invariant and immutable to O2 (its attribute inference ignores it) while nothing writes it, as Xcode's alias analysis has it
