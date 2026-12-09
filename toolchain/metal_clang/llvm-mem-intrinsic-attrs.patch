@@ -7,6 +7,7 @@
 # scope metadata. Upstream llvm-project's main still does (it passes getAAMetadata() since; nothing else carries
 # over), so there is no later fix to backport. The call attributes (a `nounwind` the inliner put on an inlined
 # call, the operands' noundef/align/dereferenceable), any other metadata and `tail` were lost.
+# An operand that changed address space doesn't keep `nonnull` (null may be an address there; Xcode's have none).
 #
 # Why it matters to rules_applecross: metal's front end gives a helper function's pointers the flat address
 # space, which this pass resolves after inlining; Xcode's front end gives them their address spaces, so in its
@@ -51,15 +52,21 @@
                        MTI->getLength(),
                        false, // isVolatile
                        TBAA, ScopeMD, NoAliasMD);
-@@ -1057,6 +1058,14 @@
+@@ -1057,6 +1058,20 @@
    } else
      llvm_unreachable("unhandled MemIntrinsic");
  
 +  // The new call stands for the old one, whose pointer operands only changed
 +  // address space: keep its call attributes (nounwind, the operands' noundef,
 +  // align and dereferenceable, ...), the rest of its metadata and its tail-call
-+  // kind, which the builder calls above don't carry over.
-+  New->setAttributes(MI->getAttributes());
++  // kind, which the builder calls above don't carry over. An operand now in
++  // another address space isn't nonnull: null may be an address there.
++  AttributeList Attrs = MI->getAttributes();
++  for (unsigned I = 0, E = New->arg_size(); I != E; ++I)
++    if (New->getArgOperand(I)->getType() != MI->getArgOperand(I)->getType())
++      Attrs = Attrs.removeParamAttribute(MI->getContext(), I,
++                                         Attribute::NonNull);
++  New->setAttributes(Attrs);
 +  New->copyMetadata(*MI);
 +  New->setTailCallKind(MI->getTailCallKind());
 +
