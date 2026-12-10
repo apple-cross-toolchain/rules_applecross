@@ -141,7 +141,7 @@ fn plan(sig: &str, ret_void: bool, xcode: Option<&Xcode>, tys: &HashMap<String, 
         }
         if i == 0 && ret_void && attrs.contains("sret(") {
             if let Some(st) = ty.strip_suffix('*') {
-                if tys.get(st).is_some_and(|b| fields(b).iter().all(|f| value_field(f))) {
+                if tys.get(st).is_some_and(|b| fields(b).iter().all(|f| returned_field(f, tys))) {
                     sret = Some(st.to_string());
                     out.push(Param::Same);
                     continue;
@@ -176,6 +176,23 @@ fn scalar_or_vector(t: &str) -> bool {
 
 /// A field Xcode passes and returns as a value: a scalar, a vector or an array of them
 /// (a matrix's columns, `[2 x <2 x float>]`; padding, `[12 x i8]`; probes/p55_aggregate_abi).
+/// A field of a struct Xcode returns as a value: a `value_field`, or a struct or an array
+/// of those (MLX's DivMod returns metal::array<complex_t, 2>, `{ [2 x { float, float }] }`,
+/// so; binary_two.metal).
+fn returned_field(t: &str, tys: &HashMap<String, String>) -> bool {
+    let t = t.trim();
+    if value_field(t) {
+        return true;
+    }
+    if let Some(c) = regex!(r"^\[\d+ x (.*)\]$").captures(t) {
+        return returned_field(c.get(1).unwrap().as_str(), tys);
+    }
+    tys.get(t).is_some_and(|b| {
+        let fs = fields(b);
+        !fs.is_empty() && fs.iter().all(|f| returned_field(f, tys))
+    })
+}
+
 fn value_field(t: &str) -> bool {
     match regex!(r"^\[\d+ x (.*)\]$").captures(t.trim()) {
         Some(c) => value_field(c.get(1).unwrap().as_str()),
@@ -478,6 +495,13 @@ mod tests {
         assert!(out.contains("call spir_func void @_Z2g2Rf.specialized.p0(float* noundef nonnull align 4 dereferenceable(4) %p) #5"));
         assert!(out.contains("define internal spir_func void @_Z2g2Rf.specialized.p0(float* nocapture noundef align 4 dereferenceable(4) %x) local_unnamed_addr #0 {\nentry:\n  %v = load float, float* %x"));
         assert!(out.find("@_Z2g2Rf.specialized.p0(float* nocapture").unwrap() < out.find("attributes #0").unwrap());
+    }
+
+    #[test]
+    fn a_struct_of_structs_is_returned_as_a_value() {
+        let ir = "%struct.c = type { float, float }\n%\"struct.metal::array.8\" = type { [2 x %struct.c] }\ndefine linkonce_odr spir_func void @_Z1fv(%\"struct.metal::array.8\"* noalias sret(%\"struct.metal::array.8\") align 4 %agg.result) #0 {\nentry:\n  ret void\n}\n";
+        let out = lower(ir, &HashMap::new(), &[]);
+        assert!(out.contains("define linkonce_odr spir_func %\"struct.metal::array.8\" @_Z1fv() #0 {"), "{out}");
     }
 
     #[test]
