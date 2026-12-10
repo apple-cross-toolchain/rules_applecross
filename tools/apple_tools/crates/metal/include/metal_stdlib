@@ -20,11 +20,13 @@
 #define __MSL_CONSTANT __attribute__((address_space(2)))
 #define __MSL_THREADGROUP __attribute__((address_space(3)))
 #if defined(__MSL_AST) && defined(__MSL_MANGLE)
-// for Xcode's mangled names only: constant is const, and an explicit thread an address space
+// for Xcode's mangled names only: constant is const. An explicit thread isn't in Xcode's names, so it's no
+// address space here but a mark that changes no type (noderef: sugar, not mangled), for the driver to tell an
+// explicit thread pointer from MSL's generic one
 #define device __attribute__((address_space(1)))
 #define constant const __attribute__((address_space(2)))
 #define threadgroup __attribute__((address_space(3)))
-#define thread __attribute__((address_space(9)))
+#define thread __attribute__((noderef))
 #elif defined(__MSL_AST)
 #define device __attribute__((address_space(1)))
 #define constant __attribute__((address_space(2)))
