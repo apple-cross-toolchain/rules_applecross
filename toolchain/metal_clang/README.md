@@ -24,7 +24,14 @@ offsets are known non-negative). Only under a hidden opt option `metal` passes, 
 offsets of opposite signs it isn't sound in general, only for AIR, whose consumer is Apple's own pipeline.
 `tests/gep-reassociate-inbounds.ll` checks both settings.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the four patches and the LLVM tools `metal` and `metallib`
+`llvm-air-address-space-aa.patch` is ours too: BasicAA takes AIR's address spaces (thread, device, constant,
+threadgroup) for disjoint memories, as Apple's Metal compiler does (a store into one space doesn't make it reload a
+value from another). Only where a pointer's space is certain: device, constant and threadgroup by type, thread only
+for an alloca or a parameter `metal` marks `"air-thread"` (space 0 also holds pointers whose space wasn't
+inferred); Metal's generic space 8 aliases anything. Under a hidden opt option `metal` passes, so other IR keeps
+LLVM's rules. `tests/air-address-space-aa.ll` checks both settings.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the five patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
