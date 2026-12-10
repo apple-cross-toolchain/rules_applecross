@@ -15,7 +15,7 @@ Until the first release is pinned (the file is empty), upstream's 15.0.6.
 load("@toolchains_llvm//toolchain:rules.bzl", "llvm")
 
 # The release the pin points at; moved with toolchain/metal_clang.sha256 by the workflow's pin job.
-_RELEASE = "metal-clang-15.0.6-bf16.6"
+_RELEASE = "metal-clang-15.0.6-bf16.7"
 _URL = "https://github.com/apple-cross-toolchain/rules_applecross/releases/download/{}/{}"
 
 # toolchains_llvm's host keys, and our archives' host names (build.sh)
