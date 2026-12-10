@@ -5,7 +5,9 @@ tools/check-download-mirrors.sh fetches them) has a copy this repository hosts: 
 (tools/ubuntu-snapshot-mirror.cfg, Bazel's --downloader_config) rewrites its URL to a GitHub release asset, and that
 asset exists. A pin given only as a snapshot's base URL (an apt `uri`, or a URL completed in Starlark) needs its
 snapshot's release. Pins listed in tools/download-mirror-exclusions.txt, each with its reason, are skipped. Lists
-what's missing and exits 1 if anything is. GITHUB_TOKEN, if set, authenticates the release lookups."""
+what's missing and exits 1 if anything is. Then the sources: every release of this repository holding .deb files must list each of them in
+tools/download-mirror-sources.json, and each one that's GPL or LGPL needs its source package's files and a NOTICE
+beside it in that release. GITHUB_TOKEN, if set, authenticates the release lookups."""
 import json, os, re, sys, urllib.parse, urllib.request
 
 HOSTS = r"(?:snapshot\.ubuntu\.com/ubuntu/\d{8}T\d{6}Z|snapshot\.debian\.org/archive/debian/\d{8}T\d{6}Z|launchpad\.net/ubuntu/\+archive/primary/\+files|musl\.libc\.org/releases)"
@@ -57,6 +59,44 @@ def assets(repo, tag):
     return _assets[(repo, tag)]
 
 
+def api(path):
+    req = urllib.request.Request("https://api.github.com/" + path, headers={"Accept": "application/vnd.github+json"})
+    if os.environ.get("GITHUB_TOKEN"):
+        req.add_header("Authorization", "Bearer " + os.environ["GITHUB_TOKEN"])
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+
+def sources(manifest_path, repo="apple-cross-toolchain/rules_applecross"):
+    """What's missing for the GPL and LGPL binaries this repository's releases redistribute: their sources."""
+    manifest = json.load(open(manifest_path))
+    missing, page = [], 1
+    while True:
+        releases = api(f"repos/{repo}/releases?per_page=100&page={page}")
+        if not releases:
+            break
+        for rel in releases:
+            names = {a["name"] for a in rel["assets"]}
+            debs = sorted(n for n in names if n.endswith(".deb"))
+            if not debs:
+                continue
+            # (GitHub names an asset's `~` `.`)
+            listed = {k.replace("~", "."): v for k, v in manifest["releases"].get(rel["tag_name"], {}).items()}
+            gpl = False
+            for deb in debs:
+                if deb not in listed:
+                    missing.append(f"release {rel['tag_name']}: {deb} isn't in {os.path.basename(manifest_path)} (GPL or LGPL? its source?)")
+                elif listed[deb]:
+                    gpl = True
+                    for f in manifest["sources"][listed[deb]]:
+                        if f.replace("~", ".") not in names:
+                            missing.append(f"release {rel['tag_name']}: {deb}'s source {listed[deb]}: no {f}")
+            if gpl and "NOTICE" not in names:
+                missing.append(f"release {rel['tag_name']}: GPL or LGPL binaries and no NOTICE")
+        page += 1
+    return missing
+
+
 def pins(roots):
     for root in roots:
         for d, dirs, files in os.walk(root):
@@ -100,7 +140,11 @@ def main():
     print(f"check_download_mirrors: {checked} pins checked, {len(missing)} without a copy")
     for m in missing:
         print("  " + m)
-    sys.exit(1 if missing else 0)
+    unsourced = sources(os.path.join(os.path.dirname(os.path.abspath(cfg)), "download-mirror-sources.json"))
+    print(f"check_download_mirrors: {len(unsourced)} missing for the GPL and LGPL binaries' sources")
+    for m in unsourced:
+        print("  " + m)
+    sys.exit(1 if missing or unsourced else 0)
 
 
 if __name__ == "__main__":

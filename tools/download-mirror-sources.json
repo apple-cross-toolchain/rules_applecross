@@ -1,0 +1,983 @@
+{
+ "releases": {
+  "debian-snapshot-20250201T023325Z": {
+   "busybox-static_1.35.0-4+b3_amd64.deb": "busybox 1:1.35.0-4",
+   "busybox-static_1.35.0-4+b3_arm64.deb": "busybox 1:1.35.0-4"
+  },
+  "host-debs-20260829": {
+   "libncurses6_6.4+20240113-1ubuntu2.1_amd64.deb": "ncurses 6.4+20240113-1ubuntu2.1",
+   "libncurses6_6.4+20240113-1ubuntu2.1_arm64.deb": "ncurses 6.4+20240113-1ubuntu2.1",
+   "libsqlite3-0_3.45.1-1ubuntu2.7_amd64.deb": "sqlite3 3.45.1-1ubuntu2.7",
+   "libsqlite3-0_3.45.1-1ubuntu2.7_arm64.deb": "sqlite3 3.45.1-1ubuntu2.7"
+  },
+  "ubuntu-launchpad-files": {
+   "libncurses6_6.4+20240113-1ubuntu2.1_amd64.deb": "ncurses 6.4+20240113-1ubuntu2.1",
+   "libncurses6_6.4+20240113-1ubuntu2.1_arm64.deb": "ncurses 6.4+20240113-1ubuntu2.1",
+   "libsqlite3-0_3.45.1-1ubuntu2.7_amd64.deb": "sqlite3 3.45.1-1ubuntu2.7",
+   "libsqlite3-0_3.45.1-1ubuntu2.7_arm64.deb": "sqlite3 3.45.1-1ubuntu2.7",
+   "zlib1g_1.3.dfsg-3.1ubuntu2.2_amd64.deb": null,
+   "zlib1g_1.3.dfsg-3.1ubuntu2.2_arm64.deb": null
+  },
+  "ubuntu-snapshot-20260829T000000Z": {
+   "libncurses6_6.4+20240113-1ubuntu2.1_amd64.deb": "ncurses 6.4+20240113-1ubuntu2.1",
+   "libncurses6_6.4+20240113-1ubuntu2.1_arm64.deb": "ncurses 6.4+20240113-1ubuntu2.1",
+   "libsqlite3-0_3.45.1-1ubuntu2.7_amd64.deb": "sqlite3 3.45.1-1ubuntu2.7",
+   "libsqlite3-0_3.45.1-1ubuntu2.7_arm64.deb": "sqlite3 3.45.1-1ubuntu2.7"
+  },
+  "ubuntu-snapshot-20260901T000000Z": {
+   "zlib1g_1.3.dfsg-3.1ubuntu2.2_amd64.deb": null,
+   "zlib1g_1.3.dfsg-3.1ubuntu2.2_arm64.deb": null
+  },
+  "ubuntu-snapshot-20261001T000000Z": {
+   "base-files_13ubuntu10_amd64.deb": "base-files 13ubuntu10",
+   "base-files_13ubuntu10_arm64.deb": "base-files 13ubuntu10",
+   "base-files_14ubuntu6_amd64.deb": "base-files 14ubuntu6",
+   "base-files_14ubuntu6_arm64.deb": "base-files 14ubuntu6",
+   "comerr-dev_2.1-1.47.2-3ubuntu4_amd64.deb": "e2fsprogs 1.47.2-3ubuntu4",
+   "comerr-dev_2.1-1.47.2-3ubuntu4_arm64.deb": "e2fsprogs 1.47.2-3ubuntu4",
+   "debconf_1.5.79ubuntu1_all.deb": null,
+   "dpkg_1.21.1ubuntu2_amd64.deb": "dpkg 1.21.1ubuntu2",
+   "dpkg_1.21.1ubuntu2_arm64.deb": "dpkg 1.21.1ubuntu2",
+   "gcc-11-base_11.2.0-19ubuntu1_amd64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "gcc-11-base_11.2.0-19ubuntu1_arm64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "gcc-12-base_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "gcc-12-base_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "gcc-13-base_13.2.0-23ubuntu4_amd64.deb": "gcc-13 13.2.0-23ubuntu4",
+   "gcc-13-base_13.2.0-23ubuntu4_arm64.deb": "gcc-13 13.2.0-23ubuntu4",
+   "gcc-14-base_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "gcc-14-base_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "gcc-15-base_15.2.0-16ubuntu1_amd64.deb": "gcc-15 15.2.0-16ubuntu1",
+   "gcc-15-base_15.2.0-16ubuntu1_arm64.deb": "gcc-15 15.2.0-16ubuntu1",
+   "gcc-16-base_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "gcc-16-base_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "icu-devtools_70.1-2_amd64.deb": "icu 70.1-2",
+   "icu-devtools_70.1-2_arm64.deb": "icu 70.1-2",
+   "icu-devtools_74.2-1ubuntu3_amd64.deb": "icu 74.2-1ubuntu3",
+   "icu-devtools_74.2-1ubuntu3_arm64.deb": "icu 74.2-1ubuntu3",
+   "krb5-multidev_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "krb5-multidev_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libacl1_2.3.1-1_amd64.deb": "acl 2.3.1-1",
+   "libacl1_2.3.1-1_arm64.deb": "acl 2.3.1-1",
+   "libasan6_11.2.0-19ubuntu1_amd64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "libasan6_11.2.0-19ubuntu1_arm64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "libasan8_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libasan8_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libasan8_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libasan8_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libatomic1_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libatomic1_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libatomic1_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libatomic1_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libatomic1_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libatomic1_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libbrotli-dev_1.2.0-3build1_amd64.deb": null,
+   "libbrotli-dev_1.2.0-3build1_arm64.deb": null,
+   "libbrotli1_1.0.9-2build6_amd64.deb": null,
+   "libbrotli1_1.0.9-2build6_arm64.deb": null,
+   "libbrotli1_1.1.0-2build2_amd64.deb": null,
+   "libbrotli1_1.1.0-2build2_arm64.deb": null,
+   "libbrotli1_1.2.0-3build1_amd64.deb": null,
+   "libbrotli1_1.2.0-3build1_arm64.deb": null,
+   "libbz2-1.0_1.0.8-5build1_amd64.deb": "bzip2 1.0.8-5build1",
+   "libbz2-1.0_1.0.8-5build1_arm64.deb": "bzip2 1.0.8-5build1",
+   "libc-dev-bin_2.35-0ubuntu3_amd64.deb": "glibc 2.35-0ubuntu3",
+   "libc-dev-bin_2.35-0ubuntu3_arm64.deb": "glibc 2.35-0ubuntu3",
+   "libc-dev-bin_2.39-0ubuntu8_amd64.deb": "glibc 2.39-0ubuntu8",
+   "libc-dev-bin_2.39-0ubuntu8_arm64.deb": "glibc 2.39-0ubuntu8",
+   "libc-dev-bin_2.43-2ubuntu2_amd64.deb": "glibc 2.43-2ubuntu2",
+   "libc-dev-bin_2.43-2ubuntu2_arm64.deb": "glibc 2.43-2ubuntu2",
+   "libc-gconv-modules-extra_2.43-2ubuntu2_amd64.deb": "glibc 2.43-2ubuntu2",
+   "libc-gconv-modules-extra_2.43-2ubuntu2_arm64.deb": "glibc 2.43-2ubuntu2",
+   "libc6-dev_2.35-0ubuntu3_amd64.deb": "glibc 2.35-0ubuntu3",
+   "libc6-dev_2.35-0ubuntu3_arm64.deb": "glibc 2.35-0ubuntu3",
+   "libc6-dev_2.39-0ubuntu8_amd64.deb": "glibc 2.39-0ubuntu8",
+   "libc6-dev_2.39-0ubuntu8_arm64.deb": "glibc 2.39-0ubuntu8",
+   "libc6-dev_2.43-2ubuntu2_amd64.deb": "glibc 2.43-2ubuntu2",
+   "libc6-dev_2.43-2ubuntu2_arm64.deb": "glibc 2.43-2ubuntu2",
+   "libc6_2.35-0ubuntu3_amd64.deb": "glibc 2.35-0ubuntu3",
+   "libc6_2.35-0ubuntu3_arm64.deb": "glibc 2.35-0ubuntu3",
+   "libc6_2.39-0ubuntu8_amd64.deb": "glibc 2.39-0ubuntu8",
+   "libc6_2.39-0ubuntu8_arm64.deb": "glibc 2.39-0ubuntu8",
+   "libc6_2.43-2ubuntu2_amd64.deb": "glibc 2.43-2ubuntu2",
+   "libc6_2.43-2ubuntu2_arm64.deb": "glibc 2.43-2ubuntu2",
+   "libcom-err2_1.46.5-2ubuntu1_amd64.deb": null,
+   "libcom-err2_1.46.5-2ubuntu1_arm64.deb": null,
+   "libcom-err2_1.47.0-2.4~exp1ubuntu4_amd64.deb": "e2fsprogs 1.47.0-2.4~exp1ubuntu4",
+   "libcom-err2_1.47.0-2.4~exp1ubuntu4_arm64.deb": "e2fsprogs 1.47.0-2.4~exp1ubuntu4",
+   "libcom-err2_1.47.2-3ubuntu4_amd64.deb": "e2fsprogs 1.47.2-3ubuntu4",
+   "libcom-err2_1.47.2-3ubuntu4_arm64.deb": "e2fsprogs 1.47.2-3ubuntu4",
+   "libcrypt-dev_4.4.27-1_amd64.deb": "libxcrypt 1:4.4.27-1",
+   "libcrypt-dev_4.4.27-1_arm64.deb": "libxcrypt 1:4.4.27-1",
+   "libcrypt-dev_4.4.36-4build1_amd64.deb": "libxcrypt 1:4.4.36-4build1",
+   "libcrypt-dev_4.4.36-4build1_arm64.deb": "libxcrypt 1:4.4.36-4build1",
+   "libcrypt1_4.4.27-1_amd64.deb": "libxcrypt 1:4.4.27-1",
+   "libcrypt1_4.4.27-1_arm64.deb": "libxcrypt 1:4.4.27-1",
+   "libcrypt1_4.4.36-4build1_amd64.deb": "libxcrypt 1:4.4.36-4build1",
+   "libcrypt1_4.4.36-4build1_arm64.deb": "libxcrypt 1:4.4.36-4build1",
+   "libcrypt1_4.5.1-1_amd64.deb": "libxcrypt 1:4.5.1-1",
+   "libcrypt1_4.5.1-1_arm64.deb": "libxcrypt 1:4.5.1-1",
+   "libcurl4-openssl-dev_7.81.0-1_amd64.deb": null,
+   "libcurl4-openssl-dev_7.81.0-1_arm64.deb": null,
+   "libcurl4-openssl-dev_8.18.0-1ubuntu2_amd64.deb": "curl 8.18.0-1ubuntu2",
+   "libcurl4-openssl-dev_8.18.0-1ubuntu2_arm64.deb": "curl 8.18.0-1ubuntu2",
+   "libcurl4-openssl-dev_8.5.0-2ubuntu10_amd64.deb": "curl 8.5.0-2ubuntu10",
+   "libcurl4-openssl-dev_8.5.0-2ubuntu10_arm64.deb": "curl 8.5.0-2ubuntu10",
+   "libcurl4_7.81.0-1_amd64.deb": null,
+   "libcurl4_7.81.0-1_arm64.deb": null,
+   "libcurl4t64_8.18.0-1ubuntu2_amd64.deb": "curl 8.18.0-1ubuntu2",
+   "libcurl4t64_8.18.0-1ubuntu2_arm64.deb": "curl 8.18.0-1ubuntu2",
+   "libcurl4t64_8.5.0-2ubuntu10_amd64.deb": "curl 8.5.0-2ubuntu10",
+   "libcurl4t64_8.5.0-2ubuntu10_arm64.deb": "curl 8.5.0-2ubuntu10",
+   "libdb5.3_5.3.28+dfsg1-0.8ubuntu3_amd64.deb": null,
+   "libdb5.3_5.3.28+dfsg1-0.8ubuntu3_arm64.deb": null,
+   "libdb5.3t64_5.3.28+dfsg2-10ubuntu1_amd64.deb": "db5.3 5.3.28+dfsg2-10ubuntu1",
+   "libdb5.3t64_5.3.28+dfsg2-10ubuntu1_arm64.deb": "db5.3 5.3.28+dfsg2-10ubuntu1",
+   "libdb5.3t64_5.3.28+dfsg2-7_amd64.deb": "db5.3 5.3.28+dfsg2-7",
+   "libdb5.3t64_5.3.28+dfsg2-7_arm64.deb": "db5.3 5.3.28+dfsg2-7",
+   "libevent-2.1-7t64_2.1.12-stable-10build2_amd64.deb": "libevent 2.1.12-stable-10build2",
+   "libevent-2.1-7t64_2.1.12-stable-10build2_arm64.deb": "libevent 2.1.12-stable-10build2",
+   "libffi8_3.4.2-4_amd64.deb": "libffi 3.4.2-4",
+   "libffi8_3.4.2-4_arm64.deb": "libffi 3.4.2-4",
+   "libffi8_3.4.6-1build1_amd64.deb": "libffi 3.4.6-1build1",
+   "libffi8_3.4.6-1build1_arm64.deb": "libffi 3.4.6-1build1",
+   "libffi8_3.5.2-4_amd64.deb": "libffi 3.5.2-4",
+   "libffi8_3.5.2-4_arm64.deb": "libffi 3.5.2-4",
+   "libgcc-11-dev_11.2.0-19ubuntu1_amd64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "libgcc-11-dev_11.2.0-19ubuntu1_arm64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "libgcc-13-dev_13.2.0-23ubuntu4_amd64.deb": "gcc-13 13.2.0-23ubuntu4",
+   "libgcc-13-dev_13.2.0-23ubuntu4_arm64.deb": "gcc-13 13.2.0-23ubuntu4",
+   "libgcc-15-dev_15.2.0-16ubuntu1_amd64.deb": "gcc-15 15.2.0-16ubuntu1",
+   "libgcc-15-dev_15.2.0-16ubuntu1_arm64.deb": "gcc-15 15.2.0-16ubuntu1",
+   "libgcc-s1_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libgcc-s1_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libgcc-s1_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libgcc-s1_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libgcc-s1_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libgcc-s1_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libgmp-dev_6.3.0+dfsg-5ubuntu2_amd64.deb": "gmp 2:6.3.0+dfsg-5ubuntu2",
+   "libgmp-dev_6.3.0+dfsg-5ubuntu2_arm64.deb": "gmp 2:6.3.0+dfsg-5ubuntu2",
+   "libgmp10_6.2.1+dfsg-3ubuntu1_amd64.deb": "gmp 2:6.2.1+dfsg-3ubuntu1",
+   "libgmp10_6.2.1+dfsg-3ubuntu1_arm64.deb": "gmp 2:6.2.1+dfsg-3ubuntu1",
+   "libgmp10_6.3.0+dfsg-2ubuntu6_amd64.deb": "gmp 2:6.3.0+dfsg-2ubuntu6",
+   "libgmp10_6.3.0+dfsg-2ubuntu6_arm64.deb": "gmp 2:6.3.0+dfsg-2ubuntu6",
+   "libgmp10_6.3.0+dfsg-5ubuntu2_amd64.deb": "gmp 2:6.3.0+dfsg-5ubuntu2",
+   "libgmp10_6.3.0+dfsg-5ubuntu2_arm64.deb": "gmp 2:6.3.0+dfsg-5ubuntu2",
+   "libgmpxx4ldbl_6.3.0+dfsg-5ubuntu2_amd64.deb": "gmp 2:6.3.0+dfsg-5ubuntu2",
+   "libgmpxx4ldbl_6.3.0+dfsg-5ubuntu2_arm64.deb": "gmp 2:6.3.0+dfsg-5ubuntu2",
+   "libgnutls-dane0t64_3.8.12-2ubuntu1_amd64.deb": "gnutls28 3.8.12-2ubuntu1",
+   "libgnutls-dane0t64_3.8.12-2ubuntu1_arm64.deb": "gnutls28 3.8.12-2ubuntu1",
+   "libgnutls-openssl27t64_3.8.12-2ubuntu1_amd64.deb": "gnutls28 3.8.12-2ubuntu1",
+   "libgnutls-openssl27t64_3.8.12-2ubuntu1_arm64.deb": "gnutls28 3.8.12-2ubuntu1",
+   "libgnutls28-dev_3.8.12-2ubuntu1_amd64.deb": "gnutls28 3.8.12-2ubuntu1",
+   "libgnutls28-dev_3.8.12-2ubuntu1_arm64.deb": "gnutls28 3.8.12-2ubuntu1",
+   "libgnutls30_3.7.3-4ubuntu1_amd64.deb": "gnutls28 3.7.3-4ubuntu1",
+   "libgnutls30_3.7.3-4ubuntu1_arm64.deb": "gnutls28 3.7.3-4ubuntu1",
+   "libgnutls30t64_3.8.12-2ubuntu1_amd64.deb": "gnutls28 3.8.12-2ubuntu1",
+   "libgnutls30t64_3.8.12-2ubuntu1_arm64.deb": "gnutls28 3.8.12-2ubuntu1",
+   "libgnutls30t64_3.8.3-1.1ubuntu3_amd64.deb": "gnutls28 3.8.3-1.1ubuntu3",
+   "libgnutls30t64_3.8.3-1.1ubuntu3_arm64.deb": "gnutls28 3.8.3-1.1ubuntu3",
+   "libgomp1_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libgomp1_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libgomp1_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libgomp1_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libgomp1_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libgomp1_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libgssapi-krb5-2_1.19.2-2_amd64.deb": "krb5 1.19.2-2",
+   "libgssapi-krb5-2_1.19.2-2_arm64.deb": "krb5 1.19.2-2",
+   "libgssapi-krb5-2_1.20.1-6ubuntu2_amd64.deb": "krb5 1.20.1-6ubuntu2",
+   "libgssapi-krb5-2_1.20.1-6ubuntu2_arm64.deb": "krb5 1.20.1-6ubuntu2",
+   "libgssapi-krb5-2_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libgssapi-krb5-2_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libgssrpc4t64_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libgssrpc4t64_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libhogweed6_3.7.3-1build2_amd64.deb": "nettle 3.7.3-1build2",
+   "libhogweed6_3.7.3-1build2_arm64.deb": "nettle 3.7.3-1build2",
+   "libhogweed6t64_3.10.2-1_amd64.deb": "nettle 3.10.2-1",
+   "libhogweed6t64_3.10.2-1_arm64.deb": "nettle 3.10.2-1",
+   "libhogweed6t64_3.9.1-2.2build1_amd64.deb": "nettle 3.9.1-2.2build1",
+   "libhogweed6t64_3.9.1-2.2build1_arm64.deb": "nettle 3.9.1-2.2build1",
+   "libhwasan0_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libhwasan0_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libhwasan0_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libhwasan0_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libhwasan0_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libicu-dev_70.1-2_amd64.deb": "icu 70.1-2",
+   "libicu-dev_70.1-2_arm64.deb": "icu 70.1-2",
+   "libicu-dev_74.2-1ubuntu3_amd64.deb": "icu 74.2-1ubuntu3",
+   "libicu-dev_74.2-1ubuntu3_arm64.deb": "icu 74.2-1ubuntu3",
+   "libicu70_70.1-2_amd64.deb": "icu 70.1-2",
+   "libicu70_70.1-2_arm64.deb": "icu 70.1-2",
+   "libicu74_74.2-1ubuntu3_amd64.deb": "icu 74.2-1ubuntu3",
+   "libicu74_74.2-1ubuntu3_arm64.deb": "icu 74.2-1ubuntu3",
+   "libidn2-0_2.3.2-2build1_amd64.deb": "libidn2 2.3.2-2build1",
+   "libidn2-0_2.3.2-2build1_arm64.deb": "libidn2 2.3.2-2build1",
+   "libidn2-0_2.3.7-2build1_amd64.deb": "libidn2 2.3.7-2build1",
+   "libidn2-0_2.3.7-2build1_arm64.deb": "libidn2 2.3.7-2build1",
+   "libidn2-0_2.3.8-4build1_amd64.deb": "libidn2 2.3.8-4build1",
+   "libidn2-0_2.3.8-4build1_arm64.deb": "libidn2 2.3.8-4build1",
+   "libidn2-dev_2.3.8-4build1_amd64.deb": "libidn2 2.3.8-4build1",
+   "libidn2-dev_2.3.8-4build1_arm64.deb": "libidn2 2.3.8-4build1",
+   "libitm1_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libitm1_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libitm1_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libitm1_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libitm1_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libitm1_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libk5crypto3_1.19.2-2_amd64.deb": "krb5 1.19.2-2",
+   "libk5crypto3_1.19.2-2_arm64.deb": "krb5 1.19.2-2",
+   "libk5crypto3_1.20.1-6ubuntu2_amd64.deb": "krb5 1.20.1-6ubuntu2",
+   "libk5crypto3_1.20.1-6ubuntu2_arm64.deb": "krb5 1.20.1-6ubuntu2",
+   "libk5crypto3_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libk5crypto3_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkadm5clnt-mit12_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkadm5clnt-mit12_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkadm5srv-mit12_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkadm5srv-mit12_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkdb5-10t64_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkdb5-10t64_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkeyutils1_1.6.1-2ubuntu3_amd64.deb": "keyutils 1.6.1-2ubuntu3",
+   "libkeyutils1_1.6.1-2ubuntu3_arm64.deb": "keyutils 1.6.1-2ubuntu3",
+   "libkeyutils1_1.6.3-3build1_amd64.deb": "keyutils 1.6.3-3build1",
+   "libkeyutils1_1.6.3-3build1_arm64.deb": "keyutils 1.6.3-3build1",
+   "libkeyutils1_1.6.3-6ubuntu3_amd64.deb": "keyutils 1.6.3-6ubuntu3",
+   "libkeyutils1_1.6.3-6ubuntu3_arm64.deb": "keyutils 1.6.3-6ubuntu3",
+   "libkrb5-3_1.19.2-2_amd64.deb": "krb5 1.19.2-2",
+   "libkrb5-3_1.19.2-2_arm64.deb": "krb5 1.19.2-2",
+   "libkrb5-3_1.20.1-6ubuntu2_amd64.deb": "krb5 1.20.1-6ubuntu2",
+   "libkrb5-3_1.20.1-6ubuntu2_arm64.deb": "krb5 1.20.1-6ubuntu2",
+   "libkrb5-3_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkrb5-3_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkrb5-dev_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkrb5-dev_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkrb5support0_1.19.2-2_amd64.deb": "krb5 1.19.2-2",
+   "libkrb5support0_1.19.2-2_arm64.deb": "krb5 1.19.2-2",
+   "libkrb5support0_1.20.1-6ubuntu2_amd64.deb": "krb5 1.20.1-6ubuntu2",
+   "libkrb5support0_1.20.1-6ubuntu2_arm64.deb": "krb5 1.20.1-6ubuntu2",
+   "libkrb5support0_1.22.1-2ubuntu4_amd64.deb": "krb5 1.22.1-2ubuntu4",
+   "libkrb5support0_1.22.1-2ubuntu4_arm64.deb": "krb5 1.22.1-2ubuntu4",
+   "libldap-2.5-0_2.5.11+dfsg-1~exp1ubuntu3_amd64.deb": null,
+   "libldap-2.5-0_2.5.11+dfsg-1~exp1ubuntu3_arm64.deb": null,
+   "libldap-common_2.6.10+dfsg-1ubuntu5_all.deb": "openldap 2.6.10+dfsg-1ubuntu5",
+   "libldap-dev_2.6.10+dfsg-1ubuntu5_amd64.deb": "openldap 2.6.10+dfsg-1ubuntu5",
+   "libldap-dev_2.6.10+dfsg-1ubuntu5_arm64.deb": "openldap 2.6.10+dfsg-1ubuntu5",
+   "libldap2_2.6.10+dfsg-1ubuntu5_amd64.deb": "openldap 2.6.10+dfsg-1ubuntu5",
+   "libldap2_2.6.10+dfsg-1ubuntu5_arm64.deb": "openldap 2.6.10+dfsg-1ubuntu5",
+   "libldap2_2.6.7+dfsg-1~exp1ubuntu8_amd64.deb": "openldap 2.6.7+dfsg-1~exp1ubuntu8",
+   "libldap2_2.6.7+dfsg-1~exp1ubuntu8_arm64.deb": "openldap 2.6.7+dfsg-1~exp1ubuntu8",
+   "liblsan0_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "liblsan0_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "liblsan0_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "liblsan0_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "liblsan0_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "liblsan0_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "liblzma-dev_5.8.3-1_amd64.deb": "xz-utils 5.8.3-1",
+   "liblzma-dev_5.8.3-1_arm64.deb": "xz-utils 5.8.3-1",
+   "liblzma5_5.2.5-2ubuntu1_amd64.deb": "xz-utils 5.2.5-2ubuntu1",
+   "liblzma5_5.2.5-2ubuntu1_arm64.deb": "xz-utils 5.2.5-2ubuntu1",
+   "liblzma5_5.6.1+really5.4.5-1_amd64.deb": "xz-utils 5.6.1+really5.4.5-1",
+   "liblzma5_5.6.1+really5.4.5-1_arm64.deb": "xz-utils 5.6.1+really5.4.5-1",
+   "liblzma5_5.8.3-1_amd64.deb": "xz-utils 5.8.3-1",
+   "liblzma5_5.8.3-1_arm64.deb": "xz-utils 5.8.3-1",
+   "libnettle8_3.7.3-1build2_amd64.deb": "nettle 3.7.3-1build2",
+   "libnettle8_3.7.3-1build2_arm64.deb": "nettle 3.7.3-1build2",
+   "libnettle8t64_3.10.2-1_amd64.deb": "nettle 3.10.2-1",
+   "libnettle8t64_3.10.2-1_arm64.deb": "nettle 3.10.2-1",
+   "libnettle8t64_3.9.1-2.2build1_amd64.deb": "nettle 3.9.1-2.2build1",
+   "libnettle8t64_3.9.1-2.2build1_arm64.deb": "nettle 3.9.1-2.2build1",
+   "libnghttp2-14_1.43.0-1build3_amd64.deb": "nghttp2 1.43.0-1build3",
+   "libnghttp2-14_1.43.0-1build3_arm64.deb": "nghttp2 1.43.0-1build3",
+   "libnghttp2-14_1.59.0-1build4_amd64.deb": "nghttp2 1.59.0-1build4",
+   "libnghttp2-14_1.59.0-1build4_arm64.deb": "nghttp2 1.59.0-1build4",
+   "libnghttp2-14_1.68.0-2_amd64.deb": "nghttp2 1.68.0-2",
+   "libnghttp2-14_1.68.0-2_arm64.deb": "nghttp2 1.68.0-2",
+   "libnghttp2-dev_1.68.0-2_amd64.deb": "nghttp2 1.68.0-2",
+   "libnghttp2-dev_1.68.0-2_arm64.deb": "nghttp2 1.68.0-2",
+   "libnsl-dev_1.3.0-2build2_amd64.deb": "libnsl 1.3.0-2build2",
+   "libnsl-dev_1.3.0-2build2_arm64.deb": "libnsl 1.3.0-2build2",
+   "libnsl2_1.3.0-2build2_amd64.deb": "libnsl 1.3.0-2build2",
+   "libnsl2_1.3.0-2build2_arm64.deb": "libnsl 1.3.0-2build2",
+   "libp11-kit-dev_0.26.2-2_amd64.deb": "p11-kit 0.26.2-2",
+   "libp11-kit-dev_0.26.2-2_arm64.deb": "p11-kit 0.26.2-2",
+   "libp11-kit0_0.24.0-6build1_amd64.deb": "p11-kit 0.24.0-6build1",
+   "libp11-kit0_0.24.0-6build1_arm64.deb": "p11-kit 0.24.0-6build1",
+   "libp11-kit0_0.25.3-4ubuntu2_amd64.deb": "p11-kit 0.25.3-4ubuntu2",
+   "libp11-kit0_0.25.3-4ubuntu2_arm64.deb": "p11-kit 0.25.3-4ubuntu2",
+   "libp11-kit0_0.26.2-2_amd64.deb": "p11-kit 0.26.2-2",
+   "libp11-kit0_0.26.2-2_arm64.deb": "p11-kit 0.26.2-2",
+   "libpcre2-8-0_10.39-3build1_amd64.deb": null,
+   "libpcre2-8-0_10.39-3build1_arm64.deb": null,
+   "libpkgconf7_2.5.1-4_amd64.deb": "pkgconf 2.5.1-4",
+   "libpkgconf7_2.5.1-4_arm64.deb": "pkgconf 2.5.1-4",
+   "libpsl-dev_0.21.2-1.1build2_amd64.deb": null,
+   "libpsl-dev_0.21.2-1.1build2_arm64.deb": null,
+   "libpsl5_0.21.0-1.2build2_amd64.deb": null,
+   "libpsl5_0.21.0-1.2build2_arm64.deb": null,
+   "libpsl5t64_0.21.2-1.1build1_amd64.deb": null,
+   "libpsl5t64_0.21.2-1.1build1_arm64.deb": null,
+   "libpsl5t64_0.21.2-1.1build2_amd64.deb": null,
+   "libpsl5t64_0.21.2-1.1build2_arm64.deb": null,
+   "libquadmath0_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libquadmath0_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libquadmath0_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "librtmp-dev_2.4+20151223.gitfa8646d.1-3_amd64.deb": "rtmpdump 2.4+20151223.gitfa8646d.1-3",
+   "librtmp-dev_2.4+20151223.gitfa8646d.1-3_arm64.deb": "rtmpdump 2.4+20151223.gitfa8646d.1-3",
+   "librtmp1_2.4+20151223.gitfa8646d.1-2build4_amd64.deb": "rtmpdump 2.4+20151223.gitfa8646d.1-2build4",
+   "librtmp1_2.4+20151223.gitfa8646d.1-2build4_arm64.deb": "rtmpdump 2.4+20151223.gitfa8646d.1-2build4",
+   "librtmp1_2.4+20151223.gitfa8646d.1-2build7_amd64.deb": "rtmpdump 2.4+20151223.gitfa8646d.1-2build7",
+   "librtmp1_2.4+20151223.gitfa8646d.1-2build7_arm64.deb": "rtmpdump 2.4+20151223.gitfa8646d.1-2build7",
+   "librtmp1_2.4+20151223.gitfa8646d.1-3_amd64.deb": "rtmpdump 2.4+20151223.gitfa8646d.1-3",
+   "librtmp1_2.4+20151223.gitfa8646d.1-3_arm64.deb": "rtmpdump 2.4+20151223.gitfa8646d.1-3",
+   "libsasl2-2_2.1.27+dfsg2-3ubuntu1_amd64.deb": "cyrus-sasl2 2.1.27+dfsg2-3ubuntu1",
+   "libsasl2-2_2.1.27+dfsg2-3ubuntu1_arm64.deb": "cyrus-sasl2 2.1.27+dfsg2-3ubuntu1",
+   "libsasl2-2_2.1.28+dfsg1-5ubuntu3_amd64.deb": "cyrus-sasl2 2.1.28+dfsg1-5ubuntu3",
+   "libsasl2-2_2.1.28+dfsg1-5ubuntu3_arm64.deb": "cyrus-sasl2 2.1.28+dfsg1-5ubuntu3",
+   "libsasl2-2_2.1.28+dfsg1-9ubuntu3_amd64.deb": "cyrus-sasl2 2.1.28+dfsg1-9ubuntu3",
+   "libsasl2-2_2.1.28+dfsg1-9ubuntu3_arm64.deb": "cyrus-sasl2 2.1.28+dfsg1-9ubuntu3",
+   "libsasl2-modules-db_2.1.27+dfsg2-3ubuntu1_amd64.deb": "cyrus-sasl2 2.1.27+dfsg2-3ubuntu1",
+   "libsasl2-modules-db_2.1.27+dfsg2-3ubuntu1_arm64.deb": "cyrus-sasl2 2.1.27+dfsg2-3ubuntu1",
+   "libsasl2-modules-db_2.1.28+dfsg1-5ubuntu3_amd64.deb": "cyrus-sasl2 2.1.28+dfsg1-5ubuntu3",
+   "libsasl2-modules-db_2.1.28+dfsg1-5ubuntu3_arm64.deb": "cyrus-sasl2 2.1.28+dfsg1-5ubuntu3",
+   "libsasl2-modules-db_2.1.28+dfsg1-9ubuntu3_amd64.deb": "cyrus-sasl2 2.1.28+dfsg1-9ubuntu3",
+   "libsasl2-modules-db_2.1.28+dfsg1-9ubuntu3_arm64.deb": "cyrus-sasl2 2.1.28+dfsg1-9ubuntu3",
+   "libselinux1_3.3-1build2_amd64.deb": "libselinux 3.3-1build2",
+   "libselinux1_3.3-1build2_arm64.deb": "libselinux 3.3-1build2",
+   "libssh-4_0.10.6-2build2_amd64.deb": "libssh 0.10.6-2build2",
+   "libssh-4_0.10.6-2build2_arm64.deb": "libssh 0.10.6-2build2",
+   "libssh-4_0.9.6-2build1_amd64.deb": "libssh 0.9.6-2build1",
+   "libssh-4_0.9.6-2build1_arm64.deb": "libssh 0.9.6-2build1",
+   "libssh2-1-dev_1.11.1-1build2_amd64.deb": null,
+   "libssh2-1-dev_1.11.1-1build2_arm64.deb": null,
+   "libssh2-1t64_1.11.1-1build2_amd64.deb": null,
+   "libssh2-1t64_1.11.1-1build2_arm64.deb": null,
+   "libssl-dev_3.5.5-1ubuntu3_amd64.deb": "openssl 3.5.5-1ubuntu3",
+   "libssl-dev_3.5.5-1ubuntu3_arm64.deb": "openssl 3.5.5-1ubuntu3",
+   "libssl3_3.0.2-0ubuntu1_amd64.deb": "openssl 3.0.2-0ubuntu1",
+   "libssl3_3.0.2-0ubuntu1_arm64.deb": "openssl 3.0.2-0ubuntu1",
+   "libssl3t64_3.0.13-0ubuntu3_amd64.deb": "openssl 3.0.13-0ubuntu3",
+   "libssl3t64_3.0.13-0ubuntu3_arm64.deb": "openssl 3.0.13-0ubuntu3",
+   "libssl3t64_3.5.5-1ubuntu3_amd64.deb": "openssl 3.5.5-1ubuntu3",
+   "libssl3t64_3.5.5-1ubuntu3_arm64.deb": "openssl 3.5.5-1ubuntu3",
+   "libstdc++-11-dev_11.2.0-19ubuntu1_amd64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "libstdc++-11-dev_11.2.0-19ubuntu1_arm64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "libstdc++-13-dev_13.2.0-23ubuntu4_amd64.deb": "gcc-13 13.2.0-23ubuntu4",
+   "libstdc++-13-dev_13.2.0-23ubuntu4_arm64.deb": "gcc-13 13.2.0-23ubuntu4",
+   "libstdc++-15-dev_15.2.0-16ubuntu1_amd64.deb": "gcc-15 15.2.0-16ubuntu1",
+   "libstdc++-15-dev_15.2.0-16ubuntu1_arm64.deb": "gcc-15 15.2.0-16ubuntu1",
+   "libstdc++6_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libstdc++6_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libstdc++6_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libstdc++6_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libstdc++6_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libstdc++6_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libtasn1-6-dev_4.21.0-2_amd64.deb": "libtasn1-6 4.21.0-2",
+   "libtasn1-6-dev_4.21.0-2_arm64.deb": "libtasn1-6 4.21.0-2",
+   "libtasn1-6_4.18.0-4build1_amd64.deb": "libtasn1-6 4.18.0-4build1",
+   "libtasn1-6_4.18.0-4build1_arm64.deb": "libtasn1-6 4.18.0-4build1",
+   "libtasn1-6_4.19.0-3build1_amd64.deb": "libtasn1-6 4.19.0-3build1",
+   "libtasn1-6_4.19.0-3build1_arm64.deb": "libtasn1-6 4.19.0-3build1",
+   "libtasn1-6_4.21.0-2_amd64.deb": "libtasn1-6 4.21.0-2",
+   "libtasn1-6_4.21.0-2_arm64.deb": "libtasn1-6 4.21.0-2",
+   "libtirpc-common_1.3.2-2build1_all.deb": "libtirpc 1.3.2-2build1",
+   "libtirpc-dev_1.3.2-2build1_amd64.deb": "libtirpc 1.3.2-2build1",
+   "libtirpc-dev_1.3.2-2build1_arm64.deb": "libtirpc 1.3.2-2build1",
+   "libtirpc3_1.3.2-2build1_amd64.deb": "libtirpc 1.3.2-2build1",
+   "libtirpc3_1.3.2-2build1_arm64.deb": "libtirpc 1.3.2-2build1",
+   "libtsan0_11.2.0-19ubuntu1_amd64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "libtsan0_11.2.0-19ubuntu1_arm64.deb": "gcc-11 11.2.0-19ubuntu1",
+   "libtsan2_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libtsan2_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libtsan2_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libtsan2_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libubsan1_12-20220319-1ubuntu1_amd64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libubsan1_12-20220319-1ubuntu1_arm64.deb": "gcc-12 12-20220319-1ubuntu1",
+   "libubsan1_14-20240412-0ubuntu1_amd64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libubsan1_14-20240412-0ubuntu1_arm64.deb": "gcc-14 14-20240412-0ubuntu1",
+   "libubsan1_16-20260322-1ubuntu1_amd64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libubsan1_16-20260322-1ubuntu1_arm64.deb": "gcc-16 16-20260322-1ubuntu1",
+   "libunbound8_1.24.2-1ubuntu2_amd64.deb": "unbound 1.24.2-1ubuntu2",
+   "libunbound8_1.24.2-1ubuntu2_arm64.deb": "unbound 1.24.2-1ubuntu2",
+   "libunistring2_1.0-1_amd64.deb": "libunistring 1.0-1",
+   "libunistring2_1.0-1_arm64.deb": "libunistring 1.0-1",
+   "libunistring5_1.1-2build1_amd64.deb": "libunistring 1.1-2build1",
+   "libunistring5_1.1-2build1_arm64.deb": "libunistring 1.1-2build1",
+   "libunistring5_1.3-2build1_amd64.deb": "libunistring 1.3-2build1",
+   "libunistring5_1.3-2build1_arm64.deb": "libunistring 1.3-2build1",
+   "libxml2-16_2.15.2+dfsg-0.1_amd64.deb": null,
+   "libxml2-16_2.15.2+dfsg-0.1_arm64.deb": null,
+   "libxml2-dev_2.15.2+dfsg-0.1_amd64.deb": null,
+   "libxml2-dev_2.15.2+dfsg-0.1_arm64.deb": null,
+   "libxml2-dev_2.9.13+dfsg-1build1_amd64.deb": null,
+   "libxml2-dev_2.9.13+dfsg-1build1_arm64.deb": null,
+   "libxml2-dev_2.9.14+dfsg-1.3ubuntu3_amd64.deb": null,
+   "libxml2-dev_2.9.14+dfsg-1.3ubuntu3_arm64.deb": null,
+   "libxml2_2.9.13+dfsg-1build1_amd64.deb": null,
+   "libxml2_2.9.13+dfsg-1build1_arm64.deb": null,
+   "libxml2_2.9.14+dfsg-1.3ubuntu3_amd64.deb": null,
+   "libxml2_2.9.14+dfsg-1.3ubuntu3_arm64.deb": null,
+   "libzstd-dev_1.5.7+dfsg-3_amd64.deb": "libzstd 1.5.7+dfsg-3",
+   "libzstd-dev_1.5.7+dfsg-3_arm64.deb": "libzstd 1.5.7+dfsg-3",
+   "libzstd1_1.4.8+dfsg-3build1_amd64.deb": "libzstd 1.4.8+dfsg-3build1",
+   "libzstd1_1.4.8+dfsg-3build1_arm64.deb": "libzstd 1.4.8+dfsg-3build1",
+   "libzstd1_1.5.5+dfsg2-2build1_amd64.deb": "libzstd 1.5.5+dfsg2-2build1",
+   "libzstd1_1.5.5+dfsg2-2build1_arm64.deb": "libzstd 1.5.5+dfsg2-2build1",
+   "libzstd1_1.5.7+dfsg-3_amd64.deb": "libzstd 1.5.7+dfsg-3",
+   "libzstd1_1.5.7+dfsg-3_arm64.deb": "libzstd 1.5.7+dfsg-3",
+   "linux-libc-dev_5.15.0-25.25_amd64.deb": "linux 5.15.0-25.25",
+   "linux-libc-dev_5.15.0-25.25_arm64.deb": "linux 5.15.0-25.25",
+   "linux-libc-dev_6.8.0-31.31_amd64.deb": "linux 6.8.0-31.31",
+   "linux-libc-dev_6.8.0-31.31_arm64.deb": "linux 6.8.0-31.31",
+   "linux-libc-dev_7.0.0-14.14_amd64.deb": "linux 7.0.0-14.14",
+   "linux-libc-dev_7.0.0-14.14_arm64.deb": "linux 7.0.0-14.14",
+   "mawk_1.3.4.20240123-1build1_amd64.deb": "mawk 1.3.4.20240123-1build1",
+   "mawk_1.3.4.20240123-1build1_arm64.deb": "mawk 1.3.4.20240123-1build1",
+   "mawk_1.3.4.20260129-1_amd64.deb": "mawk 1.3.4.20260129-1",
+   "mawk_1.3.4.20260129-1_arm64.deb": "mawk 1.3.4.20260129-1",
+   "nettle-dev_3.10.2-1_amd64.deb": "nettle 3.10.2-1",
+   "nettle-dev_3.10.2-1_arm64.deb": "nettle 3.10.2-1",
+   "openssl-provider-legacy_3.5.5-1ubuntu3_amd64.deb": "openssl 3.5.5-1ubuntu3",
+   "openssl-provider-legacy_3.5.5-1ubuntu3_arm64.deb": "openssl 3.5.5-1ubuntu3",
+   "perl-base_5.34.0-3ubuntu1_amd64.deb": "perl 5.34.0-3ubuntu1",
+   "perl-base_5.34.0-3ubuntu1_arm64.deb": "perl 5.34.0-3ubuntu1",
+   "pkgconf-bin_2.5.1-4_amd64.deb": "pkgconf 2.5.1-4",
+   "pkgconf-bin_2.5.1-4_arm64.deb": "pkgconf 2.5.1-4",
+   "pkgconf_2.5.1-4_amd64.deb": "pkgconf 2.5.1-4",
+   "pkgconf_2.5.1-4_arm64.deb": "pkgconf 2.5.1-4",
+   "rpcsvc-proto_1.4.2-0ubuntu6_amd64.deb": "rpcsvc-proto 1.4.2-0ubuntu6",
+   "rpcsvc-proto_1.4.2-0ubuntu6_arm64.deb": "rpcsvc-proto 1.4.2-0ubuntu6",
+   "rpcsvc-proto_1.4.2-0ubuntu7_amd64.deb": "rpcsvc-proto 1.4.2-0ubuntu7",
+   "rpcsvc-proto_1.4.2-0ubuntu7_arm64.deb": "rpcsvc-proto 1.4.2-0ubuntu7",
+   "rpcsvc-proto_1.4.3-1build1_amd64.deb": "rpcsvc-proto 1.4.3-1build1",
+   "rpcsvc-proto_1.4.3-1build1_arm64.deb": "rpcsvc-proto 1.4.3-1build1",
+   "tar_1.34+dfsg-1build3_amd64.deb": "tar 1.34+dfsg-1build3",
+   "tar_1.34+dfsg-1build3_arm64.deb": "tar 1.34+dfsg-1build3",
+   "zlib1g-dev_1.2.11.dfsg-2ubuntu9_amd64.deb": null,
+   "zlib1g-dev_1.2.11.dfsg-2ubuntu9_arm64.deb": null,
+   "zlib1g-dev_1.3.dfsg+really1.3.1-1ubuntu3_amd64.deb": null,
+   "zlib1g-dev_1.3.dfsg+really1.3.1-1ubuntu3_arm64.deb": null,
+   "zlib1g-dev_1.3.dfsg-3.1ubuntu2_amd64.deb": null,
+   "zlib1g-dev_1.3.dfsg-3.1ubuntu2_arm64.deb": null,
+   "zlib1g_1.2.11.dfsg-2ubuntu9_amd64.deb": null,
+   "zlib1g_1.2.11.dfsg-2ubuntu9_arm64.deb": null,
+   "zlib1g_1.3.dfsg+really1.3.1-1ubuntu3_amd64.deb": null,
+   "zlib1g_1.3.dfsg+really1.3.1-1ubuntu3_arm64.deb": null,
+   "zlib1g_1.3.dfsg-3.1ubuntu2_amd64.deb": null,
+   "zlib1g_1.3.dfsg-3.1ubuntu2_arm64.deb": null
+  }
+ },
+ "sources": {
+  "acl 2.3.1-1": [
+   "acl_2.3.1-1.dsc",
+   "acl_2.3.1.orig.tar.xz",
+   "acl_2.3.1.orig.tar.xz.asc",
+   "acl_2.3.1-1.debian.tar.xz"
+  ],
+  "base-files 13ubuntu10": [
+   "base-files_13ubuntu10.dsc",
+   "base-files_13ubuntu10.tar.xz"
+  ],
+  "base-files 14ubuntu6": [
+   "base-files_14ubuntu6.dsc",
+   "base-files_14ubuntu6.tar.xz"
+  ],
+  "busybox 1:1.35.0-4": [
+   "busybox_1.35.0-4.dsc",
+   "busybox_1.35.0.orig.tar.bz2",
+   "busybox_1.35.0-4.debian.tar.xz"
+  ],
+  "bzip2 1.0.8-5build1": [
+   "bzip2_1.0.8-5build1.dsc",
+   "bzip2_1.0.8.orig.tar.gz",
+   "bzip2_1.0.8-5build1.debian.tar.bz2"
+  ],
+  "curl 8.18.0-1ubuntu2": [
+   "curl_8.18.0-1ubuntu2.dsc",
+   "curl_8.18.0.orig.tar.gz",
+   "curl_8.18.0.orig.tar.gz.asc",
+   "curl_8.18.0-1ubuntu2.debian.tar.xz"
+  ],
+  "curl 8.5.0-2ubuntu10": [
+   "curl_8.5.0-2ubuntu10.dsc",
+   "curl_8.5.0.orig.tar.gz",
+   "curl_8.5.0-2ubuntu10.debian.tar.xz"
+  ],
+  "cyrus-sasl2 2.1.27+dfsg2-3ubuntu1": [
+   "cyrus-sasl2_2.1.27+dfsg2-3ubuntu1.dsc",
+   "cyrus-sasl2_2.1.27+dfsg2.orig.tar.xz",
+   "cyrus-sasl2_2.1.27+dfsg2-3ubuntu1.debian.tar.xz"
+  ],
+  "cyrus-sasl2 2.1.28+dfsg1-5ubuntu3": [
+   "cyrus-sasl2_2.1.28+dfsg1-5ubuntu3.dsc",
+   "cyrus-sasl2_2.1.28+dfsg1.orig.tar.xz",
+   "cyrus-sasl2_2.1.28+dfsg1-5ubuntu3.debian.tar.xz"
+  ],
+  "cyrus-sasl2 2.1.28+dfsg1-9ubuntu3": [
+   "cyrus-sasl2_2.1.28+dfsg1-9ubuntu3.dsc",
+   "cyrus-sasl2_2.1.28+dfsg1.orig.tar.xz",
+   "cyrus-sasl2_2.1.28+dfsg1-9ubuntu3.debian.tar.xz"
+  ],
+  "db5.3 5.3.28+dfsg2-10ubuntu1": [
+   "db5.3_5.3.28+dfsg2-10ubuntu1.dsc",
+   "db5.3_5.3.28+dfsg2.orig.tar.xz",
+   "db5.3_5.3.28+dfsg2-10ubuntu1.debian.tar.xz"
+  ],
+  "db5.3 5.3.28+dfsg2-7": [
+   "db5.3_5.3.28+dfsg2-7.dsc",
+   "db5.3_5.3.28+dfsg2.orig.tar.xz",
+   "db5.3_5.3.28+dfsg2-7.debian.tar.xz"
+  ],
+  "dpkg 1.21.1ubuntu2": [
+   "dpkg_1.21.1ubuntu2.dsc",
+   "dpkg_1.21.1ubuntu2.tar.xz"
+  ],
+  "e2fsprogs 1.47.0-2.4~exp1ubuntu4": [
+   "e2fsprogs_1.47.0-2.4~exp1ubuntu4.dsc",
+   "e2fsprogs_1.47.0.orig.tar.gz",
+   "e2fsprogs_1.47.0.orig.tar.gz.asc",
+   "e2fsprogs_1.47.0-2.4~exp1ubuntu4.debian.tar.xz"
+  ],
+  "e2fsprogs 1.47.2-3ubuntu4": [
+   "e2fsprogs_1.47.2-3ubuntu4.dsc",
+   "e2fsprogs_1.47.2.orig.tar.gz",
+   "e2fsprogs_1.47.2.orig.tar.gz.asc",
+   "e2fsprogs_1.47.2-3ubuntu4.debian.tar.xz"
+  ],
+  "gcc-11 11.2.0-19ubuntu1": [
+   "gcc-11_11.2.0-19ubuntu1.dsc",
+   "gcc-11_11.2.0.orig.tar.gz",
+   "gcc-11_11.2.0-19ubuntu1.debian.tar.xz"
+  ],
+  "gcc-12 12-20220319-1ubuntu1": [
+   "gcc-12_12-20220319-1ubuntu1.dsc",
+   "gcc-12_12-20220319.orig.tar.gz",
+   "gcc-12_12-20220319-1ubuntu1.debian.tar.xz"
+  ],
+  "gcc-13 13.2.0-23ubuntu4": [
+   "gcc-13_13.2.0-23ubuntu4.dsc",
+   "gcc-13_13.2.0.orig.tar.gz",
+   "gcc-13_13.2.0-23ubuntu4.debian.tar.xz"
+  ],
+  "gcc-14 14-20240412-0ubuntu1": [
+   "gcc-14_14-20240412-0ubuntu1.dsc",
+   "gcc-14_14-20240412.orig.tar.gz",
+   "gcc-14_14-20240412-0ubuntu1.debian.tar.xz"
+  ],
+  "gcc-15 15.2.0-16ubuntu1": [
+   "gcc-15_15.2.0-16ubuntu1.dsc",
+   "gcc-15_15.2.0.orig.tar.gz",
+   "gcc-15_15.2.0-16ubuntu1.debian.tar.xz"
+  ],
+  "gcc-16 16-20260322-1ubuntu1": [
+   "gcc-16_16-20260322-1ubuntu1.dsc",
+   "gcc-16_16-20260322.orig.tar.gz",
+   "gcc-16_16-20260322-1ubuntu1.debian.tar.xz"
+  ],
+  "glibc 2.35-0ubuntu3": [
+   "glibc_2.35-0ubuntu3.dsc",
+   "glibc_2.35.orig.tar.xz",
+   "glibc_2.35.orig.tar.xz.asc",
+   "glibc_2.35-0ubuntu3.debian.tar.xz"
+  ],
+  "glibc 2.39-0ubuntu8": [
+   "glibc_2.39-0ubuntu8.dsc",
+   "glibc_2.39.orig.tar.xz",
+   "glibc_2.39.orig.tar.xz.asc",
+   "glibc_2.39-0ubuntu8.debian.tar.xz"
+  ],
+  "glibc 2.43-2ubuntu2": [
+   "glibc_2.43-2ubuntu2.dsc",
+   "glibc_2.43.orig.tar.xz",
+   "glibc_2.43.orig.tar.xz.asc",
+   "glibc_2.43-2ubuntu2.debian.tar.xz"
+  ],
+  "gmp 2:6.2.1+dfsg-3ubuntu1": [
+   "gmp_6.2.1+dfsg-3ubuntu1.dsc",
+   "gmp_6.2.1+dfsg.orig.tar.xz",
+   "gmp_6.2.1+dfsg-3ubuntu1.debian.tar.xz"
+  ],
+  "gmp 2:6.3.0+dfsg-2ubuntu6": [
+   "gmp_6.3.0+dfsg-2ubuntu6.dsc",
+   "gmp_6.3.0+dfsg.orig.tar.xz",
+   "gmp_6.3.0+dfsg-2ubuntu6.debian.tar.xz"
+  ],
+  "gmp 2:6.3.0+dfsg-5ubuntu2": [
+   "gmp_6.3.0+dfsg-5ubuntu2.dsc",
+   "gmp_6.3.0+dfsg.orig.tar.xz",
+   "gmp_6.3.0+dfsg-5ubuntu2.debian.tar.xz"
+  ],
+  "gnutls28 3.7.3-4ubuntu1": [
+   "gnutls28_3.7.3-4ubuntu1.dsc",
+   "gnutls28_3.7.3.orig.tar.xz",
+   "gnutls28_3.7.3.orig.tar.xz.asc",
+   "gnutls28_3.7.3-4ubuntu1.debian.tar.xz"
+  ],
+  "gnutls28 3.8.12-2ubuntu1": [
+   "gnutls28_3.8.12-2ubuntu1.dsc",
+   "gnutls28_3.8.12.orig.tar.xz",
+   "gnutls28_3.8.12.orig.tar.xz.asc",
+   "gnutls28_3.8.12-2ubuntu1.debian.tar.xz"
+  ],
+  "gnutls28 3.8.3-1.1ubuntu3": [
+   "gnutls28_3.8.3-1.1ubuntu3.dsc",
+   "gnutls28_3.8.3.orig.tar.xz",
+   "gnutls28_3.8.3.orig.tar.xz.asc",
+   "gnutls28_3.8.3-1.1ubuntu3.debian.tar.xz"
+  ],
+  "icu 70.1-2": [
+   "icu_70.1-2.dsc",
+   "icu_70.1.orig.tar.gz",
+   "icu_70.1.orig.tar.gz.asc",
+   "icu_70.1-2.debian.tar.xz"
+  ],
+  "icu 74.2-1ubuntu3": [
+   "icu_74.2-1ubuntu3.dsc",
+   "icu_74.2.orig.tar.gz",
+   "icu_74.2.orig.tar.gz.asc",
+   "icu_74.2-1ubuntu3.debian.tar.xz"
+  ],
+  "keyutils 1.6.1-2ubuntu3": [
+   "keyutils_1.6.1-2ubuntu3.dsc",
+   "keyutils_1.6.1.orig.tar.bz2",
+   "keyutils_1.6.1-2ubuntu3.debian.tar.xz"
+  ],
+  "keyutils 1.6.3-3build1": [
+   "keyutils_1.6.3-3build1.dsc",
+   "keyutils_1.6.3.orig.tar.gz",
+   "keyutils_1.6.3-3build1.debian.tar.xz"
+  ],
+  "keyutils 1.6.3-6ubuntu3": [
+   "keyutils_1.6.3-6ubuntu3.dsc",
+   "keyutils_1.6.3.orig.tar.gz",
+   "keyutils_1.6.3-6ubuntu3.debian.tar.xz"
+  ],
+  "krb5 1.19.2-2": [
+   "krb5_1.19.2-2.dsc",
+   "krb5_1.19.2.orig.tar.gz",
+   "krb5_1.19.2.orig.tar.gz.asc",
+   "krb5_1.19.2-2.debian.tar.xz"
+  ],
+  "krb5 1.20.1-6ubuntu2": [
+   "krb5_1.20.1-6ubuntu2.dsc",
+   "krb5_1.20.1.orig.tar.gz",
+   "krb5_1.20.1.orig.tar.gz.asc",
+   "krb5_1.20.1-6ubuntu2.debian.tar.xz"
+  ],
+  "krb5 1.22.1-2ubuntu4": [
+   "krb5_1.22.1-2ubuntu4.dsc",
+   "krb5_1.22.1.orig.tar.gz",
+   "krb5_1.22.1-2ubuntu4.debian.tar.xz"
+  ],
+  "libevent 2.1.12-stable-10build2": [
+   "libevent_2.1.12-stable-10build2.dsc",
+   "libevent_2.1.12-stable.orig.tar.gz",
+   "libevent_2.1.12-stable-10build2.debian.tar.xz"
+  ],
+  "libffi 3.4.2-4": [
+   "libffi_3.4.2-4.dsc",
+   "libffi_3.4.2.orig.tar.gz",
+   "libffi_3.4.2-4.debian.tar.xz"
+  ],
+  "libffi 3.4.6-1build1": [
+   "libffi_3.4.6-1build1.dsc",
+   "libffi_3.4.6.orig.tar.gz",
+   "libffi_3.4.6-1build1.debian.tar.xz"
+  ],
+  "libffi 3.5.2-4": [
+   "libffi_3.5.2-4.dsc",
+   "libffi_3.5.2.orig.tar.gz",
+   "libffi_3.5.2-4.debian.tar.xz"
+  ],
+  "libidn2 2.3.2-2build1": [
+   "libidn2_2.3.2-2build1.dsc",
+   "libidn2_2.3.2.orig.tar.gz",
+   "libidn2_2.3.2.orig.tar.gz.asc",
+   "libidn2_2.3.2-2build1.debian.tar.xz"
+  ],
+  "libidn2 2.3.7-2build1": [
+   "libidn2_2.3.7-2build1.dsc",
+   "libidn2_2.3.7.orig.tar.gz",
+   "libidn2_2.3.7.orig.tar.gz.asc",
+   "libidn2_2.3.7-2build1.debian.tar.xz"
+  ],
+  "libidn2 2.3.8-4build1": [
+   "libidn2_2.3.8-4build1.dsc",
+   "libidn2_2.3.8.orig.tar.gz",
+   "libidn2_2.3.8.orig.tar.gz.asc",
+   "libidn2_2.3.8-4build1.debian.tar.xz"
+  ],
+  "libnsl 1.3.0-2build2": [
+   "libnsl_1.3.0-2build2.dsc",
+   "libnsl_1.3.0.orig.tar.xz",
+   "libnsl_1.3.0-2build2.debian.tar.xz"
+  ],
+  "libselinux 3.3-1build2": [
+   "libselinux_3.3-1build2.dsc",
+   "libselinux_3.3.orig.tar.gz",
+   "libselinux_3.3-1build2.debian.tar.xz"
+  ],
+  "libssh 0.10.6-2build2": [
+   "libssh_0.10.6-2build2.dsc",
+   "libssh_0.10.6.orig.tar.xz",
+   "libssh_0.10.6.orig.tar.xz.asc",
+   "libssh_0.10.6-2build2.debian.tar.xz"
+  ],
+  "libssh 0.9.6-2build1": [
+   "libssh_0.9.6-2build1.dsc",
+   "libssh_0.9.6.orig.tar.xz",
+   "libssh_0.9.6.orig.tar.xz.asc",
+   "libssh_0.9.6-2build1.debian.tar.xz"
+  ],
+  "libtasn1-6 4.18.0-4build1": [
+   "libtasn1-6_4.18.0-4build1.dsc",
+   "libtasn1-6_4.18.0.orig.tar.gz",
+   "libtasn1-6_4.18.0.orig.tar.gz.asc",
+   "libtasn1-6_4.18.0-4build1.debian.tar.xz"
+  ],
+  "libtasn1-6 4.19.0-3build1": [
+   "libtasn1-6_4.19.0-3build1.dsc",
+   "libtasn1-6_4.19.0.orig.tar.gz",
+   "libtasn1-6_4.19.0.orig.tar.gz.asc",
+   "libtasn1-6_4.19.0-3build1.debian.tar.xz"
+  ],
+  "libtasn1-6 4.21.0-2": [
+   "libtasn1-6_4.21.0-2.dsc",
+   "libtasn1-6_4.21.0.orig.tar.gz",
+   "libtasn1-6_4.21.0.orig.tar.gz.asc",
+   "libtasn1-6_4.21.0-2.debian.tar.xz"
+  ],
+  "libtirpc 1.3.2-2build1": [
+   "libtirpc_1.3.2-2build1.dsc",
+   "libtirpc_1.3.2.orig.tar.bz2",
+   "libtirpc_1.3.2-2build1.debian.tar.xz"
+  ],
+  "libunistring 1.0-1": [
+   "libunistring_1.0-1.dsc",
+   "libunistring_1.0.orig.tar.xz",
+   "libunistring_1.0-1.debian.tar.xz"
+  ],
+  "libunistring 1.1-2build1": [
+   "libunistring_1.1-2build1.dsc",
+   "libunistring_1.1.orig.tar.xz",
+   "libunistring_1.1.orig.tar.xz.asc",
+   "libunistring_1.1-2build1.debian.tar.xz"
+  ],
+  "libunistring 1.3-2build1": [
+   "libunistring_1.3-2build1.dsc",
+   "libunistring_1.3.orig.tar.xz",
+   "libunistring_1.3.orig.tar.xz.asc",
+   "libunistring_1.3-2build1.debian.tar.xz"
+  ],
+  "libxcrypt 1:4.4.27-1": [
+   "libxcrypt_4.4.27-1.dsc",
+   "libxcrypt_4.4.27.orig.tar.xz",
+   "libxcrypt_4.4.27-1.debian.tar.xz"
+  ],
+  "libxcrypt 1:4.4.36-4build1": [
+   "libxcrypt_4.4.36-4build1.dsc",
+   "libxcrypt_4.4.36.orig.tar.xz",
+   "libxcrypt_4.4.36-4build1.debian.tar.xz"
+  ],
+  "libxcrypt 1:4.5.1-1": [
+   "libxcrypt_4.5.1-1.dsc",
+   "libxcrypt_4.5.1.orig.tar.xz",
+   "libxcrypt_4.5.1-1.debian.tar.xz"
+  ],
+  "libzstd 1.4.8+dfsg-3build1": [
+   "libzstd_1.4.8+dfsg-3build1.dsc",
+   "libzstd_1.4.8+dfsg.orig.tar.xz",
+   "libzstd_1.4.8+dfsg-3build1.debian.tar.xz"
+  ],
+  "libzstd 1.5.5+dfsg2-2build1": [
+   "libzstd_1.5.5+dfsg2-2build1.dsc",
+   "libzstd_1.5.5+dfsg2.orig.tar.xz",
+   "libzstd_1.5.5+dfsg2-2build1.debian.tar.xz"
+  ],
+  "libzstd 1.5.7+dfsg-3": [
+   "libzstd_1.5.7+dfsg-3.dsc",
+   "libzstd_1.5.7+dfsg.orig.tar.xz",
+   "libzstd_1.5.7+dfsg-3.debian.tar.xz"
+  ],
+  "linux 5.15.0-25.25": [
+   "linux_5.15.0-25.25.dsc",
+   "linux_5.15.0.orig.tar.gz",
+   "linux_5.15.0-25.25.diff.gz"
+  ],
+  "linux 6.8.0-31.31": [
+   "linux_6.8.0-31.31.dsc",
+   "linux_6.8.0.orig.tar.gz",
+   "linux_6.8.0-31.31.diff.gz"
+  ],
+  "linux 7.0.0-14.14": [
+   "linux_7.0.0-14.14.dsc",
+   "linux_7.0.0.orig.tar.gz",
+   "linux_7.0.0-14.14.diff.gz"
+  ],
+  "mawk 1.3.4.20240123-1build1": [
+   "mawk_1.3.4.20240123-1build1.dsc",
+   "mawk_1.3.4.20240123.orig.tar.gz",
+   "mawk_1.3.4.20240123.orig.tar.gz.asc",
+   "mawk_1.3.4.20240123-1build1.debian.tar.xz"
+  ],
+  "mawk 1.3.4.20260129-1": [
+   "mawk_1.3.4.20260129-1.dsc",
+   "mawk_1.3.4.20260129.orig.tar.gz",
+   "mawk_1.3.4.20260129.orig.tar.gz.asc",
+   "mawk_1.3.4.20260129-1.debian.tar.xz"
+  ],
+  "ncurses 6.4+20240113-1ubuntu2.1": [
+   "ncurses_6.4+20240113-1ubuntu2.1.dsc",
+   "ncurses_6.4+20240113.orig.tar.gz",
+   "ncurses_6.4+20240113.orig.tar.gz.asc",
+   "ncurses_6.4+20240113-1ubuntu2.1.debian.tar.xz"
+  ],
+  "nettle 3.10.2-1": [
+   "nettle_3.10.2-1.dsc",
+   "nettle_3.10.2.orig.tar.gz",
+   "nettle_3.10.2.orig.tar.gz.asc",
+   "nettle_3.10.2-1.debian.tar.xz"
+  ],
+  "nettle 3.7.3-1build2": [
+   "nettle_3.7.3-1build2.dsc",
+   "nettle_3.7.3.orig.tar.gz",
+   "nettle_3.7.3-1build2.debian.tar.xz"
+  ],
+  "nettle 3.9.1-2.2build1": [
+   "nettle_3.9.1-2.2build1.dsc",
+   "nettle_3.9.1.orig.tar.gz",
+   "nettle_3.9.1.orig.tar.gz.asc",
+   "nettle_3.9.1-2.2build1.debian.tar.xz"
+  ],
+  "nghttp2 1.43.0-1build3": [
+   "nghttp2_1.43.0-1build3.dsc",
+   "nghttp2_1.43.0.orig.tar.bz2",
+   "nghttp2_1.43.0-1build3.debian.tar.xz"
+  ],
+  "nghttp2 1.59.0-1build4": [
+   "nghttp2_1.59.0-1build4.dsc",
+   "nghttp2_1.59.0.orig.tar.gz",
+   "nghttp2_1.59.0-1build4.debian.tar.xz"
+  ],
+  "nghttp2 1.68.0-2": [
+   "nghttp2_1.68.0-2.dsc",
+   "nghttp2_1.68.0.orig.tar.gz",
+   "nghttp2_1.68.0.orig.tar.gz.asc",
+   "nghttp2_1.68.0-2.debian.tar.xz"
+  ],
+  "openldap 2.6.10+dfsg-1ubuntu5": [
+   "openldap_2.6.10+dfsg-1ubuntu5.dsc",
+   "openldap_2.6.10+dfsg.orig.tar.xz",
+   "openldap_2.6.10+dfsg-1ubuntu5.debian.tar.xz"
+  ],
+  "openldap 2.6.7+dfsg-1~exp1ubuntu8": [
+   "openldap_2.6.7+dfsg-1~exp1ubuntu8.dsc",
+   "openldap_2.6.7+dfsg.orig.tar.xz",
+   "openldap_2.6.7+dfsg-1~exp1ubuntu8.debian.tar.xz"
+  ],
+  "openssl 3.0.13-0ubuntu3": [
+   "openssl_3.0.13-0ubuntu3.dsc",
+   "openssl_3.0.13.orig.tar.gz",
+   "openssl_3.0.13-0ubuntu3.debian.tar.xz"
+  ],
+  "openssl 3.0.2-0ubuntu1": [
+   "openssl_3.0.2-0ubuntu1.dsc",
+   "openssl_3.0.2.orig.tar.gz",
+   "openssl_3.0.2.orig.tar.gz.asc",
+   "openssl_3.0.2-0ubuntu1.debian.tar.xz"
+  ],
+  "openssl 3.5.5-1ubuntu3": [
+   "openssl_3.5.5-1ubuntu3.dsc",
+   "openssl_3.5.5.orig.tar.gz",
+   "openssl_3.5.5.orig.tar.gz.asc",
+   "openssl_3.5.5-1ubuntu3.debian.tar.xz"
+  ],
+  "p11-kit 0.24.0-6build1": [
+   "p11-kit_0.24.0-6build1.dsc",
+   "p11-kit_0.24.0.orig.tar.xz",
+   "p11-kit_0.24.0.orig.tar.xz.asc",
+   "p11-kit_0.24.0-6build1.debian.tar.xz"
+  ],
+  "p11-kit 0.25.3-4ubuntu2": [
+   "p11-kit_0.25.3-4ubuntu2.dsc",
+   "p11-kit_0.25.3.orig.tar.xz",
+   "p11-kit_0.25.3-4ubuntu2.debian.tar.xz"
+  ],
+  "p11-kit 0.26.2-2": [
+   "p11-kit_0.26.2-2.dsc",
+   "p11-kit_0.26.2.orig.tar.xz",
+   "p11-kit_0.26.2.orig.tar.xz.asc",
+   "p11-kit_0.26.2-2.debian.tar.xz"
+  ],
+  "perl 5.34.0-3ubuntu1": [
+   "perl_5.34.0-3ubuntu1.dsc",
+   "perl_5.34.0.orig-regen-configure.tar.xz",
+   "perl_5.34.0.orig.tar.xz",
+   "perl_5.34.0-3ubuntu1.debian.tar.xz"
+  ],
+  "pkgconf 2.5.1-4": [
+   "pkgconf_2.5.1-4.dsc",
+   "pkgconf_2.5.1.orig.tar.xz",
+   "pkgconf_2.5.1-4.debian.tar.xz"
+  ],
+  "rpcsvc-proto 1.4.2-0ubuntu6": [
+   "rpcsvc-proto_1.4.2-0ubuntu6.dsc",
+   "rpcsvc-proto_1.4.2.orig.tar.xz",
+   "rpcsvc-proto_1.4.2-0ubuntu6.debian.tar.xz"
+  ],
+  "rpcsvc-proto 1.4.2-0ubuntu7": [
+   "rpcsvc-proto_1.4.2-0ubuntu7.dsc",
+   "rpcsvc-proto_1.4.2.orig.tar.xz",
+   "rpcsvc-proto_1.4.2-0ubuntu7.debian.tar.xz"
+  ],
+  "rpcsvc-proto 1.4.3-1build1": [
+   "rpcsvc-proto_1.4.3-1build1.dsc",
+   "rpcsvc-proto_1.4.3.orig.tar.xz",
+   "rpcsvc-proto_1.4.3-1build1.debian.tar.xz"
+  ],
+  "rtmpdump 2.4+20151223.gitfa8646d.1-2build4": [
+   "rtmpdump_2.4+20151223.gitfa8646d.1-2build4.dsc",
+   "rtmpdump_2.4+20151223.gitfa8646d.1.orig.tar.gz",
+   "rtmpdump_2.4+20151223.gitfa8646d.1-2build4.debian.tar.xz"
+  ],
+  "rtmpdump 2.4+20151223.gitfa8646d.1-2build7": [
+   "rtmpdump_2.4+20151223.gitfa8646d.1-2build7.dsc",
+   "rtmpdump_2.4+20151223.gitfa8646d.1.orig.tar.gz",
+   "rtmpdump_2.4+20151223.gitfa8646d.1-2build7.debian.tar.xz"
+  ],
+  "rtmpdump 2.4+20151223.gitfa8646d.1-3": [
+   "rtmpdump_2.4+20151223.gitfa8646d.1-3.dsc",
+   "rtmpdump_2.4+20151223.gitfa8646d.1.orig.tar.gz",
+   "rtmpdump_2.4+20151223.gitfa8646d.1-3.debian.tar.xz"
+  ],
+  "sqlite3 3.45.1-1ubuntu2.7": [
+   "sqlite3_3.45.1-1ubuntu2.7.dsc",
+   "sqlite3_3.45.1.orig-www.tar.xz",
+   "sqlite3_3.45.1.orig.tar.xz",
+   "sqlite3_3.45.1-1ubuntu2.7.debian.tar.xz"
+  ],
+  "tar 1.34+dfsg-1build3": [
+   "tar_1.34+dfsg-1build3.dsc",
+   "tar_1.34+dfsg.orig.tar.xz",
+   "tar_1.34+dfsg-1build3.debian.tar.xz"
+  ],
+  "unbound 1.24.2-1ubuntu2": [
+   "unbound_1.24.2-1ubuntu2.dsc",
+   "unbound_1.24.2.orig.tar.gz",
+   "unbound_1.24.2-1ubuntu2.debian.tar.xz"
+  ],
+  "xz-utils 5.2.5-2ubuntu1": [
+   "xz-utils_5.2.5-2ubuntu1.dsc",
+   "xz-utils_5.2.5.orig.tar.xz",
+   "xz-utils_5.2.5.orig.tar.xz.asc",
+   "xz-utils_5.2.5-2ubuntu1.debian.tar.xz"
+  ],
+  "xz-utils 5.6.1+really5.4.5-1": [
+   "xz-utils_5.6.1+really5.4.5-1.dsc",
+   "xz-utils_5.6.1+really5.4.5.orig.tar.xz",
+   "xz-utils_5.6.1+really5.4.5-1.debian.tar.xz"
+  ],
+  "xz-utils 5.8.3-1": [
+   "xz-utils_5.8.3-1.dsc",
+   "xz-utils_5.8.3.orig.tar.xz",
+   "xz-utils_5.8.3-1.debian.tar.xz"
+  ]
+ }
+}
