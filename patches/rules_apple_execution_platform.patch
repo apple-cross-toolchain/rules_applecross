@@ -1,23 +1,19 @@
 diff --git a/apple/BUILD b/apple/BUILD
-index d1df35453f..84ae286764 100644
+index 9b115d03..8a284f7a 100644
 --- a/apple/BUILD
 +++ b/apple/BUILD
-@@ -315,3 +315,28 @@ apple_resource_hint(
+@@ -333,3 +333,24 @@ apple_resource_hint(
      name = "suppress_resources",
      action = apple_resource_hint_action.suppress,
  )
 +
-+# The Mac tools toolchain's type and implementation, for registering it on
-+# another execution platform (see "Running Apple actions off macOS" in
-+# doc/common_info.md).
++# The Mac tools toolchain's type, for registering the toolchain on another
++# execution platform (see "Running Apple actions off macOS" in
++# doc/common_info.md). There's deliberately no alias for the toolchain itself:
++# a toolchain() has to name //apple/internal:mac_tools_toolchain directly.
 +alias(
 +    name = "mac_tools_toolchain_type",
 +    actual = "//apple/internal:mac_tools_toolchain_type",
-+)
-+
-+alias(
-+    name = "mac_tools_toolchain",
-+    actual = "//apple/internal:mac_tools_toolchain",
 +)
 +
 +# Xcode tool files that actions declare as inputs, for sandboxed and remote
@@ -32,7 +28,7 @@ index d1df35453f..84ae286764 100644
 +    srcs = [],
 +)
 diff --git a/apple/cc_toolchain_forwarder.bzl b/apple/cc_toolchain_forwarder.bzl
-index 66dd8cc623..e6d4aff1dd 100644
+index 66dd8cc6..e6d4aff1 100644
 --- a/apple/cc_toolchain_forwarder.bzl
 +++ b/apple/cc_toolchain_forwarder.bzl
 @@ -48,5 +48,6 @@ for the purposes of understanding what constraints the results of each Apple spl
@@ -44,17 +40,17 @@ index 66dd8cc623..e6d4aff1dd 100644
 +    toolchains = use_cc_toolchain() + ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/dtrace.bzl b/apple/dtrace.bzl
-index 7d6e28bc6a..ba24eb6c19 100644
+index e71a204f..87abb6de 100644
 --- a/apple/dtrace.bzl
 +++ b/apple/dtrace.bzl
-@@ -115,4 +115,5 @@ structure. For example with a directory structure of
+@@ -123,4 +123,5 @@ structure. For example with a directory structure of
  and a target named `dtrace_gen` the header path would be
  `<GENFILES>/dtrace_gen/foo/bar.h`.
  """,
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/BUILD b/apple/internal/BUILD
-index cb78a5fde6..a2363042e5 100644
+index a4977ec6..ec16f8ca 100644
 --- a/apple/internal/BUILD
 +++ b/apple/internal/BUILD
 @@ -17,10 +17,14 @@ load(
@@ -73,8 +69,22 @@ index cb78a5fde6..a2363042e5 100644
      toolchain = ":mac_tools_toolchain",
      toolchain_type = ":mac_tools_toolchain_type",
  )
+@@ -43,9 +47,10 @@ apple_mac_tools_toolchain(
+     simulator_cleanup = "//apple/testing/default_runner:simulator_cleanup",
+     simulator_creator = "//apple/testing/default_runner:simulator_creator",
+     swift_stdlib_tool = "//tools/swift_stdlib_tool",
+-    # Used by the rule implementations, so it needs to be public; but
+-    # should be considered an implementation detail of the rules and
+-    # not used by other things.
++    # Public for the rule implementations, and for a toolchain() that
++    # registers it on another execution platform (doc/common_info.md). That
++    # toolchain() has to name this target, not an alias: Bazel builds an
++    # aliased toolchain's tools for the wrong execution platform.
+     visibility = ["//visibility:public"],
+     xcframework_processor_tool = "//tools/xcframework_processor_tool",
+     xctoolrunner = "//tools/xctoolrunner",
 diff --git a/apple/internal/apple_toolchains.bzl b/apple/internal/apple_toolchains.bzl
-index f11af4176b..3abf302e6e 100644
+index f11af417..3abf302e 100644
 --- a/apple/internal/apple_toolchains.bzl
 +++ b/apple/internal/apple_toolchains.bzl
 @@ -352,10 +352,13 @@ def _use_apple_exec_group_toolchain():
@@ -94,7 +104,7 @@ index f11af4176b..3abf302e6e 100644
          ),
      }
 diff --git a/apple/internal/codesigning_support.bzl b/apple/internal/codesigning_support.bzl
-index 7a8eeec034..8f76654020 100644
+index 7a8eeec0..8f766540 100644
 --- a/apple/internal/codesigning_support.bzl
 +++ b/apple/internal/codesigning_support.bzl
 @@ -126,7 +126,7 @@ def _codesign_args_for_path(
@@ -107,7 +117,7 @@ index 7a8eeec034..8f76654020 100644
  
      # Add quotes for sanitizing inputs when they're invoked directly from a shell script, for
 diff --git a/apple/internal/compilation_support.bzl b/apple/internal/compilation_support.bzl
-index 0357b7fa2d..3d47dd4f66 100644
+index 0357b7fa..3d47dd4f 100644
 --- a/apple/internal/compilation_support.bzl
 +++ b/apple/internal/compilation_support.bzl
 @@ -190,7 +190,7 @@ def _register_binary_strip_action(
@@ -120,10 +130,10 @@ index 0357b7fa2d..3d47dd4f66 100644
          inputs = [binary],
          mnemonic = "ObjcBinarySymbolStrip",
 diff --git a/apple/internal/docc.bzl b/apple/internal/docc.bzl
-index a9af86b147..3007854181 100644
+index d5298c7f..5e1e588a 100644
 --- a/apple/internal/docc.bzl
 +++ b/apple/internal/docc.bzl
-@@ -184,7 +184,7 @@ done
+@@ -214,7 +214,7 @@ fi
          inputs = depset(docc_build_inputs),
          outputs = [doccarchive_dir],
          mnemonic = "DocCConvert",
@@ -132,14 +142,14 @@ index a9af86b147..3007854181 100644
          arguments = [arguments],
          progress_message = "Converting .doccarchive for %{label}",
          execution_requirements = execution_requirements,
-@@ -335,4 +335,5 @@ This value must be either `fileprivate`, `internal`, `private`, or `public`. The
+@@ -381,4 +381,5 @@ The base URL where the source files of the main repository are browsable, for ex
          },
      ),
      executable = True,
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/environment_plist.bzl b/apple/internal/environment_plist.bzl
-index c31321a375..d48de6ed0a 100644
+index c31321a3..d48de6ed 100644
 --- a/apple/internal/environment_plist.bzl
 +++ b/apple/internal/environment_plist.bzl
 @@ -69,6 +69,7 @@ def _environment_plist_impl(ctx):
@@ -176,7 +186,7 @@ index c31321a375..d48de6ed0a 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/local_provisioning_profiles.bzl b/apple/internal/local_provisioning_profiles.bzl
-index b278af35f2..3d83fee1dc 100644
+index b278af35..3d83fee1 100644
 --- a/apple/internal/local_provisioning_profiles.bzl
 +++ b/apple/internal/local_provisioning_profiles.bzl
 @@ -247,4 +247,5 @@ ios_application(
@@ -186,7 +196,7 @@ index b278af35f2..3d83fee1dc 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/partials/apple_symbols_file.bzl b/apple/internal/partials/apple_symbols_file.bzl
-index 028c783ee1..fb3916fe89 100644
+index a2c1516c..01a7438a 100644
 --- a/apple/internal/partials/apple_symbols_file.bzl
 +++ b/apple/internal/partials/apple_symbols_file.bzl
 @@ -78,7 +78,7 @@ def _apple_symbols_file_partial_impl(
@@ -199,10 +209,10 @@ index 028c783ee1..fb3916fe89 100644
              ).format(
                  output = shell.quote(output.path),
 diff --git a/apple/internal/resource_actions/app_intents.bzl b/apple/internal/resource_actions/app_intents.bzl
-index de2fc8be9b..431e3f4e2f 100644
+index 0c077b60..d4c2886d 100644
 --- a/apple/internal/resource_actions/app_intents.bzl
 +++ b/apple/internal/resource_actions/app_intents.bzl
-@@ -83,7 +83,7 @@ def generate_app_intents_metadata_bundle(
+@@ -92,7 +92,7 @@ def generate_app_intents_metadata_bundle(
      )
  
      args = actions.args()
@@ -212,7 +222,7 @@ index de2fc8be9b..431e3f4e2f 100644
  
      # FB347041279: Though this is not required for --compile-time-extraction, which is the only
 diff --git a/apple/internal/resource_actions/metals.bzl b/apple/internal/resource_actions/metals.bzl
-index db2b9fbbf4..3769f27692 100644
+index db2b9fbb..3769f276 100644
 --- a/apple/internal/resource_actions/metals.bzl
 +++ b/apple/internal/resource_actions/metals.bzl
 @@ -92,7 +92,7 @@ def compile_metals(*, actions, mac_exec_group, input_files, output_file, platfor
@@ -234,7 +244,7 @@ index db2b9fbbf4..3769f27692 100644
          outputs = [output_file],
          arguments = [args],
 diff --git a/apple/internal/resource_actions/png.bzl b/apple/internal/resource_actions/png.bzl
-index d31c51b9d4..2c4f6acad5 100644
+index d31c51b9..2c4f6aca 100644
 --- a/apple/internal/resource_actions/png.bzl
 +++ b/apple/internal/resource_actions/png.bzl
 @@ -63,7 +63,7 @@ def copy_png(*, actions, mac_exec_group, input_file, output_file, platform_prere
@@ -247,7 +257,7 @@ index d31c51b9d4..2c4f6acad5 100644
              mnemonic = "CopyPng",
              outputs = [output_file],
 diff --git a/apple/internal/resource_actions/texture_atlas.bzl b/apple/internal/resource_actions/texture_atlas.bzl
-index 73b43b5ba0..990a50a071 100644
+index 73b43b5b..990a50a0 100644
 --- a/apple/internal/resource_actions/texture_atlas.bzl
 +++ b/apple/internal/resource_actions/texture_atlas.bzl
 @@ -51,7 +51,7 @@ def compile_texture_atlas(
@@ -260,17 +270,17 @@ index 73b43b5ba0..990a50a071 100644
          mnemonic = "CompileTextureAtlas",
          outputs = [output_dir],
 diff --git a/apple/internal/resource_rules/apple_core_data_model.bzl b/apple/internal/resource_rules/apple_core_data_model.bzl
-index 3fe29f4ed1..eab9f76014 100644
+index fb738071..ab504de0 100644
 --- a/apple/internal/resource_rules/apple_core_data_model.bzl
 +++ b/apple/internal/resource_rules/apple_core_data_model.bzl
-@@ -163,4 +163,5 @@ This rule takes one or more Core Data model definitions from .xcdatamodeld
+@@ -161,4 +161,5 @@ This rule takes one or more Core Data model definitions from .xcdatamodeld
  bundles and generates Swift or Objective-C source files that can be added
  as srcs of a swift_library target.
  """,
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/resource_rules/apple_core_ml_library.bzl b/apple/internal/resource_rules/apple_core_ml_library.bzl
-index ffef0c44eb..c3ca6e478c 100644
+index ffef0c44..c3ca6e47 100644
 --- a/apple/internal/resource_rules/apple_core_ml_library.bzl
 +++ b/apple/internal/resource_rules/apple_core_ml_library.bzl
 @@ -194,4 +194,5 @@ as `#import my/package/MyModel.h`.
@@ -280,7 +290,7 @@ index ffef0c44eb..c3ca6e478c 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/resource_rules/apple_intent_library.bzl b/apple/internal/resource_rules/apple_intent_library.bzl
-index 8f2ec03e9b..e72bd6f1a7 100644
+index 8f2ec03e..e72bd6f1 100644
 --- a/apple/internal/resource_rules/apple_intent_library.bzl
 +++ b/apple/internal/resource_rules/apple_intent_library.bzl
 @@ -155,4 +155,5 @@ This target generates a header named `<target_name>.h` that can be imported from
@@ -290,7 +300,7 @@ index 8f2ec03e9b..e72bd6f1a7 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/resource_rules/apple_metal_library.bzl b/apple/internal/resource_rules/apple_metal_library.bzl
-index f8d5f1f054..f696e93ef9 100644
+index f8d5f1f0..f696e93e 100644
 --- a/apple/internal/resource_rules/apple_metal_library.bzl
 +++ b/apple/internal/resource_rules/apple_metal_library.bzl
 @@ -98,7 +98,7 @@ def _apple_metal_library_impl(ctx):
@@ -309,7 +319,7 @@ index f8d5f1f054..f696e93ef9 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/resource_rules/apple_precompiled_resource_bundle.bzl b/apple/internal/resource_rules/apple_precompiled_resource_bundle.bzl
-index ef0067afaf..890e5ed96e 100644
+index ef0067af..890e5ed9 100644
 --- a/apple/internal/resource_rules/apple_precompiled_resource_bundle.bzl
 +++ b/apple/internal/resource_rules/apple_precompiled_resource_bundle.bzl
 @@ -350,4 +350,5 @@ This rule encapsulates a target which is provided to dependers as a bundle. An
@@ -319,7 +329,7 @@ index ef0067afaf..890e5ed96e 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/rule_factory.bzl b/apple/internal/rule_factory.bzl
-index ac4fa9abe7..f033c7d796 100644
+index ac4fa9ab..f033c7d7 100644
 --- a/apple/internal/rule_factory.bzl
 +++ b/apple/internal/rule_factory.bzl
 @@ -41,6 +41,10 @@ load(
@@ -362,7 +372,7 @@ index ac4fa9abe7..f033c7d796 100644
              apple_toolchain_utils.use_apple_exec_group_toolchain(),
          ),
 diff --git a/apple/internal/templates/docc_preview.template.sh b/apple/internal/templates/docc_preview.template.sh
-index 981af14e11..94fb06a014 100644
+index 981af14e..94fb06a0 100644
 --- a/apple/internal/templates/docc_preview.template.sh
 +++ b/apple/internal/templates/docc_preview.template.sh
 @@ -45,7 +45,7 @@ env -i \
@@ -375,7 +385,7 @@ index 981af14e11..94fb06a014 100644
    --fallback-bundle-identifier "$fallback_bundle_identifier" \
    --fallback-bundle-version "$fallback_bundle_version" \
 diff --git a/apple/internal/templates/macos.template.sh b/apple/internal/templates/macos.template.sh
-index faf66566f5..98d12cdd9b 100644
+index faf66566..98d12cdd 100644
 --- a/apple/internal/templates/macos.template.sh
 +++ b/apple/internal/templates/macos.template.sh
 @@ -44,7 +44,13 @@ find -L "$(dirname %app_path%)" -path "*.dSYM/Contents/Resources/DWARF/*" -exec
@@ -394,7 +404,7 @@ index faf66566f5..98d12cdd9b 100644
  # Launch the app binary
  # Do *not* use exec here because we want the trap above to execute after the
 diff --git a/apple/internal/xcarchive.bzl b/apple/internal/xcarchive.bzl
-index 27105d6116..558eb87d27 100644
+index 27105d61..558eb87d 100644
 --- a/apple/internal/xcarchive.bzl
 +++ b/apple/internal/xcarchive.bzl
 @@ -115,4 +115,5 @@ xcarchive(
@@ -404,7 +414,7 @@ index 27105d6116..558eb87d27 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/internal/xctrunner.bzl b/apple/internal/xctrunner.bzl
-index 4badee70bc..19f7a9bd10 100644
+index 4badee70..19f7a9bd 100644
 --- a/apple/internal/xctrunner.bzl
 +++ b/apple/internal/xctrunner.bzl
 @@ -200,4 +200,5 @@ xctrunner(
@@ -414,7 +424,7 @@ index 4badee70bc..19f7a9bd10 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/apple/versioning.bzl b/apple/versioning.bzl
-index 3a8124add7..2b66dad338 100644
+index 3a8124ad..2b66dad3 100644
 --- a/apple/versioning.bzl
 +++ b/apple/versioning.bzl
 @@ -271,4 +271,5 @@ Provides:
@@ -424,10 +434,10 @@ index 3a8124add7..2b66dad338 100644
 +    toolchains = ["//apple/internal:mac_tools_toolchain_type"],
  )
 diff --git a/doc/common_info.md b/doc/common_info.md
-index 958e932d13..22dbb333e2 100644
+index 958e932d..54fa3084 100644
 --- a/doc/common_info.md
 +++ b/doc/common_info.md
-@@ -317,6 +317,34 @@ If `BAZEL_APPLE_RUN_MODE=install_without_running` is used together with
+@@ -317,6 +317,38 @@ If `BAZEL_APPLE_RUN_MODE=install_without_running` is used together with
  `BAZEL_APPLE_LAUNCH_INFO_PATH`, the runner removes any stale launch info file
  and does not write a new one, since no process is launched.
  
@@ -444,10 +454,14 @@ index 958e932d13..22dbb333e2 100644
 +toolchain(
 +    name = "apple_mac_tools_linux",
 +    exec_compatible_with = ["@platforms//os:linux"],
-+    toolchain = "@rules_apple//apple:mac_tools_toolchain",
++    toolchain = "@rules_apple//apple/internal:mac_tools_toolchain",
 +    toolchain_type = "@rules_apple//apple:mac_tools_toolchain_type",
 +)
 +```
++
++Name `//apple/internal:mac_tools_toolchain` itself in `toolchain`, not an
++alias of it: Bazel doesn't carry the toolchain's execution platform through an
++alias, so the tools would be built for some other execution platform.
 +
 +```starlark
 +# MODULE.bazel
@@ -463,7 +477,7 @@ index 958e932d13..22dbb333e2 100644
  
  The Apple bundling rules have two flags for limiting which \*.lproj directories
 diff --git a/tools/environment_plist/BUILD b/tools/environment_plist/BUILD
-index 091388ba58..8f0b90204e 100644
+index 091388ba..8f0b9020 100644
 --- a/tools/environment_plist/BUILD
 +++ b/tools/environment_plist/BUILD
 @@ -5,6 +5,7 @@ licenses(["notice"])
@@ -475,7 +489,7 @@ index 091388ba58..8f0b90204e 100644
          "//apple/internal:__pkg__",
      ],
 diff --git a/tools/environment_plist/environment_plist.sh b/tools/environment_plist/environment_plist.sh
-index 1dca56d122..11bb82137e 100755
+index 1dca56d1..11bb8213 100755
 --- a/tools/environment_plist/environment_plist.sh
 +++ b/tools/environment_plist/environment_plist.sh
 @@ -26,6 +26,27 @@
@@ -563,10 +577,10 @@ index 1dca56d122..11bb82137e 100755
      -c "Add :DTSDKBuild string ${sdk_build:-""}" \
      -c "Add :DTPlatformVersion string ${platform_version:-""}" \
 diff --git a/tools/plisttool/plisttool.py b/tools/plisttool/plisttool.py
-index 2b7eeccc8f..844ad229cc 100644
+index 2b7eeccc..844ad229 100644
 --- a/tools/plisttool/plisttool.py
 +++ b/tools/plisttool/plisttool.py
-@@ -769,22 +769,6 @@ def _read_plist(cls, plist_file, name, target):
+@@ -769,22 +769,6 @@ class PlistIO(object):
      """
      plist_contents = plist_file.read()
  
@@ -589,7 +603,7 @@ index 2b7eeccc8f..844ad229cc 100644
      return plist_from_bytes(plist_contents)
  
    @classmethod
-@@ -802,14 +786,12 @@ def write(cls, plist, path_or_file, binary=False):
+@@ -802,14 +786,12 @@ class PlistIO(object):
            in binary form.
      """
      if isinstance(path_or_file, str):
@@ -607,10 +621,10 @@ index 2b7eeccc8f..844ad229cc 100644
  class PlistToolTask(object):
    """Base for adding subtasks to the plist tool."""
 diff --git a/tools/wrapper_common/execute.py b/tools/wrapper_common/execute.py
-index 6dbfcf2553..66f6b45733 100644
+index 6dbfcf25..66f6b457 100644
 --- a/tools/wrapper_common/execute.py
 +++ b/tools/wrapper_common/execute.py
-@@ -19,6 +19,27 @@
+@@ -19,6 +19,27 @@ import re
  import subprocess
  import sys
  
