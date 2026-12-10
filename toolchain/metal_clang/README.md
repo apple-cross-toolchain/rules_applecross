@@ -18,7 +18,13 @@ kind (LLVM 15 and upstream since keep only the alias metadata). Xcode's front en
 spaces, so its pipeline never remakes such a call; ours does, after inlining, and an inlined copy lost the
 `nounwind` Xcode's has. `tests/infer-mem-attrs.ll` checks it.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the three patches and the LLVM tools `metal` and `metallib`
+`llvm-gep-reassociate-inbounds.patch` is ours as well: when InstCombine reassociates a loop-invariant GEP chain, the
+new GEPs stay `inbounds` whenever both were, as Apple's Metal compiler keeps them (LLVM keeps them only when both
+offsets are known non-negative). Only under a hidden opt option `metal` passes, so other IR keeps LLVM's rule: with
+offsets of opposite signs it isn't sound in general, only for AIR, whose consumer is Apple's own pipeline.
+`tests/gep-reassociate-inbounds.ll` checks both settings.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the four patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
