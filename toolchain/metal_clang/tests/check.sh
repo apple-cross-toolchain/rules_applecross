@@ -1,7 +1,8 @@
 #!/bin/bash
 # check.sh CLANG: msl-semantics.patch's rules, with -fmsl-semantics and without it (ordinary C++, which the
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
-# CLANG, llvm-mem-intrinsic-attrs.patch's remade calls. build.sh runs it.
+# CLANG, llvm-mem-intrinsic-attrs.patch's remade calls and llvm-gep-reassociate-inbounds.patch's reassociated GEPs.
+# build.sh runs it.
 set -euo pipefail
 clang=${1:?usage: check.sh CLANG}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,6 +26,19 @@ for want in '  tail call void @llvm.memcpy.p3i8.p1i8.i64(i8 addrspace(3)* nounde
     '  call void @llvm.memset.p3i8.i64(i8 addrspace(3)* align 4 %l, i8 0, i64 16, i1 false) #N, !home !2'; do
   if ! printf '%s\n' "$ll" | grep -qxF "$want"; then
     echo "check.sh: infer-address-spaces: no line $want" >&2
+    printf '%s\n' "$ll" >&2
+    exit 1
+  fi
+done
+# a reassociated GEP chain: inbounds with the option, LLVM's rule (not inbounds: an offset of unknown sign) without
+for mode in on off; do
+  flag=(); [ "$mode" = on ] && flag=(-instcombine-reassociated-gep-inbounds)
+  # (bash 3.2, macOS's: an empty array is unbound under set -u unless expanded so)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes='require<loops>,instcombine' "$here/gep-reassociate-inbounds.ll")
+  n=$(printf '%s\n' "$ll" | grep -c 'getelementptr inbounds float' || true)
+  m=$(printf '%s\n' "$ll" | grep -c 'getelementptr float' || true)
+  if { [ "$mode" = on ] && [ "$n$m" != 20 ]; } || { [ "$mode" = off ] && [ "$n$m" != 02 ]; }; then
+    echo "check.sh: reassociated GEPs ($mode): $n inbounds, $m not" >&2
     printf '%s\n' "$ll" >&2
     exit 1
   fi

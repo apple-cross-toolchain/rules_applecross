@@ -1,0 +1,45 @@
+# llvm-gep-reassociate-inbounds.patch: when LLVM 15.0.6's InstCombine reassociates a loop-invariant GEP chain
+# (gep(gep(p, variant), invariant) to gep(gep(p, invariant), variant), so LICM can hoist the invariant part), the
+# new GEPs stay inbounds whenever both GEPs were, under a new hidden opt option,
+# -instcombine-reassociated-gep-inbounds, which only rules_applecross's metal passes.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport. visitGEPOfGEP
+# (llvm/lib/Transforms/InstCombine/InstructionCombining.cpp) keeps inbounds there only when both offsets are known
+# non-negative (LLVM 16 too). Apple's Metal compiler keeps it whatever their signs: black-box probes
+# (rules_applecross's metal-air-research branch, .research/metal-air/probes10, q29a with a signed offset of unknown
+# sign, q29c with a non-negative one: Xcode's GEPs stay inbounds, ours didn't) and MLX's depthwise_conv_2d. No Apple
+# code, binaries' contents or disassembly were used.
+#
+# Semantic caveat: with offsets of opposite signs the reassociated intermediate pointer can leave the object even
+# though both original GEPs stayed in it, which is why LLVM drops inbounds there. Keeping it is only right because
+# Apple's pipeline does the same and its backend consumes our output (AIR); so it's off by default, and ordinary IR
+# through this opt keeps LLVM's rule. Applied with `patch -p1` after llvm-mem-intrinsic-attrs.patch by
+# toolchain/metal_clang/build.sh; tests/gep-reassociate-inbounds.ll checks both settings.
+--- a/llvm/lib/Transforms/InstCombine/InstructionCombining.cpp
++++ b/llvm/lib/Transforms/InstCombine/InstructionCombining.cpp
+@@ -152,6 +152,13 @@
+     cl::desc("Number of instruction combining iterations considered an "
+              "infinite loop"),
+     cl::init(InstCombineDefaultInfiniteLoopThreshold), cl::Hidden);
++
++// rules_applecross (llvm-gep-reassociate-inbounds.patch): Apple's Metal pipeline keeps a
++// reassociated loop-invariant GEP chain inbounds whenever both GEPs were; for AIR only.
++static cl::opt<bool> ReassociatedGEPInBounds(
++    "instcombine-reassociated-gep-inbounds", cl::init(false), cl::Hidden,
++    cl::desc("Keep a reassociated loop-invariant GEP chain inbounds when both "
++             "GEPs are, whatever the offsets' signs (for AIR)"));
+ 
+ static cl::opt<unsigned>
+ MaxArraySize("instcombine-maxarray-size", cl::init(1024),
+@@ -1993,8 +2000,9 @@
+           // and the sign of the offsets is the same. For simplicity, only
+           // handle both offsets being non-negative.
+           bool IsInBounds = Src->isInBounds() && GEP.isInBounds() &&
+-                            isKnownNonNegative(SO1, DL, 0, &AC, &GEP, &DT) &&
+-                            isKnownNonNegative(GO1, DL, 0, &AC, &GEP, &DT);
++                            (ReassociatedGEPInBounds ||
++                             (isKnownNonNegative(SO1, DL, 0, &AC, &GEP, &DT) &&
++                              isKnownNonNegative(GO1, DL, 0, &AC, &GEP, &DT)));
+           // Put NewSrc at same location as %src.
+           Builder.SetInsertPoint(cast<Instruction>(Src));
+           Value *NewSrc = Builder.CreateGEP(GEP.getSourceElementType(),
