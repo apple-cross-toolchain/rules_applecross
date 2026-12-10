@@ -192,10 +192,11 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         child.wait().map_err(|e| e.to_string())?;
         Ok(decls)
     };
-    // Xcode's names: from the source with explicit thread and const constant too
+    // Xcode's names: from the source with const constant too, and explicit thread marked
     let mangle_src = preprocess(true, true)?;
     std::fs::write(&cpp, &mangle_src.code).map_err(|e| e.to_string())?;
     let spaced = json_decls(&cpp)?;
+    let generic = crate::mangle::generic_params(&spaced);
     // Codegen
     let code = preprocess(false, false)?;
     let mut types = Types { program: &program, layouts: Default::default() };
@@ -336,6 +337,8 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let o2b_in = if ir::constant_memory_immutable(&text) { ir::constant_tbaa(&intrinsics::apply(&ir::constant_loads_invariant(&scoped))) } else { intrinsics::apply(&scoped) };
     text = step(&o2b_in, "o2b", &[O2.1.as_str(), "-assume-default-is-flat-addrspace", "-enable-noalias-to-md-conversion=false"])?;
     drop(o2b_in);
+    // (the explicit thread parameters' mark, for the alias analysis, has done its work)
+    text = text.replace(" \"air-thread\"", "");
     text = ir::restore_constant_tbaa(&text);
     text = ir::disjoint_memmoves(&text);
     text = ir::nounwind_inlined_calls(&text);
@@ -348,7 +351,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     text = ir::place_scalar_conversions(&text);
     text = crate::abi::strip_comdats(&crate::mangle::apply(&text, &renames));
     // generic pointer parameters: address space 8, and a copy for each space the calls pass
-    let specialized = crate::abi::specialize_generic(&text, &crate::mangle::generic_params(&spaced));
+    let specialized = crate::abi::specialize_generic(&text, &generic);
     text = if specialized == text { text } else { step(&specialized, "generic", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };
     let order: Vec<String> = code.constants.iter().map(|c| c.name.clone()).collect();
     // The path made absolute against the working directory, symlinks kept:

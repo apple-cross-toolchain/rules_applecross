@@ -1,8 +1,8 @@
 //! Xcode's mangled names for the user's functions. Codegen compiles flat, so
 //! its names lack the address spaces of pointer and reference parameters;
 //! Xcode's carry them as vendor qualifiers (device: U9MTLdevice, constant:
-//! U11MTLconstant, which is const too, threadgroup: U14MTLthreadgroup, an
-//! explicit thread: U9MTLthread). The
+//! U11MTLconstant, which is const too, threadgroup: U14MTLthreadgroup; an
+//! explicit thread isn't in them). The
 //! AST pass's source has the address spaces, so clang mangles them there
 //! (U3AS<n>): each function's name in both, paired, gives the renaming.
 
@@ -79,7 +79,8 @@ pub fn decls(json: &str) -> Vec<(String, String, String)> {
 }
 
 /// The address space of each parameter of a function type that is a pointer or
-/// reference into one (`float (__attribute__((address_space(1))) float *, uint)`).
+/// reference into one (`float (__attribute__((address_space(1))) float *, uint)`), and 9 for
+/// an explicit thread one (marked `__attribute__((noderef))` in the names pass).
 pub fn param_spaces(fn_type: &str) -> Vec<Option<u32>> {
     let Some(open) = fn_type.rfind(')').and_then(|close| {
         let b = fn_type.as_bytes();
@@ -101,7 +102,15 @@ pub fn param_spaces(fn_type: &str) -> Vec<Option<u32>> {
     }
     crate::text::split_args(params)
         .iter()
-        .map(|p| if p.contains('*') || p.contains('&') { regex!(r"address_space\((\d)\)").captures(p).and_then(|c| c[1].parse().ok()) } else { None })
+        .map(|p| {
+            if !p.contains('*') && !p.contains('&') {
+                None
+            } else if p.contains("__attribute__((noderef))") {
+                Some(9)
+            } else {
+                regex!(r"address_space\((\d)\)").captures(p).and_then(|c| c[1].parse().ok())
+            }
+        })
         .collect()
 }
 
@@ -113,7 +122,7 @@ pub struct Xcode {
 }
 
 /// Flat name -> Xcode's name and parameter address spaces, for functions with
-/// pointers or references into an address space, or a half in their name.
+/// pointers or references into an address space (an explicit thread one included), or a half in their name.
 pub fn user_functions(with_spaces: &[(String, String, String)], flat: &[(String, String)]) -> HashMap<String, Xcode> {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut by_key: HashMap<(String, usize), (&str, &str)> = HashMap::new();
@@ -127,7 +136,7 @@ pub fn user_functions(with_spaces: &[(String, String, String)], flat: &[(String,
     for (n, m) in flat {
         let k = seen.entry(n).or_insert(0);
         if let Some((a, t)) = by_key.get(&(n.clone(), *k)) {
-            if a.contains("U3AS") || a.contains("DF16_") {
+            if a.contains("U3AS") || a.contains("DF16_") || t.contains("__attribute__((noderef))") {
                 out.insert(m.clone(), Xcode { name: xcode_spelling(a), spaces: param_spaces(t) });
             }
         }
@@ -264,7 +273,7 @@ mod tests {
     #[test]
     fn generic_parameters_are_those_with_no_space() {
         assert_eq!(generic_indices("void (float &)"), vec![0]);
-        assert_eq!(generic_indices("float (__attribute__((address_space(9))) float &, const S &, float)"), vec![1]);
+        assert_eq!(generic_indices("float (float & __attribute__((noderef)), const S &, float)"), vec![1]);
         assert!(generic_indices("void (__attribute__((address_space(1))) float *)").is_empty());
     }
 

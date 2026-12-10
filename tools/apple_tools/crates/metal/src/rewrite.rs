@@ -1187,7 +1187,7 @@ mod tests {
 fn member_address_spaces(src: &str) -> String {
     // (the name: a function's, or a conversion operator's `operator vec<T, 2>`)
     // (parameters may hold parentheses three deep: `__attribute__((address_space(2))) char *`)
-    let q = regex!(r"\b(operator\s+[^(){};]*?|[A-Za-z_]\w*)\s*\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*)\)\s*(const\s+)?(__msl_threadgroup|__msl_device|__msl_constant|__attribute__\(\(address_space\(\d\)\)\))(\s*)(:|\{|const\b|;)");
+    let q = regex!(r"\b(operator\s+[^(){};]*?|[A-Za-z_]\w*)\s*\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*)\)\s*(const\s+)?(__msl_threadgroup|__msl_device|__msl_constant|__attribute__\(\(address_space\(\d\)\)\)|__attribute__\(\(noderef\)\))(\s*)(:|\{|const\b|;)");
     if !q.is_match(src) {
         return src.to_string();
     }
@@ -1234,11 +1234,11 @@ fn member_address_spaces(src: &str) -> String {
     };
     let mut drop: Vec<(usize, usize)> = Vec::new();
     for c in q.captures_iter(src) {
-        if &c[4] == "__attribute__((address_space(9)))" {
+        if &c[4] == "__attribute__((noderef))" {
             continue;
         }
         let sig = format!(
-            r"\b{}\s*\({}\)\s*{}(?:__attribute__\(\(address_space\(9\)\)\)\s*)?(:|\{{|;)",
+            r"\b{}\s*\({}\)\s*{}(?:__attribute__\(\(noderef\)\)\s*)?(:|\{{|;)",
             regex::escape(c[1].trim()).replace(r"\ ", r"\s+"),
             regex::escape(c[2].trim()),
             if c.get(3).is_some() { r"const\s*" } else { "" }

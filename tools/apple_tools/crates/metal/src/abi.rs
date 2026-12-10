@@ -66,6 +66,9 @@ enum Param {
     Same,
     /// A pointer into an address space: (pointee, space).
     Space(String, u32),
+    /// An explicit thread pointer: flat as it is, marked "air-thread" for our opt's AIR alias analysis
+    /// (thread memory is no other space's), the mark gone after it.
+    Thread,
     /// A handle struct passed by value: (struct, handle type).
     Handle(String, String),
     /// A struct passed by value, expanded: (struct, field types).
@@ -164,6 +167,7 @@ fn plan(sig: &str, ret_void: bool, xcode: Option<&Xcode>, tys: &HashMap<String, 
         }
         match (space, ty.strip_suffix('*')) {
             (Some(s @ 1..=3), Some(pointee)) if !pointee.contains("addrspace") => out.push(Param::Space(pointee.to_string(), s)),
+            (Some(9), Some(pointee)) if !pointee.contains("addrspace") => out.push(Param::Thread),
             _ => out.push(Param::Same),
         }
     }
@@ -248,7 +252,7 @@ pub fn lower(ir: &str, xcode: &HashMap<String, Xcode>, keep_flat: &[String]) -> 
                 let (ty, attrs, v) = parts(a);
                 match p {
                     Param::Same if attrs.contains("sret(") && l.sret.is_some() => sret_ptr = Some(v),
-                    Param::Same => new_args.push(a.trim().to_string()),
+                    Param::Same | Param::Thread => new_args.push(a.trim().to_string()),
                     Param::Space(pt, s) => {
                         let x = fresh("as");
                         pre += &format!("{indent}{x} = addrspacecast {ty} {v} to {pt} addrspace({s})*\n");
@@ -309,6 +313,7 @@ pub fn lower(ir: &str, xcode: &HashMap<String, Xcode>, keep_flat: &[String]) -> 
                     sret_name = Some(v);
                 }
                 Param::Same => sig.push(p.trim().to_string()),
+                Param::Thread => sig.push(regex!(r" (%[\w.]+)$").replace(p.trim(), " \"air-thread\" $1").to_string()),
                 Param::Space(pt, s) => {
                     let x = format!("{v}.as");
                     // a pointer into an address space keeps its attributes but nonnull
