@@ -44,7 +44,7 @@ for mode in on off; do
     exit 1
   fi
 done
-# AIR's address spaces as disjoint memories, where certain: each function's loads after GVN, with the option and
+# AIR's address spaces as disjoint memories, where certain: each function's float loads after GVN, with the option and
 # without it (an alloca against an argument is LLVM's own rule)
 want="dev_alloca=1/1 dev_thread=1/2 dev_tg=1/2 const_dev=1/2 flat_dev_thread=1/2 dev_dev=2/2 dev_flat=2/2 dev_generic=2/2 thread_loaded=2/2"
 for mode in on off; do
@@ -52,7 +52,7 @@ for mode in on off; do
   ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes=gvn "$here/air-address-space-aa.ll")
   for w in $want; do
     f=${w%=*}; n=${w#*=}; if [ "$mode" = on ]; then n=${n%/*}; else n=${n#*/}; fi
-    got=$(printf '%s\n' "$ll" | awk -v f="@$f(" 'index($0, "define") == 1 && index($0, f) { on = 1 } on && / = load / { n++ } on && /^}/ { on = 0 } END { print n + 0 }')
+    got=$(printf '%s\n' "$ll" | awk -v f="@$f(" 'index($0, "define") == 1 && index($0, f) { on = 1 } on && / = load float, / { n++ } on && /^}/ { on = 0 } END { print n + 0 }')
     if [ "$got" != "$n" ]; then
       echo "check.sh: air-address-space-aa ($mode): @$f has $got loads, want $n" >&2
       printf '%s\n' "$ll" >&2
