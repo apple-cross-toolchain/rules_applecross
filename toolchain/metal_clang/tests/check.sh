@@ -33,7 +33,8 @@ done
 # a reassociated GEP chain: inbounds with the option, LLVM's rule (not inbounds: an offset of unknown sign) without
 for mode in on off; do
   flag=(); [ "$mode" = on ] && flag=(-instcombine-reassociated-gep-inbounds)
-  ll=$("$opt" -S "${flag[@]}" -passes='require<loops>,instcombine' "$here/gep-reassociate-inbounds.ll")
+  # (bash 3.2, macOS's: an empty array is unbound under set -u unless expanded so)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes='require<loops>,instcombine' "$here/gep-reassociate-inbounds.ll")
   n=$(printf '%s\n' "$ll" | grep -c 'getelementptr inbounds float' || true)
   m=$(printf '%s\n' "$ll" | grep -c 'getelementptr float' || true)
   if { [ "$mode" = on ] && [ "$n$m" != 20 ]; } || { [ "$mode" = off ] && [ "$n$m" != 02 ]; }; then
