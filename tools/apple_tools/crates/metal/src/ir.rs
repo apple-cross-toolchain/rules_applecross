@@ -919,6 +919,9 @@ fn alias_scopes(ir: &str, entries: &[String], retag_only: bool) -> String {
         };
         let defs: std::collections::HashMap<String, String> = f.lines().filter_map(|l| regex!(r"^\s+(%[\w.]+) = (.*)$").captures(l).map(|c| (c[1].to_string(), c[2].to_string()))).collect();
         // the parameters' groups a pointer comes from, or None (anything else)
+        thread_local! {
+            static PATH: std::cell::RefCell<BTreeSet<String>> = const { std::cell::RefCell::new(BTreeSet::new()) };
+        }
         fn trace(v: &str, defs: &std::collections::HashMap<String, String>, param_group: &std::collections::HashMap<String, usize>, out: &mut BTreeSet<usize>, depth: u32) -> bool {
             if depth > 64 {
                 return false;
@@ -935,8 +938,16 @@ fn alias_scopes(ir: &str, entries: &[String], retag_only: bool) -> String {
                 return trace(&c[1], defs, param_group, out, depth + 1);
             }
             if d.starts_with("phi ") {
+                // a loop's pointer (`x += n`: the phi's latch value derived from the phi itself)
+                // comes from where its other values do: a phi already on the way adds nothing
+                if PATH.with(|p| p.borrow().contains(v)) {
+                    return true;
+                }
                 let incoming: Vec<String> = regex!(r"\[ ([^,\]]+), %[\w.]+ \]").captures_iter(d).map(|c| c[1].trim().to_string()).collect();
-                return !incoming.is_empty() && incoming.iter().all(|x| trace(x, defs, param_group, out, depth + 1));
+                PATH.with(|p| p.borrow_mut().insert(v.to_string()));
+                let all = !incoming.is_empty() && incoming.iter().all(|x| trace(x, defs, param_group, out, depth + 1));
+                PATH.with(|p| p.borrow_mut().remove(v));
+                return all;
             }
             if d.starts_with("select ") {
                 let ops = split_args(d.strip_prefix("select ").unwrap_or(""));
@@ -2320,6 +2331,14 @@ mod tests {
         // a global: before O2 the placeholder only (after it, nothing)
         assert!(out.contains("%g = load float, float addrspace(2)* @g, align 4, !alias.scope !14\n") && out.contains("!14 = !{!13}"), "{out}");
         assert!(out.contains("store float %v, float addrspace(1)* %a, align 4, !alias.scope !10, !noalias !11"));
+    }
+
+    #[test]
+    fn a_loops_pointer_has_its_parameters_scope() {
+        // `x += 4` in a loop: the pointer's phi takes its latch value from itself
+        let ir = "define void @k(float addrspace(1)* %x, float addrspace(1)* %y, i32 %n) #0 {\nentry:\n  br label %loop\n\nloop:\n  %p = phi float addrspace(1)* [ %x, %entry ], [ %q, %loop ]\n  %i = phi i32 [ 0, %entry ], [ %j, %loop ]\n  %v = load float, float addrspace(1)* %p, align 4\n  store float %v, float addrspace(1)* %y, align 4\n  %q = getelementptr inbounds float, float addrspace(1)* %p, i64 4\n  %j = add i32 %i, 1\n  %c = icmp slt i32 %j, %n\n  br i1 %c, label %loop, label %exit\n\nexit:\n  ret void\n}\nattributes #0 = { nounwind }\n";
+        let out = xcode_alias_scopes(ir, &["k".to_string()]);
+        assert!(regex::Regex::new(r"%v = load float, float addrspace\(1\)\* %p, align 4, !alias.scope !\d+, !noalias !\d+").unwrap().is_match(&out), "{out}");
     }
 
     #[test]
