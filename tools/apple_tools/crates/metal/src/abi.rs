@@ -131,7 +131,14 @@ fn plan(sig: &str, ret_void: bool, xcode: Option<&Xcode>, tys: &HashMap<String, 
     let mut sret = None;
     let mut k = 0;
     for (i, p) in params.iter().enumerate() {
-        let (ty, attrs, _) = parts(p);
+        let (ty, attrs, v) = parts(p);
+        // a method's `this` isn't among the declaration's parameters, whose address spaces
+        // `xcode` has: it stays as it is (MLX's LoopedElemToLoc::next took `this` in the constant
+        // space, its first parameter's, and wrote through it)
+        if v == "%this" {
+            out.push(Param::Same);
+            continue;
+        }
         if i == 0 && ret_void && attrs.contains("sret(") {
             if let Some(st) = ty.strip_suffix('*') {
                 if tys.get(st).is_some_and(|b| fields(b).iter().all(|f| value_field(f))) {
@@ -471,6 +478,15 @@ mod tests {
         assert!(out.contains("call spir_func void @_Z2g2Rf.specialized.p0(float* noundef nonnull align 4 dereferenceable(4) %p) #5"));
         assert!(out.contains("define internal spir_func void @_Z2g2Rf.specialized.p0(float* nocapture noundef align 4 dereferenceable(4) %x) local_unnamed_addr #0 {\nentry:\n  %v = load float, float* %x"));
         assert!(out.find("@_Z2g2Rf.specialized.p0(float* nocapture").unwrap() < out.find("attributes #0").unwrap());
+    }
+
+    #[test]
+    fn a_methods_this_isnt_a_declared_parameter() {
+        // MLX's LoopedElemToLoc::next(const constant int* shape, const constant int64_t* strides)
+        let ir = "%struct.L = type { i32 }\ndefine linkonce_odr spir_func void @_ZN1L4nextEPKiPKl(%struct.L* noundef nonnull align 4 dereferenceable(4) %this, i32* noundef %shape, i64* noundef %strides) #0 {\nentry:\n  ret void\n}\n";
+        let x: HashMap<String, Xcode> = [("_ZN1L4nextEPKiPKl".to_string(), Xcode { name: "n".into(), spaces: vec![Some(2), Some(2)] })].into();
+        let out = lower(ir, &x, &[]);
+        assert!(out.contains("@_ZN1L4nextEPKiPKl(%struct.L* noundef nonnull align 4 dereferenceable(4) %this, i32 addrspace(2)* noundef %shape.as, i64 addrspace(2)* noundef %strides.as) #0 {"), "{out}");
     }
 
     #[test]
