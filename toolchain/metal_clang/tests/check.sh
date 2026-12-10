@@ -1,7 +1,8 @@
 #!/bin/bash
 # check.sh CLANG: msl-semantics.patch's rules, with -fmsl-semantics and without it (ordinary C++, which the
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
-# CLANG, llvm-mem-intrinsic-attrs.patch's remade calls and llvm-gep-reassociate-inbounds.patch's reassociated GEPs.
+# CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs and
+# llvm-air-address-space-aa.patch's disjoint address spaces.
 # build.sh runs it.
 set -euo pipefail
 clang=${1:?usage: check.sh CLANG}
@@ -42,5 +43,21 @@ for mode in on off; do
     printf '%s\n' "$ll" >&2
     exit 1
   fi
+done
+# AIR's address spaces as disjoint memories, where certain: each function's float loads after GVN, with the option and
+# without it (an alloca against an argument is LLVM's own rule)
+want="dev_alloca=1/1 dev_thread=1/2 dev_tg=1/2 const_dev=1/2 flat_dev_thread=1/2 dev_dev=2/2 dev_flat=2/2 dev_generic=2/2 thread_loaded=2/2"
+for mode in on off; do
+  flag=(); [ "$mode" = on ] && flag=(-air-address-space-aa)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes=gvn "$here/air-address-space-aa.ll")
+  for w in $want; do
+    f=${w%=*}; n=${w#*=}; if [ "$mode" = on ]; then n=${n%/*}; else n=${n#*/}; fi
+    got=$(printf '%s\n' "$ll" | awk -v f="@$f(" 'index($0, "define") == 1 && index($0, f) { on = 1 } on && / = load float, / { n++ } on && /^}/ { on = 0 } END { print n + 0 }')
+    if [ "$got" != "$n" ]; then
+      echo "check.sh: air-address-space-aa ($mode): @$f has $got loads, want $n" >&2
+      printf '%s\n' "$ll" >&2
+      exit 1
+    fi
+  done
 done
 echo "check.sh: ok"

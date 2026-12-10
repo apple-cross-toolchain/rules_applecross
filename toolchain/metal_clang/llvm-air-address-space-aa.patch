@@ -1,0 +1,68 @@
+# llvm-air-address-space-aa.patch: under a new hidden opt option, -air-address-space-aa, which only
+# rules_applecross's metal passes, BasicAA takes AIR's address spaces for disjoint memories: two pointers whose
+# underlying objects are certainly in different ones (thread 0, device 1, constant 2, threadgroup 3) don't alias.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport; modelled on the idea of AMDGPU's AMDGPUAA (an
+# address-space table for a target whose memories are disjoint), as a check in BasicAAResult::aliasCheck
+# (llvm/lib/Analysis/BasicAliasAnalysis.cpp) so every pass using the default AA pipeline sees it. Apple's Metal
+# compiler treats the spaces so: black-box probes (rules_applecross's metal-air-research branch,
+# .research/metal-air/probes13, q34: a store into thread, threadgroup or device memory between two loads of
+# one device or constant or threadgroup float, compiled by Xcode 27.2's metal, loads once across spaces and twice
+# for device against device) and MLX's load_vector_safe (quantized.h). No Apple code, binaries' contents or
+# disassembly were used.
+#
+# Certain only: device, constant and threadgroup by the pointer's type; thread (0) only for an alloca or an
+# argument marked "air-thread" (the driver marks MSL's explicit thread parameters), since space 0 is also where a
+# pointer whose space infer-address-spaces couldn't tell stays, and that may be device memory; anything else,
+# Metal's generic space 8 among them, may alias anything. Off by default, so ordinary IR through this opt keeps
+# LLVM's rules. Applied with `patch -p1` after llvm-gep-reassociate-inbounds.patch by toolchain/metal_clang/build.sh;
+# tests/air-address-space-aa.ll checks both settings.
+--- a/llvm/lib/Analysis/BasicAliasAnalysis.cpp
++++ b/llvm/lib/Analysis/BasicAliasAnalysis.cpp
+@@ -67,6 +67,32 @@
+ static cl::opt<bool> EnableRecPhiAnalysis("basic-aa-recphi", cl::Hidden,
+                                           cl::init(true));
+ 
++// rules_applecross (llvm-air-address-space-aa.patch): AIR's address spaces are
++// disjoint memories (thread 0, device 1, constant 2, threadgroup 3), as Apple's
++// Metal pipeline's alias analysis has them; for AIR only.
++static cl::opt<bool> AIRAddressSpaceAA(
++    "air-address-space-aa", cl::init(false), cl::Hidden,
++    cl::desc("Two pointers into different AIR address spaces don't alias (for "
++             "AIR; thread only where it's certain)"));
++
++/// The AIR address space an underlying object certainly is in, or -1: device,
++/// constant and threadgroup by their type; thread (0, which is also where a
++/// pointer whose space wasn't inferred stays) only for an alloca or an argument
++/// marked "air-thread"; anything else (the generic space 8 among them) none.
++static int certainAIRAddressSpace(const Value *O) {
++  unsigned AS = O->getType()->getPointerAddressSpace();
++  if (AS == 1 || AS == 2 || AS == 3)
++    return AS;
++  if (AS != 0)
++    return -1;
++  if (isa<AllocaInst>(O))
++    return 0;
++  if (const auto *A = dyn_cast<Argument>(O))
++    if (A->getParent()->getAttributes().getParamAttr(A->getArgNo(), "air-thread").isValid())
++      return 0;
++  return -1;
++}
++
+ /// SearchLimitReached / SearchTimes shows how often the limit of
+ /// to decompose GEPs is reached. It will affect the precision
+ /// of basic alias analysis.
+@@ -1559,6 +1585,13 @@
+   const Value *O1 = getUnderlyingObject(V1, MaxLookupSearchDepth);
+   const Value *O2 = getUnderlyingObject(V2, MaxLookupSearchDepth);
+ 
++  // Objects in two different AIR address spaces are in two different memories.
++  if (AIRAddressSpaceAA && O1 != O2) {
++    int S1 = certainAIRAddressSpace(O1), S2 = certainAIRAddressSpace(O2);
++    if (S1 >= 0 && S2 >= 0 && S1 != S2)
++      return AliasResult::NoAlias;
++  }
++
+   // Null values in the default address space don't point to any object, so they
+   // don't alias any other pointer.
+   if (const ConstantPointerNull *CPN = dyn_cast<ConstantPointerNull>(O1))
