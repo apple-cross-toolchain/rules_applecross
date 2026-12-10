@@ -372,7 +372,8 @@ fn threadgroup_locals(src: &str, ast_mode: bool) -> String {
 /// The index may be an expression, its macros expanded (`[[function_constant(FC_FLASH_ATTN_EXT + 22)]]`
 /// arrives as `300 + 22`).
 fn function_constants(src: &str, r: &mut Rewritten) -> Result<String, String> {
-    let fc = regex!(r#"(?m)^[ \t]*(?:(?:__attribute__\(\(address_space\(2\)\)\)|__msl_constant)\s*)?([A-Za-z_][\w:<>, ]*?)\s+(\w+)\s*__MSL_ATTR\("msl:function_constant\(((?:[^"\\]|\\.)*)\)"\)\s*;"#);
+    // (storage words may come first: MLX's STEEL_CONST is `static constant constexpr const`)
+    let fc = regex!(r#"(?m)^[ \t]*(?:(?:static|constexpr|const)\s+)*(?:(?:__attribute__\(\(address_space\(2\)\)\)|__msl_constant)\s*)?([A-Za-z_][\w:<>, ]*?)\s+(\w+)\s*__MSL_ATTR\("msl:function_constant\(((?:[^"\\]|\\.)*)\)"\)\s*;"#);
     let index = |e: &str| integer_expr(e).and_then(|i| u32::try_from(i).ok()).ok_or_else(|| format!("function_constant({e}): an index we can't evaluate"));
     for c in fc.captures_iter(src) {
         r.constants.push(FunctionConstant { index: index(&c[3])?, name: c[2].to_string() });
@@ -1159,6 +1160,9 @@ mod tests {
     fn a_static_constexpr_function_constant() {
         let out = function_constants("static __msl_constant constexpr const bool inv_ __MSL_ATTR(\"msl:function_constant(0)\");\n", &mut Rewritten::default()).unwrap();
         assert!(out.contains(" bool __msl_fcinit_0_inv_;") && !out.contains("const bool") && !out.contains("static __msl_constant") && !out.contains("constexpr"), "{out}");
+        // as the AST pass has it: the address space an attribute, after `static`
+        let ast = function_constants("static __attribute__((address_space(2))) constexpr const bool inv_ __MSL_ATTR(\"msl:function_constant(0)\");\n", &mut Rewritten::default()).unwrap();
+        assert!(ast.contains("extern \"C\" __attribute__((address_space(2))) bool __msl_fcinit_0_inv_;"), "{ast}");
     }
 
     #[test]
