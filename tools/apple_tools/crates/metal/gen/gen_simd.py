@@ -87,7 +87,8 @@ def emit():
     out.append('template <class T, int R, int C = R> %s simdgroup_matrix<T, R, C> make_filled_simdgroup_matrix(T v);' % AI)
     for t, e in (('float', 'f32'), ('half', 'f16')):
         out.append('template <> %s simdgroup_matrix<%s, 8, 8> make_filled_simdgroup_matrix<%s, 8, 8>(%s v) { return {__air_sgm_fill_%s(v)}; }' % (AI, t, t, t, e))
-    # multiply-accumulate: d = a * b + c, named by result and operand types (observed)
+    # multiply-accumulate: d = a * b + c, named by result and operand types (observed); a, b and c are
+    # thread const references, as the MSL spec declares them (by value, each call copied its matrices)
     # (every float/half combination: llama.cpp mixes them; the names follow the observed ones)
     ty = ('float', 'half')
     for d, a, b, c in ((d, a, b, c) for d in ty for a in ty for b in ty for c in ty):
@@ -95,11 +96,11 @@ def emit():
         fn = '__air_sgm_mac_%s_%s_%s_%s' % (d, a, b, c)
         out.append('extern "C" __attribute__((convergent)) __vector<%s, 64> %s(__vector<%s, 64>, __vector<%s, 64>, __vector<%s, 64>) __AIR("air.simdgroup_matrix_8x8_multiply_accumulate.%s.%s.%s.%s");'
                    % (d, fn, a, b, c, el(d), el(a), el(b), el(c)))
-        out.append('%s void simdgroup_multiply_accumulate(thread simdgroup_matrix<%s, 8, 8> &r, simdgroup_matrix<%s, 8, 8> a, simdgroup_matrix<%s, 8, 8> b, simdgroup_matrix<%s, 8, 8> c) { r.__m = %s(a.__m, b.__m, c.__m); }'
+        out.append('%s void simdgroup_multiply_accumulate(thread simdgroup_matrix<%s, 8, 8> &r, thread const simdgroup_matrix<%s, 8, 8> &a, thread const simdgroup_matrix<%s, 8, 8> &b, thread const simdgroup_matrix<%s, 8, 8> &c) { r.__m = %s(a.__m, b.__m, c.__m); }'
                    % (AI, d, a, b, c, fn))
         if a == b == c == d:
             # the accumulator a zero matrix, as Xcode's header passes it (a constant, not a fill)
-            out.append('%s void simdgroup_multiply(thread simdgroup_matrix<%s, 8, 8> &r, simdgroup_matrix<%s, 8, 8> a, simdgroup_matrix<%s, 8, 8> b) { r.__m = %s(a.__m, b.__m, (__vector<%s, 64>)0); }'
+            out.append('%s void simdgroup_multiply(thread simdgroup_matrix<%s, 8, 8> &r, thread const simdgroup_matrix<%s, 8, 8> &a, thread const simdgroup_matrix<%s, 8, 8> &b) { r.__m = %s(a.__m, b.__m, (__vector<%s, 64>)0); }'
                        % (AI, d, a, a, fn, c))
             # a * b: the product (MSL spec), as simdgroup_multiply makes it
             out.append('%s simdgroup_matrix<%s, 8, 8> operator*(simdgroup_matrix<%s, 8, 8> a, simdgroup_matrix<%s, 8, 8> b) { simdgroup_matrix<%s, 8, 8> r; simdgroup_multiply(r, a, b); return r; }'
@@ -112,7 +113,7 @@ def emit():
         fn = '__air_sgm_mac_float_%s_%s_float' % (a, b)
         out.append('extern "C" __attribute__((convergent)) __vector<float, 64> %s(__vector<%s, 64>, __vector<%s, 64>, __vector<float, 64>) __AIR("air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.%s.%s.v64f32");'
                    % (fn, a, b, el[a], el[b]))
-        out.append('%s void simdgroup_multiply_accumulate(thread simdgroup_matrix<float, 8, 8> &r, simdgroup_matrix<%s, 8, 8> a, simdgroup_matrix<%s, 8, 8> b, simdgroup_matrix<float, 8, 8> c) { r.__m = %s(a.__m, b.__m, c.__m); }'
+        out.append('%s void simdgroup_multiply_accumulate(thread simdgroup_matrix<float, 8, 8> &r, thread const simdgroup_matrix<%s, 8, 8> &a, thread const simdgroup_matrix<%s, 8, 8> &b, thread const simdgroup_matrix<float, 8, 8> &c) { r.__m = %s(a.__m, b.__m, c.__m); }'
                    % (AI, a, b, fn))
     return '\n'.join(out) + '\n'
 
