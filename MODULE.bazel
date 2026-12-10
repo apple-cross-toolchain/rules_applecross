@@ -62,6 +62,8 @@ register_toolchains("//testing:default_test_toolchain")
 register_toolchains(
     "//toolchain:apple_bundling_on_macos",
     "//toolchain:apple_bundling_on_linux",
+    "//toolchain:apple_mac_tools_on_macos",
+    "//toolchain:apple_mac_tools_on_linux",
     dev_dependency = True,
 )
 

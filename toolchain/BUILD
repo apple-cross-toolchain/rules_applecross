@@ -78,3 +78,22 @@ toolchain(
     toolchain = ":apple_bundling_marker",
     toolchain_type = ":apple_bundling_toolchain_type",
 )
+
+# rules_apple's Mac tools toolchain (rules_apple #3121, //apple:mac_tools_toolchain) decides where its
+# Apple actions run: declared here for the same two platforms as the bundling marker above, the Linux one
+# withdrawn by the same flag.
+toolchain(
+    name = "apple_mac_tools_on_macos",
+    exec_compatible_with = ["@platforms//os:macos"],
+    toolchain = "@build_bazel_rules_apple//apple:mac_tools_toolchain",
+    toolchain_type = "@build_bazel_rules_apple//apple:mac_tools_toolchain_type",
+)
+
+toolchain(
+    name = "apple_mac_tools_on_linux",
+    exec_compatible_with = ["@platforms//os:linux"],
+    # Withdrawn by --//toolchain:apple_bundling=macos.
+    target_settings = [":apple_bundling_default"],
+    toolchain = "@build_bazel_rules_apple//apple:mac_tools_toolchain",
+    toolchain_type = "@build_bazel_rules_apple//apple:mac_tools_toolchain_type",
+)
