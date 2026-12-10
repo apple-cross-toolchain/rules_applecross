@@ -407,9 +407,78 @@ template <class T> struct is_signed : bool_constant<(T)-1 < (T)0> {};
 template <class T> struct is_unsigned : bool_constant<is_integral<T>::value && !((T)-1 < (T)0)> {};
 template <class T> inline constexpr bool is_signed_v = is_signed<T>::value;
 template <class T> inline constexpr bool is_unsigned_v = is_unsigned<T>::value;
-// uniform<T> (MSL 2.4): a value the same in every thread of the call; a T here
-template <class T> using uniform = T;
-template <class T> __attribute__((always_inline)) constexpr T make_uniform(T x) { return x; }
+// uniform<T> (MSL 2.4, "uniform type"): a value the same in every thread of the call, which the compiler
+// may assume. One rule, from that: every uniform<T> value is asserted uniform where it's made (from a T,
+// as a copy, as an operator's result, comparisons included), as an assumption on AIR's air.is_uniform. A
+// value made while constant-evaluating (a constexpr one) is asserted where it's next copied. Written from
+// the specification; nothing of Xcode's IR copied.
+extern "C" __attribute__((const)) bool __air_is_uniform_b(bool) __AIR("air.is_uniform.i1");
+extern "C" __attribute__((const)) bool __air_is_uniform_c(char) __AIR("air.is_uniform.i8");
+extern "C" __attribute__((const)) bool __air_is_uniform_uc(uchar) __AIR("air.is_uniform.i8");
+extern "C" __attribute__((const)) bool __air_is_uniform_s(short) __AIR("air.is_uniform.i16");
+extern "C" __attribute__((const)) bool __air_is_uniform_us(ushort) __AIR("air.is_uniform.i16");
+extern "C" __attribute__((const)) bool __air_is_uniform_i(int) __AIR("air.is_uniform.i32");
+extern "C" __attribute__((const)) bool __air_is_uniform_ui(uint) __AIR("air.is_uniform.i32");
+extern "C" __attribute__((const)) bool __air_is_uniform_l(long) __AIR("air.is_uniform.i64");
+extern "C" __attribute__((const)) bool __air_is_uniform_ul(ulong) __AIR("air.is_uniform.i64");
+extern "C" __attribute__((const)) bool __air_is_uniform_h(half) __AIR("air.is_uniform.f16");
+extern "C" __attribute__((const)) bool __air_is_uniform_f(float) __AIR("air.is_uniform.f32");
+__attribute__((always_inline, const)) inline bool __is_uniform(bool x) { return __air_is_uniform_b(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(char x) { return __air_is_uniform_c(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(uchar x) { return __air_is_uniform_uc(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(short x) { return __air_is_uniform_s(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(ushort x) { return __air_is_uniform_us(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(int x) { return __air_is_uniform_i(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(uint x) { return __air_is_uniform_ui(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(long x) { return __air_is_uniform_l(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(ulong x) { return __air_is_uniform_ul(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(half x) { return __air_is_uniform_h(x); }
+__attribute__((always_inline, const)) inline bool __is_uniform(float x) { return __air_is_uniform_f(x); }
+template <class T> struct uniform {
+  T __v;
+  __attribute__((always_inline)) constexpr void __assert() const {
+    if (!__builtin_is_constant_evaluated()) __builtin_assume(__is_uniform(__v));
+  }
+  __attribute__((always_inline)) uniform() = default;
+  __attribute__((always_inline)) constexpr uniform(T v) : __v(v) { __assert(); }
+  __attribute__((always_inline)) constexpr uniform(const uniform &o) : __v(o.__v) { __assert(); }
+  __attribute__((always_inline)) constexpr uniform &operator=(const uniform &o) { __v = o.__v; __assert(); return *this; }
+  __attribute__((always_inline)) constexpr operator T() const { return __v; }
+  __attribute__((always_inline)) constexpr uniform operator-() const { return uniform(-__v); }
+  __attribute__((always_inline)) constexpr uniform operator~() const { return uniform(~__v); }
+  __attribute__((always_inline)) constexpr uniform<bool> operator!() const;
+#define __UNIFORM_COMPOUND(op) \
+  __attribute__((always_inline)) constexpr uniform &operator op##=(uniform o) { return *this = uniform(__v op o.__v); }
+  __UNIFORM_COMPOUND(+) __UNIFORM_COMPOUND(-) __UNIFORM_COMPOUND(*) __UNIFORM_COMPOUND(/) __UNIFORM_COMPOUND(%)
+  __UNIFORM_COMPOUND(&) __UNIFORM_COMPOUND(|) __UNIFORM_COMPOUND(^) __UNIFORM_COMPOUND(<<) __UNIFORM_COMPOUND(>>)
+#undef __UNIFORM_COMPOUND
+};
+template <class T> __attribute__((always_inline)) constexpr uniform<bool> uniform<T>::operator!() const { return uniform<bool>(!__v); }
+#define __UNIFORM_BINARY(op) \
+  template <class T> __attribute__((always_inline)) constexpr uniform<T> operator op(uniform<T> a, uniform<T> b) { return uniform<T>(a.__v op b.__v); }
+__UNIFORM_BINARY(+) __UNIFORM_BINARY(-) __UNIFORM_BINARY(*) __UNIFORM_BINARY(/) __UNIFORM_BINARY(%)
+__UNIFORM_BINARY(&) __UNIFORM_BINARY(|) __UNIFORM_BINARY(^) __UNIFORM_BINARY(<<) __UNIFORM_BINARY(>>)
+#undef __UNIFORM_BINARY
+#define __UNIFORM_COMPARE(op) \
+  template <class T> __attribute__((always_inline)) constexpr uniform<bool> operator op(uniform<T> a, uniform<T> b) { return uniform<bool>(a.__v op b.__v); }
+__UNIFORM_COMPARE(==) __UNIFORM_COMPARE(!=) __UNIFORM_COMPARE(<) __UNIFORM_COMPARE(<=) __UNIFORM_COMPARE(>) __UNIFORM_COMPARE(>=)
+__UNIFORM_COMPARE(&&) __UNIFORM_COMPARE(||)
+#undef __UNIFORM_COMPARE
+// A uniform<T> with a plain T: the result is nonuniform, as the specification says of uniform with nonuniform
+// operands, and so a plain value. But a constant is the same in every thread too, so when the plain operand
+// is a constant the result is uniform, and is asserted as any other uniform value made.
+template <class T> struct __uniform_operand { typedef T type; };
+#define __UNIFORM_MIXED(op) \
+  template <class T> __attribute__((always_inline)) constexpr auto operator op(const uniform<T> &a, typename __uniform_operand<T>::type b) { \
+    auto r = a.__v op b; if (!__builtin_is_constant_evaluated() && __builtin_constant_p(b)) __builtin_assume(__is_uniform(r)); return r; } \
+  template <class T> __attribute__((always_inline)) constexpr auto operator op(typename __uniform_operand<T>::type a, const uniform<T> &b) { \
+    auto r = a op b.__v; if (!__builtin_is_constant_evaluated() && __builtin_constant_p(a)) __builtin_assume(__is_uniform(r)); return r; }
+__UNIFORM_MIXED(+) __UNIFORM_MIXED(-) __UNIFORM_MIXED(*) __UNIFORM_MIXED(/) __UNIFORM_MIXED(%)
+__UNIFORM_MIXED(&) __UNIFORM_MIXED(|) __UNIFORM_MIXED(^) __UNIFORM_MIXED(<<) __UNIFORM_MIXED(>>)
+__UNIFORM_MIXED(==) __UNIFORM_MIXED(!=) __UNIFORM_MIXED(<) __UNIFORM_MIXED(<=) __UNIFORM_MIXED(>) __UNIFORM_MIXED(>=)
+__UNIFORM_MIXED(&&) __UNIFORM_MIXED(||)
+#undef __UNIFORM_MIXED
+template <class T> __attribute__((always_inline)) constexpr uniform<T> make_uniform(T x) { return uniform<T>(x); }
 typedef bool_constant<true> true_type; typedef bool_constant<false> false_type;
 template <class... B> struct conjunction : true_type {};
 template <class B1> struct conjunction<B1> : B1 {};

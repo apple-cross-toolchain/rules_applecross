@@ -413,7 +413,7 @@ pub fn prepare_flat(ir: &str, entries: &[String], stages: &[String]) -> String {
     res
 }
 
-/// Tag each call to a user's function, and each memcpy, memmove and memset, with the
+/// Tag each call to a user's function, and each memcpy, memmove, memset and assume, with the
 /// function it's written in (`home` maps our layers around an entry point's body to
 /// the entry point), for `nounwind_inlined_calls`: Xcode's inliner marks an inlined
 /// copy's or fill's call too, not one left where it was written (probes8 q27a-d).
@@ -429,7 +429,7 @@ pub fn tag_user_calls(ir: &str, home: &std::collections::HashMap<String, String>
         replace_all(f, regex!(r#"(?m)^(\s+(?:%[\w.]+ = )?(?:tail )?call [^@\n]*@("?[\w.$]+"?)\(.*)$"#), |c| {
             if c[1].contains("!msl.home") {
                 c[0].to_string()
-            } else if crate::abi::is_user(&c[2]) && defined.contains(&c[2]) || regex!(r"^llvm\.mem(?:cpy|move|set)\.").is_match(&c[2]) {
+            } else if crate::abi::is_user(&c[2]) && defined.contains(&c[2]) || regex!(r"^llvm\.(?:mem(?:cpy|move|set)\.|assume$)").is_match(&c[2]) {
                 format!("{}, !msl.home !{{!\"{}\"}}", &c[1], at.trim_matches('"'))
             } else {
                 c[0].to_string()
