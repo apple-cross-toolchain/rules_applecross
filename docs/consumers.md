@@ -101,7 +101,9 @@ This repository keeps a copy of every such file as a release per snapshot
 launchpad's (`ubuntu-launchpad-files`), and its own builds fall back to them
 through `tools/ubuntu-snapshot-mirror.cfg` (in each workspace's `.bazelrc`).
 `tools/check-download-mirrors.sh`, run by CI, fails when a pinned file has no
-copy. Bazel takes one `--downloader_config`, so a consumer that wants the same
+copy. Beside each GPL or LGPL package in those releases is its source package,
+with a NOTICE (`tools/download-mirror-sources.json` lists them; the same check
+covers them). Bazel takes one `--downloader_config`, so a consumer that wants the same
 fallback copies those `rewrite` lines into its own config, beside any for the
 SDK archive. The files are the same, so Bazel's pinned checksums don't change.
 
