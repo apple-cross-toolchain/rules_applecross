@@ -292,7 +292,9 @@ pub fn compile(o: &Options) -> Result<Output, String> {
             let _ = std::fs::create_dir_all(k);
             let _ = std::fs::copy(&i, k.join(format!("{name}.in.ll")));
         }
-        run(Command::new(tool(o, "opt")).args(passes).args(["-S", "-o"]).arg(&out).arg(&i))?;
+        // (a reassociated loop-invariant GEP chain stays inbounds, as Xcode's: our opt's
+        // llvm-gep-reassociate-inbounds.patch, metal-clang 15.0.6-bf16.6)
+        run(Command::new(tool(o, "opt")).args(passes).arg("-instcombine-reassociated-gep-inbounds").args(["-S", "-o"]).arg(&out).arg(&i))?;
         std::fs::read_to_string(&out).map_err(|e| e.to_string())
     };
     // first what Xcode's frontend has no call for (`only_frontend_inlines`), with no scopes for
