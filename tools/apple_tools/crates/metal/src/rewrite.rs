@@ -113,6 +113,14 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
             String::new()
         }
     });
+    // (and one with an argument clang evaluates: up to the closing parenthesis, nested ones included)
+    s = replace_all(&s, regex!(r#"__MSL_ATTR_VALUE\(("(?:[^"\\]|\\.)*"),\s*((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)"#), |c| {
+        if ast_mode {
+            format!("__attribute__((annotate({}, {})))", &c[1], &c[2])
+        } else {
+            String::new()
+        }
+    });
     // MSL has no double: unsuffixed floating literals are float.
     s = replace_where(
         &s,
@@ -183,7 +191,11 @@ fn attributes(src: &str) -> String {
             .filter(|p| !p.is_empty())
             .map(|p| match regex!(r"^__msl_stage_(kernel|vertex|fragment)$").captures(p) {
                 Some(st) => format!("__msl_stage_{}", &st[1]),
-                None => format!("__MSL_ATTR(\"msl:{}\")", joined_literals(p).replace('"', "\\\"")),
+                // an integer argument clang evaluates (a template parameter, `BLOCK_THREADS`, in MLX's sort)
+                None => match regex!(r"^(max_total_threads_per_threadgroup)\s*\((.*)\)$").captures(p) {
+                    Some(m) => format!("__MSL_ATTR_VALUE(\"msl:{}\", {})", &m[1], &m[2]),
+                    None => format!("__MSL_ATTR(\"msl:{}\")", joined_literals(p).replace('"', "\\\"")),
+                },
             })
             .collect::<Vec<_>>()
             .join(" ");
@@ -1123,7 +1135,7 @@ mod tests {
     #[test]
     fn a_stage_among_other_attributes_stays_a_stage() {
         let out = attributes("template <int WM> [[__msl_stage_kernel, max_total_threads_per_threadgroup(WM * 32)]] void k(device float *o)");
-        assert!(out.contains(r#"__msl_stage_kernel __MSL_ATTR("msl:max_total_threads_per_threadgroup(WM * 32)") void k"#), "{out}");
+        assert!(out.contains(r#"__msl_stage_kernel __MSL_ATTR_VALUE("msl:max_total_threads_per_threadgroup", WM * 32) void k"#), "{out}");
     }
 
     #[test]

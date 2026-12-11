@@ -57,7 +57,27 @@ fn annotations(n: &Node) -> Vec<String> {
     n.kids
         .iter()
         .filter(|k| k.kind == "AnnotateAttr")
-        .filter_map(|k| regex!(r#""(.*)"$"#).captures(&k.rest).map(|c| c[1].replace("\\\"", "\"")))
+        .filter_map(|k| {
+            let a = regex!(r#""(.*)"$"#).captures(&k.rest).map(|c| c[1].replace("\\\"", "\""))?;
+            // an attribute's argument evaluated by clang (in a template, for each instantiation):
+            // `annotate("msl:max_total_threads_per_threadgroup", BLOCK_THREADS)` reads as
+            // max_total_threads_per_threadgroup(32)
+            match k.kids.iter().find(|e| e.kind == "ConstantExpr").and_then(|e| e.kids.iter().find(|v| v.kind == "value")) {
+                Some(v) => regex!(r"^: Int (-?\d+)").captures(&v.rest).map(|c| format!("{a}({})", &c[1])),
+                None => Some(a),
+            }
+        })
+        .collect()
+}
+
+/// A template kernel's attributes, from its pattern; one whose argument clang evaluates
+/// for each instantiation (`max_total_threads_per_threadgroup(BLOCK_THREADS)`) as the
+/// instantiation has it.
+fn instance_attrs(pattern: &Node, spec: &Node) -> Vec<String> {
+    let evaluated = msl_attrs(spec);
+    msl_attrs(pattern)
+        .into_iter()
+        .map(|a| if a.contains('(') { a } else { evaluated.iter().find(|e| e.strip_prefix(a.as_str()).is_some_and(|r| r.starts_with('('))).cloned().unwrap_or(a) })
         .collect()
 }
 
@@ -277,7 +297,7 @@ fn walk(n: &Node, ns: &str, instances: &[Instance], specs: &HashMap<String, Stri
                         stage: stage.clone(),
                         ty,
                         params: params(spec),
-                        attrs: msl_attrs(pattern),
+                        attrs: instance_attrs(pattern, spec),
                         ns: ns.to_string(),
                         call: format!("{}<{}>", inst.template, inst.args),
                     });
