@@ -356,7 +356,8 @@ fn program_scope_constants(src: &str) -> String {
 /// automatic variable may not have.
 fn threadgroup_locals(src: &str, ast_mode: bool) -> String {
     const MARK: &str = "__msl_threadgroup";
-    let decl = regex!(r"([;{}]\s*)(?:__msl_threadgroup|__attribute__\(\(address_space\(3\)\)\))(\s+[A-Za-z_][\w:]*(?:\s*<[^;{}()]*>)?\s+[A-Za-z_]\w*\s*[\[;])");
+    // (a line marker may come between: after a long comment, `# 323 "fft.h"`, MLX's rader_fft)
+    let decl = regex!(r"([;{}]\s*(?:#[^\n]*\n\s*)*)(?:__msl_threadgroup|__attribute__\(\(address_space\(3\)\)\))(\s+[A-Za-z_][\w:]*(?:\s*<[^;{}()]*>)?\s+[A-Za-z_]\w*\s*[\[;])");
     if ast_mode {
         return decl.replace_all(src, "${1}static __attribute__((address_space(3)))${2}").to_string();
     }
@@ -1094,6 +1095,12 @@ mod tests {
         // llama.cpp's norm.metal: the same `if` twice in a function body stays
         let body = "void k(int f) {\n  if (f) {\n    x();\n  } else {\n    y();\n  }\n  if (f) {\n    x();\n  } else {\n    y();\n  }\n}\n";
         assert_eq!(flat_duplicates(body), body);
+    }
+
+    #[test]
+    fn a_threadgroup_local_after_a_line_marker_is_a_static() {
+        let code = threadgroup_locals("void k() {\n  int a = 1;\n# 323 \"fft.h\"\n  __msl_threadgroup float2 shared_in[256];\n}\n", false);
+        assert!(code.contains("static __attribute__((section(\"msl.threadgroup\"))) float2 shared_in[256];"), "{code}");
     }
 
     #[test]
