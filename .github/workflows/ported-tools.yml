@@ -1,32 +1,8 @@
 name: ported-tools
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/ported-tools.yml
-      - tests/actool_catalog/**
-      - tests/actool_icon/**
-      - tests/actool_vector/**
-      - tests/ibtool_xib/**
-      - tests/pngcrush/**
-      - tools/xcode_equivalence.py
-      - tools/apple_tools/**
-      - tools/build-ported-tools.sh
-      - tools/system_tools/**
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/ported-tools.yml
-      - tests/actool_catalog/**
-      - tests/actool_icon/**
-      - tests/actool_vector/**
-      - tests/ibtool_xib/**
-      - tests/pngcrush/**
-      - tools/xcode_equivalence.py
-      - tools/apple_tools/**
-      - tools/build-ported-tools.sh
-      - tools/system_tools/**
+  # Ad hoc: preparing a release is dispatched (from main). A pull request's own check of these files is
+  # pr.yml's (tools/ci.sh pr).
   workflow_dispatch:
 
 concurrency:
@@ -118,7 +94,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
   # One pin PR, on one branch, moved to each new release: its build runs by
   # dispatch (a PR GitHub's token opens starts no pull_request run), and it
-  # merges itself when that passes (build.yml's merge_pin).
+  # is merged by hand once that passes.
   pin:
     needs: release
     if: needs.release.outputs.tag != ''
@@ -153,4 +129,4 @@ jobs:
           else
             gh pr create --head "$branch" --title "$title" --body "$body"
           fi
-          gh workflow run build.yml --ref "$branch"
+          gh workflow run pr.yml --ref "$branch"

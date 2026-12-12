@@ -1,0 +1,34 @@
+name: main
+
+# Post-merge: one job, tools/ci.sh main, on a Mac with Xcode, reading and writing the remote cache: the examples
+# with the Mac's own Xcode, all-remote, and split, under each supported Bazel. Weekly, the download mirrors' check.
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+# One run at a time on main: a newer push cancels the superseded run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned rather than left to the runner default because MODULE.bazel pins the
+  # Swift toolchain that has to match the Swift these SDKs were built with.
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+jobs:
+  main:
+    runs-on: macos-26
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/ci.sh ${{ github.event_name == 'schedule' && 'mirrors' || 'main' }}
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
