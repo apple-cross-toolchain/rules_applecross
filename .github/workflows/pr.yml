@@ -1,0 +1,33 @@
+name: pr
+
+# Pre-merge: one job, tools/ci.sh pr, on a Linux host, reading and writing the remote cache. The stub-SDK tests
+# and the examples' analysis under each supported Bazel, then whatever this change touches of the metal-clang
+# patches, the ported tools and the download mirrors. Builds with the real Xcode run after merge (main.yml).
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+  # The release workflows' pin PRs, which GitHub's token can't start a pull_request run for.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: tools/ci.sh pr
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+          # (release lookups in the mirrors' check: the API's limit without a token is 60 an hour)
+          GITHUB_TOKEN: ${{ github.token }}
