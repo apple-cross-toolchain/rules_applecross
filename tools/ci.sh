@@ -18,10 +18,15 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 bazels=(9 8 10)
 
+# (the flags themselves, not the root workspace's --config=remote_cache: tools/apple_tools and the other
+# workspaces have their own .bazelrc)
 cache() {
   [ -n "${BUILDBUDDY_API_KEY:-}" ] || return 0
   {
-    echo 'common --config=remote_cache'
+    echo 'build --bes_results_url=https://app.buildbuddy.io/invocation/'
+    echo 'build --bes_backend=grpcs://app.buildbuddy.io'
+    echo 'common --remote_cache=grpcs://app.buildbuddy.io'
+    echo 'common --remote_cache_compression'
     echo "common --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY"
   } > ~/.bazelrc
 }
