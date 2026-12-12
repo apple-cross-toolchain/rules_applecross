@@ -1,19 +1,11 @@
 name: metal-clang
 
-# LLVM 15.0.6's clang with toolchain/metal_clang/bf16-spir.patch and msl-semantics.patch, for relax_metal's MSL compiles
-# (toolchain/metal_clang). Builds only when that directory or this file changes; runs the Linux builds on older hosts;
-# on main, publishes metal-clang-15.0.6-bf16.N and opens a pin PR.
+# LLVM 15.0.6's clang and opt with toolchain/metal_clang's patches, for the Metal compiler (toolchain/metal_clang):
+# the release, prepared when dispatched from main. Builds each host, runs the Linux builds on older hosts, and when
+# toolchain/metal_clang changed since the last release publishes metal-clang-15.0.6-bf16.N and opens a pin PR.
 on:
-  pull_request:
-    paths:
-      - .github/workflows/metal-clang.yml
-      - toolchain/metal_clang/**
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/metal-clang.yml
-      - toolchain/metal_clang/**
+  # Ad hoc: preparing a release is dispatched (from main). A pull request's own check of these files is
+  # pr.yml's (tools/ci.sh pr).
   workflow_dispatch:
 
 concurrency:
@@ -182,4 +174,4 @@ jobs:
           else
             gh pr create --head "$branch" --title "$title" --body "$body"
           fi
-          gh workflow run build.yml --ref "$branch"
+          gh workflow run pr.yml --ref "$branch"
