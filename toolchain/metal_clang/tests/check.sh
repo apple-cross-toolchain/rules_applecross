@@ -1,8 +1,9 @@
 #!/bin/bash
 # check.sh CLANG: msl-semantics.patch's rules, with -fmsl-semantics and without it (ordinary C++, which the
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
-# CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs and
-# llvm-air-address-space-aa.patch's disjoint address spaces.
+# CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs,
+# llvm-air-address-space-aa.patch's disjoint address spaces, llvm-inline-nounwind-every-call.patch's inlined calls and
+# llvm-no-pow2-recurrence.patch's urems.
 # build.sh runs it.
 set -euo pipefail
 clang=${1:?usage: check.sh CLANG}
@@ -59,5 +60,28 @@ for mode in on off; do
       exit 1
     fi
   done
+done
+# an intrinsic call inlined through a nounwind call site: nounwind with the option (a call-site attribute group),
+# none without it
+for mode in on off; do
+  flag=(); [ "$mode" = on ] && flag=(-inline-nounwind-every-call)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes=inline "$here/inline-nounwind.ll")
+  marked=$(printf '%s\n' "$ll" | awk 'index($0, "define i8 @k(") == 1 { on = 1 } on && /call i8 @llvm\.umin\.i8\(i8 %a, i8 %b\) #[0-9]+$/ { n++ } on && /^}/ { on = 0 } END { print n + 0 }')
+  if { [ "$mode" = on ] && [ "$marked" != 1 ]; } || { [ "$mode" = off ] && [ "$marked" != 0 ]; }; then
+    echo "check.sh: inline-nounwind-every-call ($mode): $marked marked umin calls in @k" >&2
+    printf '%s\n' "$ll" >&2
+    exit 1
+  fi
+done
+# a power-of-two recurrence as a divisor: a urem with the option, a mask without it
+for mode in on off; do
+  flag=(); [ "$mode" = on ] && flag=(-value-tracking-no-pow2-recurrence)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes=instcombine "$here/no-pow2-recurrence.ll")
+  u=$(printf '%s\n' "$ll" | grep -c ' = urem i32 %x, %k' || true)
+  if { [ "$mode" = on ] && [ "$u" != 1 ]; } || { [ "$mode" = off ] && [ "$u" != 0 ]; }; then
+    echo "check.sh: value-tracking-no-pow2-recurrence ($mode): $u urems" >&2
+    printf '%s\n' "$ll" >&2
+    exit 1
+  fi
 done
 echo "check.sh: ok"

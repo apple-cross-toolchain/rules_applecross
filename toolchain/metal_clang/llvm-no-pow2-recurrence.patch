@@ -1,0 +1,39 @@
+# llvm-no-pow2-recurrence.patch: under a new hidden opt option, -value-tracking-no-pow2-recurrence, which only
+# rules_applecross's metal passes, ValueTracking doesn't prove a phi a power of two by its recurrence (a power of
+# two at the start, shifted left or multiplied each round): isKnownToBeAPowerOfTwo skips isPowerOfTwoRecurrence.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport. LLVM 15 (llvm/lib/Analysis/ValueTracking.cpp)
+# proves such a phi a power of two, so InstCombine makes `x % k` into `x & (k - 1)`; Apple's Metal compiler keeps
+# the urem: black-box probe q36 (rules_applecross's metal-air-research branch, .research/metal-air/probes14),
+# compiled by Xcode 27.2's metal: `for (k = 2; k <= n; k <<= 1) s += x % k` keeps urem, while a phi or select of two
+# power-of-two constants, and `1u << n`, become masks there as in LLVM 15; and MLX's sort kernels (783 functions).
+# No Apple code, binaries' contents or disassembly were used.
+#
+# Sound: it only gives up one proof. Off by default, so ordinary IR through this opt keeps LLVM's rule. Applied with
+# `patch -p1` after llvm-inline-nounwind-every-call.patch by toolchain/metal_clang/build.sh; tests/no-pow2-recurrence.ll
+# checks both settings.
+--- a/llvm/lib/Analysis/ValueTracking.cpp
++++ b/llvm/lib/Analysis/ValueTracking.cpp
+@@ -92,6 +92,13 @@
+ static cl::opt<bool> BranchOnPoisonAsUB("branch-on-poison-as-ub",
+                                         cl::Hidden, cl::init(true));
+ 
++// rules_applecross (llvm-no-pow2-recurrence.patch): a phi isn't proven a power
++// of two by its recurrence (start a power of two, shifted left or multiplied by
++// one each round), as Apple's Metal pipeline doesn't prove it; for AIR only.
++static cl::opt<bool> NoPow2Recurrence(
++    "value-tracking-no-pow2-recurrence", cl::init(false), cl::Hidden,
++    cl::desc("Don't prove a phi a power of two by its recurrence (for AIR)"));
++
+ 
+ /// Returns the bitwidth of the given scalar or pointer type. For vector types,
+ /// returns the element type's bitwidth.
+@@ -2190,7 +2197,7 @@
+     Query RecQ = Q;
+ 
+     // Check if it is an induction variable and always power of two.
+-    if (isPowerOfTwoRecurrence(PN, OrZero, Depth, RecQ))
++    if (!NoPow2Recurrence && isPowerOfTwoRecurrence(PN, OrZero, Depth, RecQ))
+       return true;
+ 
+     // Recursively check all incoming values. Limit recursion to 2 levels, so

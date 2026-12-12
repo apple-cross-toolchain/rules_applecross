@@ -1,0 +1,42 @@
+# llvm-inline-nounwind-every-call.patch: under a new hidden opt option, -inline-nounwind-every-call, which only
+# rules_applecross's metal passes (to its O2 steps, not the always-inline frontend step), the inliner marks every
+# call it inlines through a nounwind call site nounwind, those already nounwind by their callee (intrinsics) too.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport. LLVM 15's InlineFunction
+# (llvm/lib/Transforms/Utils/InlineFunction.cpp) marks only calls not already nounwind,
+# `if (MarkNoUnwind && !CI->doesNotThrow())`, "to expose more opportunities for CSE"; the older rule marks them all,
+# and Apple's Metal compiler does: black-box probe q35 (rules_applecross's metal-air-research branch,
+# .research/metal-air/probes14), compiled by Xcode 27.2's metal: a `a < b ? a : b` in an inline function or functor
+# that the inliner inlines becomes `tail call i8 @llvm.umin.i8(...) #N`, #N = { nounwind }, where the same in the
+# kernel or in an always_inline function has no attribute; across rules_applecross's corpus 3990 of Xcode's 7294
+# min/max/abs intrinsic calls carry it. No Apple code, binaries' contents or disassembly were used.
+#
+# Only attributes change; off by default, so ordinary IR through this opt keeps LLVM's rule. Applied with
+# `patch -p1` after llvm-air-address-space-aa.patch by toolchain/metal_clang/build.sh; tests/inline-nounwind.ll
+# checks both settings.
+--- a/llvm/lib/Transforms/Utils/InlineFunction.cpp
++++ b/llvm/lib/Transforms/Utils/InlineFunction.cpp
+@@ -76,6 +76,14 @@
+ 
+ using namespace llvm;
+ using ProfileCount = Function::ProfileCount;
++
++// rules_applecross (llvm-inline-nounwind-every-call.patch): every call inlined
++// through a nounwind call site marked nounwind, as Apple's Metal pipeline has
++// them; for AIR only.
++static cl::opt<bool> InlineNoUnwindEveryCall(
++    "inline-nounwind-every-call", cl::init(false), cl::Hidden,
++    cl::desc("Mark every call inlined through a nounwind call site nounwind, "
++             "those already nounwind by their callee too (for AIR)"));
+ 
+ static cl::opt<bool>
+ EnableNoAliasConversion("enable-noalias-to-md-conversion", cl::init(true),
+@@ -2227,7 +2235,7 @@
+         // 'nounwind' as well. However, avoid marking call sites explicitly
+         // where possible. This helps expose more opportunities for CSE after
+         // inlining, commonly when the callee is an intrinsic.
+-        if (MarkNoUnwind && !CI->doesNotThrow())
++        if (MarkNoUnwind && (InlineNoUnwindEveryCall || !CI->doesNotThrow()))
+           CI->setDoesNotThrow();
+       }
+     }

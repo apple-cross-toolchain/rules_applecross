@@ -31,7 +31,13 @@ for an alloca or a parameter `metal` marks `"air-thread"` (space 0 also holds po
 inferred); Metal's generic space 8 aliases anything. Under a hidden opt option `metal` passes, so other IR keeps
 LLVM's rules. `tests/air-address-space-aa.ll` checks both settings.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the five patches and the LLVM tools `metal` and `metallib`
+`llvm-inline-nounwind-every-call.patch` and `llvm-no-pow2-recurrence.patch` are ours as well, each under a hidden opt
+option `metal` passes. The first has the inliner mark every call it inlines through a nounwind call site nounwind,
+intrinsics included, as Apple's Metal compiler does (LLVM 15 skips calls already nounwind). The second keeps
+ValueTracking from proving a phi a power of two by its recurrence, which Apple's doesn't (so `x % k` stays a urem).
+`tests/inline-nounwind.ll` and `tests/no-pow2-recurrence.ll` check both settings.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the seven patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
