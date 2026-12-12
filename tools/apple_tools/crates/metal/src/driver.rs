@@ -294,10 +294,20 @@ pub fn compile(o: &Options) -> Result<Output, String> {
             let _ = std::fs::copy(&i, k.join(format!("{name}.in.ll")));
         }
         // (a reassociated loop-invariant GEP chain stays inbounds, as Xcode's: our opt's
-        // llvm-gep-reassociate-inbounds.patch, metal-clang 15.0.6-bf16.6; and AIR's address spaces are
+        // llvm-gep-reassociate-inbounds.patch, metal-clang 15.0.6-bf16.6; AIR's address spaces are
         // disjoint memories where a pointer's is certain, as Xcode's alias analysis has them:
-        // llvm-air-address-space-aa.patch, bf16.7, which reads the explicit thread parameters' "air-thread")
-        run(Command::new(tool(o, "opt")).args(passes).arg("-instcombine-reassociated-gep-inbounds").arg("-air-address-space-aa").args(["-S", "-o"]).arg(&out).arg(&i))?;
+        // llvm-air-address-space-aa.patch, bf16.7, which reads the explicit thread parameters' "air-thread";
+        // no phi is a power of two by its recurrence: llvm-no-pow2-recurrence.patch, bf16.8; and in the O2
+        // steps, not the frontend's always-inline one, every call inlined through a nounwind call site is
+        // nounwind, as Xcode's inliner has it: llvm-inline-nounwind-every-call.patch, bf16.8)
+        let o2 = name == "o2a" || name == "o2b";
+        run(Command::new(tool(o, "opt"))
+            .args(passes)
+            .args(["-instcombine-reassociated-gep-inbounds", "-air-address-space-aa", "-value-tracking-no-pow2-recurrence"])
+            .args(if o2 { &["-inline-nounwind-every-call"][..] } else { &[][..] })
+            .args(["-S", "-o"])
+            .arg(&out)
+            .arg(&i))?;
         std::fs::read_to_string(&out).map_err(|e| e.to_string())
     };
     // first what Xcode's frontend has no call for (`only_frontend_inlines`), with no scopes for
