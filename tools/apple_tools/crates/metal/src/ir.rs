@@ -2598,6 +2598,15 @@ mod tests {
     }
 
     #[test]
+    fn a_float_select_has_fasts_flags_but_nnan_ninf() {
+        let ir = "define float @f(float %a, float %b, i1 %c) #0 {\n  %r = call fast float @__msl_fast_fselect_f32(i1 noundef zeroext %c, float noundef %b, float noundef %a) #1\n  ret float %r\n}\n\ndeclare float @__msl_fast_fselect_f32(i1 noundef zeroext, float noundef, float noundef)\n\nattributes #0 = { \"no-infs-fp-math\"=\"true\" \"no-nans-fp-math\"=\"true\" \"unsafe-fp-math\"=\"true\" }\n";
+        let out = fp_markers(ir);
+        assert!(out.contains("  %r = select reassoc nsz arcp contract afn i1 %c, float %b, float %a\n"), "{out}");
+        assert!(!out.contains("declare float @__msl_fast_fselect_f32"), "{out}");
+        assert!(out.contains("\"no-infs-fp-math\"=\"false\" \"no-nans-fp-math\"=\"false\" \"unsafe-fp-math\"=\"true\""), "{out}");
+    }
+
+    #[test]
     fn constant_loads_are_invariant_during_o2_only() {
         let ir = "define void @f(float addrspace(2)* %c, float addrspace(1)* %d) {\n  %a = load float, float addrspace(2)* %c, align 4, !tbaa !1\n  %b = load float, float addrspace(1)* %d, align 4, !tbaa !1\n  ret void\n}\n!1 = !{!\"x\"}\n";
         let out = constant_loads_invariant(ir);
@@ -2995,7 +3004,9 @@ pub fn qualify_entries(ir: &str, qualified: &[(String, String)]) -> String {
 /// float_control pragma is not supported on spir64.
 pub fn fp_markers(ir: &str) -> String {
     let call = regex!(r"(?m)^(\s+)(%[\w.]+) = (?:tail )?call (?:fast )?(?:noundef )?(float|half|<\d+ x (?:float|half)>) @(?:__msl_|_Z(?:N5metal)?\d+__msl_)(precise|fast)_(fsub|fdiv)\w*\((?:float|half|<\d+ x (?:float|half)>) (?:noundef )?(%[\w.]+|<[^>]*>|[-+\w.]+), (?:float|half|<\d+ x (?:float|half)>) (?:noundef )?(%[\w.]+|<[^>]*>|[-+\w.]+)\)(?: #\d+)?$");
-    if !call.is_match(ir) {
+    // select on a float: a select with fast's flags but nnan and ninf, the function's no-infs and no-nans off
+    let select = regex!(r"(?m)^(\s+)(%[\w.]+) = (?:tail )?call (?:fast )?(?:noundef )?float @__msl_fast_fselect_f32\(i1 (?:noundef )?(?:zeroext )?(%[\w.]+|true|false), float (?:noundef )?(%[\w.]+|[-+\w.]+), float (?:noundef )?(%[\w.]+|[-+\w.]+)\)(?: #\d+)?$");
+    if !call.is_match(ir) && !select.is_match(ir) {
         return ir.to_string();
     }
     let groups: Vec<(String, String)> = regex!(r"(?m)^attributes #(\d+) = \{ (.*) \}$").captures_iter(ir).map(|c| (c[1].to_string(), c[2].to_string())).collect();
@@ -3003,7 +3014,7 @@ pub fn fp_markers(ir: &str) -> String {
     let mut made: Vec<(String, Vec<&str>, usize)> = Vec::new();
     let mut added = String::new();
     let out = map_functions(ir, |f| {
-        if !call.is_match(f) {
+        if !call.is_match(f) && !select.is_match(f) {
             return f.to_string();
         }
         let mut off: Vec<&str> = Vec::new();
@@ -3014,11 +3025,21 @@ pub fn fp_markers(ir: &str) -> String {
                 }
             }
         }
+        if select.is_match(f) {
+            for k in ["no-infs-fp-math", "no-nans-fp-math"] {
+                if !off.contains(&k) {
+                    off.push(k);
+                }
+            }
+        }
         let f = call
             .replace_all(f, |c: &Captures| {
                 let flags = if &c[4] == "fast" { "reassoc nsz arcp contract afn " } else { "" };
                 format!("{}{} = {} {flags}{} {}, {}", &c[1], &c[2], &c[5], &c[3], &c[6], &c[7])
             })
+            .to_string();
+        let f = select
+            .replace_all(&f, |c: &Captures| format!("{}{} = select reassoc nsz arcp contract afn i1 {}, float {}, float {}", &c[1], &c[2], &c[3], &c[4], &c[5]))
             .to_string();
         let def = regex!(r"(?m)^(define [^\n]*\) [^\n]*?)#(\d+)( (?:comdat )?\{)$");
         let Some(c) = def.captures(&f) else { return f };
@@ -3041,7 +3062,7 @@ pub fn fp_markers(ir: &str) -> String {
         def.replace(&f, format!("{head}#{id}{tail}").as_str()).to_string()
     });
     // the markers' declarations, once nothing calls them
-    let decl = regex!(r"(?m)^(?:; Function Attrs: [^\n]*\n)?declare [^\n]*@((?:__msl_|_Z(?:N5metal)?\d+__msl_)(?:precise|fast)_(?:fsub|fdiv)\w*)\([^\n]*\n\n?");
+    let decl = regex!(r"(?m)^(?:; Function Attrs: [^\n]*\n)?declare [^\n]*@((?:__msl_|_Z(?:N5metal)?\d+__msl_)(?:precise|fast)_(?:fsub|fdiv|fselect)\w*)\([^\n]*\n\n?");
     let out = decl.replace_all(&out, |c: &Captures| if Regex::new(&format!(r"\bcall\b[^\n]*@{}\(", regex::escape(&c[1]))).unwrap().is_match(&out) { c[0].to_string() } else { String::new() }).to_string();
     out + &added
 }
