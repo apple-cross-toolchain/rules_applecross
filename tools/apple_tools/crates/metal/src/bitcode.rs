@@ -498,6 +498,25 @@ fn edit_module(items: &mut [Item], writer: Writer) -> Result<(), String> {
             }
         }
     }
+    // The memory intrinsics' (memcpy, memmove, memset: argmemonly nofree nounwind willreturn, no nosync, and
+    // their call sites' groups): `nocallback` (kind 71), which LLVM 15 derives and Xcode's LLVM doesn't have,
+    // is `mustprogress` (70) in Xcode's frontend output and nothing in its metallib's function modules (MLX's
+    // fp_quantized: [45, 70, 62, 18, 61] in the .air, [45, 62, 18, 61] in each module).
+    for it in items.iter_mut() {
+        let Item::Block { id: 10, items: groups, .. } = it else { continue };
+        for g in groups.iter_mut() {
+            if let Item::Record { code: 3, ops, .. } = g {
+                if ops.len() >= 10 && ops[1] == 0xffff_ffff && ops[2..10] == [0, 45, 0, 71, 0, 62, 0, 18] {
+                    match writer {
+                        Writer::Frontend => ops[5] = 70,
+                        Writer::Metallib => {
+                            ops.drain(4..6);
+                        }
+                    }
+                }
+            }
+        }
+    }
     // MODULE_CODE_GLOBALVAR: LLVM 15 appends the sanitizer metadata field Xcode's LLVM doesn't write
     for it in items.iter_mut() {
         if let Item::Record { abbrev: None, code: 7, ops, .. } = it {

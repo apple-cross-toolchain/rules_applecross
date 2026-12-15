@@ -212,6 +212,15 @@ pub fn apply(ir: &str, renames: &HashMap<String, String>) -> String {
         .to_string()
 }
 
+/// TBAA's type names (`!"_ZTS..."`) with Xcode's half (`Dh`, ours `DF16_`): a struct over halves,
+/// `_ZTSN3mlx5steel8BlockMMAIDhDh...` (as xcode_spelling, builtin types both, so nothing renumbers).
+pub fn tbaa_names(ir: &str) -> String {
+    if !ir.contains("DF16_") {
+        return ir.to_string();
+    }
+    regex!(r#"!"_ZTS[^"]*""#).replace_all(ir, |c: &regex::Captures| c[0].replace("DF16_", "Dh")).to_string()
+}
+
 /// A kernel's statics (its threadgroup variables) named as Xcode names them, in a
 /// function that isn't static (`_ZZ9tg_reduce...E6shared`): we make the stage
 /// functions (`stages`, `_ZL...`) static.
@@ -229,6 +238,13 @@ pub fn kernel_statics(ir: &str, stages: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tbaa_type_names_have_xcodes_half() {
+        let ir = "!5 = !{!\"_ZTSN3mlx5steel8BlockMMAIDF16_DF16_Li64EEE\", !6, i64 0}\ndefine void @_Z1fDF16_(half %h) {\n  ret void\n}\n";
+        let out = tbaa_names(ir);
+        assert!(out.contains("!\"_ZTSN3mlx5steel8BlockMMAIDhDhLi64EEE\"") && out.contains("@_Z1fDF16_("), "{out}");
+    }
+
     use super::*;
 
     #[test]
