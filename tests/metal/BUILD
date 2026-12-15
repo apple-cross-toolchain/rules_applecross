@@ -31,6 +31,12 @@ relax_metal_filegroup(
 py_test(
     name = "metal_test",
     srcs = ["metal_test.py"],
-    args = ["$(rootpath :shader_app)"],
-    data = [":shader_app"],
+    args = [
+        "$(rootpath :shader_app)",
+        "$(rootpath @applecross_metal_llvm_llvm//:bin/llvm-dis)",
+    ],
+    data = [
+        ":shader_app",
+        "@applecross_metal_llvm_llvm//:bin/llvm-dis",
+    ],
 )
