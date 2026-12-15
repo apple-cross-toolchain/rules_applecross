@@ -361,7 +361,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     text = ir::unwrap_packed(&text);
     text = ir::splat_poison(&text);
     text = ir::place_scalar_conversions(&text);
-    text = crate::abi::strip_comdats(&crate::mangle::apply(&text, &renames));
+    text = crate::abi::strip_comdats(&crate::mangle::tbaa_names(&crate::mangle::apply(&text, &renames)));
     // generic pointer parameters: address space 8, and a copy for each space the calls pass
     let specialized = crate::abi::specialize_generic(&text, &generic);
     text = if specialized == text { text } else { step(&specialized, "generic", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])? };

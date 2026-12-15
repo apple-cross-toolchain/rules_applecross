@@ -874,9 +874,16 @@ fn alias_scopes(ir: &str, entries: &[String], retag_only: bool) -> String {
         // the groups in parameter order, and each pointer parameter's group
         let mut groups: Vec<String> = Vec::new();
         let mut param_group: std::collections::HashMap<String, usize> = Default::default();
+        let body = &f[head.len().min(f.len())..];
         for (k, p) in split_args(&head[open + 1..close - 1]).iter().enumerate() {
             let Some((ty, value)) = p.rsplit_once(' ') else { continue };
             if !ty.contains('*') {
+                continue;
+            }
+            // a parameter the function doesn't use has no scope (its index is still its own): Xcode's
+            // domains name only the buffers a kernel reads or writes (MLX's batch_0 kernels: no scopes for
+            // the batch shapes and strides they never touch)
+            if !Regex::new(&format!(r"{}(?:[^\w.$]|$)", regex::escape(value))).unwrap().is_match(body) {
                 continue;
             }
             let label = if regex!(r"%struct\._(?:texture|depth)_").is_match(ty) {

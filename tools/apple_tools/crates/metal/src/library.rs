@@ -395,7 +395,50 @@ impl Split {
         })
         .collect();
     out += &nodes.join("\n");
-    out + "\n"
+    merge_isomorphic_types(&(out + "\n"))
+    }
+}
+
+/// A named struct type identical to an earlier one whose name is the same but for its number
+/// (`%"struct.mlx::steel::MMATile.60"` beside `.59`, both `{ [4 x <2 x float>] }`) is that type in a
+/// function's module, as metallib builds the module (the way LLVM's IR linker maps a type to an
+/// isomorphic one with its name's prefix): MLX's fp_quantized kernels' BlockMMA.
+fn merge_isomorphic_types(ir: &str) -> String {
+    let def = regex!(r#"(?m)^(%(?:"[^"]+"|[-\w.$]+)) = type (.*)$"#);
+    let base = |t: &str| -> String {
+        let t = t.trim_end_matches('"');
+        regex!(r"\.\d+$").replace(t, "").to_string()
+    };
+    let mut text = ir.to_string();
+    loop {
+        let defs: Vec<(String, String)> = def.captures_iter(&text).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+        let mut kept: Vec<(String, String)> = Vec::new();
+        let mut rename: Option<(String, String)> = None;
+        for (name, body) in &defs {
+            if let Some((k, _)) = kept.iter().find(|(k, b)| base(k) == base(name) && b == body) {
+                rename = Some((name.clone(), k.clone()));
+                break;
+            }
+            kept.push((name.clone(), body.clone()));
+        }
+        let Some((from, to)) = rename else { return text };
+        // the definition goes, and every use is the kept type (the whole name: `.6` isn't `.60`'s start)
+        text = Regex::new(&format!(r"(?m)^{} = type .*\n", regex::escape(&from))).unwrap().replace(&text, "").to_string();
+        text = Regex::new(&format!(r"{}([^-\w.$]|$)", regex::escape(&from))).unwrap().replace_all(&text, |c: &Captures| format!("{to}{}", &c[1])).to_string();
+    }
+}
+
+#[cfg(test)]
+mod type_merge_tests {
+    use super::merge_isomorphic_types;
+
+    #[test]
+    fn isomorphic_types_with_one_name_are_one_type() {
+        let ir = "%\"struct.T.58\" = type { %\"struct.M.59\", %\"struct.M.60\" }\n%\"struct.M.59\" = type { [4 x float] }\n%\"struct.M.60\" = type { [4 x float] }\n%\"struct.M.6\" = type { [2 x float] }\n%struct.N.1 = type { i32 }\n%struct.N.2 = type { i64 }\ndefine void @f(%\"struct.M.60\"* %p, %\"struct.M.6\"* %q) {\n  ret void\n}\n";
+        let out = merge_isomorphic_types(ir);
+        assert!(out.contains("%\"struct.T.58\" = type { %\"struct.M.59\", %\"struct.M.59\" }"), "{out}");
+        assert!(!out.contains("struct.M.60"), "{out}");
+        assert!(out.contains("define void @f(%\"struct.M.59\"* %p, %\"struct.M.6\"* %q)") && out.contains("%struct.N.2 = type { i64 }"), "{out}");
     }
 }
 
