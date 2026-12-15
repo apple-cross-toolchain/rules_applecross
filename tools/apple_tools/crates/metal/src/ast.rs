@@ -100,6 +100,8 @@ pub struct Param {
     pub stage_in: bool,
     /// `coherent(system)` or `coherent(device)` (Metal 3.2): the scope its loads and stores have.
     pub coherent: Option<String>,
+    /// An array parameter's element count (`constant const int64_t strides[2]`, written as its pointer).
+    pub count: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -169,7 +171,10 @@ fn params(n: &Node) -> Vec<Param> {
         .filter(|p| p.kind == "ParmVarDecl")
         .filter_map(|p| {
             let (name, ty, desugared) = decl(&p.rest)?;
-            Some(Param { name, ty, desugared, attrs: msl_attrs(p), stage_in: false, coherent: coherence(p) })
+            let all = msl_attrs(p);
+            let count = all.iter().find_map(|a| regex!(r"^array_count\((\d+)\)$").captures(a).and_then(|c| c[1].parse().ok()));
+            let attrs = all.into_iter().filter(|a| !a.starts_with("array_count")).collect();
+            Some(Param { name, ty, desugared, attrs, stage_in: false, coherent: coherence(p), count })
         })
         .collect()
 }
@@ -260,7 +265,7 @@ fn walk(n: &Node, ns: &str, instances: &[Instance], specs: &HashMap<String, Stri
                     .filter(|f| f.kind == "FieldDecl")
                     .filter_map(|f| {
                         let (name, ty, desugared) = decl(&f.rest)?;
-                        Some(Param { name, ty, desugared, attrs: msl_attrs(f), stage_in: false, coherent: None })
+                        Some(Param { name, ty, desugared, attrs: msl_attrs(f), stage_in: false, coherent: None, count: None })
                     })
                     .collect();
                 if let Some(c) = regex!(r" (?:struct|class) (\w+) definition").captures(&k.rest) {
