@@ -361,6 +361,17 @@ fn global_type(rest: &str) -> &str {
     rest
 }
 
+/// A constant clang gives weak_odr linkage: a definition the source wrote at program scope for a template's
+/// static member (`constant constexpr const float WinogradTransforms<6, 3, 8>::wt_transform[8][8];` in MLX's
+/// conv.metal), so a program-scope constant: external (no weak_odr, no comdat), as Xcode has it (whose output has
+/// no weak_odr global at all); prepare_flat then puts it in address space 2. A member defined in its class alone
+/// stays linkonce_odr, in no address space, as Xcode's are.
+pub fn member_constants(ir: &str) -> String {
+    replace_all(ir, regex!(r#"(?m)^(@[\w.$]+) = weak_odr (?:dso_local )?((?:local_unnamed_addr |unnamed_addr )?)(constant .*?)(?:, comdat(?:\(\$[\w.$]+\))?)?(, align \d+)$"#), |c| {
+        format!("{} = {}{}{}", &c[1], &c[2], &c[3], &c[4])
+    })
+}
+
 /// Before opt: inline everything into the entry points (address spaces are
 /// inferred within one function), and put program-scope constants in address space 2.
 pub fn prepare_flat(ir: &str, entries: &[String], stages: &[String]) -> String {
@@ -2568,6 +2579,15 @@ mod tests {
         assert!(out.contains("%a = getelementptr inbounds %struct.V, %struct.V addrspace(1)* %p, i64 %i, i32 0, i64 2"));
         assert!(out.contains("%b = getelementptr inbounds [3 x float], [3 x float] addrspace(1)* %q, i64 1, i64 0"));
         assert!(!out.contains("__packed"));
+    }
+
+    #[test]
+    fn a_members_program_scope_definition_is_an_external_constant() {
+        let ir = "@_ZN1WILi6EE2wtE = weak_odr dso_local local_unnamed_addr constant [2 x float] [float 1.0, float 2.0], comdat, align 4\n@k = internal constant i32 1, align 4\n@_ZN3MaxIfE4initE = linkonce_odr dso_local constant float 0.0, comdat, align 4\n";
+        let out = member_constants(ir);
+        assert!(out.contains("@_ZN1WILi6EE2wtE = local_unnamed_addr constant [2 x float] [float 1.0, float 2.0], align 4\n"), "{out}");
+        assert!(out.contains("@k = internal constant i32 1, align 4"), "{out}");
+        assert!(out.contains("@_ZN3MaxIfE4initE = linkonce_odr dso_local constant float 0.0, comdat, align 4"), "{out}");
     }
 
     #[test]
