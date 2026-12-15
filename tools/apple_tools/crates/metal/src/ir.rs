@@ -1624,23 +1624,49 @@ fn retype_pointer_array(f: &str, var: &str, elem: &str, new: &str) -> Option<Str
 /// pointer loaded from memory has none to infer: a struct's pointer and reference fields
 /// (an argument buffer's `device float *data`, `constant uint &n`) get their declared space
 /// in the struct's type, and each read of one through its field's address is read in that
-/// space and cast to flat, for infer-address-spaces to carry on (as Xcode's types have it).
-pub fn field_address_spaces(ir: &str, records: &std::collections::HashMap<String, Vec<crate::ast::Param>>) -> String {
+/// space and cast to flat, each write cast to that space and written in it, for
+/// infer-address-spaces to carry on (as Xcode's types have it, probe q46 of 2026-12-15).
+/// A record is found by its name (`records`), or, for a template's instances and packed
+/// structs, by its layout (`layouts`, clang's dump): every layout of the type's name with its
+/// size and its pointers at the IR type's pointers' offsets, agreeing on each one's space. A
+/// type that can't be matched so stays flat, counted (APPLECROSS_METAL_FIELD_LOG prints the counts).
+pub fn field_address_spaces(ir: &str, program: &crate::ast::Program, layouts: &std::collections::HashMap<String, crate::types::Layout>) -> String {
+    let records = &program.records;
     // struct name -> (field index -> space)
     let mut spaced: std::collections::HashMap<String, Vec<(usize, u32)>> = Default::default();
+    // every struct type: name -> (elements, packed)
+    let defs: std::collections::HashMap<String, (Vec<String>, bool)> = regex!(r#"(?m)^%("?struct\.[^"\s]+"?) = type (<?)\{ (.*) \}>?$"#)
+        .captures_iter(ir)
+        .map(|c| (c[1].to_string(), (crate::text::split_args(&c[3]).into_iter().map(|e| e.trim().to_string()).collect(), &c[2] == "<")))
+        .collect();
+    let flat_pointer = |e: &str| e.ends_with('*') && !e.contains("addrspace") && !e.contains('(') && e.matches('*').count() == 1;
     let mut out = ir.to_string();
-    for c in regex!(r#"(?m)^%("?struct\.([^"\s]+)"?) = type \{ (.*) \}$"#).captures_iter(ir) {
-        let Some(fields) = records.get(&c[2]) else { continue };
-        let elems = crate::text::split_args(&c[3]);
-        if elems.len() != fields.len() {
-            continue;
-        }
+    let (mut by_layout, mut unmapped, mut ambiguous) = (0, 0, 0);
+    for c in regex!(r#"(?m)^%("?struct\.([^"\s]+)"?) = type (<?)\{ (.*) \}>?$"#).captures_iter(ir) {
+        let elems = crate::text::split_args(&c[4]).into_iter().map(|e| e.trim().to_string()).collect::<Vec<_>>();
+        let packed = &c[3] == "<";
         let mut spaces = Vec::new();
-        for (i, (f, e)) in fields.iter().zip(&elems).enumerate() {
-            let Some(a) = regex!(r"address_space\((\d)\)\)\)[^*&]*[*&]\s*$").captures(&f.ty) else { continue };
-            let n: u32 = a[1].parse().unwrap();
-            if matches!(n, 1..=3) && e.ends_with('*') && !e.contains("addrspace") && e.matches('*').count() == 1 {
-                spaces.push((i, n));
+        if let Some(fields) = records.get(&c[2]).filter(|f| !packed && f.len() == elems.len()) {
+            for (i, (f, e)) in fields.iter().zip(&elems).enumerate() {
+                let Some(a) = regex!(r"address_space\((\d)\)\)\)[^*&]*[*&]\s*$").captures(&f.ty) else { continue };
+                let n: u32 = a[1].parse().unwrap();
+                if matches!(n, 1..=3) && flat_pointer(e) {
+                    spaces.push((i, n));
+                }
+            }
+        }
+        // (a template's own record names no spaces where its fields' types are its parameters)
+        if spaces.is_empty() {
+            if !elems.iter().any(|e| flat_pointer(e)) {
+                continue;
+            }
+            match layout_spaces(&c[2], &elems, packed, &defs, layouts, program) {
+                Ok(s) => {
+                    spaces = s.into_iter().filter(|(i, n)| matches!(n, 1..=3) && flat_pointer(&elems[*i])).collect();
+                    by_layout += !spaces.is_empty() as usize;
+                }
+                Err(true) => ambiguous += 1,
+                Err(false) => unmapped += 1,
             }
         }
         if spaces.is_empty() {
@@ -1650,12 +1676,17 @@ pub fn field_address_spaces(ir: &str, records: &std::collections::HashMap<String
             Some((_, n)) => format!("{} addrspace({n})*", &e[..e.len() - 1]),
             None => e.clone(),
         }).collect();
-        out = out.replace(&c[0], &format!("%{} = type {{ {} }}", &c[1], new_elems.join(", ")));
+        let (open, close) = if packed { ("<{", "}>") } else { ("{", "}") };
+        out = out.replace(&c[0], &format!("%{} = type {open} {} {close}", &c[1], new_elems.join(", ")));
         spaced.insert(c[1].to_string(), spaces);
+    }
+    if std::env::var_os("APPLECROSS_METAL_FIELD_LOG").is_some() {
+        eprintln!("field_address_spaces: {} typed ({by_layout} by layout), {unmapped} unmapped, {ambiguous} ambiguous", spaced.len());
     }
     if spaced.is_empty() {
         return out;
     }
+    let mut n = 0usize;
     crate::text::map_functions(&out, |f| {
         let mut fields: std::collections::HashMap<String, u32> = Default::default();
         let mut lines = Vec::new();
@@ -1677,6 +1708,28 @@ pub fn field_address_spaces(ir: &str, records: &std::collections::HashMap<String
                     continue;
                 }
             }
+            if let Some(st) = regex!(r"^(\s+)store (.*)$").captures(line) {
+                let args = crate::text::split_args(&st[2]);
+                if args.len() >= 2 {
+                    let (vt, _, v) = crate::abi::parts(&args[0]);
+                    let (pt, _, p) = crate::abi::parts(&args[1]);
+                    if let Some(sp) = fields.get(&p).filter(|_| vt.ends_with('*') && pt == format!("{vt}*")) {
+                        let t = &vt[..vt.len() - 1];
+                        let rest = if args.len() > 2 { format!(", {}", args[2..].join(", ")) } else { String::new() };
+                        // a constant in the space (a global's address, or an element's) stored as it is
+                        let value = match typed_constant(&v, *sp) {
+                            Some(c) => c,
+                            None => {
+                                n += 1;
+                                lines.push(format!("{}%__fs{n} = addrspacecast {vt} {v} to {t} addrspace({sp})*", &st[1]));
+                                format!("%__fs{n}")
+                            }
+                        };
+                        lines.push(format!("{}store {t} addrspace({sp})* {value}, {t} addrspace({sp})** {p}.as{rest}", &st[1]));
+                        continue;
+                    }
+                }
+            }
             lines.push(line.to_string());
         }
         // a flat view of each field address, right after it, for its other uses
@@ -1686,9 +1739,9 @@ pub fn field_address_spaces(ir: &str, records: &std::collections::HashMap<String
                 let n = fields.get(&g[2])?;
                 let st = g[3].trim_start_matches('%');
                 let i: usize = g[4].parse().ok()?;
-                let ty = regex!(r#"(?m)^%"?struct\.[^"\s]+"? = type \{ (.*) \}$"#).captures_iter(&out).find(|c| c[0].starts_with(&format!("%{st} ")))
-                    .map(|c| crate::text::split_args(&c[1]))?.get(i)?.clone();
-                let flat = ty.replace(&format!(" addrspace({n})*"), "*");
+                let elems = &defs.get(st)?.0;
+                let flat = elems.get(i)?.clone();
+                let ty = format!("{} addrspace({n})*", &flat[..flat.len() - 1]);
                 Some(format!("{}{} = bitcast {ty}* {}.as to {flat}*", &g[1], &g[2], &g[2]))
             });
             res.push(line);
@@ -1698,6 +1751,125 @@ pub fn field_address_spaces(ir: &str, records: &std::collections::HashMap<String
         }
         res.join("\n") + if f.ends_with('\n') { "\n" } else { "" }
     })
+}
+
+/// A flat constant pointer that is a global's address in space `sp` (cast to flat), or an element's
+/// of it, as the constant in that space.
+fn typed_constant(v: &str, sp: u32) -> Option<String> {
+    let v = v.trim();
+    if let Some(c) = regex!(r"^addrspacecast \((.+) addrspace\((\d)\)\* (@[\w.$]+) to (.+)\*\)$").captures(v) {
+        return (c[2].parse::<u32>().ok()? == sp && c[1] == c[4]).then(|| c[3].to_string());
+    }
+    if let Some(c) = regex!(r"^getelementptr inbounds \(([^,]+), ([^,]+)\* addrspacecast \(([^,]+) addrspace\((\d)\)\* (@[\w.$]+) to ([^,]+)\*\), (.+)\)$").captures(v) {
+        if c[4].parse::<u32>().ok()? == sp && c[1] == c[2] && c[2] == c[3] && c[3] == c[6] {
+            return Some(format!("getelementptr inbounds ({0}, {0} addrspace({sp})* {1}, {2})", &c[1], &c[5], &c[7]));
+        }
+    }
+    None
+}
+
+/// An IR type's size and alignment (AIR's layout: pointers 8, a 3-vector as 4), or None for one not followed.
+fn ir_size_align(t: &str, defs: &std::collections::HashMap<String, (Vec<String>, bool)>, depth: usize) -> Option<(u32, u32)> {
+    let t = t.trim();
+    if depth > 16 {
+        return None;
+    }
+    if t.ends_with('*') {
+        return Some((8, 8));
+    }
+    if let Some(c) = regex!(r"^i(\d+)$").captures(t) {
+        let b: u32 = c[1].parse().ok()?;
+        let n = match b { 1 | 8 => 1, 16 => 2, 32 => 4, 64 => 8, _ => return None };
+        return Some((n, n));
+    }
+    match t {
+        "half" | "bfloat" => return Some((2, 2)),
+        "float" => return Some((4, 4)),
+        "double" => return Some((8, 8)),
+        _ => {}
+    }
+    if let Some(c) = regex!(r"^<(\d+) x (.+)>$").captures(t) {
+        let n: u32 = c[1].parse().ok()?;
+        let (s, _) = ir_size_align(&c[2], defs, depth + 1)?;
+        let size = s * if n == 3 { 4 } else { n };
+        return Some((size, size));
+    }
+    if let Some(c) = regex!(r"^\[(\d+) x (.+)\]$").captures(t) {
+        let n: u32 = c[1].parse().ok()?;
+        let (s, a) = ir_size_align(&c[2], defs, depth + 1)?;
+        return Some((n * s, a));
+    }
+    let (elems, packed) = defs.get(t.trim_start_matches('%'))?;
+    let (_, size, align) = ir_offsets(elems, *packed, defs, depth + 1)?;
+    Some((size, align))
+}
+
+/// Each element's offset, and the struct's size and alignment.
+fn ir_offsets(elems: &[String], packed: bool, defs: &std::collections::HashMap<String, (Vec<String>, bool)>, depth: usize) -> Option<(Vec<u32>, u32, u32)> {
+    let (mut off, mut max) = (0u32, 1u32);
+    let mut offs = Vec::new();
+    for e in elems {
+        let (s, a) = ir_size_align(e, defs, depth)?;
+        if !packed {
+            off = off.div_ceil(a) * a;
+            max = max.max(a);
+        }
+        offs.push(off);
+        off += s;
+    }
+    let size = if packed { off } else { off.div_ceil(max) * max };
+    Some((offs, size, if packed { 1 } else { max }))
+}
+
+/// For an IR struct type with no record of its name, its pointer fields' spaces (index, space; 0 for
+/// none) from the layouts of its name (a template's instances): those of its size whose pointers and
+/// references are at its pointers' offsets, all agreeing. Err(true) where they disagree, Err(false)
+/// where none fits.
+fn layout_spaces(name: &str, elems: &[String], packed: bool, defs: &std::collections::HashMap<String, (Vec<String>, bool)>, layouts: &std::collections::HashMap<String, crate::types::Layout>, program: &crate::ast::Program) -> Result<Vec<(usize, u32)>, bool> {
+    let base = regex!(r"(?:\.\d+)+$").replace(name, "").to_string();
+    // codegen's layouts are flat: a field's space is the one its template declares, by name, where
+    // the template has no specialization of its own and the field's type names its space
+    if program.specialized_templates.contains(&base) {
+        return Err(false);
+    }
+    let declared = program.template_records.get(&base);
+    let Some((offs, size, _)) = ir_offsets(elems, packed, defs, 0) else { return Err(false) };
+    // a pointer (not to a pointer or a function), whatever its space
+    let pointer = |t: &str| {
+        let t = regex!(r"addrspace\(\d\)|__attribute__\(\(address_space\(\d\)\)\)").replace_all(t.trim(), "");
+        (t.ends_with('*') || t.ends_with('&')) && t.matches(['*', '&']).count() == 1 && !t.contains('(')
+    };
+    let ptrs: Vec<(usize, u32)> = elems.iter().enumerate().filter(|(_, e)| pointer(e) && e.ends_with('*')).map(|(i, _)| (i, offs[i])).collect();
+    let mut found: Option<std::collections::BTreeMap<u32, u32>> = None;
+    for (lname, l) in layouts {
+        if l.size != size || lname.split('<').next().unwrap_or("").trim() != base {
+            continue;
+        }
+        let mut map = std::collections::BTreeMap::new();
+        for (o, ty, fname) in &l.fields {
+            if pointer(ty) {
+                let sp = regex!(r"address_space\((\d)\)")
+                    .captures(ty)
+                    .map(|c| c[1].parse::<u32>().unwrap())
+                    .or_else(|| {
+                        let f = declared?.iter().find(|f| &f.name == fname)?;
+                        regex!(r"address_space\((\d)\)\)\)[^*&]*[*&]\s*$").captures(&f.ty).map(|c| c[1].parse::<u32>().unwrap())
+                    })
+                    .unwrap_or(0);
+                map.insert(*o, sp);
+            }
+        }
+        if map.keys().copied().collect::<Vec<_>>() != ptrs.iter().map(|p| p.1).collect::<Vec<_>>() {
+            continue;
+        }
+        match &found {
+            None => found = Some(map),
+            Some(f) if *f != map => return Err(true),
+            _ => {}
+        }
+    }
+    let Some(map) = found else { return Err(false) };
+    Ok(ptrs.into_iter().map(|(i, o)| (i, map[&o])).collect())
 }
 
 /// Constant buffers are immutable to Xcode's alias analysis (`constant_memory_immutable`), so
@@ -2587,11 +2759,41 @@ mod tests {
     }
 
     #[test]
+    fn a_template_instances_pointer_fields_get_their_spaces_by_layout() {
+        let ir = "%struct.Loader = type <{ i32, [4 x i8], float*, i8* }>\n%struct.Other = type { float* }\ndefine void @f(%struct.Loader* %a, float* %v) {\n  %d = getelementptr inbounds %struct.Loader, %struct.Loader* %a, i32 0, i32 2\n  store float* %v, float** %d, align 8\n  %p = load float*, float** %d, align 8\n  ret void\n}\n";
+        let layout = |fields: Vec<(u32, &str)>, size| crate::types::Layout { size, align: 8, fields: fields.into_iter().map(|(o, t)| (o, t.to_string(), "x".to_string())).collect() };
+        let layouts = [
+            ("Loader<float>".to_string(), layout(vec![(0, "int"), (8, "__attribute__((address_space(3))) float *"), (16, "const __attribute__((address_space(1))) uchar *")], 24)),
+            ("Loader<half>".to_string(), layout(vec![(0, "int"), (8, "__attribute__((address_space(3))) half *"), (16, "const __attribute__((address_space(1))) uchar *")], 24)),
+            // disagreeing instances leave a type flat
+            ("Other<int>".to_string(), layout(vec![(0, "__attribute__((address_space(1))) int *")], 8)),
+            ("Other<char>".to_string(), layout(vec![(0, "__attribute__((address_space(3))) char *")], 8)),
+        ].into_iter().collect();
+        let out = field_address_spaces(ir, &Default::default(), &layouts);
+        // codegen's flat layouts take the spaces the template declares
+        let field = |name: &str, ty: &str| crate::ast::Param { name: name.into(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None, count: None };
+        let named = crate::types::Layout { size: 24, align: 8, fields: vec![(0, "int".into(), "n".into()), (8, "float *".into(), "dst".into()), (16, "const uchar *".into(), "src".into())] };
+        let flat = [("Loader<float>".to_string(), named)].into_iter().collect();
+        // (src's type names no space: it stays flat)
+        let program = crate::ast::Program { template_records: [("Loader".to_string(), vec![field("n", "int"), field("dst", "__attribute__((address_space(3))) T *"), field("src", "const U *")])].into_iter().collect(), ..Default::default() };
+        let out2 = field_address_spaces(ir, &program, &flat);
+        assert!(out2.contains("%struct.Loader = type <{ i32, [4 x i8], float addrspace(3)*, i8* }>"), "{out2}");
+        assert!(out.contains("%struct.Loader = type <{ i32, [4 x i8], float addrspace(3)*, i8 addrspace(1)* }>"), "{out}");
+        assert!(out.contains("%struct.Other = type { float* }"), "{out}");
+        assert_eq!(typed_constant("getelementptr inbounds ([32 x float], [32 x float]* addrspacecast ([32 x float] addrspace(3)* @g to [32 x float]*), i64 0, i64 0)", 3).as_deref(), Some("getelementptr inbounds ([32 x float], [32 x float] addrspace(3)* @g, i64 0, i64 0)"));
+        assert_eq!(typed_constant("addrspacecast (float addrspace(3)* @g to float*)", 3).as_deref(), Some("@g"));
+        assert_eq!(typed_constant("addrspacecast (float addrspace(1)* @g to float*)", 3), None);
+        assert!(out.contains("  %__fs1 = addrspacecast float* %v to float addrspace(3)*\n  store float addrspace(3)* %__fs1, float addrspace(3)** %d.as, align 8\n"), "{out}");
+        assert!(out.contains("  %p.as = load float addrspace(3)*, float addrspace(3)** %d.as, align 8\n"), "{out}");
+    }
+
+    #[test]
     fn struct_pointer_fields_get_their_address_spaces() {
         let ir = "%struct.Args = type { float*, i32*, float }\ndefine void @f(%struct.Args* %a) {\n  %d = getelementptr inbounds %struct.Args, %struct.Args* %a, i32 0, i32 0\n  %p = load float*, float** %d, align 8, !tbaa !1\n  %v = load float, float* %p, align 4\n  ret void\n}\n";
         let field = |ty: &str| crate::ast::Param { name: String::new(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None, count: None };
         let records = [("Args".to_string(), vec![field("__attribute__((address_space(1))) float *"), field("__attribute__((address_space(2))) uint &"), field("float")])].into_iter().collect();
-        let out = field_address_spaces(ir, &records);
+        let program = crate::ast::Program { records, ..Default::default() };
+        let out = field_address_spaces(ir, &program, &Default::default());
         assert!(out.contains("%struct.Args = type { float addrspace(1)*, i32 addrspace(2)*, float }"), "{out}");
         assert!(out.contains("  %d.as = getelementptr inbounds %struct.Args, %struct.Args* %a, i32 0, i32 0\n  %d = bitcast float addrspace(1)** %d.as to float**\n"), "{out}");
         assert!(out.contains("  %p.as = load float addrspace(1)*, float addrspace(1)** %d.as, align 8, !tbaa !1\n  %p = addrspacecast float addrspace(1)* %p.as to float*\n"), "{out}");

@@ -122,6 +122,10 @@ pub struct Function {
 pub struct Program {
     pub functions: Vec<Function>,
     pub records: HashMap<String, Vec<Param>>,
+    /// Class templates' own fields (their types in the template's parameters), by qualified name;
+    /// none for a template with a specialization of its own (partial or explicit), whose fields may differ.
+    pub template_records: HashMap<String, Vec<Param>>,
+    pub specialized_templates: std::collections::HashSet<String>,
     pub typedefs: HashMap<String, String>,
     /// Function constants' declared types, by name.
     pub constant_types: HashMap<String, String>,
@@ -256,6 +260,27 @@ fn walk(n: &Node, ns: &str, instances: &[Instance], specs: &HashMap<String, Stri
                         p.constant_types.insert(c[1].to_string(), vt);
                         p.constant_namespaces.insert(c[1].to_string(), ns.to_string());
                     }
+                }
+            }
+            "ClassTemplateDecl" => {
+                if let Some(r) = k.kids.iter().find(|r| r.kind == "CXXRecordDecl" && r.rest.contains(" definition")) {
+                    if let Some(c) = regex!(r" (?:struct|class) (\w+) definition").captures(&r.rest) {
+                        let fields: Vec<Param> = r
+                            .kids
+                            .iter()
+                            .filter(|f| f.kind == "FieldDecl")
+                            .filter_map(|f| {
+                                let (name, ty, desugared) = decl(&f.rest)?;
+                                Some(Param { name, ty, desugared, attrs: vec![], stage_in: false, coherent: None, count: None })
+                            })
+                            .collect();
+                        p.template_records.insert(format!("{ns}{}", &c[1]), fields);
+                    }
+                }
+            }
+            "ClassTemplateSpecializationDecl" | "ClassTemplatePartialSpecializationDecl" => {
+                if let Some(c) = regex!(r" (?:struct|class) (\w+)(?: definition)?$").captures(&k.rest).or_else(|| regex!(r" (?:struct|class) (\w+) ").captures(&k.rest)) {
+                    p.specialized_templates.insert(format!("{ns}{}", &c[1]));
                 }
             }
             "CXXRecordDecl" if k.rest.contains(" definition") => {

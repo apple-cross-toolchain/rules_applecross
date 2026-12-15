@@ -234,7 +234,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     text = ir::vector_compares_as_bools(&text);
     text = ir::constant_inits(&text);
     text = ir::renumber_types(&text);
-    text = ir::field_address_spaces(&text, &program.records);
+    text = ir::field_address_spaces(&text, &program, &types.layouts);
     text = ir::local_pointer_arrays(&text, &program.pointer_arrays);
     text = ir::direct_struct_returns(&text, &types, &program.functions)?;
     text = ir::fp_markers(&text);
