@@ -2552,7 +2552,7 @@ mod tests {
     #[test]
     fn struct_pointer_fields_get_their_address_spaces() {
         let ir = "%struct.Args = type { float*, i32*, float }\ndefine void @f(%struct.Args* %a) {\n  %d = getelementptr inbounds %struct.Args, %struct.Args* %a, i32 0, i32 0\n  %p = load float*, float** %d, align 8, !tbaa !1\n  %v = load float, float* %p, align 4\n  ret void\n}\n";
-        let field = |ty: &str| crate::ast::Param { name: String::new(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None };
+        let field = |ty: &str| crate::ast::Param { name: String::new(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None, count: None };
         let records = [("Args".to_string(), vec![field("__attribute__((address_space(1))) float *"), field("__attribute__((address_space(2))) uint &"), field("float")])].into_iter().collect();
         let out = field_address_spaces(ir, &records);
         assert!(out.contains("%struct.Args = type { float addrspace(1)*, i32 addrspace(2)*, float }"), "{out}");

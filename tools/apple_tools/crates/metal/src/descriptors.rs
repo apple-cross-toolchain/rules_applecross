@@ -238,6 +238,9 @@ impl<'a, 'b> Descriptors<'a, 'b> {
             f = vec![format!("i32 {i}"), s("air.buffer")];
             if reference && aspace == 2 {
                 f.extend(["!\"air.buffer_size\"".into(), format!("i32 {size}")]);
+            } else if let (Some(n), 2) = (p.count, aspace) {
+                // a constant array parameter: its size, as a reference's (MLX's `constant const int64_t strides[2]`)
+                f.extend(["!\"air.buffer_size\"".into(), format!("i32 {}", n * size)]);
             }
             f.extend(["!\"air.location_index\"".into(), format!("i32 {}", slot(&a0)), "i32 1".into(), s(if readonly { "air.read" } else { "air.read_write" })]);
             if self.air >= (2, 5) {

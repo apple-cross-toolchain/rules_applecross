@@ -1100,7 +1100,7 @@ mod tests {
     #[test]
     fn array_parameters_in_a_space_are_its_pointers() {
         let src = "T f(uint2 e, __attribute__((address_space(2))) const int64_t strides[2], __msl_constant const int s[3]) {";
-        assert_eq!(array_parameters(src), "T f(uint2 e, __attribute__((address_space(2))) const int64_t *strides, __msl_constant const int *s) {");
+        assert_eq!(array_parameters(src), "T f(uint2 e, __attribute__((address_space(2))) const int64_t *strides __MSL_ATTR_VALUE(\"msl:array_count\", (2)), __msl_constant const int *s __MSL_ATTR_VALUE(\"msl:array_count\", (3))) {");
     }
 
     #[test]
@@ -1429,11 +1429,17 @@ fn flat_duplicates(src: &str) -> String {
 /// is that space's pointer, as a C array parameter is its element's pointer; clang won't take the
 /// space on the array itself, so it is written as the pointer.
 fn array_parameters(src: &str) -> String {
-    let re = regex!(r"([(,]\s*)((?:const\s+)?(?:__attribute__\(\(address_space\(\d\)\)\)|__msl_constant|__msl_threadgroup)\s+(?:const\s+)?[A-Za-z_][\w:]*(?:<[^<>()]*>)?)\s+([A-Za-z_]\w*)\s*\[[^\[\]]*\](\s*[,)])");
+    let re = regex!(r"([(,]\s*)((?:const\s+)?(?:__attribute__\(\(address_space\(\d\)\)\)|__msl_constant|__msl_threadgroup)\s+(?:const\s+)?[A-Za-z_][\w:]*(?:<[^<>()]*>)?)\s+([A-Za-z_]\w*)\s*\[([^\[\]]*)\](\s*[,)])");
     // (again until none is left: a match takes the comma the next parameter starts after)
     let mut s = src.to_string();
     loop {
-        let n = re.replace_all(&s, "${1}${2} *${3}${4}").to_string();
+        // (its element count kept, for the AST pass, as an annotation clang evaluates: a template's too)
+        let n = re
+            .replace_all(&s, |c: &Captures| {
+                let count = if c[4].trim().is_empty() { String::new() } else { format!(" __MSL_ATTR_VALUE(\"msl:array_count\", ({}))", c[4].trim()) };
+                format!("{}{} *{}{count}{}", &c[1], &c[2], &c[3], &c[5])
+            })
+            .to_string();
         if n == s {
             return n;
         }
