@@ -243,6 +243,14 @@ The plan, sent to the Manager:
 - **M4:** replace the relax_metal stub.
 - **M5:** widen.
 
+## Parked: optimizer behaviour (2026-12-15)
+
+Classes whose difference is LLVM 15's optimizer, not our front end or IR passes, are measured before any toolchain
+release and parked under ~200 functions. Freeze placement around SIMD shuffles (~550 first differences) is parked:
+an InstCombine patch keeps the freeze and the adds' flags, but LoopRotate still moves the freeze out of single-block
+shuffle loops, which Xcode keeps in place (probes15, q47; 0 up, 12 down). The loop shapes around `is_uniform`
+(gemv) and the bool `pow` loop Xcode keeps are the same kind.
+
 ## M4 design (replacing the relax_metal stub)
 
 rules_apple compiles each `.metal` with `xcrun metal -c -target … -o x.air`
