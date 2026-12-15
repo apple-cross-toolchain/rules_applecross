@@ -279,7 +279,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // (after the ABI's lowering: `this` follows an sret parameter until then)
     text = ir::this_attrs(&text);
     text = crate::air::vector_widths(&text, &stages);
-    text = ir::prepare_flat(&text, &entries, &stages);
+    text = ir::prepare_flat(&ir::member_constants(&text), &entries, &stages);
     text = ir::vector_tbaa(&text, &types.tbaa_struct_fields());
     text = ir::handle_tbaa(&text);
     text = ir::user_scalar_conversions(&text);
