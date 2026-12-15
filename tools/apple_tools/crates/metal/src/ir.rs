@@ -2065,22 +2065,48 @@ fn convert(ir: &str, user_scalars: bool) -> String {
     let conv = regex!(r"^(\s+)(%[\w.]+) = (sitofp|uitofp|fptosi|fptoui|fpext|fptrunc) (<\d+ x \w+>|\w+) (%[\w.]+) to (<\d+ x \w+>|\w+)$");
     let mut decls: Vec<String> = Vec::new();
     let mut user = !user_scalars;
+    // the bools a logical not takes, by function (probe q42 of 2026-12-15): an xor, or, where it is a condition, a branch
+    // whose targets clang has swapped, its true edge going to a label of the false side
+    let mut negated: BTreeSet<(usize, String)> = BTreeSet::new();
+    let mut fns = 0;
+    for l in ir.lines() {
+        if l.starts_with("define ") {
+            fns += 1;
+        } else if let Some(c) = regex!(r"^\s+%lnot[\w.]* = xor i1 (%tobool[\w.]*), true$").captures(l) {
+            negated.insert((fns, c[1].to_string()));
+        } else if let Some(c) = regex!(r"^\s+br i1 (%tobool[\w.]*), label %(?:if\.else|if\.end|cond\.false|while\.end|for\.end|for\.cond\.cleanup|do\.end|land\.end|lor\.rhs|lor\.lhs\.false)\d*, label ").captures(l) {
+            negated.insert((fns, c[1].to_string()));
+        }
+    }
+    let mut fns = 0;
     let lines: Vec<String> = ir
         .lines()
         .map(|l| {
+            if l.starts_with("define ") {
+                fns += 1;
+            }
             if user_scalars && l.starts_with("define ") {
                 user = !regex!(r"@\x22?(?:_ZN5metal|_ZNK5metal|_ZZN5metal|__msl|_ZN11__air_entry)").is_match(l);
             }
-            // a float the user's code takes as a bool: clang compares it with 0 (%tobool), Xcode converts it
+            // a float the user's code takes as a bool: clang compares it with 0 (%tobool), Xcode converts it; a
+            // half as a float, unless a logical not takes it (probes q41 and q42 of 2026-12-15); a bfloat as itself
             if user_scalars && user {
-                if let Some(c) = regex!(r"^(\s+)(%tobool[\w.]*) = fcmp (?:fast )?une (float|half) (%[\w.]+), 0\.000000e\+00$").captures(l) {
-                    let sn = name(&c[3]).unwrap();
-                    let f = format!("air.convert.u.i1.f.{sn}");
-                    let decl = format!("declare i1 @{f}({})", &c[3]);
-                    if !decls.contains(&decl) {
-                        decls.push(decl);
+                if let Some(c) = regex!(r"^(\s+)(%tobool[\w.]*) = fcmp (?:fast )?une (float|half|bfloat) (%[\w.]+), (?:0\.000000e\+00|0xH0000|0xR0000)$").captures(l) {
+                    let (ind, b, t, v) = (&c[1], &c[2], &c[3], &c[4]);
+                    let mut decl = |t: &str| {
+                        let f = format!("air.convert.u.i1.f.{}", name(t).unwrap());
+                        let d = format!("declare i1 @{f}({t})");
+                        if !decls.contains(&d) {
+                            decls.push(d);
+                        }
+                        f
+                    };
+                    if t == "half" && !negated.contains(&(fns, b.to_string())) {
+                        let f = decl("float");
+                        return format!("{ind}{b}.ext = fpext half {v} to float\n{ind}{b} = tail call i1 @{f}(float {b}.ext)");
                     }
-                    return format!("{}{} = tail call i1 @{f}({} {})", &c[1], &c[2], &c[3], &c[4]);
+                    let f = decl(t);
+                    return format!("{ind}{b} = tail call i1 @{f}({t} {v})");
                 }
             }
             let Some(c) = conv.captures(l) else { return l.to_string() };
@@ -2392,6 +2418,17 @@ mod tests {
         assert!(out.contains("%tobool = tail call i1 @air.convert.u.i1.f.f32(float %x)"));
         // a comparison the user wrote stays one
         assert!(out.contains("%cmp = fcmp une float %x, 0.000000e+00"));
+    }
+
+    #[test]
+    fn a_half_taken_as_a_bool_converts_as_a_float_unless_negated() {
+        let ir = "define spir_func i1 @_Z1fDF16_(half %x, half %y, bfloat %z) {\n  %tobool = fcmp fast une half %x, 0xH0000\n  %tobool1 = fcmp fast une half %y, 0xH0000\n  %lnot = xor i1 %tobool1, true\n  %tobool2 = fcmp fast une bfloat %z, 0xR0000\n  %tobool3 = fcmp fast une half %y, 0xH0000\n  br i1 %tobool3, label %if.end, label %if.then\nif.then:\n  br label %if.end\nif.end:\n  ret i1 %tobool\n}\n";
+        let out = user_scalar_conversions(ir);
+        assert!(out.contains("  %tobool.ext = fpext half %x to float\n  %tobool = tail call i1 @air.convert.u.i1.f.f32(float %tobool.ext)\n"), "{out}");
+        assert!(out.contains("  %tobool1 = tail call i1 @air.convert.u.i1.f.f16(half %y)\n"), "{out}");
+        assert!(out.contains("  %tobool2 = tail call i1 @air.convert.u.i1.f.bf16(bfloat %z)\n"), "{out}");
+        assert!(out.contains("  %tobool3 = tail call i1 @air.convert.u.i1.f.f16(half %y)\n"), "{out}");
+        assert!(out.contains("declare i1 @air.convert.u.i1.f.f32(float)") && out.contains("declare i1 @air.convert.u.i1.f.f16(half)"), "{out}");
     }
 
     #[test]
