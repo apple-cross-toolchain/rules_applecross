@@ -3,12 +3,15 @@ the container Xcode writes (docs: .research/metal-air/FORMAT.md on metal-air-res
 
 import hashlib
 import os
+import re
 import struct
+import subprocess
 import sys
 import unittest
 import zipfile
 
 APP = None
+LLVM_DIS = None
 
 
 def tags(data, offset):
@@ -56,7 +59,7 @@ class MetalTest(unittest.TestCase):
 
     def test_functions(self):
         # kernels, then vertex, then fragment functions, as Xcode orders them
-        self.assertEqual([(f["name"], f["type"]) for f in self.functions], [("scale", 2), ("quadVertex", 0), ("textured", 1)])
+        self.assertEqual([(f["name"], f["type"]) for f in self.functions], [("scale", 2), ("fillShared", 2), ("fillLocal", 2), ("quadVertex", 0), ("textured", 1)])
         for f in self.functions:
             self.assertEqual(f["vers"], (2, 6, 3, 1))  # AIR 2.6, Metal 3.1 for iOS 17
             self.assertEqual(f["module"][:4], bytes.fromhex("dec0170b"))
@@ -72,6 +75,21 @@ class MetalTest(unittest.TestCase):
         self.assertEqual(scale["public"]["CNST"], b"\x01\x00use_square\x00\x35\x00\x00\x01")
 
 
+    def test_no_private_pointer_cast_to_device_or_threadgroup(self):
+        # A pointer in no address space (thread memory) cast to device or threadgroup memory reads and writes the
+        # wrong memory; Xcode's output has none (nor any of the corpus's references). fillLocal's array once was:
+        # fill's two instances, one function in flat codegen, took the threadgroup one's parameter.
+        cast = re.compile(r"addrspacecast \(?(?P<src>[^,]*?)\* \S+ to [^,]*? addrspace\((?P<n>[13])\)\*")
+        for f in self.functions:
+            module = f["module"]
+            offset, size = struct.unpack_from("<II", module, 8)  # the bitcode wrapper's
+            ir = subprocess.run([LLVM_DIS, "-o", "-", "-"], input=module[offset : offset + size], capture_output=True, check=True).stdout.decode()
+            bad = [line.strip() for line in ir.splitlines() for m in cast.finditer(line) if "addrspace(" not in m.group("src")]
+            self.assertEqual(bad, [], f["name"])
+
+
 if __name__ == "__main__":
-    APP = os.path.join(os.environ.get("TEST_SRCDIR", ""), os.environ.get("TEST_WORKSPACE", ""), sys.argv[1])
+    root = os.path.join(os.environ.get("TEST_SRCDIR", ""), os.environ.get("TEST_WORKSPACE", ""))
+    APP = os.path.join(root, sys.argv[1])
+    LLVM_DIS = os.path.join(root, sys.argv[2])  # (an external repository's rootpath starts with ../)
     unittest.main(argv=sys.argv[:1], verbosity=2)
