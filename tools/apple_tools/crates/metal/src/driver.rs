@@ -312,7 +312,10 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         };
         // (the uses of a function called before its definition in their in-memory order, as Xcode's one process
         // has them: ir::forward_use_orders; the input as it is if opt won't take the directives)
-        let ordered = crate::ir::forward_use_orders(input);
+        let ordered = match std::env::var("METAL_ULO_STEPS") {
+            Ok(steps) if !steps.split(',').any(|x| x == name) => input.to_string(),
+            _ => crate::ir::forward_use_orders(input),
+        };
         if ordered.len() != input.len() {
             let u = tmp.0.join(format!("{name}.uses.ll"));
             std::fs::write(&u, &ordered).map_err(|e| e.to_string())?;
