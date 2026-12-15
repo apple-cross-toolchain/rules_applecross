@@ -171,7 +171,9 @@ impl<'a> Types<'a> {
 
 impl Types<'_> {
     /// Each record's fields as clang's !tbaa.struct lists them for a copy:
-    /// (offset, size, the element type of a vector field), nested records flattened.
+    /// (offset, size, the element type of a vector field), nested records flattened;
+    /// every record, a vector field or not (one without can veto a struct type node's
+    /// rewrite: ir::vector_tbaa).
     pub fn tbaa_struct_fields(&self) -> Vec<Vec<(u32, u32, Option<String>)>> {
         fn walk(t: &Types, name: &str, base: u32, out: &mut Vec<(u32, u32, Option<String>)>, depth: u32) -> bool {
             let Some(l) = t.layouts.get(name) else { return false };
@@ -192,7 +194,7 @@ impl Types<'_> {
         let mut all = Vec::new();
         for name in self.layouts.keys() {
             let mut f = Vec::new();
-            if walk(self, name, 0, &mut f, 0) && f.iter().any(|x| x.2.is_some()) {
+            if walk(self, name, 0, &mut f, 0) {
                 all.push(f);
             }
         }
