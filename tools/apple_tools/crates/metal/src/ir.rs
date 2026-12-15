@@ -148,7 +148,7 @@ pub fn conditional_address_spaces(ir: &str) -> String {
 /// the wrappers are inlined.
 pub fn freeze_moved_values(ir: &str) -> String {
     let n = std::cell::Cell::new(0);
-    replace_all(ir, regex!(r#"(?m)^(\s*)((?:%[\w.]+ = )?(?:tail )?call .*? @"?air\.(?:simd|quad)_(?:shuffle|broadcast)\w*\.[\w.]+"?)\((.*)\)(.*)$"#), |c| {
+    let frozen = replace_all(ir, regex!(r#"(?m)^(\s*)((?:%[\w.]+ = )?(?:tail )?call .*? @"?air\.(?:simd|quad)_(?:shuffle|broadcast)\w*\.[\w.]+"?)\((.*)\)(.*)$"#), |c| {
         let mut args = split_args(&c[3]);
         let Some(first) = args.first().cloned() else { return c[0].to_string() };
         let Some((head, value)) = first.rsplit_once(' ') else { return c[0].to_string() };
@@ -157,7 +157,27 @@ pub fn freeze_moved_values(ir: &str) -> String {
         let frozen = format!("%__fz{}", n.get());
         args[0] = format!("{head} {frozen}");
         format!("{ind}{frozen} = freeze {ty} {value}\n{ind}{}({}){}", &c[2], args.join(", "), &c[4], ind = &c[1])
-    })
+    });
+    // Run before the inliner's walk, the freeze sits in our stdlib's wrapper, on its parameter: the parameter
+    // isn't `noundef` (InstCombine would drop the freeze of one), so that once the wrapper is inlined the freeze
+    // stays on the caller's value, where Xcode's front end puts it.
+    // (and nor are its arguments at its calls: the inliner drops the freeze of a `noundef` argument)
+    let mut wrappers: Vec<String> = Vec::new();
+    let out = crate::text::map_functions(&frozen, |f| {
+        if !f.contains("%__fz") {
+            return f.to_string();
+        }
+        let Some(head_end) = f.find('\n') else { return f.to_string() };
+        let head = &f[..head_end];
+        let Some(c) = regex!(r#"^define [^@]*@("?(?:_ZN5metal|_ZNK5metal|__msl)[\w.$]*"?)\("#).captures(head) else { return f.to_string() };
+        wrappers.push(c[1].to_string());
+        format!("{}{}", head.replace(" noundef %", " %"), &f[head_end..])
+    });
+    if wrappers.is_empty() {
+        return out;
+    }
+    let call = regex!(r#"(?m)^(\s*(?:%[\w.]+ = )?(?:tail )?call [^@\n]*@)("?[\w.$]+"?)\((.*)$"#);
+    replace_all(&out, call, |c| if wrappers.iter().any(|w| w == &c[2]) { format!("{}{}({}", &c[1], &c[2], c[3].replace(" noundef ", " ")) } else { c[0].to_string() })
 }
 
 /// Calls to air.* functions through sret become direct calls whose result is stored.

@@ -320,6 +320,9 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let returns = ir::return_places(&text, &home);
     text = ir::restore_always_inline(&step(&text, "fe", &["-passes=always-inline", "-enable-noalias-to-md-conversion=false"])?);
     text = ir::own_allocas_first(&ir::place_inlined_returns(&ir::drop_inliner_lifetimes(&text), &returns), &entries);
+    // the values the SIMD-group functions move frozen where Xcode's front end freezes them: before any
+    // optimisation, once the wrappers are inlined (after it, InstCombine pushes a loop's freeze out of it)
+    text = ir::freeze_moved_values(&text);
     // (one module text, each step's input dropped as the next is made: a shadowed `let` per step kept
     // every copy of a module of MLX's size alive at once)
     // the module simplification: the stdlib is inlined and constants folded by its end, so
@@ -330,7 +333,6 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     text = ir::drop_scope_decls(&text);
     text = ir::resolve_atomics(&text)?;
     text = ir::resolve_as_markers(&text)?;
-    text = ir::freeze_moved_values(&text);
     text = step(&text, "infer", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])?;
     // Metal 3.2's coherent buffers: their loads and stores, SSA values of the entry's parameters in their address space by now
     let coherent: Vec<(String, usize, String, bool)> = program
