@@ -335,7 +335,13 @@ template <class M, class = typename enable_if<(__elem<M>::n > 1) && !__is_same(t
 template <class M, class = typename enable_if<(__elem<M>::n > 1) && !__is_same(typename __elem<M>::type, float) && !__is_same(typename __elem<M>::type, half) && !__is_same(typename __elem<M>::type, bool)>::type> __attribute__((always_inline)) inline bool all(M m) { return all(__boolvec<__elem<M>::n>(m)); }
 template <int N> __attribute__((always_inline)) inline bool all(__boolvec<N> b) { return __all(b, (typename __mkseq<N>::type *)0); }
 template <class V, int N> __attribute__((always_inline)) inline V select(V a, V b, __boolvec<N> c) { return __select(a, b, c, (typename __mkseq<N>::type *)0); }
-template <class V> __attribute__((always_inline)) inline V select(V a, V b, bool c) { return c ? b : a; }
+// select on a float (probe q40 of 2026-12-15): a select with fast's flags but no-NaNs and no-infinities, and the
+// function's no-infs and no-nans off, as fast::divide has them (ir::fp_markers); a half's is a plain fast select,
+// as the conditional operator's. Dispatched inside the template so that overload resolution is unchanged.
+extern "C" float __msl_fast_fselect_f32(bool, float, float);
+template <class V> __attribute__((always_inline)) inline V __select1(V a, V b, bool c) { return c ? b : a; }
+__attribute__((always_inline)) inline float __select1(float a, float b, bool c) { return __msl_fast_fselect_f32(c, b, a); }
+template <class V> __attribute__((always_inline)) inline V select(V a, V b, bool c) { return __select1(a, b, c); }
 template <class V, class M, class = typename enable_if<(__elem<M>::n > 1) && __elem<M>::n == __elem<V>::n && !__is_same(typename __elem<M>::type, float) && !__is_same(typename __elem<M>::type, half) && !__is_same(typename __elem<M>::type, bool)>::type> __attribute__((always_inline)) inline V select(V a, V b, M c) { return select(a, b, __boolvec<__elem<M>::n>(c)); }
 
 // pack/unpack (observed names)
