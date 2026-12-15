@@ -115,6 +115,16 @@ template <class T> __attribute__((always_inline)) inline bfloat __bfloat(T x) { 
 __attribute__((always_inline)) inline bfloat __bfloat(half x) { return __msl_f16_to_bf16(x); }
 // before the rest is inserted.
 // A scalar converts at the call (in the user's code, as Xcode converts it), then splats.
+// a vector as a bool vector: one air.convert to <N x i1> for any element type (probe q45 of 2026-12-15)
+#define __MSL_TOBOOL(T, N, K, S) \
+  extern "C" __vector<bool, N> __msl_tobool_##T##N(__vector<T, N>) __AIR("air.convert.u.v" #N "i1." #K ".v" #N #S); \
+  __attribute__((always_inline)) inline __vector<bool, N> __msl_tobool(__vector<T, N> a) { return __msl_tobool_##T##N(a); }
+#define __MSL_TOBOOL_N(T, K, S) __MSL_TOBOOL(T, 2, K, S) __MSL_TOBOOL(T, 3, K, S) __MSL_TOBOOL(T, 4, K, S)
+__MSL_TOBOOL_N(float, f, f32) __MSL_TOBOOL_N(half, f, f16) __MSL_TOBOOL_N(bfloat, f, bf16)
+__MSL_TOBOOL_N(char, s, i8) __MSL_TOBOOL_N(uchar, u, i8) __MSL_TOBOOL_N(short, s, i16) __MSL_TOBOOL_N(ushort, u, i16)
+__MSL_TOBOOL_N(int, s, i32) __MSL_TOBOOL_N(uint, u, i32) __MSL_TOBOOL_N(long, s, i64) __MSL_TOBOOL_N(ulong, u, i64)
+#undef __MSL_TOBOOL_N
+#undef __MSL_TOBOOL
 template <class V> __attribute__((always_inline)) constexpr V __vec(typename __elem<V>::type e) { return (V)e; }
 template <class V, class A, class = typename enable_if<(__elem<A>::n > 1)>::type> __attribute__((always_inline)) constexpr V __vec(A a) {
   typedef typename __elem<V>::type E;
@@ -122,6 +132,7 @@ template <class V, class A, class = typename enable_if<(__elem<A>::n > 1)>::type
   // half <-> bfloat: through the marker (both are `half` to the IR; bfloat.rs makes the air.convert of it)
   else if constexpr (__is_same(typename __elem<A>::type, bfloat) && __is_same(E, half)) return __msl_bf16_to_f16_v<__elem<V>::n>(a);
   else if constexpr (__is_same(typename __elem<A>::type, half) && __is_same(E, bfloat)) return __msl_f16_to_bf16_v<__elem<V>::n>(a);
+  else if constexpr (__is_same(E, bool) && !__is_same(typename __elem<A>::type, bool) && __is_same(A, __vector<typename __elem<A>::type, __elem<A>::n>)) return (V)__msl_tobool(a);
   else if constexpr (__is_same(A, __vector<typename __elem<A>::type, __elem<A>::n>)) return __builtin_convertvector(a, V);
   else if constexpr (__is_same(typename __elem<A>::type, bool)) return (V)a;   // a bool vector converts as a whole
   else return __convert_each<V>(a, (typename __mkseq<__elem<V>::n>::type *)0);
