@@ -779,6 +779,85 @@ fn renumber_values(f: &str) -> String {
     format!("{}\n{}", renamed(head), renamed(body))
 }
 
+/// Each function called before its definition or declaration in the text, with its uses in reverse
+/// order of appearance (a `uselistorder` directive): parsing resolves a forward reference by moving each
+/// use over, which leaves them in text order, where a module built in memory front to back (Xcode's,
+/// one compiler process) has them in reverse. The inliner takes a callee's calls in use-list order, and
+/// each inlined copy's allocas go first in the entry block, so their order (MLX's reduce kernels: two
+/// thread_reduce calls' `vals` arrays) follows. Only functions whose every use is a direct operand of an
+/// instruction (none through a constant expression, whose uses are the expression's).
+pub fn forward_use_orders(ir: &str) -> String {
+    let lines: Vec<&str> = ir.lines().collect();
+    let mut decl: std::collections::HashMap<&str, usize> = Default::default();
+    for (i, l) in lines.iter().enumerate() {
+        if let Some(c) = regex!(r#"^(?:define|declare) [^@]*@("?[\w.$]+"?)\("#).captures(l) {
+            decl.entry(c.get(1).unwrap().as_str()).or_insert(i);
+        }
+    }
+    let mut uses: std::collections::HashMap<&str, (usize, usize)> = Default::default();
+    let mut indirect: BTreeSet<&str> = BTreeSet::new();
+    for (i, l) in lines.iter().enumerate() {
+        if !l.starts_with("  ") {
+            // (outside a body: a global's initializer counts as indirect; metadata isn't a use)
+            if l.starts_with('@') {
+                for c in regex!(r#"@("?[\w.$]+"?)"#).captures_iter(l) {
+                    indirect.insert(c.get(1).unwrap().as_str());
+                }
+            }
+            continue;
+        }
+        let body = l.split(", !").next().unwrap_or(l);
+        for c in regex!(r#"@("?[\w.$]+"?)"#).captures_iter(body) {
+            let n = c.get(1).unwrap().as_str();
+            if !decl.contains_key(n) {
+                continue;
+            }
+            if regex!(r"(?:bitcast|addrspacecast|getelementptr|ptrtoint) (?:inbounds )?\(").is_match(&body[..c.get(0).unwrap().start()]) {
+                indirect.insert(n);
+            }
+            let e = uses.entry(n).or_insert((i, 0));
+            e.1 += 1;
+        }
+    }
+    let mut directives = String::new();
+    for (n, (first, count)) in &uses {
+        if *count < 2 || *first > decl[n] || indirect.contains(n) {
+            continue;
+        }
+        let Some(ty) = function_pointer_type(lines[decl[n]], n) else { continue };
+        let order: Vec<String> = (0..*count).rev().map(|k| k.to_string()).collect();
+        directives += &format!("uselistorder {ty} @{n}, {{ {} }}\n", order.join(", "));
+    }
+    if directives.is_empty() {
+        return ir.to_string();
+    }
+    format!("{}\n\n{directives}", ir.trim_end())
+}
+
+/// A function's pointer type from its define or declare line (`i32 (i8*, float)*`), its parameters'
+/// and return value's attributes gone.
+fn function_pointer_type(line: &str, name: &str) -> Option<String> {
+    let at = line.find(&format!("@{name}("))?;
+    let open = at + name.len() + 1;
+    let close = balanced(line.as_bytes(), open, b'(', b')');
+    let attrs = regex!(r#"\b(?:noundef|zeroext|signext|nonnull|noalias|nocapture|readonly|writeonly|readnone|immarg|returned|inreg|nest|swiftself|swifterror|align \d+|dereferenceable(?:_or_null)?\(\d+\)|(?:byval|sret|byref|inalloca|preallocated|elementtype)\([^)]*\))\s*"#);
+    let strings = regex!(r#""[^"]*"(?:="[^"]*")?\s*"#);
+    let strip = |t: &str| -> String { attrs.replace_all(&strings.replace_all(t, ""), "").trim().to_string() };
+    let head = &line[..at];
+    let ret = regex!(r"^(?:define|declare)\s+((?:(?:dso_local|dso_preemptable|linkonce_odr|weak_odr|linkonce|weak|internal|private|external|extern_weak|available_externally|hidden|protected|default|fastcc|coldcc|spir_func|spir_kernel|ccc|local_unnamed_addr|unnamed_addr)\s+)*)(.*?)\s*$").captures(head)?;
+    let ret = strip(ret.get(2)?.as_str());
+    let params = &line[open + 1..close - 1];
+    let tys: Vec<String> = if params.trim().is_empty() {
+        vec![]
+    } else {
+        split_args(params).iter().map(|p| strip(&regex!(r"\s+%[\w.$]+$").replace(p.trim(), ""))).collect()
+    };
+    if ret.is_empty() || tys.iter().any(|t| t.is_empty()) {
+        return None;
+    }
+    Some(format!("{ret} ({})*", tys.join(", ")))
+}
+
 /// The inliner puts an inlined function's allocas first in the entry block, before the
 /// entry point's own (its parameters' spills, which Xcode's entry point doesn't have):
 /// the entry point's go first, so SROA promotes the user's variables in their order.
@@ -2595,6 +2674,14 @@ mod tests {
         assert!(out.contains("@_ZN1WILi6EE2wtE = local_unnamed_addr constant [2 x float] [float 1.0, float 2.0], align 4\n"), "{out}");
         assert!(out.contains("@k = internal constant i32 1, align 4"), "{out}");
         assert!(out.contains("@_ZN3MaxIfE4initE = linkonce_odr dso_local constant float 0.0, comdat, align 4"), "{out}");
+    }
+
+    #[test]
+    fn a_forward_referenced_functions_uses_are_reversed() {
+        let ir = "define void @k(i8* %p) {\n  call void @f(i8* noundef %p, i32 1)\n  call void @f(i8* noundef %p, i32 2)\n  call void @g()\n  ret void\n}\n\ndefine void @f(i8* noundef \"air-thread\" %q, i32 %n) {\n  ret void\n}\n\ndeclare void @g()\n";
+        let out = forward_use_orders(ir);
+        assert!(out.ends_with("uselistorder void (i8*, i32)* @f, { 1, 0 }\n"), "{out}");
+        assert!(!out.contains("@g, {"), "{out}");
     }
 
     #[test]

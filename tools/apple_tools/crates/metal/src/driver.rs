@@ -301,13 +301,26 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         // steps, not the frontend's always-inline one, every call inlined through a nounwind call site is
         // nounwind, as Xcode's inliner has it: llvm-inline-nounwind-every-call.patch, bf16.8)
         let o2 = name == "o2a" || name == "o2b";
-        run(Command::new(tool(o, "opt"))
-            .args(passes)
-            .args(["-instcombine-reassociated-gep-inbounds", "-air-address-space-aa", "-value-tracking-no-pow2-recurrence"])
-            .args(if o2 { &["-inline-nounwind-every-call"][..] } else { &[][..] })
-            .args(["-S", "-o"])
-            .arg(&out)
-            .arg(&i))?;
+        let opt = |input: &Path| {
+            run(Command::new(tool(o, "opt"))
+                .args(passes)
+                .args(["-instcombine-reassociated-gep-inbounds", "-air-address-space-aa", "-value-tracking-no-pow2-recurrence"])
+                .args(if o2 { &["-inline-nounwind-every-call"][..] } else { &[][..] })
+                .args(["-S", "-o"])
+                .arg(&out)
+                .arg(input))
+        };
+        // (the uses of a function called before its definition in their in-memory order, as Xcode's one process
+        // has them: ir::forward_use_orders; the input as it is if opt won't take the directives)
+        let ordered = crate::ir::forward_use_orders(input);
+        if ordered.len() != input.len() {
+            let u = tmp.0.join(format!("{name}.uses.ll"));
+            std::fs::write(&u, &ordered).map_err(|e| e.to_string())?;
+            if opt(&u).is_ok() {
+                return std::fs::read_to_string(&out).map_err(|e| e.to_string());
+            }
+        }
+        opt(&i)?;
         std::fs::read_to_string(&out).map_err(|e| e.to_string())
     };
     // first what Xcode's frontend has no call for (`only_frontend_inlines`), with no scopes for
