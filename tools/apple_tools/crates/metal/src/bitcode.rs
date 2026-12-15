@@ -481,11 +481,14 @@ fn blob(items: &mut [Item]) -> Option<&mut Vec<u8>> {
 
 /// The module's metadata kinds as Xcode's LLVM numbers them.
 fn edit_module(items: &mut [Item], writer: Writer) -> Result<(), String> {
-    // PARAMATTR_GROUP entries: Xcode's LLVM gives the lifetime intrinsics
+    // PARAMATTR_GROUP entries: Xcode's frontend gives the lifetime intrinsics
     // `mustprogress` (kind 70) with `argmemonly nocallback nofree nosync nounwind
     // willreturn`; LLVM 15's writer re-derives an intrinsic's attributes, so
     // the text can't carry it (a probe: byte-identical but for this record).
-    for it in items.iter_mut() {
+    // Its metallib's function modules don't: none of the 6514 in the corpus's
+    // references that declare a lifetime marker has it (MLX's sort.metal: the
+    // .air has it, each function's module not).
+    for it in items.iter_mut().filter(|_| matches!(writer, Writer::Frontend)) {
         let Item::Block { id: 10, items: groups, .. } = it else { continue };
         for g in groups.iter_mut() {
             if let Item::Record { code: 3, ops, .. } = g {
