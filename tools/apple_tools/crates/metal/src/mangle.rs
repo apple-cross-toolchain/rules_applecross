@@ -104,11 +104,17 @@ pub fn param_spaces(fn_type: &str) -> Vec<Option<u32>> {
         .iter()
         .map(|p| {
             if !p.contains('*') && !p.contains('&') {
-                None
-            } else if p.contains("__attribute__((noderef))") {
+                return None;
+            }
+            // the outermost pointer's or reference's own space: what qualifies its pointee, after any pointer
+            // inside it (`device const ushort *const x[N]`, decayed, is a thread pointer to device pointers)
+            let p = p.trim();
+            let last = p.rfind(['*', '&']).unwrap();
+            let pointee = &p[p[..last].rfind(['*', '&']).map_or(0, |i| i + 1)..last];
+            if pointee.contains("__attribute__((noderef))") {
                 Some(9)
             } else {
-                regex!(r"address_space\((\d)\)").captures(p).and_then(|c| c[1].parse().ok())
+                regex!(r"address_space\((\d)\)").captures(pointee).and_then(|c| c[1].parse().ok())
             }
         })
         .collect()
@@ -131,16 +137,62 @@ pub fn user_functions(with_spaces: &[(String, String, String)], flat: &[(String,
         by_key.insert((n.clone(), *k), (m, t));
         *k += 1;
     }
+    // A name with fewer declarations flat than with spaces has instances that differ only in an address
+    // space (`dequantize<…, threadgroup float *>` and `<…, float *>`), one function flat: its declarations
+    // don't pair by their order, and a function given another's spaces would read and write the wrong memory.
+    // (More flat ones is no collapse: the entry points' wrappers declare the stage functions again.) So is a
+    // name with two declarations whose mangled names are one without their address spaces (with the
+    // substitutions those shift renumbered), where another declaration evens the count.
+    let bare = |m: &str| {
+        let b = regex!(r"U3AS\d").replace_all(m, "");
+        regex!(r"S[0-9A-Z]*_").replace_all(&b, "S_").to_string()
+    };
+    let mut flat_counts: HashMap<&str, usize> = HashMap::new();
+    for (n, _) in flat {
+        *flat_counts.entry(n).or_insert(0) += 1;
+    }
+    let mut collapsed: std::collections::HashSet<&str> = flat_counts.iter().filter(|(n, c)| seen.get(*n).is_some_and(|s| s > *c)).map(|(n, _)| *n).collect();
+    // each bare name's declarations with spaces (their mangled names, distinct)
+    let mut by_bare: HashMap<(&str, String), Vec<(&str, &str)>> = HashMap::new();
+    for (n, m, t) in with_spaces {
+        let v = by_bare.entry((n.as_str(), bare(m))).or_default();
+        if !v.iter().any(|(x, _)| *x == m) {
+            v.push((m.as_str(), t.as_str()));
+        }
+    }
+    for ((n, _), v) in &by_bare {
+        if v.len() > 1 {
+            collapsed.insert(n);
+        }
+    }
+    // A collapsed name's declarations pair by their bare names instead: each flat one with the one declaration
+    // with spaces that is it without them; one that is two (the collapse itself) or none stays flat
+    // (APPLECROSS_METAL_FIELD_LOG prints the count).
+    let mut unpaired = 0;
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut out = HashMap::new();
     for (n, m) in flat {
         let k = seen.entry(n).or_insert(0);
-        if let Some((a, t)) = by_key.get(&(n.clone(), *k)) {
+        let pair = if collapsed.contains(n.as_str()) {
+            match by_bare.get(&(n.as_str(), bare(m))).map(|v| v.as_slice()) {
+                Some([one]) => Some(*one),
+                _ => {
+                    unpaired += 1;
+                    None
+                }
+            }
+        } else {
+            by_key.get(&(n.clone(), *k)).copied()
+        };
+        if let Some((a, t)) = pair {
             if a.contains("U3AS") || a.contains("DF16_") || t.contains("__attribute__((noderef))") {
                 out.insert(m.clone(), Xcode { name: xcode_spelling(a), spaces: param_spaces(t) });
             }
         }
         *k += 1;
+    }
+    if std::env::var_os("APPLECROSS_METAL_FIELD_LOG").is_some() {
+        eprintln!("user_functions: {} names with instances that differ only in an address space; {unpaired} declarations left flat", collapsed.len());
     }
     out
 }
@@ -297,6 +349,9 @@ mod tests {
     fn parameter_address_spaces() {
         assert_eq!(param_spaces("float (__attribute__((address_space(1))) float *, uint)"), vec![Some(1), None]);
         assert_eq!(param_spaces("void (const __attribute__((address_space(2))) S &, float (*)(int))"), vec![Some(2), None]);
+        // a thread pointer to device pointers (an array parameter, decayed)
+        assert_eq!(param_spaces("void (const __attribute__((address_space(1))) ushort *const *, int)"), vec![None, None]);
+        assert_eq!(param_spaces("void (__attribute__((address_space(1))) float *__attribute__((address_space(3))) *)"), vec![Some(3)]);
     }
 
     #[test]
@@ -307,5 +362,31 @@ mod tests {
         assert_eq!(r.get("_Z1fPf").map(|x| x.name.as_str()), Some("_Z1fPU9MTLdevicef"));
         assert_eq!(r.get("_Z1fPf").map(|x| x.spaces.clone()), Some(vec![Some(1)]));
         assert_eq!(r.len(), 1);
+    }
+
+    #[test]
+    fn instances_that_differ_only_in_a_space_are_not_paired() {
+        // dequantize<threadgroup float *> and dequantize<float *>: one function flat
+        let a = vec![("d".to_string(), "_Z1dIPU3AS3fEvT_".to_string(), "void (__attribute__((address_space(3))) float *)".to_string()), ("d".to_string(), "_Z1dIPfEvT_".to_string(), "void (float *)".to_string())];
+        let b = vec![("d".to_string(), "_Z1dIPfEvT_".to_string())];
+        assert!(user_functions(&a, &b).is_empty());
+        // another instance of a collapsed name, with a space of its own, still pairs
+        let mut a3 = a.clone();
+        a3.push(("d".to_string(), "_Z1dIPU3AS1iEvT_".to_string(), "void (__attribute__((address_space(1))) int *)".to_string()));
+        let b3 = vec![("d".to_string(), "_Z1dIPfEvT_".to_string()), ("d".to_string(), "_Z1dIPiEvT_".to_string())];
+        let r3 = user_functions(&a3, &b3);
+        assert!(!r3.contains_key("_Z1dIPfEvT_"), "{r3:?}");
+        assert_eq!(r3.get("_Z1dIPiEvT_").map(|x| x.spaces.clone()), Some(vec![Some(1)]), "{r3:?}");
+        // the same where another declaration of the name evens the count
+        let mut a2 = a.clone();
+        a2.push(("d".to_string(), "_Z1dIiEvT_".to_string(), "void (int)".to_string()));
+        let b2 = vec![("d".to_string(), "_Z1dIPfEvT_".to_string()), ("d".to_string(), "_Z1dIiEvT_".to_string()), ("d".to_string(), "_Z1dv".to_string())];
+        let r = user_functions(&a2, &b2);
+        // (the collapsed instances stay flat; the name's other declarations pair by their bare names)
+        assert!(!r.contains_key("_Z1dIPfEvT_"), "{r:?}");
+        // a stage function declared again flat (its entry point's wrapper) still pairs
+        let a = vec![("k".to_string(), "_Z1kPU3AS1f".to_string(), "void (__attribute__((address_space(1))) float *)".to_string())];
+        let b = vec![("k".to_string(), "_Z1kPf".to_string()), ("k".to_string(), "_Z1kPf".to_string())];
+        assert_eq!(user_functions(&a, &b).len(), 1);
     }
 }
