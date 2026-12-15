@@ -1922,7 +1922,9 @@ pub fn vector_tbaa(ir: &str, structs: &[Vec<(u32, u32, Option<String>)>]) -> Str
     let mut edits = Vec::new();
     for c in tbaa_struct.captures_iter(&ir) {
         let items: Vec<(u32, u32, String)> = regex!(r"i64 (\d+), i64 (\d+), !(\d+)").captures_iter(&c[2]).map(|f| (f[1].parse().unwrap(), f[2].parse().unwrap(), f[3].to_string())).collect();
-        let matching: Vec<&Vec<(u32, u32, Option<String>)>> = structs.iter().filter(|r| r.len() == items.len() && r.iter().zip(&items).all(|(a, b)| a.0 == b.0 && a.1 == b.1)).collect();
+        // (records with a vector field: one without has nothing to give a copy)
+        let matching: Vec<&Vec<(u32, u32, Option<String>)>> =
+            structs.iter().filter(|r| r.iter().any(|x| x.2.is_some()) && r.len() == items.len() && r.iter().zip(&items).all(|(a, b)| a.0 == b.0 && a.1 == b.1)).collect();
         let Some(r) = matching.first() else { continue };
         if matching.iter().any(|m| m.iter().map(|x| &x.2).ne(r.iter().map(|x| &x.2))) {
             continue;
@@ -1964,15 +1966,20 @@ pub fn vector_tbaa(ir: &str, structs: &[Vec<(u32, u32, Option<String>)>]) -> Str
         if !fields.iter().any(|(t, _)| *t == char_id) {
             continue;
         }
+        // the records laid out exactly so (the same fields at the same offsets), each one's element type at each
+        // char field (None: not a vector there, which keeps the node as it is)
         let elems = |r: &Vec<(u32, u32, Option<String>)>| -> Option<Vec<Option<String>>> {
+            if r.len() != fields.len() {
+                return None;
+            }
             fields.iter().map(|(t, off)| {
                 let f = r.iter().find(|x| x.0 == *off)?;
-                Some(if *t == char_id { Some(f.2.clone()?) } else { None })
+                Some(if *t == char_id { f.2.clone() } else { None })
             }).collect()
         };
         let found: Vec<Vec<Option<String>>> = structs.iter().filter_map(elems).collect();
         let Some(first) = found.first() else { continue };
-        if found.iter().any(|f| f != first) {
+        if found.iter().any(|f| f != first) || fields.iter().zip(first).any(|((t, _), e)| *t == char_id && e.is_none()) {
             continue;
         }
         let mut parts = Vec::new();
