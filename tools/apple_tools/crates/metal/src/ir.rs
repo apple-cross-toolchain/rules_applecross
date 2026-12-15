@@ -160,6 +160,143 @@ pub fn freeze_moved_values(ir: &str) -> String {
     })
 }
 
+/// A collapsed function (instances that differ only in an address space, one function flat; mangle::collapsed_instances)
+/// split back into its instances, as Xcode has them, so that each is inlined or not as Xcode's is: each call whose
+/// every pointer argument's space is certain (traced back through GEPs and bitcasts, and phis and selects whose
+/// sources all agree, to an alloca: thread, or a cast from a space) and matches exactly one instance calls a clone
+/// for it, named so that the final renames give it Xcode's name; any other call stays on the shared flat function.
+/// Run once infer-address-spaces has typed what it can, before the inliner's walk. Returns the clones' renames.
+pub fn split_collapsed(ir: &str, groups: &std::collections::HashMap<String, Vec<crate::mangle::Xcode>>) -> (String, std::collections::HashMap<String, String>) {
+    let mut renames = std::collections::HashMap::new();
+    if groups.is_empty() {
+        return (ir.to_string(), renames);
+    }
+    // each group's pointer parameters, and its instances' spaces for them (thread 0), where they're all distinct
+    let mut plans: std::collections::HashMap<String, (Vec<usize>, Vec<(String, Vec<u32>)>)> = Default::default();
+    for (f, insts) in groups {
+        let Some(c) = Regex::new(&format!(r#"(?m)^define [^\n]*@{}\((.*)\)[^\n]*\{{$"#, regex::escape(f))).unwrap().captures(ir) else { continue };
+        let params = split_args(&c[1]);
+        let ptrs: Vec<usize> = params.iter().enumerate().filter(|(_, p)| crate::abi::parts(p).0.ends_with('*')).map(|(i, _)| i).collect();
+        if ptrs.is_empty() || insts.iter().any(|x| x.spaces.len() != params.len()) {
+            continue;
+        }
+        let spaces: Vec<(String, Vec<u32>)> = insts.iter().map(|x| (x.name.clone(), ptrs.iter().map(|&i| match x.spaces[i] { Some(n @ 1..=3) => n, _ => 0 }).collect())).collect();
+        let distinct: BTreeSet<&Vec<u32>> = spaces.iter().map(|(_, v)| v).collect();
+        if distinct.len() == spaces.len() {
+            plans.insert(f.clone(), (ptrs, spaces));
+        }
+    }
+    let (mut routed, mut unrouted, mut cast_n) = (0, 0, 0usize);
+    let mut used: BTreeSet<(String, usize)> = BTreeSet::new();
+    let out = crate::text::map_functions(ir, |body| {
+        if !plans.keys().any(|f| body.contains(&format!("@{f}("))) {
+            return body.to_string();
+        }
+        let defs: std::collections::HashMap<&str, &str> = regex!(r"(?m)^\s+(%[\w.]+) = (.*)$").captures_iter(body).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
+        fn root(v: &str, defs: &std::collections::HashMap<&str, &str>, depth: usize) -> Option<u32> {
+            let v = v.trim();
+            if depth > 16 {
+                return None;
+            }
+            if !v.starts_with('%') {
+                // a constant: a global's address cast from its space (or an element's of it)
+                return regex!(r"addrspacecast \([^()]*? addrspace\((\d)\)\*").captures(v).and_then(|c| c[1].parse().ok());
+            }
+            let d = defs.get(v)?;
+            if let Some(c) = regex!(r"^addrspacecast [^,]*? addrspace\((\d)\)\* %[\w.]+ to ").captures(d) {
+                return c[1].parse().ok();
+            }
+            if d.starts_with("alloca ") {
+                return Some(0);
+            }
+            if let Some(c) = regex!(r"^(?:getelementptr(?: inbounds)? [^,]+, |bitcast )(.*)$").captures(d) {
+                let base = split_args(&c[1]).into_iter().next()?;
+                return root(&crate::abi::parts(&base).2, defs, depth + 1);
+            }
+            let sources: Vec<String> = if let Some(c) = regex!(r"^phi [^\[]+ (.*)$").captures(d) {
+                regex!(r"\[ ([^,]+), %[\w.]+ \]").captures_iter(&c[1]).map(|x| x[1].to_string()).collect()
+            } else if let Some(c) = regex!(r"^select (?:[a-z ]+ )?i1 [^,]+, (.*)$").captures(d) {
+                split_args(&c[1]).iter().map(|a| crate::abi::parts(a).2).collect()
+            } else {
+                return None;
+            };
+            let roots: Vec<Option<u32>> = sources.iter().map(|x| root(x, defs, depth + 1)).collect();
+            match roots.first() {
+                Some(Some(r)) if roots.iter().all(|x| *x == Some(*r)) => Some(*r),
+                _ => None,
+            }
+        }
+        let call = regex!(r#"(?m)^(\s*(?:%[\w.]+ = )?(?:tail )?call [^@\n]*@)("?[\w.$]+"?)\((.*)\)(.*)$"#);
+        replace_all(body, call, |c| {
+            let Some((ptrs, spaces)) = plans.get(&c[2]) else { return c[0].to_string() };
+            let args = split_args(&c[3]);
+            let got: Vec<Option<u32>> = ptrs.iter().map(|&i| args.get(i).and_then(|a| root(&crate::abi::parts(a).2, &defs, 0))).collect();
+            // every pointer argument's space certain, and exactly one instance with all of them
+            let matches: Vec<usize> = if got.iter().all(|g| g.is_some()) { spaces.iter().enumerate().filter(|(_, (_, v))| v.iter().zip(&got).all(|(a, b)| Some(*a) == *b)).map(|(k, _)| k).collect() } else { vec![] };
+            if matches.len() != 1 {
+                unrouted += 1;
+                return c[0].to_string();
+            }
+            routed += 1;
+            used.insert((c[2].to_string(), matches[0]));
+            // the arguments in the instance's spaces (each proven above), as its clone takes them
+            let ind = &c[1][..c[1].len() - c[1].trim_start().len()];
+            let mut pre = String::new();
+            let mut new_args = args.clone();
+            for (j, &i) in ptrs.iter().enumerate() {
+                let n = spaces[matches[0]].1[j];
+                if n == 0 {
+                    continue;
+                }
+                let (ty, attrs, v) = crate::abi::parts(&args[i]);
+                let elem = &ty[..ty.len() - 1];
+                cast_n += 1;
+                pre += &format!("{ind}%__sc{cast_n} = addrspacecast {ty} {v} to {elem} addrspace({n})*\n");
+                new_args[i] = format!("{elem} addrspace({n})* {}%__sc{cast_n}", if attrs.is_empty() { String::new() } else { format!("{} ", attrs.trim()) });
+            }
+            format!("{pre}{}{}.__inst{}({}){}", &c[1], &c[2], matches[0], new_args.join(", "), &c[4])
+        })
+    });
+    // the clones, after their function
+    let mut out = out;
+    for (f, k) in &used {
+        let Some(m) = Regex::new(&format!(r#"(?ms)^define [^\n]*@{}\(.*?^\}}\n"#, regex::escape(f))).unwrap().find(&out).map(|m| (m.start(), m.end())) else { continue };
+        let text = out[m.0..m.1].to_string();
+        let head_end = text.find('\n').unwrap();
+        let mut head = text[..head_end].replacen(&format!("@{f}("), &format!("@{f}.__inst{k}("), 1).replace(" comdat ", " ").replace(" comdat{", "{");
+        // the instance's parameters in its spaces, each cast back to flat first thing (as abi.rs has Xcode's)
+        let (ptrs, spaces) = &plans[f];
+        let mut prologue = String::new();
+        if let Some(pc) = Regex::new(&format!(r#"@{}\.__inst{}\((.*)\)"#, regex::escape(f), k)).unwrap().captures(&head.clone()) {
+            let mut params = split_args(&pc[1]);
+            for (j, &i) in ptrs.iter().enumerate() {
+                let n = spaces[*k].1[j];
+                let (ty, attrs, v) = crate::abi::parts(&params[i]);
+                if n == 0 || !regex!(r"^%[A-Za-z_.$][\w.$]*$").is_match(&v) {
+                    continue;
+                }
+                let elem = &ty[..ty.len() - 1];
+                params[i] = format!("{elem} addrspace({n})* {}{v}.sc", if attrs.is_empty() { String::new() } else { format!("{} ", attrs.trim()) });
+                prologue += &format!("  {v} = addrspacecast {elem} addrspace({n})* {v}.sc to {ty}\n");
+            }
+            head = head.replacen(&pc[1], &params.join(", "), 1);
+        }
+        let rest = &text[head_end + 1..];
+        // after the entry block's label, if it has one
+        let (label, body) = match rest.split_once('\n') {
+            Some((l, b)) if l.trim_end().ends_with(':') && !l.starts_with(' ') => (format!("{l}\n"), b.to_string()),
+            _ => (String::new(), rest.to_string()),
+        };
+        let clone = format!("\n{head}\n{label}{prologue}{body}");
+        out.insert_str(m.1, &clone);
+        renames.insert(format!("{f}.__inst{k}"), plans[f].1[*k].0.clone());
+    }
+    if std::env::var_os("APPLECROSS_METAL_FIELD_LOG").is_some() {
+        eprintln!("split_collapsed: {} groups, {routed} calls routed to {} clones, {unrouted} left on the shared function", plans.len(), used.len());
+    }
+    (out, renames)
+}
+
 /// Calls to air.* functions through sret become direct calls whose result is stored.
 pub fn direct_returns(ir: &str) -> String {
     let ir = replace_all(ir, regex!(r#"declare (?:dso_local )?(?:spir_func )?void (@"?air\.[\w.]+"?)\((%"?struct\.[\w:.]*__ret_\w+"?\*) sret\([^)]*\)(?: align \d+)?(?:, )?"#), |c| {
@@ -2834,6 +2971,36 @@ mod tests {
         assert!(out.contains("@_ZN1WILi6EE2wtE = local_unnamed_addr constant [2 x float] [float 1.0, float 2.0], align 4\n"), "{out}");
         assert!(out.contains("@k = internal constant i32 1, align 4"), "{out}");
         assert!(out.contains("@_ZN3MaxIfE4initE = linkonce_odr dso_local constant float 0.0, comdat, align 4"), "{out}");
+    }
+
+    #[test]
+    fn collapsed_instances_split_only_where_every_space_is_certain() {
+        let x = |name: &str, s: Vec<Option<u32>>| crate::mangle::Xcode { name: name.into(), spaces: s };
+        let groups = [("d".to_string(), vec![x("d_tg", vec![Some(3)]), x("d_th", vec![None])])].into_iter().collect();
+        let two = [("e".to_string(), vec![x("e_a", vec![Some(3), Some(1)]), x("e_b", vec![None, Some(1)])])].into_iter().collect::<std::collections::HashMap<_, _>>();
+        let ir = "@g = internal addrspace(3) global [8 x float] undef\n\
+define linkonce_odr void @d(float* %p) comdat {\n  store float 0.0, float* %p\n  ret void\n}\n\
+define void @thread_caller() {\n  %a = alloca [8 x float]\n  %p = getelementptr inbounds [8 x float], [8 x float]* %a, i64 0, i64 0\n  call void @d(float* %p)\n  ret void\n}\n\
+define void @tg_caller(float addrspace(3)* %t) {\n  %p = addrspacecast float addrspace(3)* %t to float*\n  call void @d(float* %p)\n  ret void\n}\n\
+define void @select_caller(i1 %c, float addrspace(3)* %t) {\n  %a = alloca float\n  %q = addrspacecast float addrspace(3)* %t to float*\n  %p = select i1 %c, float* %a, float* %q\n  call void @d(float* %p)\n  ret void\n}\n\
+define void @phi_caller(i1 %c, float addrspace(3)* %t) {\nentry:\n  %a = alloca float\n  %q = addrspacecast float addrspace(3)* %t to float*\n  br i1 %c, label %x, label %y\nx:\n  br label %y\ny:\n  %p = phi float* [ %a, %entry ], [ %q, %x ]\n  call void @d(float* %p)\n  ret void\n}\n\
+define void @loaded_caller(float** %pp) {\n  %p = load float*, float** %pp\n  call void @d(float* %p)\n  ret void\n}\n";
+        let (out, renames) = split_collapsed(ir, &groups);
+        assert!(out.contains("define void @thread_caller() {\n  %a = alloca [8 x float]\n  %p = getelementptr inbounds [8 x float], [8 x float]* %a, i64 0, i64 0\n  call void @d.__inst1(float* %p)"), "{out}");
+        assert!(out.contains("%p = addrspacecast float addrspace(3)* %t to float*\n  %__sc1 = addrspacecast float* %p to float addrspace(3)*\n  call void @d.__inst0(float addrspace(3)* %__sc1)"), "{out}");
+        // a select or a phi of thread and threadgroup, and a loaded pointer, stay on the shared function
+        assert!(out.contains("%p = select i1 %c, float* %a, float* %q\n  call void @d(float* %p)"), "{out}");
+        assert!(out.contains("%p = phi float* [ %a, %entry ], [ %q, %x ]\n  call void @d(float* %p)"), "{out}");
+        assert!(out.contains("%p = load float*, float** %pp\n  call void @d(float* %p)"), "{out}");
+        assert!(out.contains("define linkonce_odr void @d.__inst0(float addrspace(3)* %p.sc) {\n  %p = addrspacecast float addrspace(3)* %p.sc to float*\n  store float 0.0, float* %p"), "{out}");
+        assert!(out.contains("define linkonce_odr void @d.__inst1(float* %p) {\n  store float 0.0, float* %p"), "{out}");
+        assert_eq!(renames.get("d.__inst0").map(String::as_str), Some("d_tg"));
+        assert_eq!(renames.get("d.__inst1").map(String::as_str), Some("d_th"));
+        // no clone from a partial match: one of two pointers' spaces unknown
+        let ir2 = "define linkonce_odr void @e(float* %p, float* %q) {\n  ret void\n}\n\
+define void @partial(float addrspace(3)* %t, float** %pp) {\n  %p = addrspacecast float addrspace(3)* %t to float*\n  %q = load float*, float** %pp\n  call void @e(float* %p, float* %q)\n  ret void\n}\n";
+        let (out2, renames2) = split_collapsed(ir2, &two);
+        assert!(out2.contains("call void @e(float* %p, float* %q)") && renames2.is_empty(), "{out2}");
     }
 
     #[test]

@@ -197,6 +197,29 @@ pub fn user_functions(with_spaces: &[(String, String, String)], flat: &[(String,
     out
 }
 
+/// The collapsed functions (instances that differ only in an address space, one function flat): flat name ->
+/// each instance as Xcode has it (its name and its parameters' spaces), for ir::split_collapsed to clone.
+pub fn collapsed_instances(with_spaces: &[(String, String, String)], flat: &[(String, String)]) -> HashMap<String, Vec<Xcode>> {
+    let bare = |m: &str| {
+        let b = regex!(r"U3AS\d").replace_all(m, "");
+        regex!(r"S[0-9A-Z]*_").replace_all(&b, "S_").to_string()
+    };
+    let mut by_bare: HashMap<(&str, String), Vec<(&str, &str)>> = HashMap::new();
+    for (n, m, t) in with_spaces {
+        let v = by_bare.entry((n.as_str(), bare(m))).or_default();
+        if !v.iter().any(|(x, _)| *x == m) {
+            v.push((m.as_str(), t.as_str()));
+        }
+    }
+    let mut out = HashMap::new();
+    for (n, m) in flat {
+        if let Some(v) = by_bare.get(&(n.as_str(), bare(m))).filter(|v| v.len() > 1) {
+            out.insert(m.clone(), v.iter().map(|(a, t)| Xcode { name: xcode_spelling(a), spaces: param_spaces(t) }).collect());
+        }
+    }
+    out
+}
+
 /// Xcode's name -> the indices of a free function's generic parameters: pointers and
 /// references with no address space (MSL's generic one, which Xcode specializes).
 pub fn generic_params(with_spaces: &[(String, String, String)]) -> HashMap<String, Vec<usize>> {

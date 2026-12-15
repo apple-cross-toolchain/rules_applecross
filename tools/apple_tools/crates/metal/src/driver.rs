@@ -203,7 +203,8 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     std::fs::write(&cpp, format!("{}\n{}", code.code, entry_points(&types, &program))).map_err(|e| e.to_string())?;
     let flat: Vec<(String, String)> = json_decls(&cpp)?.into_iter().map(|(n, m, _)| (n, m)).collect();
     let user = crate::mangle::user_functions(&spaced, &flat);
-    let renames: std::collections::HashMap<String, String> = user.iter().map(|(k, v)| (k.clone(), v.name.clone())).collect();
+    let collapsed = crate::mangle::collapsed_instances(&spaced, &flat);
+    let mut renames: std::collections::HashMap<String, String> = user.iter().map(|(k, v)| (k.clone(), v.name.clone())).collect();
     let ll0 = tmp.0.join("out.0.ll");
     let mut c = Command::new(&clang);
     base(&mut c);
@@ -331,6 +332,10 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     text = ir::resolve_as_markers(&text)?;
     text = ir::freeze_moved_values(&text);
     text = step(&text, "infer", &["-passes=infer-address-spaces", "-assume-default-is-flat-addrspace"])?;
+    // a collapsed function's calls whose arguments' spaces are certain now call its instances, as Xcode's (cloned)
+    let (split, clones) = ir::split_collapsed(&text, &collapsed);
+    text = split;
+    renames.extend(clones);
     // Metal 3.2's coherent buffers: their loads and stores, SSA values of the entry's parameters in their address space by now
     let coherent: Vec<(String, usize, String, bool)> = program
         .functions
