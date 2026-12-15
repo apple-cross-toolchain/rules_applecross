@@ -299,11 +299,12 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         // llvm-air-address-space-aa.patch, bf16.7, which reads the explicit thread parameters' "air-thread";
         // no phi is a power of two by its recurrence: llvm-no-pow2-recurrence.patch, bf16.8; and in the O2
         // steps, not the frontend's always-inline one, every call inlined through a nounwind call site is
-        // nounwind, as Xcode's inliner has it: llvm-inline-nounwind-every-call.patch, bf16.8)
+        // nounwind, as Xcode's inliner has it: llvm-inline-nounwind-every-call.patch, bf16.8; and a freeze stays
+        // where it is, as Xcode keeps the one on a value a SIMD shuffle moves: llvm-instcombine-keep-freeze-in-place.patch, bf16.9)
         let o2 = name == "o2a" || name == "o2b";
         run(Command::new(tool(o, "opt"))
             .args(passes)
-            .args(["-instcombine-reassociated-gep-inbounds", "-air-address-space-aa", "-value-tracking-no-pow2-recurrence"])
+            .args(["-instcombine-reassociated-gep-inbounds", "-air-address-space-aa", "-value-tracking-no-pow2-recurrence", "-instcombine-keep-freeze-in-place"])
             .args(if o2 { &["-inline-nounwind-every-call"][..] } else { &[][..] })
             .args(["-S", "-o"])
             .arg(&out)

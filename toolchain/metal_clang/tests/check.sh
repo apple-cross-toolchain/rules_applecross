@@ -2,8 +2,8 @@
 # check.sh CLANG: msl-semantics.patch's rules, with -fmsl-semantics and without it (ordinary C++, which the
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
 # CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs,
-# llvm-air-address-space-aa.patch's disjoint address spaces, llvm-inline-nounwind-every-call.patch's inlined calls and
-# llvm-no-pow2-recurrence.patch's urems.
+# llvm-air-address-space-aa.patch's disjoint address spaces, llvm-inline-nounwind-every-call.patch's inlined calls,
+# llvm-no-pow2-recurrence.patch's urems and llvm-instcombine-keep-freeze-in-place.patch's freezes.
 # build.sh runs it.
 set -euo pipefail
 clang=${1:?usage: check.sh CLANG}
@@ -80,6 +80,18 @@ for mode in on off; do
   u=$(printf '%s\n' "$ll" | grep -c ' = urem i32 %x, %k' || true)
   if { [ "$mode" = on ] && [ "$u" != 1 ]; } || { [ "$mode" = off ] && [ "$u" != 0 ]; }; then
     echo "check.sh: value-tracking-no-pow2-recurrence ($mode): $u urems" >&2
+    printf '%s\n' "$ll" >&2
+    exit 1
+  fi
+done
+# freezes InstCombine moves (pushed through a fast add, folded into a phi): kept with the option, moved without it
+for mode in on off; do
+  flag=(); [ "$mode" = on ] && flag=(-instcombine-keep-freeze-in-place)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes=instcombine "$here/keep-freeze-in-place.ll")
+  k=$(printf '%s\n' "$ll" | grep -cE ' = freeze float %(a|p)$' || true)
+  fast=$(printf '%s\n' "$ll" | grep -c ' = fadd fast float %x' || true)
+  if { [ "$mode" = on ] && { [ "$k" != 2 ] || [ "$fast" != 1 ]; }; } || { [ "$mode" = off ] && { [ "$k" != 0 ] || [ "$fast" != 0 ]; }; }; then
+    echo "check.sh: instcombine-keep-freeze-in-place ($mode): $k freezes kept, $fast fast adds" >&2
     printf '%s\n' "$ll" >&2
     exit 1
   fi

@@ -37,7 +37,13 @@ intrinsics included, as Apple's Metal compiler does (LLVM 15 skips calls already
 ValueTracking from proving a phi a power of two by its recurrence, which Apple's doesn't (so `x % k` stays a urem).
 `tests/inline-nounwind.ll` and `tests/no-pow2-recurrence.ll` check both settings.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the seven patches and the LLVM tools `metal` and `metallib`
+`llvm-instcombine-keep-freeze-in-place.patch` is ours too, under a hidden opt option `metal` passes: InstCombine
+leaves a freeze where it is, not folded into a phi's incoming values or pushed through the instruction it freezes
+(which drops that instruction's nnan and ninf), as Apple's Metal compiler keeps the freeze its front end puts on a
+value a SIMD shuffle moves. Keeping a freeze only forgoes an optimisation. `tests/keep-freeze-in-place.ll` checks both
+settings.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the eight patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
