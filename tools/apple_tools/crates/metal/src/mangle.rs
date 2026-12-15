@@ -104,11 +104,17 @@ pub fn param_spaces(fn_type: &str) -> Vec<Option<u32>> {
         .iter()
         .map(|p| {
             if !p.contains('*') && !p.contains('&') {
-                None
-            } else if p.contains("__attribute__((noderef))") {
+                return None;
+            }
+            // the outermost pointer's or reference's own space: what qualifies its pointee, after any pointer
+            // inside it (`device const ushort *const x[N]`, decayed, is a thread pointer to device pointers)
+            let p = p.trim();
+            let last = p.rfind(['*', '&']).unwrap();
+            let pointee = &p[p[..last].rfind(['*', '&']).map_or(0, |i| i + 1)..last];
+            if pointee.contains("__attribute__((noderef))") {
                 Some(9)
             } else {
-                regex!(r"address_space\((\d)\)").captures(p).and_then(|c| c[1].parse().ok())
+                regex!(r"address_space\((\d)\)").captures(pointee).and_then(|c| c[1].parse().ok())
             }
         })
         .collect()
@@ -343,6 +349,9 @@ mod tests {
     fn parameter_address_spaces() {
         assert_eq!(param_spaces("float (__attribute__((address_space(1))) float *, uint)"), vec![Some(1), None]);
         assert_eq!(param_spaces("void (const __attribute__((address_space(2))) S &, float (*)(int))"), vec![Some(2), None]);
+        // a thread pointer to device pointers (an array parameter, decayed)
+        assert_eq!(param_spaces("void (const __attribute__((address_space(1))) ushort *const *, int)"), vec![None, None]);
+        assert_eq!(param_spaces("void (__attribute__((address_space(1))) float *__attribute__((address_space(3))) *)"), vec![Some(3)]);
     }
 
     #[test]
