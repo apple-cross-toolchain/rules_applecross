@@ -81,6 +81,47 @@ pub fn decls(json: &str) -> Vec<(String, String, String)> {
 /// The address space of each parameter of a function type that is a pointer or
 /// reference into one (`float (__attribute__((address_space(1))) float *, uint)`), and 9 for
 /// an explicit thread one (marked `__attribute__((noderef))` in the names pass).
+/// A function type's parameters' inner spaces: for a thread pointer or reference to pointers (two levels,
+/// the outer in no space but thread), the space of the pointers it points to; None for any other parameter.
+pub fn param_inner_spaces(fn_type: &str) -> Vec<Option<u32>> {
+    let Some(close) = fn_type.rfind(')') else { return vec![] };
+    let b = fn_type.as_bytes();
+    let mut depth = 0;
+    let Some(open) = (0..=close).rev().find(|&i| {
+        match b[i] {
+            b')' => depth += 1,
+            b'(' => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    }) else {
+        return vec![];
+    };
+    let params = &fn_type[open + 1..close];
+    if params.trim().is_empty() || params.trim() == "void" {
+        return vec![];
+    }
+    crate::text::split_args(params)
+        .iter()
+        .map(|p| {
+            let p = p.trim();
+            if p.contains('(') && !p.contains("__attribute__") {
+                return None;
+            }
+            let marks: Vec<usize> = p.match_indices(['*', '&']).map(|(i, _)| i).collect();
+            if marks.len() != 2 {
+                return None;
+            }
+            let outer = &p[marks[0] + 1..marks[1]];
+            let inner = &p[..marks[0]];
+            if outer.contains("address_space") {
+                return None;
+            }
+            regex!(r"address_space\((\d)\)").captures(inner).and_then(|c| c[1].parse().ok()).filter(|n| matches!(n, 1..=3))
+        })
+        .collect()
+}
+
 pub fn param_spaces(fn_type: &str) -> Vec<Option<u32>> {
     let Some(open) = fn_type.rfind(')').and_then(|close| {
         let b = fn_type.as_bytes();
@@ -121,10 +162,13 @@ pub fn param_spaces(fn_type: &str) -> Vec<Option<u32>> {
 }
 
 /// A user function as Xcode has it: its name, and its parameters' address spaces.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Xcode {
     pub name: String,
     pub spaces: Vec<Option<u32>>,
+    /// Each parameter that is a thread pointer (or reference) to pointers in a space: that space
+    /// (`device const ushort * const x[N]`, an array parameter, decayed: 1).
+    pub inner: Vec<Option<u32>>,
 }
 
 /// Flat name -> Xcode's name and parameter address spaces, for functions with
@@ -186,7 +230,7 @@ pub fn user_functions(with_spaces: &[(String, String, String)], flat: &[(String,
         };
         if let Some((a, t)) = pair {
             if a.contains("U3AS") || a.contains("DF16_") || t.contains("__attribute__((noderef))") {
-                out.insert(m.clone(), Xcode { name: xcode_spelling(a), spaces: param_spaces(t) });
+                out.insert(m.clone(), Xcode { name: xcode_spelling(a), spaces: param_spaces(t), inner: param_inner_spaces(t) });
             }
         }
         *k += 1;
@@ -214,7 +258,7 @@ pub fn collapsed_instances(with_spaces: &[(String, String, String)], flat: &[(St
     let mut out = HashMap::new();
     for (n, m) in flat {
         if let Some(v) = by_bare.get(&(n.as_str(), bare(m))).filter(|v| v.len() > 1) {
-            out.insert(m.clone(), v.iter().map(|(a, t)| Xcode { name: xcode_spelling(a), spaces: param_spaces(t) }).collect());
+            out.insert(m.clone(), v.iter().map(|(a, t)| Xcode { name: xcode_spelling(a), spaces: param_spaces(t), inner: param_inner_spaces(t) }).collect());
         }
     }
     out
@@ -375,6 +419,8 @@ mod tests {
         // a thread pointer to device pointers (an array parameter, decayed)
         assert_eq!(param_spaces("void (const __attribute__((address_space(1))) ushort *const *, int)"), vec![None, None]);
         assert_eq!(param_spaces("void (__attribute__((address_space(1))) float *__attribute__((address_space(3))) *)"), vec![Some(3)]);
+        assert_eq!(param_inner_spaces("void (const __attribute__((address_space(1))) ushort *const *, int, __attribute__((address_space(1))) float *__attribute__((noderef)) &)"), vec![Some(1), None, Some(1)]);
+        assert_eq!(param_inner_spaces("void (__attribute__((address_space(1))) float *__attribute__((address_space(3))) *, float **)"), vec![None, None]);
     }
 
     #[test]

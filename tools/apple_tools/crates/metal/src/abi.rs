@@ -513,7 +513,7 @@ mod tests {
     fn a_methods_this_isnt_a_declared_parameter() {
         // MLX's LoopedElemToLoc::next(const constant int* shape, const constant int64_t* strides)
         let ir = "%struct.L = type { i32 }\ndefine linkonce_odr spir_func void @_ZN1L4nextEPKiPKl(%struct.L* noundef nonnull align 4 dereferenceable(4) %this, i32* noundef %shape, i64* noundef %strides) #0 {\nentry:\n  ret void\n}\n";
-        let x: HashMap<String, Xcode> = [("_ZN1L4nextEPKiPKl".to_string(), Xcode { name: "n".into(), spaces: vec![Some(2), Some(2)] })].into();
+        let x: HashMap<String, Xcode> = [("_ZN1L4nextEPKiPKl".to_string(), Xcode { name: "n".into(), spaces: vec![Some(2), Some(2)], ..Default::default() })].into();
         let out = lower(ir, &x, &[]);
         assert!(out.contains("@_ZN1L4nextEPKiPKl(%struct.L* noundef nonnull align 4 dereferenceable(4) %this, i32 addrspace(2)* noundef %shape.as, i64 addrspace(2)* noundef %strides.as) #0 {"), "{out}");
     }
@@ -521,7 +521,7 @@ mod tests {
     #[test]
     fn pointers_and_textures_lowered_with_their_calls() {
         let ir = "%\"struct.metal::texture2d\" = type { %struct._texture_2d_t addrspace(1)* }\ndefine spir_func float @_Z1fPfN5metal9texture2dE(float* noundef %p, %\"struct.metal::texture2d\"* noundef byval(%\"struct.metal::texture2d\") align 8 %t) #0 {\nbb:\n  %v = load float, float* %p, align 4\n  ret float %v\n}\n\ndefine spir_func void @k(float* %q, %\"struct.metal::texture2d\"* %tt) #0 {\nbb:\n  %r = call spir_func float @_Z1fPfN5metal9texture2dE(float* noundef %q, %\"struct.metal::texture2d\"* noundef byval(%\"struct.metal::texture2d\") align 8 %tt)\n  ret void\n}\n";
-        let x: HashMap<String, Xcode> = [("_Z1fPfN5metal9texture2dE".to_string(), Xcode { name: "n".into(), spaces: vec![Some(1), None] })].into();
+        let x: HashMap<String, Xcode> = [("_Z1fPfN5metal9texture2dE".to_string(), Xcode { name: "n".into(), spaces: vec![Some(1), None], ..Default::default() })].into();
         let out = lower(ir, &x, &[]);
         assert!(out.contains("define spir_func float @_Z1fPfN5metal9texture2dE(float addrspace(1)* noundef %p.as, %struct._texture_2d_t addrspace(1)* %t.h) #0 {"));
         assert!(out.contains("  %p = addrspacecast float addrspace(1)* %p.as to float*"));
