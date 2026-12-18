@@ -9,46 +9,84 @@ resource actions, so that xcrun and the tools it runs are in the sandbox.
 The NL training tool runs xcrun from PATH rather than /usr/bin/xcrun.
 
 diff --git a/apple/internal/ios_rules.bzl b/apple/internal/ios_rules.bzl
+index c22d9d1..bcd1409 100644
 --- a/apple/internal/ios_rules.bzl
 +++ b/apple/internal/ios_rules.bzl
-@@ -297,6 +297,7 @@
-             label = label,
-             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+@@ -310,6 +310,7 @@ def _ios_application_impl(ctx):
              nl_training_tool = apple_mac_toolchain_info.app_intents_nl_training_tool,
-+            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
              platform_prerequisites = platform_prerequisites,
              json_tool = ctx.attr._json_tool.files_to_run,
-         ),
-@@ -1383,6 +1384,7 @@
-             label = label,
-             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
-             nl_training_tool = apple_mac_toolchain_info.app_intents_nl_training_tool,
 +            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+@@ -1049,6 +1050,7 @@ def _ios_framework_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
              platform_prerequisites = platform_prerequisites,
              json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
          ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+@@ -1373,6 +1375,7 @@ def _ios_extension_impl(ctx):
+             nl_training_tool = apple_mac_toolchain_info.app_intents_nl_training_tool,
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+diff --git a/apple/internal/macos_rules.bzl b/apple/internal/macos_rules.bzl
+index 2223b7e..d59ad3b 100644
+--- a/apple/internal/macos_rules.bzl
++++ b/apple/internal/macos_rules.bzl
+@@ -284,6 +284,7 @@ def _macos_application_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+@@ -895,6 +896,7 @@ def _macos_extension_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+@@ -3139,6 +3141,7 @@ def _macos_framework_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
 diff --git a/apple/internal/partials/app_intents_metadata_bundle.bzl b/apple/internal/partials/app_intents_metadata_bundle.bzl
+index 648cb3e..9c3f699 100644
 --- a/apple/internal/partials/app_intents_metadata_bundle.bzl
 +++ b/apple/internal/partials/app_intents_metadata_bundle.bzl
-@@ -37,7 +37,8 @@
+@@ -40,7 +40,8 @@ def _app_intents_nl_training_partial_impl(
          metadata_bundle,
          nl_training_tool,
          partial_outputs,
 -        platform_prerequisites):
 +        platform_prerequisites,
-+        sdk_tool_files = []):
++        sdk_tool_files):
      """Implementation of the App Shortcuts Flexible Matching partial.
  
      It consumes the training inputs explicitly exported by resource processing.
-@@ -69,6 +70,7 @@
-         mac_exec_group = mac_exec_group,
+@@ -73,6 +74,7 @@ def _app_intents_nl_training_partial_impl(
          metadata_bundle = metadata_bundle,
          nl_training_tool = nl_training_tool,
-+        sdk_tool_files = sdk_tool_files,
          resource_trees = resource_trees,
++        sdk_tool_files = sdk_tool_files,
          xcode_version_config = platform_prerequisites.xcode_version_config,
      )
-@@ -88,7 +90,8 @@
+ 
+@@ -191,7 +193,8 @@ def _app_intents_metadata_bundle_partial_impl(
          label,
          nl_training_tool,
          platform_prerequisites,
@@ -56,25 +94,25 @@ diff --git a/apple/internal/partials/app_intents_metadata_bundle.bzl b/apple/int
 +        json_tool,
 +        sdk_tool_files):
      """Implementation of the AppIntents metadata bundle partial."""
-     if not deps:
-         # No `app_intents` were set by the rule calling this partial.
-@@ -127,6 +130,7 @@
-         ],
-         xcode_version_config = platform_prerequisites.xcode_version_config,
-         json_tool = json_tool,
-+        sdk_tool_files = sdk_tool_files,
-     )
  
-     bundle_location = processor.location.bundle
-@@ -147,6 +151,7 @@
-             metadata_bundle = metadata_bundle,
+     # Mirroring Xcode 15+ behavior, the metadata tool only looks at the first split for a given arch
+@@ -302,6 +305,7 @@ def _app_intents_metadata_bundle_partial_impl(
+             target_triples = target_triples,
+             xcode_version_config = platform_prerequisites.xcode_version_config,
+             json_tool = json_tool,
++            sdk_tool_files = sdk_tool_files,
+         )
+         metadata_outputs.append(output)
+         outputs_by_module[entry.module_name] = output
+@@ -325,6 +329,7 @@ def _app_intents_metadata_bundle_partial_impl(
+             metadata_bundle = metadata_bundle_output.bundle,
              nl_training_tool = nl_training_tool,
              platform_prerequisites = platform_prerequisites,
 +            sdk_tool_files = sdk_tool_files,
          )
  
-     return struct(
-@@ -169,7 +174,8 @@
+     metadata_files = [metadata_bundle_output.bundle]
+@@ -374,7 +379,8 @@ def app_intents_metadata_bundle_partial(
          label,
          nl_training_tool = None,
          platform_prerequisites,
@@ -84,7 +122,7 @@ diff --git a/apple/internal/partials/app_intents_metadata_bundle.bzl b/apple/int
      """Constructor for the AppIntents metadata bundle processing partial.
  
      This partial generates the Metadata.appintents bundle required for AppIntents functionality.
-@@ -192,6 +198,7 @@
+@@ -401,6 +407,7 @@ def app_intents_metadata_bundle_partial(
          json_tool: A `files_to_run` wrapping Python's `json.tool` module
              (https://docs.python.org/3.5/library/json.html#module-json.tool) for deterministic
              JSON handling.
@@ -92,16 +130,17 @@ diff --git a/apple/internal/partials/app_intents_metadata_bundle.bzl b/apple/int
      Returns:
          A partial that generates the Metadata.appintents bundle.
      """
-@@ -207,4 +214,5 @@
+@@ -420,4 +427,5 @@ def app_intents_metadata_bundle_partial(
          nl_training_tool = nl_training_tool,
          platform_prerequisites = platform_prerequisites,
          json_tool = json_tool,
 +        sdk_tool_files = sdk_tool_files,
      )
 diff --git a/apple/internal/resource_actions/app_intents.bzl b/apple/internal/resource_actions/app_intents.bzl
+index d4c2886..c2424f7 100644
 --- a/apple/internal/resource_actions/app_intents.bzl
 +++ b/apple/internal/resource_actions/app_intents.bzl
-@@ -52,7 +52,8 @@
+@@ -57,7 +57,8 @@ def generate_app_intents_metadata_bundle(
          source_files,
          target_triples,
          xcode_version_config,
@@ -111,7 +150,15 @@ diff --git a/apple/internal/resource_actions/app_intents.bzl b/apple/internal/re
      """Process and generate AppIntents metadata bundle (Metadata.appintents).
  
      Args:
-@@ -115,6 +116,7 @@
+@@ -80,6 +81,7 @@ def generate_app_intents_metadata_bundle(
+         json_tool: A `files_to_run` wrapping Python's `json.tool` module
+             (https://docs.python.org/3.5/library/json.html#module-json.tool) for deterministic
+             JSON handling.
++        sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     Returns:
+         A metadata entry for AppIntentsBundleInfo.owned_metadata_bundles.
+     """
+@@ -110,6 +112,7 @@ def generate_app_intents_metadata_bundle(
      args.add("--deployment-target", platform_prerequisites.minimum_os)
      args.add_all(target_triples, before_each = "--target-triple")
      transitive_inputs.append(depset(constvalues_files))
@@ -119,23 +166,17 @@ diff --git a/apple/internal/resource_actions/app_intents.bzl b/apple/internal/re
      args.add("--compile-time-extraction")
  
      # Read the build version from the fourth component of the Xcode version.
-@@ -156,6 +158,15 @@
+@@ -174,6 +177,9 @@ sort_json_file() {{
      mv "$temp_file" "$original_file"
  }}
  
-+# Off a Mac nothing sets SDKROOT: the SDK is the platform's under DEVELOPER_DIR.
++# SDKROOT from DEVELOPER_DIR when Bazel doesn't set it.
 +SDKROOT="${{SDKROOT:-$DEVELOPER_DIR/Platforms/$APPLE_SDK_PLATFORM.platform/Developer/SDKs/$APPLE_SDK_PLATFORM.sdk}}"
 +
  exit_status=0
  output=$($@ --sdk-root "$SDKROOT" --toolchain-dir "$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain" 2>&1) || exit_status=$?
-+# Report the processor's own failure, rather than the sorting of outputs it
-+# didn't write.
-+if [[ "$exit_status" -ne 0 ]]; then
-+  echo "$output" >&2
-+  exit $exit_status
-+fi
  
-@@ -213,7 +224,8 @@
+@@ -236,7 +242,8 @@ def generate_app_intents_nl_training_assets(
          metadata_bundle,
          nl_training_tool,
          resource_trees,
@@ -145,7 +186,15 @@ diff --git a/apple/internal/resource_actions/app_intents.bzl b/apple/internal/re
      """Generates the App Shortcuts Flexible Matching assets (`<locale>.lproj/nlu.appintents`).
  
      Args:
-@@ -259,7 +271,7 @@
+@@ -253,6 +260,7 @@ def generate_app_intents_nl_training_assets(
+         resource_trees: List of (resource-relative parent directory, tree File) tuples that may
+             contain localized strings. A parent of "." denotes the resources root.
+         xcode_version_config: The `apple_common.XcodeVersionConfig` provider from the current ctx.
++        sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     Returns:
+         A directory with the assets, laid out relative to the bundle's resources directory.
+     """
+@@ -282,7 +290,7 @@ def generate_app_intents_nl_training_assets(
          arguments = [args],
          exec_group = mac_exec_group,
          executable = nl_training_tool,
@@ -154,10 +203,87 @@ diff --git a/apple/internal/resource_actions/app_intents.bzl b/apple/internal/re
          mnemonic = "AppIntentsNLTraining",
          outputs = [output],
          xcode_config = xcode_version_config,
+diff --git a/apple/internal/tvos_rules.bzl b/apple/internal/tvos_rules.bzl
+index 8eac0d6..7d51894 100644
+--- a/apple/internal/tvos_rules.bzl
++++ b/apple/internal/tvos_rules.bzl
+@@ -261,6 +261,7 @@ def _tvos_application_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+@@ -914,6 +915,7 @@ def _tvos_framework_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+@@ -1225,6 +1227,7 @@ def _tvos_extension_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+diff --git a/apple/internal/visionos_rules.bzl b/apple/internal/visionos_rules.bzl
+index 16e5d29..95d0f6e 100644
+--- a/apple/internal/visionos_rules.bzl
++++ b/apple/internal/visionos_rules.bzl
+@@ -268,6 +268,7 @@ Resolved Xcode is version {xcode_version}.
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+diff --git a/apple/internal/watchos_rules.bzl b/apple/internal/watchos_rules.bzl
+index abc569c..b2da002 100644
+--- a/apple/internal/watchos_rules.bzl
++++ b/apple/internal/watchos_rules.bzl
+@@ -269,6 +269,7 @@ def _watchos_framework_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.apple_bundle_info_partial(
+             actions = actions,
+@@ -939,6 +940,7 @@ reproducible error case.".format(
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.binary_partial(
+             actions = actions,
+@@ -1267,6 +1269,7 @@ def _watchos_extension_impl(ctx):
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.binary_partial(
+             actions = actions,
+@@ -1754,6 +1757,7 @@ delegate is referenced in the single-target `watchos_application`'s `deps`.
+             mac_exec_group = apple_toolchain_utils.get_mac_exec_group(ctx),
+             platform_prerequisites = platform_prerequisites,
+             json_tool = ctx.attr._json_tool.files_to_run,
++            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
+         ),
+         partials.binary_partial(
+             actions = actions,
 diff --git a/tools/app_intents_nl_training_tool/app_intents_nl_training_tool.py b/tools/app_intents_nl_training_tool/app_intents_nl_training_tool.py
+index cb0630c..c3af248 100644
 --- a/tools/app_intents_nl_training_tool/app_intents_nl_training_tool.py
 +++ b/tools/app_intents_nl_training_tool/app_intents_nl_training_tool.py
-@@ -125,7 +125,7 @@
+@@ -125,7 +125,7 @@ def main(argv):
      # The tool writes root.ssu.yaml into the --extracted-metadata-path directory, which is a
      # read-only input, unless --deployment-postprocessing is passed.
      returncode, stdout, stderr = execute.execute_and_filter_output([
