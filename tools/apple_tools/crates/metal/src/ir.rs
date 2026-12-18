@@ -1810,8 +1810,16 @@ pub fn local_pointer_arrays(ir: &str, spaces: &std::collections::HashMap<String,
         let mut f = f.to_string();
         let allocas: Vec<(String, String)> = regex!(r"(?m)^\s+%([\w.]+) = alloca (\[.*\]), align \d+$").captures_iter(&f).map(|c| (c[1].to_string(), c[2].to_string())).collect();
         for (var, ty) in allocas {
-            // clang numbers a name declared again (`pm` -> `pm1`)
-            let space = spaces.get(&var).or_else(|| spaces.get(var.trim_end_matches(|c: char| c.is_ascii_digit()))).copied().flatten();
+            // clang numbers a name declared again (`pm` -> `pm1`), and the inliner suffixes an inlined one (`inputs.i`)
+            let base = var.split('.').next().unwrap_or(&var);
+            let space = spaces
+                .get(&var)
+                .or_else(|| spaces.get(var.trim_end_matches(|c: char| c.is_ascii_digit())))
+                .or_else(|| spaces.get(base))
+                .or_else(|| spaces.get(base.trim_end_matches(|c: char| c.is_ascii_digit())))
+                .copied()
+                .flatten()
+                .filter(|s| matches!(s, 1..=3));
             let Some(space) = space else { continue };
             let mut elem = ty.as_str();
             while let Some(c) = regex!(r"^\[\d+ x (.*)\]$").captures(elem) {

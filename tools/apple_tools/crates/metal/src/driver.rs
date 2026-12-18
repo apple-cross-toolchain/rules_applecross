@@ -338,6 +338,8 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     renames.extend(clones);
     // a thread pointer to pointers in a space, and the local arrays passed to it, in that space (as Xcode's)
     text = ir::pointer_array_params(&text, &user);
+    // and a local array of pointers in a space that a call took before inlining (an always-inline helper's parameter)
+    text = ir::local_pointer_arrays(&text, &program.pointer_arrays);
     // Metal 3.2's coherent buffers: their loads and stores, SSA values of the entry's parameters in their address space by now
     let coherent: Vec<(String, usize, String, bool)> = program
         .functions
