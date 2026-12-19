@@ -337,8 +337,18 @@ template <> struct __boolvec<2> { bool x, y; __MSL_BOOLVEC_OPS(2) __attribute__(
 template <> struct __boolvec<3> { bool x, y, z; __MSL_BOOLVEC_OPS(3) __attribute__((always_inline)) __boolvec(bool xx, bool yy, bool zz) : x(xx), y(yy), z(zz) {} };
 template <> struct __boolvec<4> { bool x, y, z, w; __MSL_BOOLVEC_OPS(4) __attribute__((always_inline)) __boolvec(bool xx, bool yy, bool zz, bool ww) : x(xx), y(yy), z(zz), w(ww) {} };
 template <int N> struct __elem<__boolvec<N>> { typedef bool type; static constexpr int n = N; };
-template <int N, int... K> __attribute__((always_inline)) inline bool __any(__boolvec<N> b, __seq<K...> *) { bool r = false; ((r = r || b[K]), ...); return r; }
-template <int N, int... K> __attribute__((always_inline)) inline bool __all(__boolvec<N> b, __seq<K...> *) { bool r = true; ((r = r && b[K]), ...); return r; }
+// all() and any() of a bool vector: the lanes as a <N x i1> vector, reduced by air.all/air.any, as Xcode's (probe
+// q51 of 2026-12-19). Open-coded as && and ||, InstCombine folds the lanes into one mask test, which ranks the
+// condition differently: a Mac GPU then adds a fast-math sum of terms selected on it in another order (Juicebox's
+// black-box measurement of its sumorder sets 4, 6 and 7 against Xcode's build), and two equal calls are no longer one value.
+#define __MSL_ALLANY(N) \
+  extern "C" bool __msl_all_v##N(__vector<bool, N>) __AIR("air.all.v" #N "i1"); \
+  extern "C" bool __msl_any_v##N(__vector<bool, N>) __AIR("air.any.v" #N "i1"); \
+  __attribute__((always_inline)) inline bool __msl_all(__vector<bool, N> b) { return __msl_all_v##N(b); } \
+  __attribute__((always_inline)) inline bool __msl_any(__vector<bool, N> b) { return __msl_any_v##N(b); }
+__MSL_ALLANY(2) __MSL_ALLANY(3) __MSL_ALLANY(4)
+template <int N, int... K> __attribute__((always_inline)) inline bool __any(__boolvec<N> b, __seq<K...> *) { return __msl_any(b.bits((__seq<K...> *)0)); }
+template <int N, int... K> __attribute__((always_inline)) inline bool __all(__boolvec<N> b, __seq<K...> *) { return __msl_all(b.bits((__seq<K...> *)0)); }
 template <class V, int N, int... K> __attribute__((always_inline)) inline V __select(V a, V b, __boolvec<N> c, __seq<K...> *) { V r = a; ((c[K] ? (void)(r[K] = b[K]) : (void)0), ...); return r; }
 template <int N> __attribute__((always_inline)) inline bool any(__boolvec<N> b) { return __any(b, (typename __mkseq<N>::type *)0); }
 // a comparison's own result (an integer mask: a lane is true where it isn't 0) as a bool vector
