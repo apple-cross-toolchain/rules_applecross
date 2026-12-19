@@ -12,6 +12,14 @@ initializer list converts to a vector parameter when it has exactly as many scal
 casts. The rules are what Xcode's compiler was observed to accept and reject in black-box probes (the
 patch's header cites them); `tests/` checks the probed cases in both modes, and build.sh runs it.
 
+`msl-bool-vectors.patch` is ours as well, a third rule under `-fmsl-semantics`: MSL's bool vectors. Clang 15's bool
+vectors keep a bit per lane in memory and have no lanes, swizzles, `&&` or `||`, and its vector comparisons give
+integer masks. With the flag a bool vector has a byte per lane in memory (`<N x i8>`, a trunc to `<N x i1>` on load
+and a zext on store, as Xcode's AIR has them), lanes, swizzles and the logical operators work, comparisons and
+logical operators on vectors give bool vectors, and a bool vector as the condition of `?:` is one `select` (MSL's
+`select(a, b, boolN)`). The probes it follows are in the patch's header; `tests/msl-bool-vectors.cpp` checks both
+modes and the IR.
+
 `llvm-mem-intrinsic-attrs.patch` is ours too, for `opt`: when InferAddressSpaces remakes a memcpy, memmove or
 memset with its pointers' address spaces, the new call keeps the old one's attributes, metadata and tail-call
 kind (LLVM 15 and upstream since keep only the alias metadata). Xcode's front end gives pointers their address
@@ -37,7 +45,7 @@ intrinsics included, as Apple's Metal compiler does (LLVM 15 skips calls already
 ValueTracking from proving a phi a power of two by its recurrence, which Apple's doesn't (so `x % k` stays a urem).
 `tests/inline-nounwind.ll` and `tests/no-pow2-recurrence.ll` check both settings.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the seven patches and the LLVM tools `metal` and `metallib`
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the eight patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
