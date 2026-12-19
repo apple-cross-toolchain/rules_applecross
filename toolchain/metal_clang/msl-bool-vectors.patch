@@ -14,7 +14,8 @@
 # (bool3 as 4 bytes, like char3), and comparisons and logical operators on vectors give them. With the flag:
 # 1. Layout: a bool vector's size and alignment are a char vector's; its memory type is <N x i8>, loaded with a
 #    trunc to <N x i1> and stored with a zext (ASTContext, CodeGenTypes, CGExpr), as Xcode's AIR has them.
-# 2. Lanes and swizzles (b.x, b.yx, and assignments to them) are allowed, read and written in <N x i1> form.
+# 2. Lanes, swizzles and subscripts (b.x, b.yx, b[i], and assignments to them) are allowed, read and written in
+#    <N x i1> form.
 # 3. && and || take bool vectors, lane by lane (no short-circuit).
 # 4. A comparison or logical operator on vectors (==, <, !, &&, ...) gives a bool vector of as many lanes.
 # 5. A bool vector as the condition of ?: picks lane by lane for operands of any element size, as one select
@@ -37,7 +38,7 @@ index cfd7bf604..de1d7e1b6 100644
      Align = std::max<unsigned>(8, Width);
  
 diff --git a/clang/lib/CodeGen/CGExpr.cpp b/clang/lib/CodeGen/CGExpr.cpp
-index bf3dd812b..79ed5d4c9 100644
+index bf3dd812b..40f178b01 100644
 --- a/clang/lib/CodeGen/CGExpr.cpp
 +++ b/clang/lib/CodeGen/CGExpr.cpp
 @@ -1744,8 +1744,8 @@ llvm::Value *CodeGenFunction::EmitLoadOfScalar(Address Addr, bool Volatile,
@@ -86,7 +87,19 @@ index bf3dd812b..79ed5d4c9 100644
        auto *MemIntTy = cast<llvm::IntegerType>(Addr.getElementType());
        // Expand to the memory bit width.
        unsigned MemNumElems = MemIntTy->getPrimitiveSizeInBits();
-@@ -2057,6 +2069,7 @@ RValue CodeGenFunction::EmitLoadOfBitfieldLValue(LValue LV,
+@@ -1985,8 +1997,9 @@ RValue CodeGenFunction::EmitLoadOfLValue(LValue LV, SourceLocation Loc) {
+   }
+ 
+   if (LV.isVectorElt()) {
+-    llvm::LoadInst *Load = Builder.CreateLoad(LV.getVectorAddress(),
+-                                              LV.isVolatileQualified());
++    llvm::Value *Load = Builder.CreateLoad(LV.getVectorAddress(),
++                                           LV.isVolatileQualified());
++    Load = EmitMSLBoolLanes(Load, LV.getType());
+     return RValue::get(Builder.CreateExtractElement(Load, LV.getVectorIdx(),
+                                                     "vecext"));
+   }
+@@ -2057,6 +2070,7 @@ RValue CodeGenFunction::EmitLoadOfBitfieldLValue(LValue LV,
  RValue CodeGenFunction::EmitLoadOfExtVectorElementLValue(LValue LV) {
    llvm::Value *Vec = Builder.CreateLoad(LV.getExtVectorAddress(),
                                          LV.isVolatileQualified());
@@ -94,7 +107,25 @@ index bf3dd812b..79ed5d4c9 100644
  
    const llvm::Constant *Elts = LV.getExtVectorElts();
  
-@@ -2333,6 +2346,8 @@ void CodeGenFunction::EmitStoreThroughExtVectorComponentLValue(RValue Src,
+@@ -2132,6 +2146,8 @@ void CodeGenFunction::EmitStoreThroughLValue(RValue Src, LValue Dst,
+       // Read/modify/write the vector, inserting the new element.
+       llvm::Value *Vec = Builder.CreateLoad(Dst.getVectorAddress(),
+                                             Dst.isVolatileQualified());
++      llvm::Value *Stored = Vec;
++      Vec = EmitMSLBoolLanes(Vec, Dst.getType());
+       auto *IRStoreTy = dyn_cast<llvm::IntegerType>(Vec->getType());
+       if (IRStoreTy) {
+         auto *IRVecTy = llvm::FixedVectorType::get(
+@@ -2145,6 +2161,8 @@ void CodeGenFunction::EmitStoreThroughLValue(RValue Src, LValue Dst,
+         // <N x i1> --> <iN>.
+         Vec = Builder.CreateBitCast(Vec, IRStoreTy);
+       }
++      if (Vec->getType() != Stored->getType())
++        Vec = Builder.CreateZExt(Vec, Stored->getType(), "frombool");
+       Builder.CreateStore(Vec, Dst.getVectorAddress(),
+                           Dst.isVolatileQualified());
+       return;
+@@ -2333,6 +2351,8 @@ void CodeGenFunction::EmitStoreThroughExtVectorComponentLValue(RValue Src,
    // value now.
    llvm::Value *Vec = Builder.CreateLoad(Dst.getExtVectorAddress(),
                                          Dst.isVolatileQualified());
@@ -103,7 +134,7 @@ index bf3dd812b..79ed5d4c9 100644
    const llvm::Constant *Elts = Dst.getExtVectorElts();
  
    llvm::Value *SrcVal = Src.getScalarVal();
-@@ -2386,10 +2401,27 @@ void CodeGenFunction::EmitStoreThroughExtVectorComponentLValue(RValue Src,
+@@ -2386,10 +2406,27 @@ void CodeGenFunction::EmitStoreThroughExtVectorComponentLValue(RValue Src,
      Vec = Builder.CreateInsertElement(Vec, SrcVal, Elt);
    }
  
@@ -131,7 +162,7 @@ index bf3dd812b..79ed5d4c9 100644
  /// Store of global named registers are always calls to intrinsics.
  void CodeGenFunction::EmitStoreThroughGlobalRegLValue(RValue Src, LValue Dst) {
    assert((Dst.getType()->isIntegerType() || Dst.getType()->isPointerType()) &&
-@@ -4195,6 +4227,8 @@ EmitExtVectorElementExpr(const ExtVectorElementExpr *E) {
+@@ -4195,6 +4232,8 @@ EmitExtVectorElementExpr(const ExtVectorElementExpr *E) {
  
      // Store the vector to memory (because LValue wants an address).
      Address VecMem = CreateMemTemp(E->getBase()->getType());

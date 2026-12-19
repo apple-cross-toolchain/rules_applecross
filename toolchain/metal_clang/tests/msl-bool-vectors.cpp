@@ -46,5 +46,7 @@ void set_swizzle(bool4 *p, bool2 v) { (*p).yw = v; }
 bool2 rvalue_swizzle(bool4 a, bool4 b) { return (a && b).zy; }
 bool4 ops(bool4 a, bool4 b) { return !a || (a == b) || (a ^ b); }
 bool subscript(bool4 a, int i) { return a[i]; }
+bool mem_subscript(const bool4 *p, int i) { return (*p)[i]; }
+void set_subscript(bool4 *p, int i, bool v) { (*p)[i] = v; }
 float4 select(bool4 c, float4 a, float4 b) { return c ? b : a; }
 #endif

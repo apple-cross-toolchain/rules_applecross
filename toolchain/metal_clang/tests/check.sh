@@ -41,6 +41,8 @@ want _Z8set_lanePDv4_bb 'trunc <4 x i8> %0 to <4 x i1>' 'insertelement <4 x i1>'
 want _Z7swizzlePKDv4_b 'shufflevector <4 x i1> %tobool, <4 x i1> poison, <2 x i32> <i32 3, i32 0>'
 want _Z14rvalue_swizzleDv4_bS_ 'and <4 x i1> %a, %b' 'shufflevector <4 x i1> %0, <4 x i1> poison, <2 x i32> <i32 2, i32 1>'
 want _Z9subscriptDv4_bi 'extractelement <4 x i1> %a, i32 %i'
+want _Z13mem_subscriptPKDv4_bi 'load <4 x i8>, <4 x i8>* %p' 'extractelement <4 x i8> %0, i32 %i'
+want _Z13set_subscriptPDv4_bib 'trunc <4 x i8> %0 to <4 x i1>' 'insertelement <4 x i1> %tobool1, i1 %v, i32 %i' 'zext <4 x i1>' 'store <4 x i8>'
 want _Z6selectDv4_bDv4_fS0_ 'select <4 x i1> %c, <4 x float> %b, <4 x float> %a'
 # without the flag, clang's own forms: a bit per lane in memory, an integer mask from a comparison
 ir=$("${cc1[@]}" -DCXX_IR -no-opaque-pointers -O1 -disable-llvm-passes -emit-llvm -o - "$here/msl-bool-vectors.cpp" | "$(dirname "$clang")/opt" -S -passes=sroa,instcombine)
