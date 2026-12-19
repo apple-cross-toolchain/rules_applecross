@@ -102,6 +102,7 @@ pub fn threadgroup_statics(ir: &str) -> Result<String, String> {
 /// (probes/p56_select_null).
 pub fn conditional_address_spaces(ir: &str) -> String {
     map_functions(ir, |f| {
+        let f = &local_pointer_nulls(f);
         let space_of = |v: &str| address_space_of(f, v, 0);
         let phi = regex!(r"(?m)^(\s+%[\w.]+ = phi )(.+)\* (\[.*\])$");
         let f = replace_all(f, phi, |c: &Captures| {
@@ -139,6 +140,44 @@ pub fn conditional_address_spaces(ir: &str) -> String {
             }
         })
     })
+}
+
+/// The same for a local pointer variable that is assigned a null and pointers of one address space
+/// (`device const int *p = nullptr; if (c) p = q;`, llama.cpp's fa_vec kernels): its nulls are that
+/// space's, so the phi SROA makes of it is one infer-address-spaces gives the space, as Xcode's
+/// has it. Only a local whose every use is a load or store of it (or a lifetime marker) and whose
+/// every other stored value's space is known and the same; anything else is left as it is.
+fn local_pointer_nulls(f: &str) -> String {
+    let allocas: Vec<(String, String)> = regex!(r"(?m)^\s+(%[\w.]+) = alloca (.+)\*, align \d+$").captures_iter(f).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    let mut nulls: Vec<(String, String, String)> = Vec::new();
+    for (slot, ty) in allocas {
+        if ty.contains("addrspace") || ty.ends_with('*') && ty.contains('(') {
+            continue;
+        }
+        let esc = regex::escape(&slot);
+        let uses = Regex::new(&format!(r"{esc}(?:[^\w.]|$)")).unwrap().find_iter(f).count();
+        let store_re = Regex::new(&format!(r"(?m)^\s+store (.+)\* (%[\w.]+|null), (.+)\*\* {esc}(?:,.*)?$")).unwrap();
+        let stores: Vec<(String, String)> = store_re.captures_iter(f).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+        let loads = Regex::new(&format!(r"(?m)^\s+%[\w.]+ = load (.+)\*, (.+)\*\* {esc}(?:,.*)?$")).unwrap().find_iter(f).count();
+        let lifetimes = Regex::new(&format!(r"(?m)^\s+%[\w.]+ = bitcast (.+)\*\* {esc} to i8\*$")).unwrap().find_iter(f).count();
+        // every use accounted for: the alloca, its stores and loads, and lifetime casts
+        if uses != 1 + stores.len() + loads + lifetimes || stores.iter().any(|(t, _)| *t != ty) {
+            continue;
+        }
+        if !stores.iter().any(|(_, v)| v == "null") {
+            continue;
+        }
+        let spaces: BTreeSet<Option<String>> = stores.iter().filter(|(_, v)| v != "null").map(|(_, v)| address_space_of(f, v, 0)).collect();
+        if let [Some(n)] = spaces.into_iter().collect::<Vec<_>>().as_slice() {
+            nulls.push((slot, ty, n.clone()));
+        }
+    }
+    let mut out = f.to_string();
+    for (slot, ty, n) in nulls {
+        let re = Regex::new(&format!(r"(?m)^(\s+store {t}\* )null(, {t}\*\* {s}(?:,.*)?)$", t = regex::escape(&ty), s = regex::escape(&slot))).unwrap();
+        out = replace_all(&out, &re, |c: &Captures| format!("{}addrspacecast ({ty} addrspace({n})* null to {ty}*){}", &c[1], &c[2]));
+    }
+    out
 }
 
 /// Xcode's frontend freezes the value a SIMD-group or quad-group function moves
@@ -3270,6 +3309,18 @@ define void @partial(float addrspace(3)* %t, float** %pp) {\n  %p = addrspacecas
         assert!(out.contains("  %q = phi i32* [ %a, %t ], [ null, %entry ]\n"), "{out}");
         let cmp = conditional_address_spaces("define void @g(i32 addrspace(3)* %tg) {\n  %0 = addrspacecast i32 addrspace(3)* %tg to i32*\n  %z = icmp ne i32* %0, null\n  ret void\n}\n");
         assert!(cmp.contains("  %z.as = addrspacecast i32* %0 to i32 addrspace(3)*\n  %z = icmp ne i32 addrspace(3)* %z.as, null\n"), "{cmp}");
+    }
+
+    #[test]
+    fn a_local_pointers_null_beside_one_spaces_pointers_is_that_spaces() {
+        let ir = "define void @f(i32 addrspace(1)* %d, i32 addrspace(3)* %tg, i1 %c, i32* %a) {\nentry:\n  %p = alloca i32*, align 8\n  %q = alloca i32*, align 8\n  %r = alloca i32*, align 8\n  %e = alloca i32*, align 8\n  %0 = addrspacecast i32 addrspace(1)* %d to i32*\n  %1 = addrspacecast i32 addrspace(3)* %tg to i32*\n  %lt = bitcast i32** %p to i8*\n  store i32* null, i32** %p, align 8\n  store i32* null, i32** %q, align 8\n  store i32* null, i32** %r, align 8\n  store i32* null, i32** %e, align 8\n  br i1 %c, label %t, label %j\nt:\n  %g = getelementptr inbounds i32, i32* %0, i64 8\n  store i32* %g, i32** %p, align 8\n  store i32* %0, i32** %q, align 8\n  store i32* %1, i32** %q, align 8\n  store i32* %a, i32** %r, align 8\n  store i32* %0, i32** %e, align 8\n  call void @use(i32** %e)\n  br label %j\nj:\n  %l = load i32*, i32** %p, align 8\n  ret void\n}\n";
+        let out = local_pointer_nulls(ir);
+        // one space (through a GEP): its null is that space's
+        assert!(out.contains("  store i32* addrspacecast (i32 addrspace(1)* null to i32*), i32** %p, align 8\n"), "{out}");
+        // two spaces, an unknown one, or an escaping local: left flat
+        assert!(out.contains("  store i32* null, i32** %q, align 8\n"), "{out}");
+        assert!(out.contains("  store i32* null, i32** %r, align 8\n"), "{out}");
+        assert!(out.contains("  store i32* null, i32** %e, align 8\n"), "{out}");
     }
 
     #[test]
