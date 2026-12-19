@@ -392,7 +392,11 @@ pub fn compile(o: &Options) -> Result<Output, String> {
             samplers: code.samplers.len(),
         },
     )?;
-    air_ir = ir::vector_access_tbaa(&air_ir);
+    // vector loads and stores tagged `omnipotent char` up to AIR 2.8; from 2.9 (macOS and iOS 27) Xcode keeps their
+    // element's type, as ours has them by now (probe q48 of 2026-12-19)
+    if air.1 < 9 {
+        air_ir = ir::vector_access_tbaa(&air_ir);
+    }
     let matrix_readers: Vec<String> = {
         let mut r: Vec<String> = Vec::new();
         for (stage, entry) in &home {

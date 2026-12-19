@@ -2651,10 +2651,11 @@ fn convert(ir: &str, user_scalars: bool) -> String {
     ir
 }
 
-/// Loads and stores of vectors tagged as Xcode tags them: with the
+/// Loads and stores of vectors tagged as Xcode tags them up to AIR 2.8: with the
 /// `omnipotent char` access tag, whatever the element (probes of 2026-12-07:
 /// float4 and int4 buffers and a thread int4; clang 15 tags them by their
-/// element).
+/// element). From AIR 2.9 Xcode keeps the element's type (probe q48 of 2026-12-19), and
+/// the driver doesn't call this.
 pub fn vector_access_tbaa(ir: &str) -> String {
     let Some(c) = regex!(r#"(?m)^(!\d+) = !\{!"omnipotent char", !\d+, i64 0\}$"#).captures(ir) else { return ir.to_string() };
     let char_node = c[1].to_string();
