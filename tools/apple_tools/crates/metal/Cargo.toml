@@ -13,6 +13,10 @@ path = "src/bin/metal.rs"
 name = "metallib"
 path = "src/bin/metallib.rs"
 
+[[bin]]
+name = "metal-private-casts"
+path = "src/bin/private_casts.rs"
+
 [dependencies]
 regex = "1"
 sha2 = "0.10"

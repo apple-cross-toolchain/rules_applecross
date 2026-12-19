@@ -31,6 +31,14 @@ rust_binary(
     deps = [":metal_lib"],
 )
 
+# Over a corpus gate's output: no thread pointer cast to device or threadgroup memory (metal::private_casts).
+rust_binary(
+    name = "metal-private-casts",
+    srcs = ["src/bin/private_casts.rs"],
+    crate_name = "metal_private_casts",
+    deps = [":metal_lib"],
+)
+
 rust_test(
     name = "test",
     compile_data = glob(["include/**", "data/**"]),
