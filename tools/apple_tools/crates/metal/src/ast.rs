@@ -205,8 +205,12 @@ fn pointer_arrays(n: &Node, out: &mut HashMap<String, Option<u32>>) {
     for k in &n.kids {
         if k.kind == "VarDecl" {
             if let Some((name, ty, _)) = decl(&k.rest) {
-                if let Some(c) = regex!(r"address_space\((\d)\)\)\)[^*\[\]()]*\*\s*(?:\[[^\[\]]+\])+$").captures(&ty) {
-                    let space: u32 = c[1].parse().unwrap();
+                // (an array of pointers in no space, thread's, is recorded as 0: a name both ways is no one's)
+                let space = regex!(r"address_space\((\d)\)\)\)[^*\[\]()]*\*\s*(?:\[[^\[\]]+\])+$")
+                    .captures(&ty)
+                    .map(|c| c[1].parse::<u32>().unwrap())
+                    .or_else(|| regex!(r"^[^*\[\]()]*\*\s*(?:\[[^\[\]]+\])+$").is_match(&ty).then_some(0));
+                if let Some(space) = space {
                     let e = out.entry(name).or_insert(Some(space));
                     if *e != Some(space) {
                         *e = None;

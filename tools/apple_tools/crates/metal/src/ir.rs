@@ -297,6 +297,144 @@ pub fn split_collapsed(ir: &str, groups: &std::collections::HashMap<String, Vec<
     (out, renames)
 }
 
+/// A parameter that is a thread pointer to pointers in a space (`device const ushort * const x[N]`, an array
+/// parameter, decayed), as Xcode has it: `i16 addrspace(1)**`, its loads in the space, and the local arrays its
+/// callers pass it holding pointers in the space too (local_pointer_arrays leaves an array passed to a call
+/// flat). Only where the parameter's every use and every caller's array are followed (GEPs, loads, stores,
+/// lifetime markers, and calls to parameters retyped so): a pointer whose type alone changed would be read
+/// in the wrong space. Run once SROA has made the parameters SSA values, before the inliner's walk.
+pub fn pointer_array_params(ir: &str, user: &std::collections::HashMap<String, crate::mangle::Xcode>) -> String {
+    // the functions' texts, by name
+    let mut order: Vec<String> = Vec::new();
+    let mut texts: std::collections::HashMap<String, String> = Default::default();
+    map_functions(ir, |f| {
+        if let Some(c) = regex!(r#"^define [^@]*@("?[\w.$]+"?)\("#).captures(f) {
+            order.push(c[1].to_string());
+            texts.insert(c[1].to_string(), f.to_string());
+        }
+        f.to_string()
+    });
+    // candidate parameters: (function, IR argument index) -> (param value, elem, new)
+    let mut cands: std::collections::BTreeMap<(String, usize), (String, String, String)> = Default::default();
+    for (f, x) in user {
+        if !x.inner.iter().any(Option::is_some) {
+            continue;
+        }
+        let Some(text) = texts.get(f) else { continue };
+        let Some(c) = regex!(r#"^define [^\n]*?@"?[\w.$]+"?\((.*)\)[^\n]*\{"#).captures(text) else { continue };
+        let params: Vec<String> = split_args(&c[1]);
+        let named: Vec<(usize, String)> = params.iter().enumerate().filter(|(_, p)| crate::abi::parts(p).2 != "%this").map(|(i, p)| (i, p.clone())).collect();
+        if named.len() != x.inner.len() {
+            continue;
+        }
+        for ((i, p), inner) in named.iter().zip(&x.inner) {
+            let Some(n) = inner else { continue };
+            let (ty, _, v) = crate::abi::parts(p);
+            let Some(elem) = ty.strip_suffix('*') else { continue };
+            if !elem.ends_with('*') || elem.matches('*').count() != 1 || elem.contains("addrspace") || elem.contains('(') {
+                continue;
+            }
+            cands.insert((f.clone(), *i), (v, elem.to_string(), format!("{} addrspace({n})*", &elem[..elem.len() - 1])));
+        }
+    }
+    // to a fixed point: drop a parameter whose body or any caller's array can't follow
+    loop {
+        let allowed: BTreeSet<(String, usize)> = cands.keys().cloned().collect();
+        let mut work = texts.clone();
+        let mut failed: Option<(String, usize)> = None;
+        'cands: for ((f, i), (v, elem, new)) in &cands {
+            // the parameter in its body, and its type in the definition
+            let Some(body) = work.get(f).cloned() else { failed = Some((f.clone(), *i)); break };
+            let Some(mut g) = retype_pointer_array(&body, v.trim_start_matches('%'), elem, new, &allowed) else { failed = Some((f.clone(), *i)); break };
+            let head_end = g.find('\n').unwrap_or(g.len());
+            let fixed = {
+                let mut ps = split_args(&regex!(r#"\((.*)\)"#).captures(&g[..head_end]).map(|c| c[1].to_string()).unwrap_or_default());
+                if let Some(p) = ps.get_mut(*i) {
+                    let (_, attrs, value) = crate::abi::parts(p);
+                    *p = format!("{new}* {}{value}", if attrs.is_empty() { String::new() } else { format!("{} ", attrs.trim()) });
+                }
+                ps.join(", ")
+            };
+            let open = g[..head_end].find('(').unwrap();
+            let close = g[..head_end].rfind(')').unwrap();
+            g = format!("{}{}{}", &g[..open + 1], fixed, &g[close..]);
+            work.insert(f.clone(), g);
+            // each caller's local array passed to it
+            for name in &order {
+                let text = work[name].clone();
+                if !text.contains(&format!("@{f}(")) {
+                    continue;
+                }
+                let defs: std::collections::HashMap<String, String> = regex!(r"(?m)^\s+(%[\w.]+) = (.*)$").captures_iter(&text).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+                let mut arrays: BTreeSet<String> = BTreeSet::new();
+                for c in regex!(r#"(?m)^\s*(?:%[\w.]+ = )?(?:tail )?call [^@\n]*@("?[\w.$]+"?)\((.*)\)"#).captures_iter(&text) {
+                    if &c[1] != f.as_str() {
+                        continue;
+                    }
+                    let Some(a) = split_args(&c[2]).get(*i).map(|a| crate::abi::parts(a).2) else { failed = Some((f.clone(), *i)); break 'cands };
+                    if a.starts_with('%') && name == f && &a == v {
+                        continue;
+                    }
+                    // back through GEPs to the alloca
+                    let mut cur = a.clone();
+                    let root = loop {
+                        let Some(d) = defs.get(&cur) else { break None };
+                        if d.starts_with("alloca ") {
+                            break Some(cur.clone());
+                        }
+                        let Some(g2) = regex!(r"^getelementptr inbounds [^,]+, (.*)$").captures(d) else { break None };
+                        cur = crate::abi::parts(&split_args(&g2[1])[0]).2;
+                    };
+                    match root {
+                        Some(r) => {
+                            arrays.insert(r);
+                        }
+                        None => {
+                            // another retyped parameter's value passes through as it is
+                            if !cands.iter().any(|((cf, _), (cv, _, _))| cf == name && *cv == a) {
+                                failed = Some((f.clone(), *i));
+                                break 'cands;
+                            }
+                        }
+                    }
+                }
+                let mut t = text;
+                for r in arrays {
+                    // (an alloca already retyped by another parameter's pass holds `new` already)
+                    if t.contains(&format!("{r} = alloca [")) && t.lines().any(|l| l.contains(&format!("{r} = alloca")) && l.contains(new.as_str())) {
+                        continue;
+                    }
+                    match retype_pointer_array(&t, r.trim_start_matches('%'), elem, new, &allowed) {
+                        Some(u) => t = u,
+                        None => {
+                            failed = Some((f.clone(), *i));
+                            break 'cands;
+                        }
+                    }
+                }
+                work.insert(name.clone(), t);
+            }
+        }
+        match failed {
+            Some(k) => {
+                cands.remove(&k);
+            }
+            None => {
+                if std::env::var_os("APPLECROSS_METAL_FIELD_LOG").is_some() {
+                    eprintln!("pointer_array_params: {} parameters retyped", cands.len());
+                }
+                if cands.is_empty() {
+                    return ir.to_string();
+                }
+                return map_functions(ir, |f| match regex!(r#"^define [^@]*@("?[\w.$]+"?)\("#).captures(f) {
+                    Some(c) => work.get(&c[1]).cloned().unwrap_or_else(|| f.to_string()),
+                    None => f.to_string(),
+                });
+            }
+        }
+    }
+}
+
 /// Calls to air.* functions through sret become direct calls whose result is stored.
 pub fn direct_returns(ir: &str) -> String {
     let ir = replace_all(ir, regex!(r#"declare (?:dso_local )?(?:spir_func )?void (@"?air\.[\w.]+"?)\((%"?struct\.[\w:.]*__ret_\w+"?\*) sret\([^)]*\)(?: align \d+)?(?:, )?"#), |c| {
@@ -1672,8 +1810,16 @@ pub fn local_pointer_arrays(ir: &str, spaces: &std::collections::HashMap<String,
         let mut f = f.to_string();
         let allocas: Vec<(String, String)> = regex!(r"(?m)^\s+%([\w.]+) = alloca (\[.*\]), align \d+$").captures_iter(&f).map(|c| (c[1].to_string(), c[2].to_string())).collect();
         for (var, ty) in allocas {
-            // clang numbers a name declared again (`pm` -> `pm1`)
-            let space = spaces.get(&var).or_else(|| spaces.get(var.trim_end_matches(|c: char| c.is_ascii_digit()))).copied().flatten();
+            // clang numbers a name declared again (`pm` -> `pm1`), and the inliner suffixes an inlined one (`inputs.i`)
+            let base = var.split('.').next().unwrap_or(&var);
+            let space = spaces
+                .get(&var)
+                .or_else(|| spaces.get(var.trim_end_matches(|c: char| c.is_ascii_digit())))
+                .or_else(|| spaces.get(base))
+                .or_else(|| spaces.get(base.trim_end_matches(|c: char| c.is_ascii_digit())))
+                .copied()
+                .flatten()
+                .filter(|s| matches!(s, 1..=3));
             let Some(space) = space else { continue };
             let mut elem = ty.as_str();
             while let Some(c) = regex!(r"^\[\d+ x (.*)\]$").captures(elem) {
@@ -1683,7 +1829,7 @@ pub fn local_pointer_arrays(ir: &str, spaces: &std::collections::HashMap<String,
                 continue;
             }
             let new = format!("{} addrspace({space})*", &elem[..elem.len() - 1]);
-            if let Some(g) = retype_pointer_array(&f, &var, elem, &new) {
+            if let Some(g) = retype_pointer_array(&f, &var, elem, &new, &BTreeSet::new()) {
                 f = g;
             }
         }
@@ -1692,8 +1838,9 @@ pub fn local_pointer_arrays(ir: &str, spaces: &std::collections::HashMap<String,
 }
 
 /// `f` with the array `%var` (and what's derived from it) holding `new` for `elem`, or None
-/// where it's used in a way that isn't followed.
-fn retype_pointer_array(f: &str, var: &str, elem: &str, new: &str) -> Option<String> {
+/// where it's used in a way that isn't followed. `calls` are the (callee, argument) a tracked
+/// value may be passed to (parameters pointer_array_params retypes the same way).
+fn retype_pointer_array(f: &str, var: &str, elem: &str, new: &str, calls: &BTreeSet<(String, usize)>) -> Option<String> {
     let retype = |line: &str| line.replace(elem, new);
     let mut tracked: BTreeSet<String> = [format!("%{var}")].into();
     let mut lines: Vec<String> = f.lines().map(str::to_string).collect();
@@ -1710,6 +1857,10 @@ fn retype_pointer_array(f: &str, var: &str, elem: &str, new: &str) -> Option<Str
             }
             let line = lines[i].clone();
             let line = line.as_str();
+            // (a parameter's own definition names it)
+            if line.starts_with("define ") {
+                continue;
+            }
             let Some(v) = names[i].intersection(&tracked).next().cloned() else { continue };
             let indent = &line[..line.len() - line.trim_start().len()];
             let body = line.trim_start();
@@ -1744,6 +1895,25 @@ fn retype_pointer_array(f: &str, var: &str, elem: &str, new: &str) -> Option<Str
                 n += 1;
                 let rest = if args.len() > 2 { format!(", {}", args[2..].join(", ")) } else { String::new() };
                 lines[i] = format!("{indent}%__pa{n}.{var} = addrspacecast {elem} {value} to {new}\n{indent}store {new} %__pa{n}.{var}, {new}* {v}{rest}");
+            } else if let Some(c) = regex!(r#"^((?:%[\w.]+ = )?(?:tail )?call [^@]*@)("?[\w.$]+"?)\((.*)\)(.*)$"#).captures(body) {
+                // passed to a parameter retyped as the array is: that argument's type
+                let mut args = split_args(&c[3]);
+                let mut any = false;
+                for (k, a) in args.iter_mut().enumerate() {
+                    let (ty, attrs, value) = crate::abi::parts(a);
+                    if !tracked.contains(&value) {
+                        continue;
+                    }
+                    if !calls.contains(&(c[2].to_string(), k)) || ty != format!("{elem}*") {
+                        return None;
+                    }
+                    *a = format!("{new}* {}{value}", if attrs.is_empty() { String::new() } else { format!("{} ", attrs.trim()) });
+                    any = true;
+                }
+                if !any {
+                    return None;
+                }
+                lines[i] = format!("{indent}{}{}({}){}", &c[1], &c[2], args.join(", "), &c[4]);
             } else {
                 return None;
             }
@@ -2974,8 +3144,23 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_pointer_to_device_pointers_and_its_callers_arrays_are_typed_together() {
+        let user = [("g".to_string(), crate::mangle::Xcode { name: "g".into(), spaces: vec![None], inner: vec![Some(1)] })].into_iter().collect();
+        let ir = "define linkonce_odr void @g(i16** noundef %x) {\nentry:\n  %p = getelementptr inbounds i16*, i16** %x, i64 1\n  %q = load i16*, i16** %p, align 8\n  ret void\n}\n\
+define void @k(i16 addrspace(1)* %d) {\nentry:\n  %a = alloca [2 x i16*], align 8\n  %e = getelementptr inbounds [2 x i16*], [2 x i16*]* %a, i64 0, i64 0\n  %f = addrspacecast i16 addrspace(1)* %d to i16*\n  store i16* %f, i16** %e, align 8\n  call void @g(i16** noundef nonnull %e)\n  ret void\n}\n";
+        let out = pointer_array_params(ir, &user);
+        assert!(out.contains("define linkonce_odr void @g(i16 addrspace(1)** noundef %x) {"), "{out}");
+        assert!(out.contains("  %q.as = load i16 addrspace(1)*, i16 addrspace(1)** %p, align 8\n  %q = addrspacecast i16 addrspace(1)* %q.as to i16*"), "{out}");
+        assert!(out.contains("%a = alloca [2 x i16 addrspace(1)*], align 8"), "{out}");
+        assert!(out.contains("call void @g(i16 addrspace(1)** noundef nonnull %e)"), "{out}");
+        // another caller passing a pointer it loaded: nothing is retyped, the array's caller's included
+        let ir2 = format!("{ir}define void @h(i16*** %pp) {{\nentry:\n  %l = load i16**, i16*** %pp\n  call void @g(i16** %l)\n  ret void\n}}\n");
+        assert_eq!(pointer_array_params(&ir2, &user), ir2);
+    }
+
+    #[test]
     fn collapsed_instances_split_only_where_every_space_is_certain() {
-        let x = |name: &str, s: Vec<Option<u32>>| crate::mangle::Xcode { name: name.into(), spaces: s };
+        let x = |name: &str, s: Vec<Option<u32>>| crate::mangle::Xcode { name: name.into(), spaces: s, ..Default::default() };
         let groups = [("d".to_string(), vec![x("d_tg", vec![Some(3)]), x("d_th", vec![None])])].into_iter().collect();
         let two = [("e".to_string(), vec![x("e_a", vec![Some(3), Some(1)]), x("e_b", vec![None, Some(1)])])].into_iter().collect::<std::collections::HashMap<_, _>>();
         let ir = "@g = internal addrspace(3) global [8 x float] undef\n\
