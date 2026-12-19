@@ -1,0 +1,241 @@
+# msl-bool-vectors.patch: MSL's bool vectors for LLVM 15.0.6's clang, a third rule under msl-semantics.patch's cc1
+# flag -fmsl-semantics, which rules_applecross's metal passes. Without the flag clang is unchanged (tests/check.sh
+# checks both modes with tests/msl-bool-vectors.cpp).
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport, and nothing of Apple's. The behaviour is what
+# Apple's Metal compiler was observed to emit in black-box probes: small MSL sources of ours compiled with Xcode
+# 27.2's metal and their AIR read back (probes q51 and q52 of 2026-12-19: all()/any(), !, &&, ||, ==, !=, &, |, ^,
+# select, conversions, lanes, swizzles and bool vectors in device memory, at macOS 14, iOS 17, iOS 17 simulator,
+# macOS 27.2 and iOS 27). The implementation is ours; no Apple code, binaries' contents or disassembly were used.
+# Applied with `patch -p1` after the other patches by toolchain/metal_clang/build.sh.
+#
+# Clang 15 has bool vectors (ext_vector_type on bool) with each lane a bit in memory, no lanes or swizzles, no && or
+# ||, and integer masks from vector comparisons. MSL's bool2/3/4 are <N x i1> values with a byte per lane in memory
+# (bool3 as 4 bytes, like char3), and comparisons and logical operators on vectors give them. With the flag:
+# 1. Layout: a bool vector's size and alignment are a char vector's; its memory type is <N x i8>, loaded with a
+#    trunc to <N x i1> and stored with a zext (ASTContext, CodeGenTypes, CGExpr), as Xcode's AIR has them.
+# 2. Lanes and swizzles (b.x, b.yx, and assignments to them) are allowed, read and written in <N x i1> form.
+# 3. && and || take bool vectors, lane by lane (no short-circuit).
+# 4. A comparison or logical operator on vectors (==, <, !, &&, ...) gives a bool vector of as many lanes.
+# 5. A bool vector as the condition of ?: picks lane by lane for operands of any element size, as one select
+#    (clang wants a mask of the operands' element size and ands and ors its bits) -- MSL's select(a, b, boolN).
+diff --git a/clang/lib/AST/ASTContext.cpp b/clang/lib/AST/ASTContext.cpp
+index cfd7bf604..de1d7e1b6 100644
+--- a/clang/lib/AST/ASTContext.cpp
++++ b/clang/lib/AST/ASTContext.cpp
+@@ -1990,8 +1990,10 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
+   case Type::Vector: {
+     const auto *VT = cast<VectorType>(T);
+     TypeInfo EltInfo = getTypeInfo(VT->getElementType());
+-    Width = VT->isExtVectorBoolType() ? VT->getNumElements()
+-                                      : EltInfo.Width * VT->getNumElements();
++    // MSL (-fmsl-semantics): a bool vector has a byte per lane, as a char vector does
++    Width = VT->isExtVectorBoolType() && !getLangOpts().MSLSemantics
++                ? VT->getNumElements()
++                : EltInfo.Width * VT->getNumElements();
+     // Enforce at least byte alignment.
+     Align = std::max<unsigned>(8, Width);
+ 
+diff --git a/clang/lib/CodeGen/CGExpr.cpp b/clang/lib/CodeGen/CGExpr.cpp
+index bf3dd812b..79ed5d4c9 100644
+--- a/clang/lib/CodeGen/CGExpr.cpp
++++ b/clang/lib/CodeGen/CGExpr.cpp
+@@ -1744,8 +1744,8 @@ llvm::Value *CodeGenFunction::EmitLoadOfScalar(Address Addr, bool Volatile,
+                                                TBAAAccessInfo TBAAInfo,
+                                                bool isNontemporal) {
+   if (const auto *ClangVecTy = Ty->getAs<VectorType>()) {
+-    // Boolean vectors use `iN` as storage type.
+-    if (ClangVecTy->isExtVectorBoolType()) {
++    // Boolean vectors use `iN` as storage type (MSL: <N x i8>, the general path below).
++    if (ClangVecTy->isExtVectorBoolType() && !getLangOpts().MSLSemantics) {
+       llvm::Type *ValTy = ConvertType(Ty);
+       unsigned ValNumElems =
+           cast<llvm::FixedVectorType>(ValTy)->getNumElements();
+@@ -1818,6 +1818,11 @@ llvm::Value *CodeGenFunction::EmitToMemory(llvm::Value *Value, QualType Ty) {
+     assert(Value->getType()->isIntegerTy(getContext().getTypeSize(Ty)) &&
+            "wrong value rep of bool");
+   }
++  // MSL: a bool vector is <N x i8> in memory
++  if (Ty->isExtVectorBoolType() && getLangOpts().MSLSemantics &&
++      Value->getType()->getScalarType()->isIntegerTy(1))
++    return Builder.CreateZExt(Value, llvm::FixedVectorType::get(Builder.getInt8Ty(),
++        cast<llvm::FixedVectorType>(Value->getType())->getNumElements()), "frombool");
+ 
+   return Value;
+ }
+@@ -1829,6 +1834,8 @@ llvm::Value *CodeGenFunction::EmitFromMemory(llvm::Value *Value, QualType Ty) {
+            "wrong value rep of bool");
+     return Builder.CreateTrunc(Value, Builder.getInt1Ty(), "tobool");
+   }
++  if (Ty->isExtVectorBoolType() && getLangOpts().MSLSemantics)
++    return Builder.CreateTrunc(Value, ConvertType(Ty), "tobool");
+   if (Ty->isExtVectorBoolType()) {
+     const auto *RawIntTy = Value->getType();
+     // Bitcast iP --> <P x i1>.
+@@ -1887,7 +1894,12 @@ void CodeGenFunction::EmitStoreOfScalar(llvm::Value *Value, Address Addr,
+   llvm::Type *SrcTy = Value->getType();
+   if (const auto *ClangVecTy = Ty->getAs<VectorType>()) {
+     auto *VecTy = dyn_cast<llvm::FixedVectorType>(SrcTy);
+-    if (VecTy && ClangVecTy->isExtVectorBoolType()) {
++    if (VecTy && ClangVecTy->isExtVectorBoolType() && getLangOpts().MSLSemantics) {
++      Value = EmitToMemory(Value, Ty);
++      SrcTy = Value->getType();
++      VecTy = cast<llvm::FixedVectorType>(SrcTy);
++    }
++    if (VecTy && ClangVecTy->isExtVectorBoolType() && !getLangOpts().MSLSemantics) {
+       auto *MemIntTy = cast<llvm::IntegerType>(Addr.getElementType());
+       // Expand to the memory bit width.
+       unsigned MemNumElems = MemIntTy->getPrimitiveSizeInBits();
+@@ -2057,6 +2069,7 @@ RValue CodeGenFunction::EmitLoadOfBitfieldLValue(LValue LV,
+ RValue CodeGenFunction::EmitLoadOfExtVectorElementLValue(LValue LV) {
+   llvm::Value *Vec = Builder.CreateLoad(LV.getExtVectorAddress(),
+                                         LV.isVolatileQualified());
++  Vec = EmitMSLBoolLanes(Vec, LV.getType());
+ 
+   const llvm::Constant *Elts = LV.getExtVectorElts();
+ 
+@@ -2333,6 +2346,8 @@ void CodeGenFunction::EmitStoreThroughExtVectorComponentLValue(RValue Src,
+   // value now.
+   llvm::Value *Vec = Builder.CreateLoad(Dst.getExtVectorAddress(),
+                                         Dst.isVolatileQualified());
++  llvm::Value *Stored = Vec;
++  Vec = EmitMSLBoolLanes(Vec, Dst.getType());
+   const llvm::Constant *Elts = Dst.getExtVectorElts();
+ 
+   llvm::Value *SrcVal = Src.getScalarVal();
+@@ -2386,10 +2401,27 @@ void CodeGenFunction::EmitStoreThroughExtVectorComponentLValue(RValue Src,
+     Vec = Builder.CreateInsertElement(Vec, SrcVal, Elt);
+   }
+ 
++  if (Vec->getType() != Stored->getType())
++    Vec = Builder.CreateZExt(Vec, Stored->getType(), "frombool");
+   Builder.CreateStore(Vec, Dst.getExtVectorAddress(),
+                       Dst.isVolatileQualified());
+ }
+ 
++/// MSL (-fmsl-semantics): a bool vector loaded from memory (<N x i8>) for a lane or
++/// swizzle of it (bool, boolM), as <N x i1>.
++llvm::Value *CodeGenFunction::EmitMSLBoolLanes(llvm::Value *Vec, QualType Lanes) {
++  if (!getLangOpts().MSLSemantics)
++    return Vec;
++  if (!Lanes->isBooleanType() && !Lanes->isExtVectorBoolType())
++    return Vec;
++  auto *VT = dyn_cast<llvm::FixedVectorType>(Vec->getType());
++  if (!VT || !VT->getElementType()->isIntegerTy(8))
++    return Vec;
++  return Builder.CreateTrunc(
++      Vec, llvm::FixedVectorType::get(Builder.getInt1Ty(), VT->getNumElements()),
++      "tobool");
++}
++
+ /// Store of global named registers are always calls to intrinsics.
+ void CodeGenFunction::EmitStoreThroughGlobalRegLValue(RValue Src, LValue Dst) {
+   assert((Dst.getType()->isIntegerType() || Dst.getType()->isPointerType()) &&
+@@ -4195,6 +4227,8 @@ EmitExtVectorElementExpr(const ExtVectorElementExpr *E) {
+ 
+     // Store the vector to memory (because LValue wants an address).
+     Address VecMem = CreateMemTemp(E->getBase()->getType());
++    if (getLangOpts().MSLSemantics && E->getBase()->getType()->isExtVectorBoolType())
++      Vec = EmitToMemory(Vec, E->getBase()->getType());
+     Builder.CreateStore(Vec, VecMem);
+     Base = MakeAddrLValue(VecMem, E->getBase()->getType(),
+                           AlignmentSource::Decl);
+diff --git a/clang/lib/CodeGen/CGExprScalar.cpp b/clang/lib/CodeGen/CGExprScalar.cpp
+index f7311c7d9..595948e88 100644
+--- a/clang/lib/CodeGen/CGExprScalar.cpp
++++ b/clang/lib/CodeGen/CGExprScalar.cpp
+@@ -4611,6 +4611,15 @@ VisitAbstractConditionalOperator(const AbstractConditionalOperator *E) {
+     }
+   }
+ 
++  // MSL (-fmsl-semantics): a bool vector condition is a select of the lanes
++  if (CGF.getLangOpts().MSLSemantics && condExpr->getType()->isExtVectorBoolType()) {
++    CGF.incrementProfileCounter(E);
++    llvm::Value *CondV = CGF.EmitScalarExpr(condExpr);
++    llvm::Value *LHS = Visit(lhsExpr);
++    llvm::Value *RHS = Visit(rhsExpr);
++    return Builder.CreateSelect(CondV, LHS, RHS, "cond");
++  }
++
+   // OpenCL: If the condition is a vector, we can treat this condition like
+   // the select function.
+   if ((CGF.getLangOpts().OpenCL && condExpr->getType()->isVectorType()) ||
+diff --git a/clang/lib/CodeGen/CodeGenFunction.h b/clang/lib/CodeGen/CodeGenFunction.h
+index 672acd844..6a31adec4 100644
+--- a/clang/lib/CodeGen/CodeGenFunction.h
++++ b/clang/lib/CodeGen/CodeGenFunction.h
+@@ -3814,6 +3814,9 @@ public:
+   /// representation to its value representation.
+   llvm::Value *EmitFromMemory(llvm::Value *Value, QualType Ty);
+ 
++  /// MSL: a bool vector's lanes loaded from memory, as <N x i1>.
++  llvm::Value *EmitMSLBoolLanes(llvm::Value *Vec, QualType Lanes);
++
+   /// Check if the scalar \p Value is within the valid range for the given
+   /// type \p Ty.
+   ///
+diff --git a/clang/lib/CodeGen/CodeGenTypes.cpp b/clang/lib/CodeGen/CodeGenTypes.cpp
+index fcce42474..f9abc09a8 100644
+--- a/clang/lib/CodeGen/CodeGenTypes.cpp
++++ b/clang/lib/CodeGen/CodeGenTypes.cpp
+@@ -101,6 +101,10 @@ llvm::Type *CodeGenTypes::ConvertTypeForMem(QualType T, bool ForBitField) {
+   // Check for the boolean vector case.
+   if (T->isExtVectorBoolType()) {
+     auto *FixedVT = cast<llvm::FixedVectorType>(R);
++    // MSL (-fmsl-semantics): <N x i8> in memory, <N x i1> in registers, as a bool is i8 and i1
++    if (Context.getLangOpts().MSLSemantics)
++      return llvm::FixedVectorType::get(llvm::Type::getInt8Ty(getLLVMContext()),
++                                        FixedVT->getNumElements());
+     // Pad to at least one byte.
+     uint64_t BytePadded = std::max<uint64_t>(FixedVT->getNumElements(), 8);
+     return llvm::IntegerType::get(FixedVT->getContext(), BytePadded);
+diff --git a/clang/lib/Sema/SemaExpr.cpp b/clang/lib/Sema/SemaExpr.cpp
+index 2dd39dcce..2d47eefe0 100644
+--- a/clang/lib/Sema/SemaExpr.cpp
++++ b/clang/lib/Sema/SemaExpr.cpp
+@@ -12823,7 +12823,8 @@ QualType Sema::GetSignedVectorType(QualType V) {
+   unsigned TypeSize = Context.getTypeSize(VTy->getElementType());
+ 
+   if (isa<ExtVectorType>(VTy)) {
+-    if (VTy->isExtVectorBoolType())
++    // MSL (-fmsl-semantics): comparisons and logical operators on vectors give a bool vector
++    if (VTy->isExtVectorBoolType() || getLangOpts().MSLSemantics)
+       return Context.getExtVectorType(Context.BoolTy, VTy->getNumElements());
+     if (TypeSize == Context.getTypeSize(Context.CharTy))
+       return Context.getExtVectorType(Context.CharTy, VTy->getNumElements());
+@@ -13108,7 +13109,7 @@ QualType Sema::CheckVectorLogicalOperands(ExprResult &LHS, ExprResult &RHS,
+   QualType vType = CheckVectorOperands(LHS, RHS, Loc, false,
+                                        /*AllowBothBool*/ true,
+                                        /*AllowBoolConversions*/ false,
+-                                       /*AllowBooleanOperation*/ false,
++                                       /*AllowBooleanOperation*/ getLangOpts().MSLSemantics,
+                                        /*ReportInvalid*/ false);
+   if (vType.isNull())
+     return InvalidOperands(Loc, LHS, RHS);
+diff --git a/clang/lib/Sema/SemaExprCXX.cpp b/clang/lib/Sema/SemaExprCXX.cpp
+index 6f9e02528..96737f09f 100644
+--- a/clang/lib/Sema/SemaExprCXX.cpp
++++ b/clang/lib/Sema/SemaExprCXX.cpp
+@@ -6239,7 +6239,8 @@ QualType Sema::CheckVectorConditionalTypes(ExprResult &Cond, ExprResult &LHS,
+   }
+ 
+   if (Context.getTypeSize(ResultElementTy) !=
+-      Context.getTypeSize(CondElementTy)) {
++      Context.getTypeSize(CondElementTy) &&
++      !(getLangOpts().MSLSemantics && CondType->isExtVectorBoolType())) {
+     Diag(QuestionLoc, diag::err_conditional_vector_element_size) << CondType
+                                                                  << ResultType;
+     return {};
+diff --git a/clang/lib/Sema/SemaExprMember.cpp b/clang/lib/Sema/SemaExprMember.cpp
+index c9d9ef31f..01bbb4e6a 100644
+--- a/clang/lib/Sema/SemaExprMember.cpp
++++ b/clang/lib/Sema/SemaExprMember.cpp
+@@ -1607,7 +1607,7 @@ static ExprResult LookupMemberExpr(Sema &S, LookupResult &R,
+                                        false);
+   }
+ 
+-  if (BaseType->isExtVectorBoolType()) {
++  if (BaseType->isExtVectorBoolType() && !S.getLangOpts().MSLSemantics) {
+     // We disallow element access for ext_vector_type bool.  There is no way to
+     // materialize a reference to a vector element as a pointer (each element is
+     // one bit in the vector).

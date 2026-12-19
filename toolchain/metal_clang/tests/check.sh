@@ -1,5 +1,5 @@
 #!/bin/bash
-# check.sh CLANG: msl-semantics.patch's rules, with -fmsl-semantics and without it (ordinary C++, which the
+# check.sh CLANG: msl-semantics.patch's rules and msl-bool-vectors.patch's bool vectors, with -fmsl-semantics and without it (ordinary C++, which the
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
 # CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs,
 # llvm-air-address-space-aa.patch's disjoint address spaces, llvm-inline-nounwind-every-call.patch's inlined calls and
@@ -20,6 +20,32 @@ if [ "$n_h2b" != 3 ] || [ "$n_b2h" != 2 ] || printf '%s\n' "$ir" | grep -qE 'fp(
   printf '%s\n' "$ir" >&2
   exit 1
 fi
+# msl-bool-vectors.patch: sizes, types and diagnostics in both modes, and the IR of bool vectors with the flag
+"${cc1[@]}" -fsyntax-only -fmsl-semantics -DMSL -verify=msl "$here/msl-bool-vectors.cpp"
+"${cc1[@]}" -fsyntax-only -verify=cxx "$here/msl-bool-vectors.cpp"
+ir=$("${cc1[@]}" -fmsl-semantics -DMSL -no-opaque-pointers -O1 -disable-llvm-passes -emit-llvm -o - "$here/msl-bool-vectors.cpp" | "$(dirname "$clang")/opt" -S -passes=sroa,instcombine)
+fn() { printf '%s\n' "$ir" | awk -v f="@$1(" 'index($0, "define") == 1 && index($0, f) { on = 1 } on { print } on && /^}/ { on = 0 }'; }
+want() {  # want FUNCTION LINE...: each line in the function's body, in order
+  local f=$1 body; shift; body=$(fn "$f" | sed -E 's/, !tbaa.*//')
+  for w in "$@"; do
+    if ! printf '%s\n' "$body" | grep -qF -- "$w"; then
+      echo "check.sh: msl-bool-vectors: @$f has no $w" >&2; printf '%s\n' "$body" >&2; exit 1
+    fi
+  done
+}
+want _Z3cmpDv4_fS_ 'fcmp ogt <4 x float> %x, %y' 'ret <4 x i1>'
+want _Z5load4PKDv4_b 'load <4 x i8>, <4 x i8>* %p, align 4' 'trunc <4 x i8> %0 to <4 x i1>'
+want _Z6store4PDv4_bS_ 'zext <4 x i1> %b to <4 x i8>' 'store <4 x i8>'
+want _Z5load3PKDv3_b 'load <4 x i8>' 'shufflevector <4 x i8>' 'trunc <3 x i8>'
+want _Z8set_lanePDv4_bb 'trunc <4 x i8> %0 to <4 x i1>' 'insertelement <4 x i1>' 'zext <4 x i1>' 'store <4 x i8>'
+want _Z7swizzlePKDv4_b 'shufflevector <4 x i1> %tobool, <4 x i1> poison, <2 x i32> <i32 3, i32 0>'
+want _Z14rvalue_swizzleDv4_bS_ 'and <4 x i1> %a, %b' 'shufflevector <4 x i1> %0, <4 x i1> poison, <2 x i32> <i32 2, i32 1>'
+want _Z9subscriptDv4_bi 'extractelement <4 x i1> %a, i32 %i'
+want _Z6selectDv4_bDv4_fS0_ 'select <4 x i1> %c, <4 x float> %b, <4 x float> %a'
+# without the flag, clang's own forms: a bit per lane in memory, an integer mask from a comparison
+ir=$("${cc1[@]}" -DCXX_IR -no-opaque-pointers -O1 -disable-llvm-passes -emit-llvm -o - "$here/msl-bool-vectors.cpp" | "$(dirname "$clang")/opt" -S -passes=sroa,instcombine)
+want _Z9cxx_load4PKDv4_b 'load <8 x i1>' 'shufflevector <8 x i1>'
+want _Z7cxx_cmpDv4_fS_ 'fcmp ogt <4 x float> %x, %y' 'sext <4 x i1> %cmp to <4 x i32>'
 # the calls infer-address-spaces remakes keep their attributes, metadata and tail-call kind (group numbers aside)
 opt="$(dirname "$clang")/opt"
 ll=$("$opt" -S -passes=infer-address-spaces -assume-default-is-flat-addrspace "$here/infer-mem-attrs.ll" | sed -E 's/ #[0-9]+/ #N/')
