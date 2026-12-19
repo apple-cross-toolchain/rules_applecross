@@ -1296,3 +1296,7 @@ air.simd_shuffle_and_fill_up.u.v2i32	<2 x i32>	<2 x i32>, <2 x i32>, i16, i16	co
 air.simd_shuffle_down.u.v2i32	<2 x i32>	<2 x i32>, i16	convergent mustprogress nounwind willreturn
 air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f16.v64f32.v64f32	<64 x float>	<64 x half>, <64 x float>, <64 x float>	convergent mustprogress nounwind willreturn
 air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f32.v64f16.v64f32	<64 x float>	<64 x float>, <64 x half>, <64 x float>	convergent mustprogress nounwind willreturn
+air.all.v2i1	i1	<2 x i1>	mustprogress nofree nosync nounwind readnone willreturn
+air.all.v3i1	i1	<3 x i1>	mustprogress nofree nosync nounwind readnone willreturn
+air.any.v2i1	i1	<2 x i1>	mustprogress nofree nosync nounwind readnone willreturn
+air.any.v3i1	i1	<3 x i1>	mustprogress nofree nosync nounwind readnone willreturn
