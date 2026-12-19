@@ -16,6 +16,7 @@ pub mod intrinsics;
 pub mod ir;
 pub mod library;
 pub mod mangle;
+pub mod private_casts;
 pub mod rewrite;
 pub mod target;
 pub mod text;
