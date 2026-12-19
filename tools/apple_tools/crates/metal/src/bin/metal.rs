@@ -33,6 +33,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
             _ if a.starts_with("-I") => includes.push(a),
             _ if a.starts_with("-D") || a.starts_with("-U") => defines.push(a),
+            // the build as written: not ours to give (we give Xcode's optimised output, which -O0 would not have)
+            "-O0" => eprintln!("warning: metal: -O0 is ignored: the output is Xcode's optimised build"),
             // -c, -ffast-math, -emit-llvm, -std=, -g...: fast math is our default
             _ if a.starts_with('-') => {}
             _ => source = Some(PathBuf::from(a)),
