@@ -197,8 +197,8 @@ def emit():
         # vectors as a whole, as Xcode's header tests them (a vector of i1)
         for n in ('2', '3', '4'):
             t = scalar + n
-            out.append('%s __boolvec<%s> isnan(%s x) { return __boolvec<%s>(__builtin_convertvector((__builtin_bit_cast(%s%s, x) & %s) > %s, __vector<bool, %s>)); }' % (AI, n, t, n, bits, n, mant, expo, n))
-            out.append('%s __boolvec<%s> isinf(%s x) { return __boolvec<%s>(__builtin_convertvector((__builtin_bit_cast(%s%s, x) & %s) == %s, __vector<bool, %s>)); }' % (AI, n, t, n, bits, n, mant, expo, n))
+            out.append('%s __vector<bool, %s> isnan(%s x) { return (__builtin_bit_cast(%s%s, x) & %s) > %s; }' % (AI, n, t, bits, n, mant, expo))
+            out.append('%s __vector<bool, %s> isinf(%s x) { return (__builtin_bit_cast(%s%s, x) & %s) == %s; }' % (AI, n, t, bits, n, mant, expo))
         for t in ([scalar] + [scalar + n for n in '234']):
             # copysign in bits, as Xcode's header computes it (a scalar half through int promotion)
             bt = ubits + t[len(scalar):]

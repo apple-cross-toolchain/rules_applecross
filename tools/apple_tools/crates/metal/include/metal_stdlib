@@ -59,6 +59,9 @@ typedef _Float16 half;
 __MSL_VEC(char) __MSL_VEC(uchar) __MSL_VEC(short) __MSL_VEC(ushort) __MSL_VEC(int) __MSL_VEC(uint)
 typedef __bf16 bfloat;  // see the note on bfloat below
 __MSL_VEC(long) __MSL_VEC(ulong) __MSL_VEC(half) __MSL_VEC(float) __MSL_VEC(bfloat)
+// bool vectors are clang's (<N x i1>), with a byte per lane in memory and comparisons and logical
+// operators giving them, under -fmsl-semantics (metal-clang bf16.9, probe q52 of 2026-12-19)
+__MSL_VEC(bool)
 
 // the memory scopes' values, which Metal's headers define in every version (probes7 q24c)
 #define __METAL_MEMORY_SCOPE_THREAD__ 0
@@ -74,7 +77,7 @@ template <class T> struct __elem { typedef T type; static constexpr int n = 1; }
   template <> struct __elem<T##3> { typedef T type; static constexpr int n = 3; }; \
   template <> struct __elem<T##4> { typedef T type; static constexpr int n = 4; };
 __MSL_ELEM(char) __MSL_ELEM(uchar) __MSL_ELEM(short) __MSL_ELEM(ushort) __MSL_ELEM(int) __MSL_ELEM(uint)
-__MSL_ELEM(long) __MSL_ELEM(ulong) __MSL_ELEM(half) __MSL_ELEM(float) __MSL_ELEM(bfloat)
+__MSL_ELEM(long) __MSL_ELEM(ulong) __MSL_ELEM(half) __MSL_ELEM(float) __MSL_ELEM(bfloat) __MSL_ELEM(bool)
 
 // Vector constructors: T4(a, b, ...) takes scalars and vectors in order;
 // T4(s) splats a scalar; T4(v) converts a vector of the same width.
@@ -125,6 +128,16 @@ __MSL_TOBOOL_N(char, s, i8) __MSL_TOBOOL_N(uchar, u, i8) __MSL_TOBOOL_N(short, s
 __MSL_TOBOOL_N(int, s, i32) __MSL_TOBOOL_N(uint, u, i32) __MSL_TOBOOL_N(long, s, i64) __MSL_TOBOOL_N(ulong, u, i64)
 #undef __MSL_TOBOOL_N
 #undef __MSL_TOBOOL
+// a bool vector as a number vector: one air.convert from <N x i1> (probe q52 of 2026-12-19)
+#define __MSL_FROMBOOL(T, N, K, S) \
+  extern "C" __vector<T, N> __msl_frombool_##T##N(__vector<bool, N>) __AIR("air.convert." #K ".v" #N #S ".u.v" #N "i1"); \
+  __attribute__((always_inline)) inline __vector<T, N> __msl_frombool(__vector<bool, N> a, T *) { return __msl_frombool_##T##N(a); }
+#define __MSL_FROMBOOL_N(T, K, S) __MSL_FROMBOOL(T, 2, K, S) __MSL_FROMBOOL(T, 3, K, S) __MSL_FROMBOOL(T, 4, K, S)
+__MSL_FROMBOOL_N(float, f, f32) __MSL_FROMBOOL_N(half, f, f16) __MSL_FROMBOOL_N(bfloat, f, bf16)
+__MSL_FROMBOOL_N(char, s, i8) __MSL_FROMBOOL_N(uchar, u, i8) __MSL_FROMBOOL_N(short, s, i16) __MSL_FROMBOOL_N(ushort, u, i16)
+__MSL_FROMBOOL_N(int, s, i32) __MSL_FROMBOOL_N(uint, u, i32) __MSL_FROMBOOL_N(long, s, i64) __MSL_FROMBOOL_N(ulong, u, i64)
+#undef __MSL_FROMBOOL_N
+#undef __MSL_FROMBOOL
 template <class V> __attribute__((always_inline)) constexpr V __vec(typename __elem<V>::type e) { return (V)e; }
 template <class V, class A, class = typename enable_if<(__elem<A>::n > 1)>::type> __attribute__((always_inline)) constexpr V __vec(A a) {
   typedef typename __elem<V>::type E;
@@ -133,8 +146,9 @@ template <class V, class A, class = typename enable_if<(__elem<A>::n > 1)>::type
   else if constexpr (__is_same(typename __elem<A>::type, bfloat) && __is_same(E, half)) return __msl_bf16_to_f16_v<__elem<V>::n>(a);
   else if constexpr (__is_same(typename __elem<A>::type, half) && __is_same(E, bfloat)) return __msl_f16_to_bf16_v<__elem<V>::n>(a);
   else if constexpr (__is_same(E, bool) && !__is_same(typename __elem<A>::type, bool) && __is_same(A, __vector<typename __elem<A>::type, __elem<A>::n>)) return (V)__msl_tobool(a);
+  else if constexpr (__is_same(typename __elem<A>::type, bool)) return __msl_frombool(a, (E *)0);
   else if constexpr (__is_same(A, __vector<typename __elem<A>::type, __elem<A>::n>)) return __builtin_convertvector(a, V);
-  else if constexpr (__is_same(typename __elem<A>::type, bool)) return (V)a;   // a bool vector converts as a whole
+  else if constexpr (__is_same(typename __elem<A>::type, bool) && __is_same(E, bool)) return a;
   else return __convert_each<V>(a, (typename __mkseq<__elem<V>::n>::type *)0);
 }
 // (T) x where T names a vector type through a typedef or a template parameter: MSL converts
@@ -315,28 +329,6 @@ __attribute__((always_inline)) inline bool atomic_compare_exchange_weak_explicit
   float e = *expected; return __builtin_bit_cast(uint, __msl_atomic_cmpxchg_n_f32((float *)&a->__s, (float *)expected, desired, int(s), int(f))) == __builtin_bit_cast(uint, e); }
 __MSL_ATOMIC(add) __MSL_ATOMIC(sub) __MSL_ATOMIC(min) __MSL_ATOMIC(max) __MSL_ATOMIC(and) __MSL_ATOMIC(or) __MSL_ATOMIC(xor)
 
-// ---- bool vectors: fields x..w, built from a bool (splat) or a comparison
-// mask (nonzero is true); converting to a number gives 0 or 1, as in MSL.
-template <int N> struct __boolvec;
-#define __MSL_BOOLVEC_OPS(N) \
-  __boolvec() = default; \
-  template <int... K> __attribute__((always_inline)) void fill(bool b, __seq<K...> *) { (((*this)[K] = b), ...); } \
-  template <class V, int... K> __attribute__((always_inline)) void mask(V m, __seq<K...> *) { (((*this)[K] = m[K] != 0), ...); } \
-  template <class B, int... K> __attribute__((always_inline)) void from_bits(B b, __seq<K...> *) { (((*this)[K] = b[K]), ...); } \
-  template <int... K> __attribute__((always_inline)) __vector<bool, N> bits(__seq<K...> *) const { return __vector<bool, N>{(*this)[K]...}; } \
-  __attribute__((always_inline)) explicit __boolvec(__vector<bool, N> b) { from_bits(b, (typename __mkseq<N>::type *)0); } \
-  __attribute__((always_inline)) __boolvec(bool b) { fill(b, (typename __mkseq<N>::type *)0); } \
-  template <class V, class = typename enable_if<__elem<V>::n == N>::type> \
-  __attribute__((always_inline)) __boolvec(V m) { mask(m, (typename __mkseq<N>::type *)0); } \
-  template <class V, class = typename enable_if<__elem<V>::n == N>::type> \
-  __attribute__((always_inline)) explicit operator V() const { return __builtin_convertvector(bits((typename __mkseq<N>::type *)0), V); } \
-  __attribute__((always_inline)) bool &operator[](int k) { return (&x)[k]; } \
-  __attribute__((always_inline)) bool operator[](int k) const { return (&x)[k]; }
-// (one bool per lane: a braced list of N bools, as for MSL's bool vectors, probe q22n)
-template <> struct __boolvec<2> { bool x, y; __MSL_BOOLVEC_OPS(2) __attribute__((always_inline)) __boolvec(bool xx, bool yy) : x(xx), y(yy) {} };
-template <> struct __boolvec<3> { bool x, y, z; __MSL_BOOLVEC_OPS(3) __attribute__((always_inline)) __boolvec(bool xx, bool yy, bool zz) : x(xx), y(yy), z(zz) {} };
-template <> struct __boolvec<4> { bool x, y, z, w; __MSL_BOOLVEC_OPS(4) __attribute__((always_inline)) __boolvec(bool xx, bool yy, bool zz, bool ww) : x(xx), y(yy), z(zz), w(ww) {} };
-template <int N> struct __elem<__boolvec<N>> { typedef bool type; static constexpr int n = N; };
 // all() and any() of a bool vector: the lanes as a <N x i1> vector, reduced by air.all/air.any, as Xcode's (probe
 // q51 of 2026-12-19). Open-coded as && and ||, InstCombine folds the lanes into one mask test, which ranks the
 // condition differently: a Mac GPU then adds a fast-math sum of terms selected on it in another order (Juicebox's
@@ -347,15 +339,10 @@ template <int N> struct __elem<__boolvec<N>> { typedef bool type; static constex
   __attribute__((always_inline)) inline bool __msl_all(__vector<bool, N> b) { return __msl_all_v##N(b); } \
   __attribute__((always_inline)) inline bool __msl_any(__vector<bool, N> b) { return __msl_any_v##N(b); }
 __MSL_ALLANY(2) __MSL_ALLANY(3) __MSL_ALLANY(4)
-template <int N, int... K> __attribute__((always_inline)) inline bool __any(__boolvec<N> b, __seq<K...> *) { return __msl_any(b.bits((__seq<K...> *)0)); }
-template <int N, int... K> __attribute__((always_inline)) inline bool __all(__boolvec<N> b, __seq<K...> *) { return __msl_all(b.bits((__seq<K...> *)0)); }
-template <class V, int N, int... K> __attribute__((always_inline)) inline V __select(V a, V b, __boolvec<N> c, __seq<K...> *) { V r = a; ((c[K] ? (void)(r[K] = b[K]) : (void)0), ...); return r; }
-template <int N> __attribute__((always_inline)) inline bool any(__boolvec<N> b) { return __any(b, (typename __mkseq<N>::type *)0); }
-// a comparison's own result (an integer mask: a lane is true where it isn't 0) as a bool vector
-template <class M, class = typename enable_if<(__elem<M>::n > 1) && !__is_same(typename __elem<M>::type, float) && !__is_same(typename __elem<M>::type, half) && !__is_same(typename __elem<M>::type, bool)>::type> __attribute__((always_inline)) inline bool any(M m) { return any(__boolvec<__elem<M>::n>(m)); }
-template <class M, class = typename enable_if<(__elem<M>::n > 1) && !__is_same(typename __elem<M>::type, float) && !__is_same(typename __elem<M>::type, half) && !__is_same(typename __elem<M>::type, bool)>::type> __attribute__((always_inline)) inline bool all(M m) { return all(__boolvec<__elem<M>::n>(m)); }
-template <int N> __attribute__((always_inline)) inline bool all(__boolvec<N> b) { return __all(b, (typename __mkseq<N>::type *)0); }
-template <class V, int N> __attribute__((always_inline)) inline V select(V a, V b, __boolvec<N> c) { return __select(a, b, c, (typename __mkseq<N>::type *)0); }
+template <int N> __attribute__((always_inline)) inline bool any(__vector<bool, N> b) { return __msl_any(b); }
+template <int N> __attribute__((always_inline)) inline bool all(__vector<bool, N> b) { return __msl_all(b); }
+// select(a, b, boolN): a vector select (probe q52); metal-clang's -fmsl-semantics makes a bool vector condition one
+template <class V, int N, class = typename enable_if<__elem<V>::n == N>::type> __attribute__((always_inline)) inline V select(V a, V b, __vector<bool, N> c) { return c ? b : a; }
 // select on a float (probe q40 of 2026-12-15): a select with fast's flags but no-NaNs and no-infinities, and the
 // function's no-infs and no-nans off, as fast::divide has them (ir::fp_markers); a half's is a plain fast select,
 // as the conditional operator's. Dispatched inside the template so that overload resolution is unchanged.
@@ -363,7 +350,6 @@ extern "C" float __msl_fast_fselect_f32(bool, float, float);
 template <class V> __attribute__((always_inline)) inline V __select1(V a, V b, bool c) { return c ? b : a; }
 __attribute__((always_inline)) inline float __select1(float a, float b, bool c) { return __msl_fast_fselect_f32(c, b, a); }
 template <class V> __attribute__((always_inline)) inline V select(V a, V b, bool c) { return __select1(a, b, c); }
-template <class V, class M, class = typename enable_if<(__elem<M>::n > 1) && __elem<M>::n == __elem<V>::n && !__is_same(typename __elem<M>::type, float) && !__is_same(typename __elem<M>::type, half) && !__is_same(typename __elem<M>::type, bool)>::type> __attribute__((always_inline)) inline V select(V a, V b, M c) { return select(a, b, __boolvec<__elem<M>::n>(c)); }
 
 // pack/unpack (observed names)
 extern "C" uint __air_pack_unorm4x8_v4f32(float4) __AIR("air.pack.unorm4x8.v4f32");
@@ -926,7 +912,6 @@ template <class M, class... A> constexpr M __mat(A... a) {
   typedef matrix<T, 4, 2> T##4x2; typedef matrix<T, 4, 3> T##4x3; typedef matrix<T, 4, 4> T##4x4;
 __MSL_MAT(float) __MSL_MAT(half)
 }  // namespace metal
-typedef metal::__boolvec<2> bool2; typedef metal::__boolvec<3> bool3; typedef metal::__boolvec<4> bool4;
 using metal::float2x2; using metal::float3x3; using metal::float4x4; using metal::float2x3; using metal::float3x4;
 using metal::float4x3; using metal::float2x4; using metal::float3x2; using metal::float4x2;
 using metal::half2x2; using metal::half3x3; using metal::half4x4;
