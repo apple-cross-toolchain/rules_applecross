@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""check_metal_private_casts.py --llvm-dis PATH [--allow FILE] DIR...
+"""check_metal_private_casts.py --llvm-dis PATH DIR...
 
 The metal tool's output for a corpus (DIR/<target>/<source>/out.air, as the harness's gate writes it) has no
 addrspacecast from a pointer in no address space (thread memory) to device (1) or threadgroup (3) memory, which
 Xcode's output never has: such a cast once read and wrote the wrong memory (instances of a template that differ only
 in an address space given another's parameter; a thread pointer to device pointers taken for a device one,
-ported-tools 0.0.78 to 0.0.170). The allowlist names the casts known to be correct that Xcode only lacks by typing
-more (a local array of device pointers, as `[2 x i16 addrspace(1)*]`): one per line, `source<TAB>function<TAB>cast
-with its values renamed %v<TAB>count`, the count per target. A cast not in it, or more of one than it allows, fails;
-an entry with fewer than it allows is reported, for the list to shrink."""
+ported-tools 0.0.78 to 0.0.170). Any such cast fails the check: each is printed with its target, source and function."""
 
 import argparse
 import collections
@@ -38,16 +35,9 @@ def casts(ir):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--llvm-dis", required=True)
-    p.add_argument("--allow")
     p.add_argument("dirs", nargs="+")
     a = p.parse_args()
-    allowed = {}
-    if a.allow:
-        for line in open(a.allow):
-            if line.strip() and not line.startswith("#"):
-                src, function, cast, count = line.rstrip("\n").split("\t")
-                allowed[(src, function, cast)] = int(count)
-    bad, slack = [], set(allowed)
+    bad = 0
     for d in a.dirs:
         for target in sorted(os.listdir(d)):
             tdir = os.path.join(d, target)
@@ -58,18 +48,10 @@ def main():
                     continue
                 src = os.path.relpath(root, tdir)
                 ir = subprocess.run([a.llvm_dis, os.path.join(root, "out.air"), "-o", "-"], capture_output=True, text=True, check=True).stdout
-                for (function, cast), n in casts(ir).items():
-                    key = (src, function, cast)
-                    limit = allowed.get(key, 0)
-                    if n > limit:
-                        bad.append(f"{target}\t{src}\t{function}\t{cast}\t{n} (allowed {limit})")
-                    elif n == limit:
-                        slack.discard(key)
-    for b in bad:
-        print("NEW", b)
-    for s in sorted(slack):
-        print("FEWER (shrink the allowlist)", "\t".join(s))
-    print(f"{len(bad)} new; {len(slack)} allowlist entries with fewer")
+                for (function, cast), n in sorted(casts(ir).items()):
+                    print(f"{target}\t{src}\t{function}\t{cast}\t{n}")
+                    bad += n
+    print(f"{bad} casts of a thread pointer to device or threadgroup memory")
     return 1 if bad else 0
 
 
