@@ -102,6 +102,9 @@ pub struct Param {
     pub coherent: Option<String>,
     /// An array parameter's element count (`constant const int64_t strides[2]`, written as its pointer).
     pub count: Option<u32>,
+    /// In a template's instance: the template's own parameter type is one of its type parameters (`device const T *`),
+    /// so its type is the argument it was given, not a name written out.
+    pub tparam: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -169,6 +172,13 @@ pub fn implicit_resources(program: &mut Program) {
     }
 }
 
+/// A parameter type's named type, without its qualifiers, address space, pointer or reference.
+fn bare(t: &str) -> String {
+    let t = regex!(r"__attribute__\(\([^()]*(?:\([^()]*\))?[^()]*\)\)").replace_all(t, "");
+    let t = regex!(r"\b(?:const|volatile)\b").replace_all(&t, "");
+    t.trim().trim_end_matches(|c: char| c == '*' || c == '&' || c.is_whitespace()).trim().to_string()
+}
+
 fn params(n: &Node) -> Vec<Param> {
     n.kids
         .iter()
@@ -178,7 +188,7 @@ fn params(n: &Node) -> Vec<Param> {
             let all = msl_attrs(p);
             let count = all.iter().find_map(|a| regex!(r"^array_count\((\d+)\)$").captures(a).and_then(|c| c[1].parse().ok()));
             let attrs = all.into_iter().filter(|a| !a.starts_with("array_count")).collect();
-            Some(Param { name, ty, desugared, attrs, stage_in: false, coherent: coherence(p), count })
+            Some(Param { name, ty, desugared, attrs, stage_in: false, coherent: coherence(p), count, tparam: false })
         })
         .collect()
 }
@@ -275,7 +285,7 @@ fn walk(n: &Node, ns: &str, instances: &[Instance], specs: &HashMap<String, Stri
                             .filter(|f| f.kind == "FieldDecl")
                             .filter_map(|f| {
                                 let (name, ty, desugared) = decl(&f.rest)?;
-                                Some(Param { name, ty, desugared, attrs: vec![], stage_in: false, coherent: None, count: None })
+                                Some(Param { name, ty, desugared, attrs: vec![], stage_in: false, coherent: None, count: None, tparam: false })
                             })
                             .collect();
                         p.template_records.insert(format!("{ns}{}", &c[1]), fields);
@@ -294,7 +304,7 @@ fn walk(n: &Node, ns: &str, instances: &[Instance], specs: &HashMap<String, Stri
                     .filter(|f| f.kind == "FieldDecl")
                     .filter_map(|f| {
                         let (name, ty, desugared) = decl(&f.rest)?;
-                        Some(Param { name, ty, desugared, attrs: msl_attrs(f), stage_in: false, coherent: None, count: None })
+                        Some(Param { name, ty, desugared, attrs: msl_attrs(f), stage_in: false, coherent: None, count: None, tparam: false })
                     })
                     .collect();
                 if let Some(c) = regex!(r" (?:struct|class) (\w+) definition").captures(&k.rest) {
@@ -323,14 +333,20 @@ fn walk(n: &Node, ns: &str, instances: &[Instance], specs: &HashMap<String, Stri
                 let Some(stage) = stage_of(pattern) else { continue };
                 let Some((tname, _, _)) = decl(&pattern.rest) else { continue };
                 let mine = instances.iter().filter(|i| i.template.rsplit("::").next() == Some(tname.as_str()));
+                // the template's type parameters, by name
+                let tparams: std::collections::HashSet<String> = k.kids.iter().filter(|c| c.kind == "TemplateTypeParmDecl").filter_map(|c| regex!(r" (\w+)$").captures(&c.rest).map(|c| c[1].to_string())).collect();
                 for inst in mine {
                     let Some(spec) = specs.get(&inst.host_name).and_then(|a| decls[1..].iter().find(|d| address(d) == Some(a.as_str()))) else { continue };
                     let Some((_, ty, _)) = decl(&spec.rest) else { continue };
+                    let mut ps = params(spec);
+                    for (q, pat) in ps.iter_mut().zip(params(pattern)) {
+                        q.tparam = tparams.contains(&bare(&pat.ty));
+                    }
                     p.functions.push(Function {
                         name: inst.host_name.clone(),
                         stage: stage.clone(),
                         ty,
-                        params: params(spec),
+                        params: ps,
                         attrs: instance_attrs(pattern, spec),
                         ns: ns.to_string(),
                         call: format!("{}<{}>", inst.template, inst.args),
