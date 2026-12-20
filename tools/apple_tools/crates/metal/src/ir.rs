@@ -1137,6 +1137,63 @@ fn alias_scopes(ir: &str, entries: &[String], retag_only: bool) -> String {
     // gets its own, and what has none keeps none, as in Xcode's
     // (numbered once the real scopes are)
     let pending = "__msl_pending__";
+    // the first run's note of each entry point's directly accessed parameters (for the second)
+    let direct: std::collections::HashMap<String, BTreeSet<String>> = regex!(r#"(?m)^!\d+ = !\{!"msl-scoped", !"([^"]+)"((?:, !"[^"]+")*)\}$"#)
+        .captures_iter(ir)
+        .map(|c| (c[1].to_string(), regex!(r#"!"([^"]+)""#).captures_iter(&c[2]).map(|x| x[1].to_string()).collect()))
+        .collect();
+    let mut notes: Vec<String> = Vec::new();
+    // each defined function's parameters and body, to tell whether a call's pointer argument is one the
+    // callee (or one it passes it to) uses: Xcode's scopes, made as its inliner walks the calls, name a
+    // parameter an inlined access goes through, not one only passed along (an mxfp kernel's `biases`)
+    let defined: std::collections::HashMap<String, (Vec<String>, String)> = if retag_only {
+        Default::default()
+    } else {
+        let mut m = std::collections::HashMap::new();
+        for c in regex!(r#"(?ms)^(define [^\n]*)\n(.*?)^\}"#).captures_iter(ir) {
+            let head = &c[1];
+            let Some(n) = regex!(r#"@("?[\w.$]+"?)\("#).captures(head) else { continue };
+            let open = n.get(0).unwrap().end() - 1;
+            let close = balanced(head.as_bytes(), open, b'(', b')');
+            let params = split_args(&head[open + 1..close - 1]).iter().map(|p| p.rsplit_once(' ').map(|(_, v)| v.to_string()).unwrap_or_default()).collect();
+            m.insert(n[1].trim_matches('"').to_string(), (params, c[2].to_string()));
+        }
+        m
+    };
+    fn param_used(f: &str, k: usize, defined: &std::collections::HashMap<String, (Vec<String>, String)>, memo: &mut std::collections::HashMap<(String, usize), bool>, depth: u32) -> bool {
+        if let Some(u) = memo.get(&(f.to_string(), k)) {
+            return *u;
+        }
+        let Some((params, body)) = defined.get(f) else { return true };
+        let Some(v) = params.get(k).filter(|v| v.starts_with('%')).cloned() else { return true };
+        if depth > 16 {
+            return true;
+        }
+        memo.insert((f.to_string(), k), false);
+        let lines: Vec<&str> = body.lines().collect();
+        let used = value_used(&v, &lines, defined, memo, depth);
+        memo.insert((f.to_string(), k), used);
+        used
+    }
+    // whether a value has a use other than as an argument a called function here never uses
+    fn value_used(v: &str, lines: &[&str], defined: &std::collections::HashMap<String, (Vec<String>, String)>, memo: &mut std::collections::HashMap<(String, usize), bool>, depth: u32) -> bool {
+        let word = Regex::new(&format!(r"{}(?:[^\w.$]|$)", regex::escape(v))).unwrap();
+        let def = Regex::new(&format!(r"^\s+{} = ", regex::escape(v))).unwrap();
+        for l in lines.iter().filter(|l| word.is_match(l) && !def.is_match(l)) {
+            let call = regex!(r#"call [^@]*@("?[\w.$]+"?)\("#).captures(l);
+            let Some(c) = call.filter(|c| defined.contains_key(c[1].trim_matches('"'))) else { return true };
+            let g = c[1].trim_matches('"').to_string();
+            let open = c.get(0).unwrap().end() - 1;
+            let close = balanced(l.as_bytes(), open, b'(', b')');
+            let args = split_args(&l[open + 1..close - 1]);
+            let at: Vec<usize> = args.iter().enumerate().filter(|(_, a)| a.rsplit_once(' ').is_some_and(|(_, x)| x == v)).map(|(j, _)| j).collect();
+            if at.is_empty() || word.is_match(&l[..open]) || word.is_match(&l[close..]) || at.iter().any(|j| param_used(&g, *j, defined, memo, depth + 1)) {
+                return true;
+            }
+        }
+        false
+    }
+    let mut use_memo: std::collections::HashMap<(String, usize), bool> = Default::default();
     // (an entry point's own accesses, and its calls the inliner takes: it gives what it
     // brings in the call's scopes, when Xcode's would come; a function inlined later was
     // simplified before, as Xcode's are before their scopes)
@@ -1161,15 +1218,14 @@ fn alias_scopes(ir: &str, entries: &[String], retag_only: bool) -> String {
         let mut groups: Vec<String> = Vec::new();
         let mut param_group: std::collections::HashMap<String, usize> = Default::default();
         let body = &f[head.len().min(f.len())..];
+        // after O2, the parameters a load or store had a scope of in the first run (O2 may have dropped
+        // a parameter's last access, as MLX's bool divide drops `b`'s load; Xcode's scopes, made before
+        // its O2, still name it in every !noalias; one only passed to a call, as an mxfp kernel's
+        // `biases`, has none)
+        let prior: BTreeSet<String> = direct.get(&name).cloned().unwrap_or_default();
         for (k, p) in split_args(&head[open + 1..close - 1]).iter().enumerate() {
             let Some((ty, value)) = p.rsplit_once(' ') else { continue };
             if !ty.contains('*') {
-                continue;
-            }
-            // a parameter the function doesn't use has no scope (its index is still its own): Xcode's
-            // domains name only the buffers a kernel reads or writes (MLX's batch_0 kernels: no scopes for
-            // the batch shapes and strides they never touch)
-            if !Regex::new(&format!(r"{}(?:[^\w.$]|$)", regex::escape(value))).unwrap().is_match(body) {
                 continue;
             }
             let label = if regex!(r"%struct\._(?:texture|depth)_").is_match(ty) {
@@ -1179,6 +1235,12 @@ fn alias_scopes(ir: &str, entries: &[String], retag_only: bool) -> String {
             } else {
                 format!("arg({k})")
             };
+            // a parameter the function doesn't use has no scope (its index is still its own): Xcode's
+            // domains name only the buffers a kernel reads or writes (MLX's batch_0 kernels: no scopes for
+            // the batch shapes and strides they never touch)
+            if !prior.contains(&label) && !Regex::new(&format!(r"{}(?:[^\w.$]|$)", regex::escape(value))).unwrap().is_match(body) {
+                continue;
+            }
             let g = groups.iter().position(|x| *x == label).unwrap_or_else(|| {
                 groups.push(label);
                 groups.len() - 1
@@ -1308,13 +1370,61 @@ fn alias_scopes(ir: &str, entries: &[String], retag_only: bool) -> String {
                 out
             })
             .collect();
+        if !retag_only {
+            // which parameters' scopes an access has, or a call's argument its callee uses (noted for the
+            // second run)
+            let by_id: std::collections::HashMap<usize, Vec<usize>> = lists.iter().map(|(ids, n)| (*n, ids.clone())).collect();
+            let mut seen: BTreeSet<usize> = BTreeSet::new();
+            for l in &lines {
+                let call = regex!(r#"call [^@]*@("?[\w.$]+"?)\("#).captures(l).filter(|c| defined.contains_key(c[1].trim_matches('"')));
+                if let Some(c) = call {
+                    // a call to a function here: the pointer arguments it (or what it calls) uses
+                    let g = c[1].trim_matches('"').to_string();
+                    let open = c.get(0).unwrap().end() - 1;
+                    let close = balanced(l.as_bytes(), open, b'(', b')');
+                    for (j, a) in split_args(&l[open + 1..close - 1]).iter().enumerate() {
+                        let Some(v) = pointer_operand(a) else { continue };
+                        if param_used(&g, j, &defined, &mut use_memo, 0) {
+                            let mut out = BTreeSet::new();
+                            if trace(&v, &defs, &param_group, &mut out, 0) {
+                                seen.extend(out);
+                            }
+                        }
+                    }
+                } else if let Some(c) = regex!(r"^\s+.*, !alias\.scope !(\d+)").captures(l) {
+                    // (a load whose value nothing uses, once inlined, is gone before Xcode's scopes: MLX's
+                    // reduce kernels pass `reduce_ndim` to a constructor that ignores it)
+                    if let Some(v) = regex!(r"^\s+(%[\w.]+) = load ").captures(l) {
+                        let all: Vec<&str> = lines.iter().map(String::as_str).collect();
+                        if !value_used(&v[1], &all, &defined, &mut use_memo, 0) {
+                            continue;
+                        }
+                    }
+                    seen.extend(by_id.get(&c[1].parse::<usize>().unwrap()).into_iter().flatten().copied());
+                }
+            }
+            notes.push(format!("!{{!\"msl-scoped\", !\"{name}\"{}}}", seen.iter().map(|g| format!(", !\"{}\"", groups[*g])).collect::<String>()));
+        }
         let lines: Vec<String> = if retag_only { lines } else { lines.iter().map(|l| pend(l)).collect() };
         lines.join("\n") + if f.ends_with('\n') { "\n" } else { "" }
     });
     let mut ir = ir;
+    if retag_only {
+        // the first run's notes go
+        ir = regex!(r"(?m)^!msl\.scoped = .*\n").replace(&ir, "").to_string();
+        ir = regex!(r#"(?m)^!\d+ = !\{!"msl-scoped", .*\n"#).replace_all(&ir, "").to_string();
+    }
     if ir.contains(pending) {
         nodes += &format!("!{} = distinct !{{!{}, !\"msl-pending\"}}\n!{} = distinct !{{!{}, !{}, !\"msl-pending\"}}\n!{} = !{{!{}}}\n", next, next, next + 1, next + 1, next, next + 2, next + 1);
         ir = ir.replace(pending, &(next + 2).to_string());
+        next += 3;
+    }
+    if !retag_only && !notes.is_empty() {
+        let ids: Vec<usize> = (0..notes.len()).map(|i| next + i).collect();
+        for (i, n) in ids.iter().zip(&notes) {
+            nodes += &format!("!{i} = {n}\n");
+        }
+        nodes += &format!("!msl.scoped = !{{{}}}\n", ids.iter().map(|i| format!("!{i}")).collect::<Vec<_>>().join(", "));
     }
     ir.trim_end().to_string() + "\n" + &nodes
 }
@@ -2997,6 +3107,30 @@ mod tests {
         assert!(post.contains("%y = load float, float addrspace(1)* %b, align 4\n"), "{post}");
         assert!(regex!(r"%x = load float, float addrspace\(1\)\* %a, align 4, !alias\.scope !\d+, !noalias !\d+").is_match(&post), "{post}");
         assert!(!post.contains("msl-pending") || !regex!(r"(?m)^\s+.*!alias\.scope !\d+").find_iter(&post).any(|m| m.as_str().contains("@h(")), "{post}");
+    }
+
+    #[test]
+    fn a_parameter_o2_stopped_using_keeps_its_scope() {
+        // the store's !noalias list's length
+        let store_noalias = |ir: &str| -> usize {
+            let c = regex!(r"store i8 %x, i8 addrspace\(1\)\* %c, align 1, !alias\.scope !\d+, !noalias (!\d+)").captures(ir).expect(ir);
+            Regex::new(&format!(r"(?m)^{} = !\{{(.*)\}}$", &c[1])).unwrap().captures(ir).unwrap()[1].split(", ").count()
+        };
+        let ir = "define void @k(i8 addrspace(1)* %a, i8 addrspace(1)* %b, i8 addrspace(1)* %c) {\n  %x = load i8, i8 addrspace(1)* %a, align 1\n  %y = load i8, i8 addrspace(1)* %b, align 1\n  %d = udiv i8 %x, %y\n  store i8 %x, i8 addrspace(1)* %c, align 1\n  ret void\n}\n";
+        let entries = ["k".to_string()];
+        let pre = xcode_alias_scopes(ir, &entries);
+        // after O2: %y is gone (`a / b` on bools is `a`), so %b has no use left; the store's !noalias
+        // still names a's and b's scopes, as Xcode's (made before its O2) do
+        let post = xcode_alias_scopes_kept(&regex!(r"(?m)^  %(?:y = load|d = udiv) .*\n").replace_all(&pre, ""), &entries);
+        assert_eq!(store_noalias(&post), 2, "{post}");
+        assert!(!post.contains("msl-scoped") && !post.contains("msl.scoped"), "{post}");
+        // a parameter passed to a function that loads through it keeps its scope (MLX's reduce helpers,
+        // inlined by O2); one passed to a function that never uses it gets none (an mxfp kernel's `biases`)
+        for (h, keeps) in [("define void @h(i8 addrspace(1)* %p) {\n  %z = load i8, i8 addrspace(1)* %p, align 1\n  ret void\n}\n", 2), ("define void @h(i8 addrspace(1)* %p) {\n  ret void\n}\n", 1)] {
+            let ir2 = format!("define void @k(i8 addrspace(1)* %a, i8 addrspace(1)* %b, i8 addrspace(1)* %c) {{\n  %x = load i8, i8 addrspace(1)* %a, align 1\n  call void @h(i8 addrspace(1)* %b)\n  store i8 %x, i8 addrspace(1)* %c, align 1\n  ret void\n}}\n{h}");
+            let pre2 = xcode_alias_scopes(&ir2, &entries);
+            assert_eq!(store_noalias(&xcode_alias_scopes_kept(&regex!(r"(?m)^  call void @h.*\n").replace(&pre2, ""), &entries)), keeps, "{h}");
+        }
     }
 
     #[test]
