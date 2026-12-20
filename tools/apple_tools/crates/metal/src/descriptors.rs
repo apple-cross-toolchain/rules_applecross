@@ -236,7 +236,9 @@ impl<'a, 'b> Descriptors<'a, 'b> {
                 self.types.size(&tname)?
             };
             f = vec![format!("i32 {i}"), s("air.buffer")];
-            if reference && aspace == 2 {
+            // a reference parameter has its referent's size, in any address space (device, constant or
+            // threadgroup), as Xcode gives it: probe q54, 2026-12-20; a pointer has none
+            if reference {
                 f.extend(["!\"air.buffer_size\"".into(), format!("i32 {size}")]);
             } else if let (Some(n), 2) = (p.count, aspace) {
                 // a constant array parameter: its size, as a reference's (MLX's `constant const int64_t strides[2]`)
