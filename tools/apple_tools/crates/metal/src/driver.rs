@@ -302,7 +302,8 @@ pub fn compile(o: &Options) -> Result<Output, String> {
         // steps, not the frontend's always-inline one, every call inlined through a nounwind call site is
         // nounwind, as Xcode's inliner has it: llvm-inline-nounwind-every-call.patch, bf16.8; a non-canonical
         // integer compare is inverted only when it has one use, as Xcode's InstCombine has it:
-        // llvm-icmp-invert-one-use.patch, bf16.10)
+        // llvm-icmp-invert-one-use.patch, bf16.10; a constant multiply isn't distributed over an add or subtract with
+        // a constant, which rounds differently under fast math: llvm-fmul-no-distribute.patch, bf16.11)
         let o2 = name == "o2a" || name == "o2b";
         run(Command::new(tool(o, "opt"))
             .args(passes)
@@ -311,6 +312,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
                 "-air-address-space-aa",
                 "-value-tracking-no-pow2-recurrence",
                 "-instcombine-icmp-invert-one-use",
+                "-instcombine-fmul-no-distribute",
             ])
             .args(if o2 { &["-inline-nounwind-every-call"][..] } else { &[][..] })
             .args(["-S", "-o"])
