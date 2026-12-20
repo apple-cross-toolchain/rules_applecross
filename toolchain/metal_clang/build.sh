@@ -1,7 +1,7 @@
 #!/bin/bash
 # build.sh OUT_DIR: LLVM 15.0.6's clang with bf16-spir.patch, msl-semantics.patch and msl-bool-vectors.patch, opt with
 # llvm-mem-intrinsic-attrs.patch, llvm-gep-reassociate-inbounds.patch, llvm-air-address-space-aa.patch,
-# llvm-inline-nounwind-every-call.patch, llvm-no-pow2-recurrence.patch and llvm-icmp-invert-one-use.patch, and the LLVM tools rules_applecross's metal and
+# llvm-inline-nounwind-every-call.patch, llvm-no-pow2-recurrence.patch, llvm-icmp-invert-one-use.patch and llvm-fmul-no-distribute.patch, and the LLVM tools rules_applecross's metal and
 # metallib run (opt, llvm-as, llvm-dis), packed as OUT_DIR/clang+llvm-15.0.6-bf16-<host>.tar.xz in
 # the layout of LLVM's release archives (bin/, lib/clang/15.0.6/include) so toolchains_llvm's `llvm` rule takes it.
 # Needs cmake, ninja, python3 and a C++ compiler. No backends are built: metal only emits IR for spir64.
@@ -25,7 +25,7 @@ if [ ! -d llvm-project-$version.src ]; then
   curl -sfL -o src.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/llvm-project-$version.src.tar.xz"
   echo "$src_sha256  src.tar.xz" | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)
   tar xJf src.tar.xz
-  (cd llvm-project-$version.src && patch -p1 < "$here/bf16-spir.patch" && patch -p1 < "$here/msl-semantics.patch" && patch -p1 < "$here/msl-bool-vectors.patch" && patch -p1 < "$here/llvm-mem-intrinsic-attrs.patch" && patch -p1 < "$here/llvm-gep-reassociate-inbounds.patch" && patch -p1 < "$here/llvm-air-address-space-aa.patch" && patch -p1 < "$here/llvm-inline-nounwind-every-call.patch" && patch -p1 < "$here/llvm-no-pow2-recurrence.patch" && patch -p1 < "$here/llvm-icmp-invert-one-use.patch")
+  (cd llvm-project-$version.src && patch -p1 < "$here/bf16-spir.patch" && patch -p1 < "$here/msl-semantics.patch" && patch -p1 < "$here/msl-bool-vectors.patch" && patch -p1 < "$here/llvm-mem-intrinsic-attrs.patch" && patch -p1 < "$here/llvm-gep-reassociate-inbounds.patch" && patch -p1 < "$here/llvm-air-address-space-aa.patch" && patch -p1 < "$here/llvm-inline-nounwind-every-call.patch" && patch -p1 < "$here/llvm-no-pow2-recurrence.patch" && patch -p1 < "$here/llvm-icmp-invert-one-use.patch" && patch -p1 < "$here/llvm-fmul-no-distribute.patch")
 fi
 # deterministic: no VCS revision, source paths mapped, fixed timestamps in archives
 export SOURCE_DATE_EPOCH=1670544000  # 2022-12-09, LLVM 15.0.6's release
@@ -50,7 +50,7 @@ cp -R "build/lib/clang/$version/include" "$name/lib/clang/$version/include"
 # release archives have them
 mkdir -p "$name/include" && cp -R llvm-project-$version.src/llvm/include/llvm-c "$name/include/llvm-c"
 cp llvm-project-$version.src/llvm/LICENSE.TXT "$name/LICENSE.TXT"
-cp "$here/bf16-spir.patch" "$here/msl-semantics.patch" "$here/msl-bool-vectors.patch" "$here/llvm-mem-intrinsic-attrs.patch" "$here/llvm-gep-reassociate-inbounds.patch" "$here/llvm-air-address-space-aa.patch" "$here/llvm-inline-nounwind-every-call.patch" "$here/llvm-no-pow2-recurrence.patch" "$here/llvm-icmp-invert-one-use.patch" "$name/"
+cp "$here/bf16-spir.patch" "$here/msl-semantics.patch" "$here/msl-bool-vectors.patch" "$here/llvm-mem-intrinsic-attrs.patch" "$here/llvm-gep-reassociate-inbounds.patch" "$here/llvm-air-address-space-aa.patch" "$here/llvm-inline-nounwind-every-call.patch" "$here/llvm-no-pow2-recurrence.patch" "$here/llvm-icmp-invert-one-use.patch" "$here/llvm-fmul-no-distribute.patch" "$name/"
 if [ "$(uname -s)" = Darwin ]; then strip -x "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; else strip "$name"/bin/clang-15 "$name"/bin/opt "$name"/bin/llvm-*; fi
 if [ "$(uname -s)" = Linux ]; then
   floor=${GLIBC_FLOOR:-2.31}

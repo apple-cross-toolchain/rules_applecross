@@ -50,7 +50,12 @@ integer compare with a non-canonical predicate (and adjusts its branches and sel
 Apple's Metal compiler does; LLVM 15 inverts it whatever its number of uses. `tests/icmp-invert-one-use.ll` checks
 both settings.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the nine patches and the LLVM tools `metal` and `metallib`
+`llvm-fmul-no-distribute.patch` is ours too, under a hidden opt option `metal` passes: InstCombine doesn't distribute a
+constant multiply over an add or subtract with a constant (`(x + c1) * c` stays as written, not `x * c + c1 * c`), as
+Apple's Metal compiler doesn't. Under fast math the two round differently, so it changes results, not just bytes.
+`tests/fmul-no-distribute.ll` checks both settings.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the ten patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
