@@ -162,6 +162,7 @@ fails on.)
 | [lzfse.md](lzfse.md) | The streaming LZFSE encoder CoreUI compresses renditions with |
 | [foundation-hashing.md](foundation-hashing.md) | Hash-table orders NIB and property-list writers follow |
 | [metal-parked.md](metal-parked.md) | `metal`: the exactness classes measured and parked, with their causes and sizes |
+| [metal-loop-pipeline.md](metal-loop-pipeline.md) | `metal`: design for matching Xcode's loop pipeline (LoopRotate, LICM) |
 
 ## Result
 
