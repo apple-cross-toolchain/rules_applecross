@@ -3079,7 +3079,7 @@ mod tests {
         ].into_iter().collect();
         let out = field_address_spaces(ir, &Default::default(), &layouts);
         // codegen's flat layouts take the spaces the template declares
-        let field = |name: &str, ty: &str| crate::ast::Param { name: name.into(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None, count: None };
+        let field = |name: &str, ty: &str| crate::ast::Param { name: name.into(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None, count: None, tparam: false };
         let named = crate::types::Layout { size: 24, align: 8, fields: vec![(0, "int".into(), "n".into()), (8, "float *".into(), "dst".into()), (16, "const uchar *".into(), "src".into())] };
         let flat = [("Loader<float>".to_string(), named)].into_iter().collect();
         // (src's type names no space: it stays flat)
@@ -3098,7 +3098,7 @@ mod tests {
     #[test]
     fn struct_pointer_fields_get_their_address_spaces() {
         let ir = "%struct.Args = type { float*, i32*, float }\ndefine void @f(%struct.Args* %a) {\n  %d = getelementptr inbounds %struct.Args, %struct.Args* %a, i32 0, i32 0\n  %p = load float*, float** %d, align 8, !tbaa !1\n  %v = load float, float* %p, align 4\n  ret void\n}\n";
-        let field = |ty: &str| crate::ast::Param { name: String::new(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None, count: None };
+        let field = |ty: &str| crate::ast::Param { name: String::new(), ty: ty.into(), desugared: ty.into(), attrs: vec![], stage_in: false, coherent: None, count: None, tparam: false };
         let records = [("Args".to_string(), vec![field("__attribute__((address_space(1))) float *"), field("__attribute__((address_space(2))) uint &"), field("float")])].into_iter().collect();
         let program = crate::ast::Program { records, ..Default::default() };
         let out = field_address_spaces(ir, &program, &Default::default());

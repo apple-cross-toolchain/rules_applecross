@@ -103,6 +103,16 @@ impl<'a, 'b> Descriptors<'a, 'b> {
                 Some(c) => (c[1].trim().to_string(), c[2].parse::<u32>().unwrap()),
                 None => (ftype.clone(), 0),
             };
+            // an atomic member is a `metal::_atomic` struct with one `__s` field of its element type, as an
+            // atomic buffer argument is (MLX's `mlx_atomic<float>`, as Xcode's output has it)
+            if let Some(c) = regex!(r"^(?:metal::)?_atomic<(\w[\w ]*)>$").captures(base.trim()) {
+                let elem = self.types.msl_name(&c[1]);
+                let (sz, _) = scalar(&elem).ok_or_else(|| format!("atomic of {elem}"))?;
+                let inner = self.md.list(&[format!("i32 0, i32 {sz}, i32 0, {}, {}", s(&elem), s("__s"))]);
+                parts.push(format!("!\"air.struct_type_info\", {inner}"));
+                parts.push(format!("i32 {off}, i32 {sz}, i32 {count}, {}, {}", s("metal::_atomic"), s(fname)));
+                continue;
+            }
             let bname = self.types.msl_name(&base);
             let size = match layouts.get(&bname) {
                 Some(l) => l.size,
@@ -255,7 +265,22 @@ impl<'a, 'b> Descriptors<'a, 'b> {
             if !untyped {
                 f.extend(["!\"air.arg_type_size\"".into(), format!("i32 {size}"), "!\"air.arg_type_align_size\"".into(), format!("i32 {align}")]);
             }
-            f.extend(["!\"air.arg_type_name\"".into(), s(&tname), "!\"air.arg_name\"".into(), s(&p.name)]);
+            // a struct template's instance is named by its template, without its arguments, however its type is
+            // written (`S<2>`, a typedef of it, `W<T>`); a template's own type parameter (`device const T *`) is
+            // named by the type it was given, with its arguments (`complex_t<float>`, `W<half>`): probe q55, 2026-12-20
+            let shown = {
+                let full = self.types.resolve(&tname);
+                let base = regex!(r"^((?:\w+::)*\w+)<.*>$").captures(&full).map(|c| c[1].to_string());
+                let program = &self.types.program;
+                match base {
+                    // (not the standard library's own: `float4x4` stays itself)
+                    Some(b) if !b.starts_with("metal::") && (program.template_records.contains_key(&b) || program.specialized_templates.contains(&b)) => {
+                        if p.tparam { regex!(r"\b_Float16\b").replace_all(&full, "half").to_string() } else { b }
+                    }
+                    _ => tname.clone(),
+                }
+            };
+            f.extend(["!\"air.arg_type_name\"".into(), s(&shown), "!\"air.arg_name\"".into(), s(&p.name)]);
         } else if kind == "texture" {
             let (tname, acc) = self.texture_name(&self.types.resolve(&p.desugared))?;
             f = vec![format!("i32 {i}"), s("air.texture"), "!\"air.location_index\"".into(), format!("i32 {}", slot(&a0)), "i32 1".into(), s(&format!("air.{acc}")), "!\"air.arg_type_name\"".into(), s(&tname), "!\"air.arg_name\"".into(), s(&p.name)];
