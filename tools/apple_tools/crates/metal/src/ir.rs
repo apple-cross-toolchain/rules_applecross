@@ -2670,8 +2670,35 @@ pub fn vector_access_tbaa(ir: &str) -> String {
             (format!("!{next}"), s)
         }
     };
-    let vector = regex!(r"(?m)^(\s+(?:%[\w.]+ = )?(?:load|store) (?:volatile )?<\d+ x [^>]+>.*?), !tbaa !\d+");
-    ir = vector.replace_all(&ir, |c: &regex::Captures| format!("{}, !tbaa {access}", &c[1])).to_string();
+    // (a vector access whose tag is a scalar of another width than its element keeps that tag: the
+    // optimizer made it a vector, `long` on a `<2 x i32>`, `any pointer` on a `<4 x half>`, `int` on a
+    // `<2 x half>`; one of the element's width, `half` on a `<2 x i16>` too, is `omnipotent char`, as
+    // Xcode's output has it, 2026-12-20)
+    let names: std::collections::HashMap<String, String> = regex!(r#"(?m)^(!\d+) = !\{!"([^"]*)", !\d+, i64 0\}$"#).captures_iter(&ir).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    let tags: std::collections::HashMap<String, String> = regex!(r"(?m)^(!\d+) = !\{(!\d+), (!\d+), i64 0\}$")
+        .captures_iter(&ir)
+        .filter(|c| c[2] == c[3])
+        .filter_map(|c| names.get(&c[2]).map(|n| (c[1].to_string(), n.clone())))
+        .collect();
+    let width = |t: &str| -> Option<u32> {
+        match t {
+            "i8" => Some(1),
+            "half" | "bfloat" | "i16" | "short" | "__bf16" => Some(2),
+            "float" | "i32" | "int" => Some(4),
+            "double" | "i64" | "long" | "long long" | "any pointer" => Some(8),
+            _ => None,
+        }
+    };
+    let vector = regex!(r"(?m)^(\s+(?:%[\w.]+ = )?(?:load|store) (?:volatile )?<\d+ x ([^>]+)>.*?), !tbaa (!\d+)");
+    ir = vector
+        .replace_all(&ir, |c: &regex::Captures| {
+            let tag = tags.get(&c[3]).map(String::as_str);
+            match (tag.and_then(|n| width(n)), width(&c[2])) {
+                (Some(a), Some(b)) if a != b => c[0].to_string(),
+                _ => format!("{}, !tbaa {access}", &c[1]),
+            }
+        })
+        .to_string();
     ir
 }
 
@@ -3307,6 +3334,19 @@ define void @partial(float addrspace(3)* %t, float** %pp) {\n  %p = addrspacecas
         assert!(out.contains("define void @g(float addrspace(1)* %a) {\n  %x = load float, float addrspace(1)* %a, align 4, !tbaa !3\n"));
     }
 
+
+    #[test]
+    fn vector_tags_keep_a_scalar_of_another_width() {
+        let ir = "define void @f(<2 x i32> addrspace(1)* %p, <4 x half> addrspace(1)* %q, <2 x i16> addrspace(1)* %r, <2 x float> addrspace(1)* %s) {\n  %a = load <2 x i32>, <2 x i32> addrspace(1)* %p, align 8, !tbaa !5\n  %b = load <4 x half>, <4 x half> addrspace(1)* %q, align 8, !tbaa !7\n  %c = load <2 x i16>, <2 x i16> addrspace(1)* %r, align 4, !tbaa !9\n  %d = load <2 x float>, <2 x float> addrspace(1)* %s, align 8, !tbaa !11\n  ret void\n}\n!0 = !{!\"omnipotent char\", !1, i64 0}\n!1 = !{!\"Simple C++ TBAA\"}\n!4 = !{!\"long\", !0, i64 0}\n!5 = !{!4, !4, i64 0}\n!6 = !{!\"any pointer\", !0, i64 0}\n!7 = !{!6, !6, i64 0}\n!8 = !{!\"half\", !0, i64 0}\n!9 = !{!8, !8, i64 0}\n!10 = !{!\"float\", !0, i64 0}\n!11 = !{!10, !10, i64 0}\n";
+        let out = vector_access_tbaa(ir);
+        // `long` on `<2 x i32>` and `any pointer` on `<4 x half>` stay; `half` on `<2 x i16>` and `float` on
+        // `<2 x float>` become `omnipotent char` (a new access tag, !12)
+        assert!(out.contains("align 8, !tbaa !5\n"), "{out}");
+        assert!(out.contains("align 8, !tbaa !7\n"), "{out}");
+        assert!(out.contains("%c = load <2 x i16>, <2 x i16> addrspace(1)* %r, align 4, !tbaa !12\n"), "{out}");
+        assert!(out.contains("%d = load <2 x float>, <2 x float> addrspace(1)* %s, align 8, !tbaa !12\n"), "{out}");
+        assert!(out.contains("!12 = !{!0, !0, i64 0}"), "{out}");
+    }
 }
 
 /// Xcode's front end declares a scalar conversion as it emits the function that
