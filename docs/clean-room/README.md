@@ -161,6 +161,7 @@ fails on.)
 | [momc.md](momc.md) | `momc`: Core Data models' `.mom`s; `mapc` and the version hashes not reproduced |
 | [lzfse.md](lzfse.md) | The streaming LZFSE encoder CoreUI compresses renditions with |
 | [foundation-hashing.md](foundation-hashing.md) | Hash-table orders NIB and property-list writers follow |
+| [metal-parked.md](metal-parked.md) | `metal`: the exactness classes measured and parked, with their causes and sizes |
 
 ## Result
 
