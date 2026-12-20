@@ -45,7 +45,12 @@ intrinsics included, as Apple's Metal compiler does (LLVM 15 skips calls already
 ValueTracking from proving a phi a power of two by its recurrence, which Apple's doesn't (so `x % k` stays a urem).
 `tests/inline-nounwind.ll` and `tests/no-pow2-recurrence.ll` check both settings.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the eight patches and the LLVM tools `metal` and `metallib`
+`llvm-icmp-invert-one-use.patch` is ours too, under a hidden opt option `metal` passes: InstCombine inverts an
+integer compare with a non-canonical predicate (and adjusts its branches and selects) only when it has one use, as
+Apple's Metal compiler does; LLVM 15 inverts it whatever its number of uses. `tests/icmp-invert-one-use.ll` checks
+both settings.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the nine patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
