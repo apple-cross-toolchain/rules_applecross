@@ -3,7 +3,7 @@
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
 # CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs,
 # llvm-air-address-space-aa.patch's disjoint address spaces, llvm-inline-nounwind-every-call.patch's inlined calls and
-# llvm-no-pow2-recurrence.patch's urems.
+# llvm-no-pow2-recurrence.patch's urems and llvm-icmp-invert-one-use.patch's compares.
 # build.sh runs it.
 set -euo pipefail
 clang=${1:?usage: check.sh CLANG}
@@ -108,6 +108,19 @@ for mode in on off; do
   u=$(printf '%s\n' "$ll" | grep -c ' = urem i32 %x, %k' || true)
   if { [ "$mode" = on ] && [ "$u" != 1 ]; } || { [ "$mode" = off ] && [ "$u" != 0 ]; }; then
     echo "check.sh: value-tracking-no-pow2-recurrence ($mode): $u urems" >&2
+    printf '%s\n' "$ll" >&2
+    exit 1
+  fi
+done
+# a non-canonical compare with two uses: kept sge with the option, inverted to slt without it; one with one use is
+# inverted either way
+for mode in on off; do
+  flag=(); [ "$mode" = on ] && flag=(-instcombine-icmp-invert-one-use)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes=instcombine "$here/icmp-invert-one-use.ll")
+  two=$(printf '%s\n' "$ll" | grep -oE 'icmp (sge|slt) i32 %a, %b' || true)
+  one=$(printf '%s\n' "$ll" | grep -cE 'icmp sgt i32 %a, %b' || true)
+  if { [ "$mode" = on ] && [ "$two" != 'icmp sge i32 %a, %b' ]; } || { [ "$mode" = off ] && [ "$two" != 'icmp slt i32 %a, %b' ]; } || [ "$one" != 1 ]; then
+    echo "check.sh: instcombine-icmp-invert-one-use ($mode): two uses: ${two:-none}; one use inverted: $one" >&2
     printf '%s\n' "$ll" >&2
     exit 1
   fi

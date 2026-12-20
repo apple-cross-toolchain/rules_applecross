@@ -1,0 +1,46 @@
+# llvm-icmp-invert-one-use.patch: under a new hidden opt option, -instcombine-icmp-invert-one-use, which only
+# rules_applecross's metal passes, InstCombine inverts an integer compare with a non-canonical predicate (sge, sle,
+# uge, ule, ne) and adjusts its users only when the compare has one use: canonicalizeICmpPredicate leaves a compare
+# with more uses as it is.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport. LLVM 15 (and 16 to 19)
+# (llvm/lib/Transforms/InstCombine/InstCombineCompares.cpp) inverts such a compare whenever all its users can take
+# the inversion (branches swap their successors, selects their operands), whatever its number of uses. Apple's Metal
+# compiler does it only for a compare with one use. Black-box evidence, from the output only: a census of Xcode
+# 27.2's metal output for MLX (macOS 14, rules_applecross's corpus references) counting the non-canonical integer
+# compares whose users could all be inverted, by predicate and number of uses: Xcode keeps 232 ne, 198 sle, 198 sge
+# and 6 ule with two or more uses and none with one, where LLVM 15 kept only 104 ne with two or more; with this
+# option every count matches. E.g. MLX's column reductions' `bool safe = column + n_reads <= reduction_stride;`,
+# which decides two branches, stays `icmp sge` there. Measured on the whole corpus (three targets): +639 functions
+# identical to Xcode's (MLX 627, llama.cpp 12), none fewer; skipping the inversion for every compare instead lost
+# 21,429. No Apple code, binaries' contents or disassembly were used.
+#
+# Sound: it only gives up a canonicalization (a compare and its users stay as written). Off by default, so ordinary
+# IR through this opt keeps LLVM's rule. Applied with `patch -p1` after llvm-no-pow2-recurrence.patch by
+# toolchain/metal_clang/build.sh; tests/icmp-invert-one-use.ll checks both settings.
+--- a/llvm/lib/Transforms/InstCombine/InstCombineCompares.cpp
++++ b/llvm/lib/Transforms/InstCombine/InstCombineCompares.cpp
+@@ -30,6 +30,14 @@
+
+ #define DEBUG_TYPE "instcombine"
+
++// rules_applecross (llvm-icmp-invert-one-use.patch): an integer compare with a
++// non-canonical predicate is inverted (and its users adjusted) only when it has
++// one use, as Apple's Metal pipeline does; for AIR only.
++static cl::opt<bool> ICmpInvertOneUse(
++    "instcombine-icmp-invert-one-use", cl::init(false), cl::Hidden,
++    cl::desc("Invert a non-canonical integer compare's predicate only when "
++             "the compare has one use (for AIR)"));
++
+ // How many times is a select replaced by one of its operands?
+ STATISTIC(NumSel, "Number of select opts");
+
+@@ -5840,6 +5848,8 @@
+   CmpInst::Predicate Pred = I.getPredicate();
+   if (InstCombiner::isCanonicalPredicate(Pred))
+     return nullptr;
++  if (ICmpInvertOneUse && !I.hasOneUse())
++    return nullptr;
+
+   // Can all users be adjusted to predicate inversion?
+   if (!InstCombiner::canFreelyInvertAllUsersOf(&I, /*IgnoredUser=*/nullptr))
