@@ -1,0 +1,59 @@
+# llvm-fmul-no-distribute.patch: under a new hidden opt option, -instcombine-fmul-no-distribute, which only
+# rules_applecross's metal passes, InstCombine doesn't distribute a constant multiply over an add or subtract with a
+# constant: foldFMulReassoc leaves `(X + C1) * C` and `(C1 - X) * C` as written instead of making them
+# `X * C + C * C1` and `C * C1 - X * C`.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport. LLVM 15
+# (llvm/lib/Transforms/InstCombine/InstCombineMulDivRem.cpp) distributes the multiply under fast math (reassoc).
+# Apple's Metal compiler doesn't. Black-box evidence, from outputs only:
+# - Xcode 27.2's metal output for MetalPetal and GPUImage3 (rules_applecross's corpus references) keeps an fmul by a
+#   constant of a single-use fadd or fsub with a constant 68 times for iOS 17 and macOS 14 and 56 for the iOS 17
+#   simulator; LLVM 15 left none. E.g. MetalPetal's sRGB decode, `powr((c + 0.055f) / 1.055f, 2.4f)`, stays
+#   `(c + 0.055) * (1 / 1.055)` there.
+# - Under fast math the two forms round differently, so this changes results. Measured by the Juicebox session on a
+#   Mac's GPU (Apple Paravirtual device, Metal Toolchain 27B47), with our probe q53 (four compute kernels of our own,
+#   among them the sRGB decode above), 25,165,824 float inputs each, compiled for macOS 27.2; outputs differing bit for bit from Xcode's build: 3,686,907, 5,665,313, 19,049,128 and 5,577,832
+#   with LLVM's fold, 0 on every kernel without it.
+# Measured on the whole corpus (three targets) with a prototype of this rule: +43 functions identical to Xcode's
+# (MetalPetal 34, GPUImage3 9), none fewer. No Apple code, binaries' contents or disassembly were used.
+#
+# Sound: it only gives up a reassociation fast math allows. Off by default, so ordinary IR through this opt keeps
+# LLVM's rule. Applied with `patch -p1` after llvm-icmp-invert-one-use.patch by toolchain/metal_clang/build.sh;
+# tests/fmul-no-distribute.ll checks both settings.
+--- a/llvm/lib/Transforms/InstCombine/InstCombineMulDivRem.cpp
++++ b/llvm/lib/Transforms/InstCombine/InstCombineMulDivRem.cpp
+@@ -40,6 +40,14 @@
+ using namespace llvm;
+ using namespace PatternMatch;
+
++// rules_applecross (llvm-fmul-no-distribute.patch): a constant multiply isn't
++// distributed over an add or subtract with a constant, as Apple's Metal
++// pipeline doesn't; for AIR only.
++static cl::opt<bool> FMulNoDistribute(
++    "instcombine-fmul-no-distribute", cl::init(false), cl::Hidden,
++    cl::desc("Don't distribute a constant multiply over an fadd or fsub with "
++             "a constant (for AIR)"));
++
+ /// The specific integer value is used in a context where it is known to be
+ /// non-zero.  If this allows us to simplify the computation, do so and return
+ /// the new operand, otherwise return null.
+@@ -529,7 +537,8 @@
+       // We do not need to match 'fadd C, X' and 'fsub X, C' because they are
+       // canonicalized to 'fadd X, C'. Distributing the multiply may allow
+       // further folds and (X * C) + C2 is 'fma'.
+-      if (match(Op0, m_OneUse(m_FAdd(m_Value(X), m_Constant(C1))))) {
++      if (!FMulNoDistribute &&
++          match(Op0, m_OneUse(m_FAdd(m_Value(X), m_Constant(C1))))) {
+         // (X + C1) * C --> (X * C) + (C * C1)
+         if (Constant *CC1 = ConstantFoldBinaryOpOperands(
+                 Instruction::FMul, C, C1, DL)) {
+@@ -537,7 +546,8 @@
+           return BinaryOperator::CreateFAddFMF(XC, CC1, &I);
+         }
+       }
+-      if (match(Op0, m_OneUse(m_FSub(m_Constant(C1), m_Value(X))))) {
++      if (!FMulNoDistribute &&
++          match(Op0, m_OneUse(m_FSub(m_Constant(C1), m_Value(X))))) {
+         // (C1 - X) * C --> (C * C1) - (X * C)
+         if (Constant *CC1 = ConstantFoldBinaryOpOperands(
+                 Instruction::FMul, C, C1, DL)) {

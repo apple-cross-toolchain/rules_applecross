@@ -3,7 +3,7 @@
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
 # CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs,
 # llvm-air-address-space-aa.patch's disjoint address spaces, llvm-inline-nounwind-every-call.patch's inlined calls and
-# llvm-no-pow2-recurrence.patch's urems and llvm-icmp-invert-one-use.patch's compares.
+# llvm-no-pow2-recurrence.patch's urems and llvm-icmp-invert-one-use.patch's compares and llvm-fmul-no-distribute.patch's multiplies.
 # build.sh runs it.
 set -euo pipefail
 clang=${1:?usage: check.sh CLANG}
@@ -121,6 +121,17 @@ for mode in on off; do
   one=$(printf '%s\n' "$ll" | grep -cE 'icmp sgt i32 %a, %b' || true)
   if { [ "$mode" = on ] && [ "$two" != 'icmp sge i32 %a, %b' ]; } || { [ "$mode" = off ] && [ "$two" != 'icmp slt i32 %a, %b' ]; } || [ "$one" != 1 ]; then
     echo "check.sh: instcombine-icmp-invert-one-use ($mode): two uses: ${two:-none}; one use inverted: $one" >&2
+    printf '%s\n' "$ll" >&2
+    exit 1
+  fi
+done
+# a constant multiply of an add or subtract with a constant: kept as written with the option, distributed without it
+for mode in on off; do
+  flag=(); [ "$mode" = on ] && flag=(-instcombine-fmul-no-distribute)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes=instcombine "$here/fmul-no-distribute.ll")
+  kept=$(printf '%s\n' "$ll" | grep -cE '%m = fmul fast float %[as], ' || true)
+  if { [ "$mode" = on ] && [ "$kept" != 2 ]; } || { [ "$mode" = off ] && [ "$kept" != 0 ]; }; then
+    echo "check.sh: instcombine-fmul-no-distribute ($mode): $kept multiplies kept" >&2
     printf '%s\n' "$ll" >&2
     exit 1
   fi
