@@ -1,0 +1,74 @@
+# llvm-keep-inf-compare.patch: under a new hidden opt option, -instsimplify-keep-inf-compare, which only
+# rules_applecross's metal passes, InstSimplify doesn't fold an equality compare (oeq, une, ueq, one) with an infinity
+# by its operand being known never to be infinite: `y == INFINITY` stays, whatever y is.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport. LLVM 15
+# (llvm/lib/Analysis/InstructionSimplify.cpp) takes the ninf flag of the arithmetic that made y, which fast math sets
+# on all of it, as proof that y is finite, and removes the test. Apple's Metal compiler keeps it, so without this
+# option a shader's guard against overflow vanishes and its results change. Black-box evidence, from outputs only:
+# - Xcode 27.2's metal output for rules_applecross's corpus (macOS 14) has 324 compares with an infinity; LLVM 15 left
+#   6 of them (the rest are in MLX's binary, scan and unary kernels).
+# - Our probe q63 (476 compute kernels of our own: each test of infinity or NaN, on values from arithmetic, math
+#   functions, select, a call, a loop's phi and memory, float and half), built by Xcode 27.2 and by ours and run on a
+#   Mac's GPU (Apple Paravirtual device, macOS 27.0.1) over 256 input pairs each. With LLVM's fold, 60 kernels gave
+#   other results than Xcode's, all of them == or != with an infinity on a computed value; without it, none of the 60.
+#   Xcode keeps the compare even for an integer converted to float.
+# - MLX's LogAddExp(inf, inf), of its float32 kernel run the same way: inf from Xcode's build, NaN with LLVM's fold,
+#   inf without it.
+# - The whole corpus (594 compiles, three targets): 252 more functions of MLX's binary and unary kernels identical to
+#   Xcode's, none fewer anywhere.
+# No Apple code, binaries' contents or disassembly were used.
+#
+# Sound: it only gives up a fold. Off by default, so ordinary IR through this opt keeps LLVM's rule. Applied with
+# `patch -p1` after llvm-fmul-no-distribute.patch by toolchain/metal_clang/build.sh; tests/keep-inf-compare.ll checks
+# both settings.
+--- a/llvm/lib/Analysis/InstructionSimplify.cpp
++++ b/llvm/lib/Analysis/InstructionSimplify.cpp
+@@ -39,6 +39,7 @@
+ #include "llvm/IR/Instructions.h"
+ #include "llvm/IR/Operator.h"
+ #include "llvm/IR/PatternMatch.h"
++#include "llvm/Support/CommandLine.h"
+ #include "llvm/Support/KnownBits.h"
+ #include <algorithm>
+ using namespace llvm;
+@@ -46,6 +47,14 @@
+ 
+ #define DEBUG_TYPE "instsimplify"
+ 
++// rules_applecross (llvm-keep-inf-compare.patch): an equality compare with an
++// infinity isn't folded by its operand never being one (which a fast-math flag
++// is enough to say), as in Apple's Metal pipeline; for AIR only.
++static cl::opt<bool> KeepInfCompare(
++    "instsimplify-keep-inf-compare", cl::init(false), cl::Hidden,
++    cl::desc("Keep an equality compare of a value with an infinity, even "
++             "when the value is known never to be one (for AIR)"));
++
+ enum { RecursionLimit = 3 };
+ 
+ STATISTIC(NumExpand, "Number of expansions");
+@@ -3967,18 +3976,20 @@
+         }
+       }
+ 
++      // (KeepInfCompare: no fold)
++      bool NeverInf = !KeepInfCompare && isKnownNeverInfinity(LHS, Q.TLI);
+       // LHS == Inf
+-      if (Pred == FCmpInst::FCMP_OEQ && isKnownNeverInfinity(LHS, Q.TLI))
++      if (Pred == FCmpInst::FCMP_OEQ && NeverInf)
+         return getFalse(RetTy);
+       // LHS != Inf
+-      if (Pred == FCmpInst::FCMP_UNE && isKnownNeverInfinity(LHS, Q.TLI))
++      if (Pred == FCmpInst::FCMP_UNE && NeverInf)
+         return getTrue(RetTy);
+       // LHS == Inf || LHS == NaN
+-      if (Pred == FCmpInst::FCMP_UEQ && isKnownNeverInfinity(LHS, Q.TLI) &&
++      if (Pred == FCmpInst::FCMP_UEQ && NeverInf &&
+           isKnownNeverNaN(LHS, Q.TLI))
+         return getFalse(RetTy);
+       // LHS != Inf && LHS != NaN
+-      if (Pred == FCmpInst::FCMP_ONE && isKnownNeverInfinity(LHS, Q.TLI) &&
++      if (Pred == FCmpInst::FCMP_ONE && NeverInf &&
+           isKnownNeverNaN(LHS, Q.TLI))
+         return getTrue(RetTy);
+     }
