@@ -1,6 +1,6 @@
 # Metal: matching Xcode's loop pipeline (LoopRotate + LICM), design
 
-2026-12-20. Status: agreed; investigation (steps 1–3) under way, no patch yet.
+2026-12-20. Status: agreed; investigation (steps 1–3) under way. One finding fixed (thread-memory `this`, below).
 
 ## Why
 
@@ -60,6 +60,20 @@ llama.cpp stack (C); unrolling and vectorization (not yet checked; the census in
 - Behaviours that only pay off together are measured together and shipped as one toolchain release.
 - Time-box: two days for steps 1–3 (probes, census, upstream comparison), then a go/no-go with numbers before
   any patch. If the census shows no behaviour worth ~200 alone or in a small group, stop and park the family.
+
+## Findings so far
+
+- **Unrotated gemv loops (parked):** our `uniform<T>` operators branch in the loop header; a branch-free form
+  rotates all 784 but changes 0 functions, other differences being stacked behind it (see metal-parked.md).
+- **`this` is thread memory (fixed, 2026-12-20):** about 628 MLX reduce functions per target differed only in
+  the out-of-line helper `LoopedElemToLoc<N,…>::next`: Xcode's LICM keeps its `index` and `offset` in registers
+  across the loop (stored once at the exit, the loop rotated); ours stored them every iteration. Not a pass-order
+  difference: our flat `this` may alias the constant `shape`/`strides` it reads, so LICM can't promote. Marking
+  `this` as thread memory for our AIR alias analysis gave Xcode's helper exactly. Since our codegen keeps one
+  flat definition for a method's `thread` and `device` twins, the mark is proven from the calls: a parameter is
+  marked only when every call in the module passes thread memory (an alloca, through GEPs and bitcasts, or a
+  parameter so proven). Gate: MLX +2,826, llama.cpp +6, no decreases. Probe p56 (our own kernels, Xcode's
+  output only) tests it: its out-of-line walker kernels match only with the mark.
 
 ## Risks
 
