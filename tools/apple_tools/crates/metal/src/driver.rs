@@ -35,6 +35,7 @@ const HEADERS: &[(&str, &str)] = &[
     ("__metal_math.h", include_str!("../include/__metal_math.h")),
     ("__metal_textures.h", include_str!("../include/__metal_textures.h")),
     ("__metal_simd.h", include_str!("../include/__metal_simd.h")),
+    ("__metal_packed.h", include_str!("../include/__metal_packed.h")),
     ("TargetConditionals.h", include_str!("../include/TargetConditionals.h")),
     ("simd/simd.h", include_str!("../include/simd/simd.h")),
 ];
@@ -156,7 +157,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // -fmsl-semantics: our clang's MSL rules (toolchain/metal_clang/msl-semantics.patch): a braced list as a
     // vector argument, explicit half <-> bfloat casts
     let base = |c: &mut Command| {
-        c.args(["-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-fno-builtin", "-fno-exceptions", "-Wno-unknown-attributes", "-nostdinc++", "-Xclang", "-fmsl-semantics"]);
+        c.args(["-x", "c++", "-std=c++17", "-target", "spir64", "-ffast-math", "-fno-builtin", "-fno-exceptions", "-Wno-unknown-attributes", "-nostdinc++", "-fdeclspec", "-Xclang", "-fmsl-semantics"]);
     };
     // The AST pass (address spaces as attributes; its errors are address-space
     // checks codegen doesn't have, so they don't stop us).

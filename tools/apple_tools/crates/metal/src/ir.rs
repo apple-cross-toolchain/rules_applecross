@@ -3708,6 +3708,7 @@ define void @partial(float addrspace(3)* %t, float** %pp) {\n  %p = addrspacecas
     fn a_packed_element_is_read_with_no_tbaa() {
         let ir = "%\"struct.metal::__packed\" = type { [3 x float] }\n%struct.V = type { %\"struct.metal::__packed\", float }\ndefine void @f(%struct.V addrspace(1)* %p) {\n  %a = getelementptr inbounds %struct.V, %struct.V addrspace(1)* %p, i64 %i, i32 0, i32 0, i64 2\n  %x = load float, float addrspace(1)* %a, align 4, !tbaa !3, !alias.scope !5\n  %b = getelementptr inbounds %struct.V, %struct.V addrspace(1)* %p, i64 %i, i32 1\n  %y = load float, float addrspace(1)* %b, align 4, !tbaa !3\n  ret void\n}\ndefine void @g(float addrspace(1)* %a) {\n  %x = load float, float addrspace(1)* %a, align 4, !tbaa !3\n  ret void\n}\n";
         let out = unwrap_packed(ir);
+        assert!(unwrap_packed(&ir.replace("!tbaa !3, !alias", "!tbaa.struct !3, !alias")).contains("%x = load float, float addrspace(1)* %a, align 4, !alias.scope !5\n"));
         assert!(out.contains("%x = load float, float addrspace(1)* %a, align 4, !alias.scope !5\n"));
         assert!(out.contains("%y = load float, float addrspace(1)* %b, align 4, !tbaa !3\n"));
         assert!(out.contains("define void @g(float addrspace(1)* %a) {\n  %x = load float, float addrspace(1)* %a, align 4, !tbaa !3\n"));
@@ -3893,7 +3894,7 @@ pub fn unwrap_packed(ir: &str) -> String {
                 if l.starts_with("define ") {
                     function += 1;
                 }
-                match regex!(r"^(\s+%[\w.]+ = load [^,]+, [^,]*\* (%[\w.]+), align \d+), !tbaa !\d+(.*)$").captures(l) {
+                match regex!(r"^(\s+%[\w.]+ = load [^,]+, [^,]*\* (%[\w.]+), align \d+), !tbaa(?:\.struct)? !\d+(.*)$").captures(l) {
                     Some(c) if elements.contains(&(function, c[2].to_string())) => format!("{}{}\n", &c[1], &c[3]),
                     _ => format!("{l}\n"),
                 }
