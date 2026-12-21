@@ -77,7 +77,21 @@ fn public(ir: &str, m: &Module, name: &str, stage: &str, descs: &[String]) -> Ve
             tags.push(tagged(b"VATY", &t));
         }
     }
-    // function constants this function reads, in index order
+    // function constants this function reads, in index order: and those its arguments' predicates are
+    // set from (a constant only an argument is bound on, `use_mode = mode > 1`'s mode: probe q58, 2026-12-21)
+    let pred_inits = {
+        let mut preds = std::collections::BTreeSet::new();
+        let (mut todo, mut seen): (Vec<String>, std::collections::HashSet<String>) = (descs.to_vec(), Default::default());
+        while let Some(r) = todo.pop() {
+            if !seen.insert(r.clone()) {
+                continue;
+            }
+            let n = m.node(&r);
+            preds.extend(regex!(r"@(__metal_implicit_fc_pred_\d+)\b").captures_iter(n).map(|c| c[1].to_string()));
+            todo.extend(regex!(r"![0-9]+").find_iter(n).map(|x| x.as_str().to_string()));
+        }
+        predicate_inits(ir, &preds)
+    };
     let mut cnst = Vec::new();
     for r in m.named.get("air.function_constants").into_iter().flatten() {
         let items = m.items(r);
@@ -91,7 +105,7 @@ fn public(ir: &str, m: &Module, name: &str, stage: &str, descs: &[String]) -> Ve
         let parts: Vec<&str> = cname.split("::").collect();
         let mangled = if parts.len() == 1 { format!("_ZL{}{}", cname.len(), cname) } else { format!("_ZN{}L{}{}E", parts[..parts.len() - 1].iter().map(|p| format!("{}{}", p.len(), p)).collect::<String>(), parts[parts.len() - 1].len(), parts[parts.len() - 1]) };
         let copy = Regex::new(&format!(r"@{}\b", regex::escape(&mangled))).unwrap();
-        if !copy.is_match(body) {
+        if !copy.is_match(body) && !pred_inits.contains(&init) && !pred_inits.contains(&mangled) {
             continue;
         }
         let checked = ir.lines().any(|l| l.contains("air.is_function_constant_defined(") && l.contains(&format!("@{init}")));
@@ -110,6 +124,39 @@ fn public(ir: &str, m: &Module, name: &str, stage: &str, descs: &[String]) -> Ve
         tags.push(tagged(b"CNST", &data));
     }
     block(&tags)
+}
+
+/// The function constants' initializers the static initializer sets `preds` from: what each predicate's
+/// stored value is computed from, back to the loads.
+fn predicate_inits(ir: &str, preds: &std::collections::BTreeSet<String>) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    if preds.is_empty() {
+        return out;
+    }
+    // the static initializers (found directly: MLX's modules are large, and this runs per function)
+    let mut at = 0;
+    while let Some(p) = ir[at..].find("section \"air.static_init\"") {
+        let s = ir[..at + p].rfind("\ndefine ").map_or(0, |d| d + 1);
+        let e = ir[at + p..].find("\n}").map_or(ir.len(), |q| at + p + q + 2);
+        at = e;
+        let f = &ir[s..e];
+        let defs: HashMap<&str, &str> = f.lines().filter_map(|l| regex!(r"^\s*(%[\w.]+) = (.*)$").captures(l).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str()))).collect();
+        for c in regex!(r"store i8 (%[\w.]+), i8 addrspace\(2\)\* @(__metal_implicit_fc_pred_\d+),").captures_iter(f) {
+            if !preds.contains(&c[2]) {
+                continue;
+            }
+            let (mut todo, mut seen) = (vec![c.get(1).unwrap().as_str()], std::collections::HashSet::new());
+            while let Some(v) = todo.pop() {
+                if !seen.insert(v) {
+                    continue;
+                }
+                let Some(d) = defs.get(v) else { continue };
+                out.extend(regex!(r"@([\w.]+)").captures_iter(d).map(|g| g[1].to_string()).filter(|g| !g.starts_with("air.")));
+                todo.extend(regex!(r"%[\w.]+").find_iter(d).map(|x| x.as_str()));
+            }
+        }
+    }
+    out
 }
 
 /// One function's module, as metallib writes it: the function and what it
@@ -302,6 +349,9 @@ impl Split {
     let found = |g: &str| refs.iter().rposition(|r| *r == g).unwrap_or(usize::MAX);
     let mut globals = globals;
     globals.sort_by_key(|g| std::cmp::Reverse(found(g.0.as_deref().unwrap_or(""))));
+    // the arguments' predicates (which the descriptors name) first, in order: probe q58, 2026-12-21
+    let pred = |g: &&(Option<String>, String)| g.0.as_deref().and_then(|n| n.strip_prefix("__metal_implicit_fc_pred_")).and_then(|k| k.parse::<u32>().ok());
+    globals.sort_by_key(|g| pred(g).map_or((1, 0), |k| (0, k)));
     for (_, t) in globals {
         // metallib internalises the function constants' initialisers
         out += &t.replace("linkonce_odr hidden local_unnamed_addr ", "internal unnamed_addr ").replace("linkonce_odr hidden ", "internal ");
@@ -604,4 +654,23 @@ pub fn with_library(ir: &str, lib: &str) -> String {
     let groups_end = regex!(r"(?m)^attributes #\d+ = [^\n]*\n").find_iter(&out).last().map(|m| m.end()).unwrap_or(out.len());
     out.insert_str(groups_end, &added_groups);
     out
+}
+
+#[cfg(test)]
+mod predicate_tests {
+    use super::predicate_inits;
+
+    #[test]
+    fn a_predicate_is_set_from_the_constants_its_value_is_computed_from() {
+        // probe q58: `use_mode = mode > 1`, and a constant only an argument is bound on
+        let ir = "define internal void @_GLOBAL__sub_I_q() #0 section \"air.static_init\" {\n  %1 = load i8, i8 addrspace(2)* @_Z1a.MTL_FC_INIT_0_b, align 1\n  store i8 %1, i8 addrspace(2)* @_ZL1a, align 1\n  %2 = load i32, i32 addrspace(2)* @_Z4mode.MTL_FC_INIT_3_i, align 4\n  %3 = icmp sgt i32 %2, 1\n  %4 = zext i1 %3 to i8\n  %5 = tail call i8 @air.normalize_function_constant_predicate.i8(i8 %1)\n  store i8 %5, i8 addrspace(2)* @__metal_implicit_fc_pred_0, align 1\n  %6 = tail call i8 @air.normalize_function_constant_predicate.i8(i8 %4)\n  store i8 %6, i8 addrspace(2)* @__metal_implicit_fc_pred_1, align 1\n  ret void\n}\n";
+        let one = |p: &str| {
+            let mut v: Vec<String> = predicate_inits(ir, &[p.to_string()].into_iter().collect()).into_iter().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(one("__metal_implicit_fc_pred_0"), vec!["_Z1a.MTL_FC_INIT_0_b"]);
+        assert_eq!(one("__metal_implicit_fc_pred_1"), vec!["_Z4mode.MTL_FC_INIT_3_i"]);
+        assert!(predicate_inits(ir, &Default::default()).is_empty());
+    }
 }

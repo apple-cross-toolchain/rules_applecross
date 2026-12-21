@@ -32,6 +32,8 @@ pub struct Inputs<'a, 'b> {
     /// Function constants the module declares, and their source order.
     pub constants: &'b [ConstantEntry],
     pub constant_order: &'b [String],
+    /// The constants arguments are bound on, in order of first use (predicate K is the Kth).
+    pub predicates: &'b [String],
     pub samplers: usize,
 }
 
@@ -48,7 +50,7 @@ pub fn to_air(ir: &str, x: &Inputs) -> Result<String, String> {
     ir = ir.replace("!\"_Float16\"", "!\"half\"");
     // clang's own named metadata goes; its numbered nodes (TBAA etc.) are renumbered after ours
     ir = regex!(r"(?m)^!(llvm\.module\.flags|llvm\.ident|opencl\.\w+) = .*\n").replace_all(&ir, "").to_string();
-    let mut d = Descriptors { types: x.types, air, md: Md::default() };
+    let mut d = Descriptors { types: x.types, air, md: Md::default(), predicates: x.predicates, predicate_nodes: Default::default() };
     let mut flags = vec![
         d.md.add("!{i32 2, !\"SDK Version\", [2 x i32] [i32 27, i32 2]}".into()),
         d.md.add("!{i32 1, !\"wchar_size\", i32 4}".into()),

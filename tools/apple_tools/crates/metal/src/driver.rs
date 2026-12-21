@@ -242,6 +242,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     text = ir::direct_returns(&text);
     let (t, constants) = ir::function_constants(&text);
     text = t;
+    text = ir::fc_predicates(&text);
     text = ir::order_constants(&text, &code.constants.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
     text = ir::samplers(&text, &code.samplers, air);
     let entries: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
@@ -284,6 +285,9 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     text = ir::vector_tbaa(&text, &types.tbaa_struct_fields());
     text = ir::handle_tbaa(&text);
     text = ir::user_scalar_conversions(&text);
+    // (after the ABI's lowering, which makes the entry points)
+    let predicated: Vec<String> = program.functions.iter().filter(|f| f.params.iter().any(|p| p.attrs.iter().any(|a| a.starts_with("function_constant(")))).map(|f| f.name.clone()).collect();
+    text = ir::predicate_declaration(&text, &predicated);
     text = intrinsics::apply(&text);
     let step = |input: &str, name: &str, passes: &[&str]| -> Result<String, String> {
         let i = tmp.0.join(format!("{name}.in.ll"));
@@ -366,6 +370,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     let scoped = ir::xcode_alias_scopes(&ir::tag_user_calls(&ir::thread_pointer_params(&text, &entries), &home), &entries);
     let o2b_in = if ir::constant_memory_immutable(&text) { ir::constant_tbaa(&intrinsics::apply(&ir::constant_loads_invariant(&scoped))) } else { intrinsics::apply(&scoped) };
     text = step(&o2b_in, "o2b", &[O2.1.as_str(), "-assume-default-is-flat-addrspace", "-enable-noalias-to-md-conversion=false"])?;
+    text = ir::predicate_init_attrs(&text);
     drop(o2b_in);
     // (the explicit thread parameters' mark, for the alias analysis, has done its work)
     text = text.replace(" \"air-thread\"", "");
@@ -398,6 +403,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
             source_name: &o.source.to_string_lossy(),
             constants: &constants,
             constant_order: &order,
+            predicates: &code.predicates,
             samplers: code.samplers.len(),
         },
     )?;
@@ -451,6 +457,32 @@ pub fn compile_library(llvm_bin: &Path, target: &Target) -> Result<String, Strin
     Ok(compile(&o)?.ir)
 }
 
+/// `llvm.compiler.used` naming only the argument predicates the module's metadata names (none: it goes).
+fn own_predicates(ir: &str) -> String {
+    let re = regex::Regex::new(r"(?m)^@llvm\.compiler\.used = appending global \[\d+ x i8\*\] \[(.*)\], section .*\n").unwrap();
+    let Some(c) = re.captures(ir) else { return ir.to_string() };
+    let (node_ref, pred) = (regex::Regex::new(r"![0-9]+").unwrap(), regex::Regex::new(r"@(__metal_implicit_fc_pred_\d+)\b").unwrap());
+    // (the text keeps every node: those its stage list reaches)
+    let nodes: std::collections::HashMap<&str, &str> = regex::Regex::new(r"(?m)^(![0-9]+) = (.*)$").unwrap().captures_iter(ir).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
+    let mut todo: Vec<&str> = regex::Regex::new(r"(?m)^!air\.(?:kernel|vertex|fragment) = (.*)$").unwrap().captures_iter(ir).flat_map(|c| node_ref.find_iter(c.get(1).unwrap().as_str()).map(|m| m.as_str()).collect::<Vec<_>>()).collect();
+    let (mut seen, mut named) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    while let Some(n) = todo.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        let Some(body) = nodes.get(n) else { continue };
+        named.extend(pred.captures_iter(body).map(|c| c[1].to_string()));
+        todo.extend(node_ref.find_iter(body).map(|m| m.as_str()));
+    }
+    let keep: Vec<&str> = c[1].split(", i8* ").map(|e| e.trim_start_matches("i8* ")).filter(|e| pred.captures(e).is_some_and(|p| named.contains(&p[1]))).collect();
+    let line = if keep.is_empty() {
+        String::new()
+    } else {
+        format!("@llvm.compiler.used = appending global [{} x i8*] [{}], section \"llvm.metadata\"\n", keep.len(), keep.iter().map(|e| format!("i8* {e}")).collect::<Vec<_>>().join(", "))
+    };
+    re.replace(ir, regex::NoExpand(&line)).to_string()
+}
+
 pub fn assemble(llvm_bin: &Path, ir: &str) -> Result<Vec<u8>, String> {
     let tmp = scratch()?;
     let (ll, bc) = (tmp.0.join("f.ll"), tmp.0.join("f.bc"));
@@ -458,6 +490,9 @@ pub fn assemble(llvm_bin: &Path, ir: &str) -> Result<Vec<u8>, String> {
     // function constants this function doesn't read: metallib drops their initialisers'
     // stores, as GlobalOpt does (opt takes no AIR triple, so it borrows spir64's)
     if ir.contains("\"air.fc_initializer\"") {
+        // the argument predicates this function's descriptors name (llvm.compiler.used keeps every one;
+        // metallib keeps the function's own: probe q58, 2026-12-21)
+        let ir = &own_predicates(ir);
         let triple = regex::Regex::new(r#"(?m)^target triple = "(.*)""#).unwrap().captures(ir).map(|c| c[1].to_string()).unwrap_or_default();
         std::fs::write(&ll, ir.replacen(&format!("target triple = \"{triple}\""), "target triple = \"spir64-unknown-unknown\"", 1)).map_err(|e| e.to_string())?;
         let opt_ll = tmp.0.join("f.opt.ll");
@@ -487,4 +522,21 @@ pub fn disassemble(llvm_bin: &Path, air: &Path) -> Result<String, String> {
 /// The LLVM 15 tools: `--llvm-bin`, else $METAL_LLVM_BIN.
 pub fn llvm_bin(flag: Option<String>) -> Result<PathBuf, String> {
     flag.or_else(|| std::env::var("METAL_LLVM_BIN").ok()).map(PathBuf::from).ok_or_else(|| "the LLVM 15 tools: pass --llvm-bin DIR or set METAL_LLVM_BIN".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_function_module_keeps_only_its_own_predicates() {
+        let used = "@llvm.compiler.used = appending global [2 x i8*] [i8* addrspacecast (i8 addrspace(2)* @__metal_implicit_fc_pred_0 to i8*), i8* addrspacecast (i8 addrspace(2)* @__metal_implicit_fc_pred_1 to i8*)], section \"llvm.metadata\"\n";
+        // the text keeps every node: the stage list reaches pred_1's alone
+        let ir = format!("{used}\n!air.kernel = !{{!0}}\n!0 = !{{void ()* @k, !1}}\n!1 = !{{!2}}\n!2 = !{{i32 0, !\"air.function_constant\", !3}}\n!3 = !{{i8 addrspace(2)* @__metal_implicit_fc_pred_1, !\"bool\", !\"b\"}}\n!4 = !{{i8 addrspace(2)* @__metal_implicit_fc_pred_0, !\"bool\", !\"a\"}}\n");
+        let out = own_predicates(&ir);
+        assert!(out.contains("@llvm.compiler.used = appending global [1 x i8*] [i8* addrspacecast (i8 addrspace(2)* @__metal_implicit_fc_pred_1 to i8*)], section \"llvm.metadata\"\n"), "{out}");
+        // none named: it goes
+        let out = own_predicates(&format!("{used}\n!air.kernel = !{{!0}}\n!0 = !{{void ()* @k}}\n"));
+        assert!(!out.contains("llvm.compiler.used"), "{out}");
+    }
 }
