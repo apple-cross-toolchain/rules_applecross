@@ -2798,8 +2798,15 @@ pub fn vector_tbaa(ir: &str, structs: &[Vec<(u32, u32, Option<String>)>]) -> Str
         if found.iter().any(|f| f != first) || fields.iter().zip(first).any(|((t, _), e)| *t == char_id && e.is_none()) {
             continue;
         }
+        // (a vector field keeps `omnipotent char` unless the module reads into it through this struct:
+        // an access tag on this node at its offset, as `s.v.x` gives; Xcode's GPUImage3 and MetalPetal
+        // uniforms, read as whole vectors, keep it, 2026-12-21)
+        let accessed: BTreeSet<u32> = Regex::new(&format!(r"(?m)^!\d+ = !\{{!{}, !\d+, i64 (\d+)\}}$", &c[1])).unwrap().captures_iter(&ir).filter_map(|a| a[1].parse().ok()).collect();
         let mut parts = Vec::new();
         for ((t, off), elem) in fields.iter().zip(first) {
+            // (anywhere in the field: up to the next field, or a float4's 16 bytes for the last)
+            let end = fields.iter().map(|f| f.1).filter(|o| o > off).min().unwrap_or(off + 16);
+            let elem = if accessed.range(*off..end).next().is_some() { elem.clone() } else { None };
             let name = match elem.as_deref() {
                 Some("float") => "float",
                 Some("half") => "half",
@@ -3371,12 +3378,18 @@ define void @taken(i32* %q) {
     }
 
     #[test]
-    fn struct_type_vector_fields_get_element_types() {
+    fn struct_type_vector_fields_read_through_the_struct_get_element_types() {
         let ir = "!3 = !{!\"omnipotent char\", !4, i64 0}\n!4 = !{!\"Simple C++ TBAA\"}\n!5 = !{!3, !3, i64 0}\n!6 = !{!\"float\", !3, i64 0}\n!7 = !{!\"_ZTS1S\", !6, i64 0, !3, i64 16}\n!8 = !{!\"_ZTS1T\", !3, i64 0}\n";
         // S { float a; float4 b; } has a vector at 16; T { char c; } has none
-        let out = vector_tbaa(ir, &[vec![(0, 4, None), (16, 16, Some("float".into()))]]);
-        assert!(out.contains("!7 = !{!\"_ZTS1S\", !6, i64 0, !6, i64 16}"));
+        let structs = [vec![(0, 4, None), (16, 16, Some("float".into()))]];
+        // b read only as a whole vector (or not at all): it stays char, as Xcode's GPUImage3 uniforms
+        let out = vector_tbaa(ir, &structs);
+        assert!(out.contains("!7 = !{!\"_ZTS1S\", !6, i64 0, !3, i64 16}"), "{out}");
         assert!(out.contains("!8 = !{!\"_ZTS1T\", !3, i64 0}"));
+        // an element of b read through S (`s.b.y`): its element's type
+        let read = format!("{ir}!9 = !{{!7, !6, i64 20}}\n");
+        let out = vector_tbaa(&read, &structs);
+        assert!(out.contains("!7 = !{!\"_ZTS1S\", !6, i64 0, !6, i64 16}"), "{out}");
     }
 
     #[test]
