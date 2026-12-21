@@ -3,7 +3,8 @@
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
 # CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs,
 # llvm-air-address-space-aa.patch's disjoint address spaces, llvm-inline-nounwind-every-call.patch's inlined calls and
-# llvm-no-pow2-recurrence.patch's urems and llvm-icmp-invert-one-use.patch's compares and llvm-fmul-no-distribute.patch's multiplies.
+# llvm-no-pow2-recurrence.patch's urems and llvm-icmp-invert-one-use.patch's compares and llvm-fmul-no-distribute.patch's multiplies and
+# llvm-keep-inf-compare.patch's compares.
 # build.sh runs it.
 set -euo pipefail
 clang=${1:?usage: check.sh CLANG}
@@ -132,6 +133,19 @@ for mode in on off; do
   kept=$(printf '%s\n' "$ll" | grep -cE '%m = fmul fast float %[as], ' || true)
   if { [ "$mode" = on ] && [ "$kept" != 2 ]; } || { [ "$mode" = off ] && [ "$kept" != 0 ]; }; then
     echo "check.sh: instcombine-fmul-no-distribute ($mode): $kept multiplies kept" >&2
+    printf '%s\n' "$ll" >&2
+    exit 1
+  fi
+done
+# an equality compare of a computed value with an infinity: kept with the option, folded without it; one no value passes
+# folds either way
+for mode in on off; do
+  flag=(); [ "$mode" = on ] && flag=(-instsimplify-keep-inf-compare)
+  ll=$("$opt" -S ${flag[@]+"${flag[@]}"} -passes=instsimplify "$here/keep-inf-compare.ll")
+  kept=$(printf '%s\n' "$ll" | grep -cE '%c = fcmp fast (oeq|une) ' || true)
+  never=$(printf '%s\n' "$ll" | grep -c 'fcmp ogt' || true)
+  if { [ "$mode" = on ] && [ "$kept" != 2 ]; } || { [ "$mode" = off ] && [ "$kept" != 0 ]; } || [ "$never" != 0 ]; then
+    echo "check.sh: instsimplify-keep-inf-compare ($mode): $kept compares kept" >&2
     printf '%s\n' "$ll" >&2
     exit 1
   fi

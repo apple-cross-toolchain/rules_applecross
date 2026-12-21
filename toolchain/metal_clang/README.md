@@ -55,7 +55,12 @@ constant multiply over an add or subtract with a constant (`(x + c1) * c` stays 
 Apple's Metal compiler doesn't. Under fast math the two round differently, so it changes results, not just bytes.
 `tests/fmul-no-distribute.ll` checks both settings.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the ten patches and the LLVM tools `metal` and `metallib`
+`llvm-keep-inf-compare.patch` is ours too, under a hidden opt option `metal` passes: InstSimplify doesn't drop
+`y == INFINITY` (or `!=`, or with `-INFINITY`) because y comes from fast-math arithmetic, as Apple's Metal compiler
+doesn't. Dropping it removes a shader's guard against overflow, so it changes results: MLX's `LogAddExp(inf, inf)` came
+out NaN. `tests/keep-inf-compare.ll` checks both settings.
+
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the eleven patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
