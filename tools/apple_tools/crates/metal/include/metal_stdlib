@@ -69,6 +69,16 @@ __MSL_VEC(bool)
 #define __METAL_MEMORY_SCOPE_DEVICE__ 2
 #define __METAL_MEMORY_SCOPE_SYSTEM__ 3
 #define __METAL_MEMORY_SCOPE_SIMDGROUP__ 4
+// what clang makes of a braced list (the packed vectors' constructor takes one)
+namespace std {
+template <class T> class initializer_list {
+  const T *__begin;
+  unsigned long __size;
+public:
+  __attribute__((always_inline)) constexpr const T *begin() const { return __begin; }
+  __attribute__((always_inline)) constexpr unsigned long size() const { return __size; }
+};
+}  // namespace std
 namespace metal {
 template <class T, int N> using __vector = T __attribute__((ext_vector_type(N)));
 template <class T> struct __elem { typedef T type; static constexpr int n = 1; };
@@ -181,9 +191,13 @@ struct __vpart {
     return r;
   }
 };
-// A packed vector converts element by element where it is (no copy), as Xcode's frontend reads one
+// A packed vector is read element by element where it is (no copy), as Xcode's frontend reads one
 template <class V, class T, int N, int... K> __attribute__((always_inline)) constexpr V __unpack(const __packed<T, N> &a, __seq<K...> *) { V r; ((r[K] = (typename __elem<V>::type)a.__e[K]), ...); return r; }
-template <class V, class T, int N> __attribute__((always_inline)) constexpr V __vec(const __packed<T, N> &a) { return __unpack<V>(a, (typename __mkseq<N>::type *)0); }
+template <class V, class T, int N> __attribute__((always_inline)) constexpr V __vec(const __packed<T, N> &a) {
+  if constexpr (__is_same(typename __elem<V>::type, T)) return __unpack<V>(a, (typename __mkseq<N>::type *)0);
+  // to another element type: read as a vector, then converted as one (probe q64 of 2026-12-21)
+  else return __vec<V>(__unpack<__vector<T, N>>(a, (typename __mkseq<N>::type *)0));
+}
 template <class P> __attribute__((always_inline)) auto __vchain(P p) { return p.v; }
 template <class P, class A, class... R> __attribute__((always_inline)) auto __vchain(P p, A a, R... r) { return __vchain(p.put(a), r...); }
 template <class V, class A, class B, class... R> __attribute__((always_inline)) constexpr V __vec(A a, B b, R... r) {
@@ -543,6 +557,8 @@ template <class T, int N> using vec = T __attribute__((ext_vector_type(N)));
 #define ULONG_MAX 18446744073709551615ul
 #define MAXHALF ((half)65504.0f)
 #define INFINITY __builtin_inff()
+#define HUGE_VALF __builtin_inff()
+#define HUGE_VALH ((half)__builtin_inff())
 
 // numeric_limits (MSL specification, metal_types; the values are those of the C++ <limits>
 // contract for each type's IEEE 754-2019 format or integer width, and bfloat's: 8 significand
@@ -597,6 +613,22 @@ __attribute__((always_inline)) inline bool isnan(bfloat x) { return (__builtin_b
 __attribute__((always_inline)) inline bool isinf(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7fff) == (ushort)0x7f80; }
 __attribute__((always_inline)) inline bool isfinite(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x7f80) != (ushort)0x7f80; }
 __attribute__((always_inline)) inline bool signbit(bfloat x) { return (__builtin_bit_cast(ushort, x) & (ushort)0x8000) != 0; }
+
+// isfinite and signbit of vectors, isnormal (an exponent neither all zeros nor all ones), isordered and isunordered
+#define __MSL_CLASSIFY(T, U, EXP, LOW, SIGN) \
+  __attribute__((always_inline)) inline bool isnormal(T x) { return (U)((__builtin_bit_cast(U, x) & (U)EXP) - (U)LOW) < (U)(EXP - LOW); } \
+  __attribute__((always_inline)) inline bool isordered(T x, T y) { return !isnan(x) && !isnan(y); } \
+  __attribute__((always_inline)) inline bool isunordered(T x, T y) { return isnan(x) || isnan(y); } \
+  __MSL_CLASSIFY_N(T, U, EXP, LOW, SIGN, 2) __MSL_CLASSIFY_N(T, U, EXP, LOW, SIGN, 3) __MSL_CLASSIFY_N(T, U, EXP, LOW, SIGN, 4)
+#define __MSL_CLASSIFY_N(T, U, EXP, LOW, SIGN, N) \
+  __attribute__((always_inline)) inline __vector<bool, N> isfinite(T##N x) { return (__builtin_bit_cast(U##N, x) & (U)EXP) != (U)EXP; } \
+  __attribute__((always_inline)) inline __vector<bool, N> signbit(T##N x) { return (__builtin_bit_cast(U##N, x) & (U)SIGN) != (U)0; } \
+  __attribute__((always_inline)) inline __vector<bool, N> isnormal(T##N x) { return ((__builtin_bit_cast(U##N, x) & (U)EXP) - (U)LOW) < (U)(EXP - LOW); } \
+  __attribute__((always_inline)) inline __vector<bool, N> isordered(T##N x, T##N y) { return !isnan(x) && !isnan(y); } \
+  __attribute__((always_inline)) inline __vector<bool, N> isunordered(T##N x, T##N y) { return isnan(x) || isnan(y); }
+__MSL_CLASSIFY(float, uint, 0x7f800000u, 0x00800000u, 0x80000000u) __MSL_CLASSIFY(half, ushort, 0x7c00, 0x0400, 0x8000)
+#undef __MSL_CLASSIFY
+#undef __MSL_CLASSIFY_N
 
 // Apple's math builtins by their internal spellings (MLX's bf16 headers call
 // them): a flag of 3 is precise, anything else fast (probes of 2026-12-07:
@@ -919,16 +951,11 @@ template <class T, unsigned long N> struct array {
   __attribute__((always_inline)) T &operator[](int i) { return __e[i]; }
   __attribute__((always_inline)) const T &operator[](int i) const { return __e[i]; }
 };
-template <class T, int N> struct __packed {
-  T __e[N];
-  __attribute__((always_inline)) T &operator[](int i) { return __e[i]; }
-  __attribute__((always_inline)) T operator[](int i) const { return __e[i]; }
-  template <int... I> __attribute__((always_inline)) __vector<T, N> unpack(__seq<I...> *) const { __vector<T, N> v; ((v[I] = __e[I]), ...); return v; }
-  __attribute__((always_inline)) operator __vector<T, N>() const { return unpack((typename __mkseq<N>::type *)0); }
-};
+#include "__metal_packed.h"
 }  // namespace metal
 #define __MSL_PACKED(T) typedef metal::__packed<T, 2> packed_##T##2; typedef metal::__packed<T, 3> packed_##T##3; typedef metal::__packed<T, 4> packed_##T##4;
 __MSL_PACKED(float) __MSL_PACKED(half) __MSL_PACKED(int) __MSL_PACKED(uint) __MSL_PACKED(short) __MSL_PACKED(ushort) __MSL_PACKED(char) __MSL_PACKED(uchar)
+__MSL_PACKED(long) __MSL_PACKED(ulong) __MSL_PACKED(bfloat) __MSL_PACKED(bool)
 
 // ---- textures and samplers: opaque handles, as in AIR.
 struct _sampler_t;
