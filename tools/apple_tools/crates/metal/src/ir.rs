@@ -519,6 +519,90 @@ pub fn function_constants(ir: &str) -> (String, Vec<ConstantEntry>) {
     (ir, entries)
 }
 
+/// The predicates of arguments bound on a function constant (rewrite's `__msl_fcpred_K`) as Xcode
+/// names them, kept (with their static initializer's stores) by `llvm.compiler.used`: probe q58, 2026-12-21.
+pub fn fc_predicates(ir: &str) -> String {
+    let re = regex!(r"@_ZL\d+__msl_fcpred_(\d+)\b");
+    if !re.is_match(ir) {
+        return ir.to_string();
+    }
+    let ir = re.replace_all(ir, "@__metal_implicit_fc_pred_$1").to_string();
+    // (Xcode's stores to them carry no TBAA)
+    let ir = regex!(r"(store [^\n]*@__metal_implicit_fc_pred_\d+, align \d+), !tbaa ![0-9]+").replace_all(&ir, "$1").to_string();
+    let preds: Vec<String> = regex!(r"(?m)^@(__metal_implicit_fc_pred_\d+) = ").captures_iter(&ir).map(|c| c[1].to_string()).collect();
+    let used = format!(
+        "@llvm.compiler.used = appending global [{} x i8*] [{}], section \"llvm.metadata\"\n",
+        preds.len(),
+        preds.iter().map(|p| format!("i8* addrspacecast (i8 addrspace(2)* @{p} to i8*)")).collect::<Vec<_>>().join(", ")
+    );
+    // after the module's last global
+    let at = regex!(r"(?m)^@[^\n]*\n").find_iter(&ir).last().map(|m| m.end()).unwrap_or(0);
+    let mut ir = ir;
+    ir.insert_str(at, &used);
+    ir
+}
+
+/// The predicates' intrinsic declared after the first entry point with a predicated argument
+/// (`preds`: those entry points), as Xcode's front end declares it: probe q58, 2026-12-21.
+pub fn predicate_declaration(ir: &str, preds: &[String]) -> String {
+    let decl = regex!(r"(?m)^(?:; Function Attrs: [^\n]*\n)?declare [^\n]*@air\.normalize_function_constant_predicate\.i8\([^\n]*\n\n?");
+    let Some(d) = decl.find(ir) else { return ir.to_string() };
+    let text = d.as_str().trim_end_matches('\n').to_string() + "\n";
+    let mut rest = ir.to_string();
+    rest.replace_range(d.range(), "");
+    let fns = crate::text::functions(&rest);
+    let name_of = |s: usize| regex!(r#"^define [^@\n]*@("?[\w.$]+"?)\("#).captures(&rest[s..]).map(|c| c[1].trim_matches('"').to_string()).unwrap_or_default();
+    let Some(&(_, e)) = fns.iter().find(|(s, _)| preds.contains(&name_of(*s))) else { return ir.to_string() };
+    // (e: the function's end, its closing brace's line)
+    let at = rest[e..].find('\n').map_or(rest.len(), |p| e + p + 1);
+    rest.insert_str(at, &format!("\n{text}"));
+    rest
+}
+
+/// A static initializer that sets argument predicates is neither `writeonly` nor `norecurse` in
+/// Xcode's output (whether or not its loads of the constants were forwarded): every such initializer
+/// of the corpus's references, 2026-12-21; those setting none are both, as ours.
+pub fn predicate_init_attrs(ir: &str) -> String {
+    let Some(f) = crate::text::functions(ir).into_iter().find(|(s, e)| ir[*s..*e].contains("section \"air.static_init\"") && ir[*s..*e].contains("@__metal_implicit_fc_pred_")) else { return ir.to_string() };
+    let Some(c) = regex!(r"^define [^\n]*\) #(\d+) ").captures(&ir[f.0..f.1]) else { return ir.to_string() };
+    let group = c[1].to_string();
+    let Some(def) = Regex::new(&format!(r"(?m)^attributes #{group} = \{{ (.*) \}}$")).unwrap().captures(ir).map(|c| c[1].to_string()) else { return ir.to_string() };
+    // (split at spaces outside quotes)
+    let mut all: Vec<String> = vec![String::new()];
+    let mut quoted = false;
+    for ch in def.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                all.last_mut().unwrap().push(ch);
+            }
+            ' ' if !quoted => all.push(String::new()),
+            _ => all.last_mut().unwrap().push(ch),
+        }
+    }
+    let kept: Vec<&str> = all.iter().map(String::as_str).filter(|a| !a.is_empty() && *a != "writeonly" && *a != "norecurse").collect();
+    if kept.len() == all.iter().filter(|a| !a.is_empty()).count() {
+        return ir.to_string();
+    }
+    // its own group (others may share this one)
+    let next = regex!(r"(?m)^attributes #(\d+) = ").captures_iter(ir).filter_map(|c| c[1].parse::<u32>().ok()).max().map_or(0, |m| m + 1);
+    let head_end = f.0 + ir[f.0..].find('\n').unwrap_or(f.1 - f.0);
+    let head = ir[f.0..head_end].replacen(&format!(") #{group} "), &format!(") #{next} "), 1);
+    let mut out = format!("{}{}{}", &ir[..f.0], head, &ir[head_end..]);
+    // (its attributes comment, if any)
+    if let Some(p) = out[..f.0].rfind("; Function Attrs: ").filter(|p| !out[*p..f.0].trim_end().contains('\n')) {
+        let line_end = p + out[p..].find('\n').unwrap();
+        let attrs: Vec<&str> = out[p + 18..line_end].split(' ').filter(|a| *a != "writeonly" && *a != "norecurse").collect();
+        let line = format!("; Function Attrs: {}", attrs.join(" "));
+        out.replace_range(p..line_end, &line);
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out += &format!("attributes #{next} = {{ {} }}\n", kept.join(" "));
+    out
+}
+
 /// The function constants' globals in Xcode's order: each constant (in the source's order)
 /// with its initializer right after it, and after them the program-scope constants the
 /// static initializer sets (`has_opt = is_function_constant_defined(...)`).
@@ -544,7 +628,9 @@ pub fn order_constants(ir: &str, order: &[String]) -> String {
             }
         }
     }
-    let late: Vec<&str> = lines.iter().copied().filter(|l| global(l).is_some_and(|g| set_by_init.contains(&g) && !block.contains(l))).collect();
+    let mut late: Vec<&str> = lines.iter().copied().filter(|l| global(l).is_some_and(|g| set_by_init.contains(&g) && !block.contains(l))).collect();
+    // the arguments' predicates first (probe q58, 2026-12-21)
+    late.sort_by_key(|l| !l.starts_with("@__metal_implicit_fc_pred_"));
     if block.is_empty() {
         return ir.to_string();
     }
@@ -3065,6 +3151,37 @@ pub fn coherent_accesses(ir: &str, coherent: &[(String, usize, String, bool)]) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_initializer_setting_predicates_is_neither_writeonly_nor_norecurse() {
+        let ir = "; Function Attrs: nofree norecurse nounwind writeonly\ndefine internal void @_GLOBAL__sub_I_x() #0 section \"air.static_init\" {\n  store i8 1, i8 addrspace(2)* @__metal_implicit_fc_pred_0, align 1\n  ret void\n}\n\ndefine void @k() #0 {\n  ret void\n}\n\nattributes #0 = { nofree norecurse nounwind writeonly \"frame-pointer\"=\"all\" }\n";
+        let out = predicate_init_attrs(ir);
+        assert!(out.contains("; Function Attrs: nofree nounwind\ndefine internal void @_GLOBAL__sub_I_x() #1 section"), "{out}");
+        assert!(out.contains("define void @k() #0 {") && out.contains("attributes #1 = { nofree nounwind \"frame-pointer\"=\"all\" }\n"), "{out}");
+        // none set: as it was
+        let none = ir.replace("@__metal_implicit_fc_pred_0", "@_ZL1a");
+        assert_eq!(predicate_init_attrs(&none), none);
+    }
+
+    #[test]
+    fn predicates_named_as_xcode_kept_by_compiler_used() {
+        let ir = "@_ZL1a = internal addrspace(2) global i8 undef, align 1\n@_ZL14__msl_fcpred_0 = internal addrspace(2) global i8 0, align 1\n@_ZL14__msl_fcpred_1 = internal addrspace(2) global i8 0, align 1\n\ndefine internal void @__cxx_global_var_init() {\n  %c = call i8 @air.normalize_function_constant_predicate.i8(i8 1)\n  store i8 %c, i8 addrspace(2)* @_ZL14__msl_fcpred_0, align 1, !tbaa !3\n  ret void\n}\n";
+        let out = fc_predicates(ir);
+        assert!(!out.contains("__msl_fcpred"), "{out}");
+        assert!(out.contains("store i8 %c, i8 addrspace(2)* @__metal_implicit_fc_pred_0, align 1\n"), "{out}");
+        assert!(out.contains("@__metal_implicit_fc_pred_1 = internal addrspace(2) global i8 0, align 1\n@llvm.compiler.used = appending global [2 x i8*] [i8* addrspacecast (i8 addrspace(2)* @__metal_implicit_fc_pred_0 to i8*), i8* addrspacecast (i8 addrspace(2)* @__metal_implicit_fc_pred_1 to i8*)], section \"llvm.metadata\"\n"), "{out}");
+        assert_eq!(fc_predicates("@x = global i8 0\n"), "@x = global i8 0\n");
+    }
+
+    #[test]
+    fn the_predicate_intrinsic_is_declared_after_the_first_predicated_entry_point() {
+        let ir = "define void @a() {\n  ret void\n}\n\ndefine void @b() {\n  ret void\n}\n\n; Function Attrs: nounwind\ndeclare i8 @air.normalize_function_constant_predicate.i8(i8) #1\n\ndefine internal void @_GLOBAL__sub_I_x() {\n  ret void\n}\n";
+        let out = predicate_declaration(ir, &["b".to_string()]);
+        let (b, d, g) = (out.find("@b()").unwrap(), out.find("declare i8 @air.normalize").unwrap(), out.find("@_GLOBAL__sub_I_x").unwrap());
+        assert!(b < d && d < g, "{out}");
+        assert!(out.contains("}\n\n; Function Attrs: nounwind\ndeclare i8 @air.normalize_function_constant_predicate.i8(i8) #1\n\ndefine internal"), "{out}");
+        assert_eq!(predicate_declaration(ir, &[]), ir);
+    }
+
     use super::*;
 
     #[test]

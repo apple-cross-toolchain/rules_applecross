@@ -36,6 +36,8 @@ pub struct Rewritten {
     pub checked: BTreeSet<String>,
     /// Constexpr sampler states, in source order.
     pub samplers: Vec<u64>,
+    /// The constants arguments are bound on (`[[buffer(n), function_constant(c)]]`), in order of first use.
+    pub predicates: Vec<String>,
 }
 
 macro_rules! regex {
@@ -408,10 +410,25 @@ fn function_constants(src: &str, r: &mut Rewritten) -> Result<String, String> {
         r.checked.insert(c[1].to_string());
     }
     let consts = r.constants.clone();
-    Ok(replace_all(&s, defined, |c| match consts.iter().find(|k| k.name == c[1]) {
+    let mut out = replace_all(&s, defined, |c| match consts.iter().find(|k| k.name == c[1]) {
         Some(k) => format!("metal::__air_is_function_constant_defined(&__msl_fcinit_{}_{})", k.index, k.name),
         None => c[0].to_string(),
-    }))
+    });
+    // an argument bound only when a constant is true: Xcode gives each such constant (in order of first
+    // use) a predicate the static initializer sets, after the constants, to the constant normalized, and
+    // names it in the argument's descriptor: probe q58, 2026-12-21
+    for c in regex!(r#"__MSL_ATTR\("msl:function_constant\(\s*(\w+)\s*\)"\)"#).captures_iter(&s) {
+        if !c[1].chars().all(|ch| ch.is_ascii_digit()) && !r.predicates.iter().any(|p| p == &c[1]) {
+            r.predicates.push(c[1].to_string());
+        }
+    }
+    if !r.predicates.is_empty() {
+        out += "\nextern \"C\" unsigned char __msl_fcpred_normalize(unsigned char) __asm__(\"air.normalize_function_constant_predicate.i8\");\n";
+        for (k, name) in r.predicates.iter().enumerate() {
+            out += &format!("static {AS2} unsigned char __msl_fcpred_{k} = __msl_fcpred_normalize({name});\n");
+        }
+    }
+    Ok(out)
 }
 
 /// An integer constant expression of literals (`300 + 22`, `(1 << 4) | 2`), or None.
@@ -1006,6 +1023,23 @@ fn direct_init_of(src: &str, pattern: &Regex, ctor: impl Fn(&str) -> String) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_predicate_constant_gets_its_predicate_in_order_of_first_use() {
+        // probe q58: `[[buffer(n), function_constant(c)]]`
+        let src = "constant bool a __MSL_ATTR(\"msl:function_constant(0)\");\nconstant bool b __MSL_ATTR(\"msl:function_constant(1)\");\nkernel void k(device float* x __MSL_ATTR(\"msl:function_constant(b)\"), device float* y __MSL_ATTR(\"msl:function_constant( a )\"), device float* z __MSL_ATTR(\"msl:function_constant(b)\")) {}\n";
+        let mut r = Rewritten::default();
+        let out = function_constants(src, &mut r).unwrap();
+        assert_eq!(r.predicates, vec!["b".to_string(), "a".to_string()]);
+        assert!(out.contains("__asm__(\"air.normalize_function_constant_predicate.i8\")"), "{out}");
+        let (p0, p1) = (out.find("__msl_fcpred_0 = __msl_fcpred_normalize(b);").unwrap(), out.find("__msl_fcpred_1 = __msl_fcpred_normalize(a);").unwrap());
+        // after the constants (their static init runs first)
+        assert!(out.find("__msl_fcinit_1_b").unwrap() < p0 && p0 < p1, "{out}");
+        // none without a predicated argument
+        let mut r = Rewritten::default();
+        assert!(!function_constants("constant bool a __MSL_ATTR(\"msl:function_constant(0)\");\n", &mut r).unwrap().contains("__msl_fcpred"));
+        assert!(r.predicates.is_empty());
+    }
+
     use super::*;
 
     #[test]

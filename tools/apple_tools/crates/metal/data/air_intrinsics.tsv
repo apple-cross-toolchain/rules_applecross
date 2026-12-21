@@ -449,6 +449,7 @@ air.mix.v3f16	<3 x half>	<3 x half>, <3 x half>, <3 x half>	mustprogress nofree 
 air.mix.v3f32	<3 x float>	<3 x float>, <3 x float>, <3 x float>	mustprogress nofree nosync nounwind readnone willreturn
 air.mix.v4f16	<4 x half>	<4 x half>, <4 x half>, <4 x half>	mustprogress nofree nosync nounwind readnone willreturn
 air.mix.v4f32	<4 x float>	<4 x float>, <4 x float>, <4 x float>	mustprogress nofree nosync nounwind readnone willreturn
+air.normalize_function_constant_predicate.i8	i8	i8	mustprogress nofree nosync nounwind readnone willreturn
 air.pack.snorm2x16.v2f32	i32	<2 x float>	mustprogress nofree nosync nounwind readnone willreturn
 air.pack.unorm4x8.v4f32	i32	<4 x float>	mustprogress nofree nosync nounwind readnone willreturn
 air.popcount.i16	i16	i16	mustprogress nofree nosync nounwind readnone willreturn

@@ -78,6 +78,9 @@ pub struct Descriptors<'a, 'b> {
     pub types: &'b Types<'a>,
     pub air: (u32, u32),
     pub md: Md,
+    pub predicates: &'b [String],
+    /// Each predicate's node, made at its first use.
+    pub predicate_nodes: std::collections::HashMap<String, String>,
 }
 
 impl<'a, 'b> Descriptors<'a, 'b> {
@@ -245,7 +248,22 @@ impl<'a, 'b> Descriptors<'a, 'b> {
             } else {
                 self.types.size(&tname)?
             };
-            f = vec![format!("i32 {i}"), s("air.buffer")];
+            f = vec![format!("i32 {i}")];
+            // bound only when a function constant is true: the constant's predicate (probe q58, 2026-12-21)
+            if let Some(c) = p.attrs.iter().find_map(|a| regex!(r"^function_constant\(\s*(\w+)\s*\)$").captures(a)) {
+                if let Some(k) = self.predicates.iter().position(|n| *n == c[1]) {
+                    let node = match self.predicate_nodes.get(&c[1]) {
+                        Some(n) => n.clone(),
+                        None => {
+                            let n = self.md.list(&[format!("i8 addrspace(2)* @__metal_implicit_fc_pred_{k}"), s("bool"), s(&c[1])]);
+                            self.predicate_nodes.insert(c[1].to_string(), n.clone());
+                            n
+                        }
+                    };
+                    f.extend([s("air.function_constant"), node]);
+                }
+            }
+            f.push(s("air.buffer"));
             // a reference parameter has its referent's size, in any address space (device, constant or
             // threadgroup), as Xcode gives it: probe q54, 2026-12-20; a pointer has none
             if reference {
