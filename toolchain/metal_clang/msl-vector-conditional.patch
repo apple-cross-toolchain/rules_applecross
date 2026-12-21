@@ -1,0 +1,32 @@
+# msl-vector-conditional.patch: a fourth rule of the Metal Shading Language under -fmsl-semantics (msl-semantics.patch):
+# in `c ? a : b`, of a vector and a class that convert to each other, the class is converted to the vector. Without
+# the flag clang is unchanged.
+#
+# Ours: written for rules_applecross (Apache-2.0), not a backport, and nothing of Apple's. MSL's packed vectors are
+# types of its own and `c ? packed : vector` is a vector; in our stdlib a packed vector is a class that converts to its
+# vector and is made from one, and C++ ([expr.cond]p4) calls the conditional ambiguous. Black-box evidence: our probes
+# q65 and q67 of 2026-12-21 (tern_pv, tern_vp), which Xcode 27.2 compiles with the packed vector on either side; with
+# this rule metal's output for both is the same as Xcode's. No Apple code, binaries' contents or disassembly were used.
+#
+# It only takes effect where clang would report an error. Two classes that convert to each other stay ambiguous.
+# Applied with `patch -p1` after msl-bool-vectors.patch by toolchain/metal_clang/build.sh;
+# tests/msl-vector-conditional.cpp checks both modes.
+--- a/clang/lib/Sema/SemaExprCXX.cpp
++++ b/clang/lib/Sema/SemaExprCXX.cpp
+@@ -6458,6 +6458,16 @@
+     if (TryClassUnification(*this, RHS.get(), LHS.get(), QuestionLoc, HaveR2L, R2LType))
+       return QualType();
+ 
++    // MSL (-fmsl-semantics): of a vector and a class that convert to each
++    // other (a packed vector, in a stdlib that makes it one), the class is
++    // converted: the conditional is a vector whichever side it is on.
++    if (getLangOpts().MSLSemantics && HaveL2R && HaveR2L) {
++      if (RTy->isExtVectorType() && LTy->isRecordType())
++        HaveR2L = false;
++      else if (LTy->isExtVectorType() && RTy->isRecordType())
++        HaveL2R = false;
++    }
++
+     //   If both can be converted, [...] the program is ill-formed.
+     if (HaveL2R && HaveR2L) {
+       Diag(QuestionLoc, diag::err_conditional_ambiguous)
