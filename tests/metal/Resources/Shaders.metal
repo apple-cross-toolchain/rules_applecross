@@ -29,6 +29,20 @@ kernel void fillLocal(device float *data [[buffer(0)]], uint i [[thread_position
     data[i] = local[0] + local[1] + local[2] + local[3];
 }
 
+// Packed vectors as MSL has them: lanes and swizzles read and written, a vector assigned, arithmetic
+// and conditionals with either.
+kernel void packedLanes(device packed_float3 *points [[buffer(0)]], device packed_half4 *colors [[buffer(1)]], constant float3 &offset [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    points[i].xy = points[i].yx * 2.0f;
+    points[i].z += offset.z;
+    points[i] = select(points[i] + offset, offset, isnormal(offset));
+    colors[i] = half4(half3(points[i]), colors[i].a);
+    // (fast math says a computed value is never infinite; the compare stays, as Xcode's: metal_test.py)
+    colors[i].r = colors[i].g == HUGE_VALH ? 1.0h : colors[i].b;
+    // a packed vector on either side of a conditional
+    float3 first = i > 2 ? points[i] : offset, second = i > 2 ? offset : points[i];
+    points[i + 1] = first - second;
+}
+
 struct VertexIn {
     float2 position [[attribute(0)]];
     float2 uv [[attribute(1)]];
