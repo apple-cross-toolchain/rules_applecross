@@ -46,3 +46,44 @@ Counts are differing functions summed over the three targets, on main at 27b6770
 
 - Integer compares with more than one use: Xcode inverts a non-canonical compare only
   when it has one use (`llvm-icmp-invert-one-use.patch`, bf16.10, #608 and #610): +639.
+- Constant multiplies of an add or subtract stay undistributed (`llvm-fmul-no-distribute.patch`, bf16.11, #612 and
+  #615): +43, and a correctness fix.
+- Out-of-line helpers whose pointer is always thread memory (#620): +2,832, most of MLX's reduce.
+- A struct's vector and packed-vector fields are char in its TBAA type node (#622, #624): +102.
+- Compares with an infinity are kept (`llvm-keep-inf-compare.patch`, bf16.12, #623 and #630): +252, and a correctness fix.
+
+## Where the hunt stopped (2026-12-21)
+
+On main at 5fced6b1 (metal-clang bf16.13) these functions are identical to Xcode's, summed over the three targets:
+MLX 41,163, llama.cpp 690, probes 2,892, MetalPetal 261, GPUImage3 207. The gate was 594 compiles with no errors.
+
+The census below was taken just before, after #622, at macOS 14 only: 5,470 functions differed. The fixes since then
+(#623 to #630) made 90 more identical there. The classes overlap, since one function can differ in several ways, so
+the counts don't add up to the total. They are per target, and so not comparable with the table above.
+
+| Class (macOS 14) | Functions | State |
+|---|---|---|
+| Fast-add operand order | 954 | parked, above |
+| Phi order, and the GEPs and bitcasts that move with it | about 510 (377 in MLX quantized) | parked, above |
+| llama.cpp flash attention | 469 | several causes in each function |
+| Metadata or an out-of-line helper only | 438 | scattered, no cause above 200 |
+| Loop shape in MLX gemv and gemv_masked | about 400 | several causes in each function |
+| A `freeze` Xcode has and ours lacks | 156 | as the freeze classes above |
+| A `freeze` ours has and Xcode lacks | 132 | as the freeze classes above |
+| `addrspacecast` placement in MLX steel_conv | about 118 | not investigated |
+| `and` with `icmp eq` against `icmp sgt` | 99 | not investigated |
+| Struct types of one layout sharing a name (Xcode's metallib calls `Abs` `ArcCos`) | 57 differ in nothing else | not investigated |
+| `sext` against `zext` | 48 | not investigated |
+
+Nothing left outside the parked classes has a single cause worth 200 functions, so the search stopped here. The
+largest prize is the loop pipeline ([metal-loop-pipeline.md](metal-loop-pipeline.md)), which phi order, the fast-add order and
+the loop shapes all wait on.
+
+**Results on a GPU.** Different IR doesn't mean different results. The differences known to change a result have been
+fixed: constant multiplies, compares with infinity, half casts (#627), and sums selected on `all()` or `any()` (#604).
+Probe q63, 476 kernels of ours that test infinity and NaN on 256 input pairs each, gives the same results as Xcode's
+build on a Mac's GPU. The functions counted above haven't been compared on a GPU one by one. Fast-add operand order is
+the class to check first if a result ever differs, as the order of a floating-point sum can change its rounding.
+
+**To pick it up again:** run the gate for a baseline, then compare each differing function's own module in the metallibs,
+which is what the function's hash covers, and group the functions by what differs.
