@@ -1,5 +1,5 @@
 #!/bin/bash
-# check.sh CLANG: msl-semantics.patch's rules and msl-bool-vectors.patch's bool vectors, with -fmsl-semantics and without it (ordinary C++, which the
+# check.sh CLANG: msl-semantics.patch's and msl-vector-conditional.patch's rules and msl-bool-vectors.patch's bool vectors, with -fmsl-semantics and without it (ordinary C++, which the
 # patch leaves unchanged), by clang's -verify; the IR of explicit half/bfloat casts; and, with the opt next to
 # CLANG, llvm-mem-intrinsic-attrs.patch's remade calls, llvm-gep-reassociate-inbounds.patch's reassociated GEPs,
 # llvm-air-address-space-aa.patch's disjoint address spaces, llvm-inline-nounwind-every-call.patch's inlined calls and
@@ -12,6 +12,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 cc1=("$clang" -cc1 -triple spir64 -std=c++17)
 "${cc1[@]}" -fsyntax-only -fmsl-semantics -verify=msl "$here/msl-semantics.cpp"
 "${cc1[@]}" -fsyntax-only -verify=cxx "$here/msl-semantics.cpp"
+# a conditional of a packed vector (a class) and a vector
+"${cc1[@]}" -fsyntax-only -fmsl-semantics -verify=msl "$here/msl-vector-conditional.cpp"
+"${cc1[@]}" -fsyntax-only -verify=cxx "$here/msl-vector-conditional.cpp"
 # each cast is one call to the marker metal lowers to air.convert, never an fpext/fptrunc between the two
 ir=$("${cc1[@]}" -fmsl-semantics -emit-llvm -o - "$here/msl-casts.cpp")
 n_h2b=$(printf '%s\n' "$ir" | grep -c 'call bfloat @__msl_f16_to_bf16(half ' || true)

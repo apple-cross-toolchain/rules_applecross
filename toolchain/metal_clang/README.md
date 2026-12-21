@@ -20,6 +20,10 @@ logical operators on vectors give bool vectors, and a bool vector as the conditi
 `select(a, b, boolN)`). The probes it follows are in the patch's header; `tests/msl-bool-vectors.cpp` checks both
 modes and the IR.
 
+`msl-vector-conditional.patch` is ours too, a fourth rule under `-fmsl-semantics`: `c ? packed : vector`, in either
+order, is a vector. Our stdlib's packed vectors are classes that convert to and from their vector, for which C++ calls
+the conditional ambiguous. `tests/msl-vector-conditional.cpp` checks both modes.
+
 `llvm-mem-intrinsic-attrs.patch` is ours too, for `opt`: when InferAddressSpaces remakes a memcpy, memmove or
 memset with its pointers' address spaces, the new call keeps the old one's attributes, metadata and tail-call
 kind (LLVM 15 and upstream since keep only the alias metadata). Xcode's front end gives pointers their address
@@ -60,7 +64,7 @@ Apple's Metal compiler doesn't. Under fast math the two round differently, so it
 doesn't. Dropping it removes a shader's guard against overflow, so it changes results: MLX's `LogAddExp(inf, inf)` came
 out NaN. `tests/keep-inf-compare.ll` checks both settings.
 
-- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the eleven patches and the LLVM tools `metal` and `metallib`
+- `build.sh OUT_DIR` builds LLVM 15.0.6's clang with the twelve patches and the LLVM tools `metal` and `metallib`
   run, with no backends, and packs them like LLVM's release archives:
   `clang+llvm-15.0.6-bf16-{x86_64-linux-gnu,aarch64-linux-gnu,arm64-apple-darwin}.tar.xz`.
   It is deterministic on Linux: two builds from scratch on one host give the same archive (checked on
