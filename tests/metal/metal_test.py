@@ -52,6 +52,11 @@ class MetalTest(unittest.TestCase):
             self.data = archive.read(name)
         self.header, self.total, self.functions = parse(self.data)
 
+    def ir(self, function):
+        module = function["module"]
+        offset, size = struct.unpack_from("<II", module, 8)  # the bitcode wrapper's
+        return subprocess.run([LLVM_DIS, "-o", "-", "-"], input=module[offset : offset + size], capture_output=True, check=True).stdout.decode()
+
     def test_header(self):
         # iOS family, file version 7, iOS Simulator (0x87), deployment target 17.0
         self.assertEqual(self.header, (1, 2, 7, 0x8700, 17, 0))
@@ -59,7 +64,7 @@ class MetalTest(unittest.TestCase):
 
     def test_functions(self):
         # kernels, then vertex, then fragment functions, as Xcode orders them
-        self.assertEqual([(f["name"], f["type"]) for f in self.functions], [("scale", 2), ("fillShared", 2), ("fillLocal", 2), ("quadVertex", 0), ("textured", 1)])
+        self.assertEqual([(f["name"], f["type"]) for f in self.functions], [("scale", 2), ("fillShared", 2), ("fillLocal", 2), ("packedLanes", 2), ("quadVertex", 0), ("textured", 1)])
         for f in self.functions:
             self.assertEqual(f["vers"], (2, 6, 3, 1))  # AIR 2.6, Metal 3.1 for iOS 17
             self.assertEqual(f["module"][:4], bytes.fromhex("dec0170b"))
@@ -74,6 +79,10 @@ class MetalTest(unittest.TestCase):
         # use_square: bool (53), index 0, required
         self.assertEqual(scale["public"]["CNST"], b"\x01\x00use_square\x00\x35\x00\x00\x01")
 
+    def test_compare_with_infinity_stays(self):
+        # LLVM 15 removes it under fast math, and with it a shader's guard against overflow (#623)
+        lanes = next(f for f in self.functions if f["name"] == "packedLanes")
+        self.assertRegex(self.ir(lanes), r"fcmp fast \w+ half %\w+, 0xH7C00")
 
     def test_no_private_pointer_cast_to_device_or_threadgroup(self):
         # A pointer in no address space (thread memory) cast to device or threadgroup memory reads and writes the
@@ -81,9 +90,7 @@ class MetalTest(unittest.TestCase):
         # fill's two instances, one function in flat codegen, took the threadgroup one's parameter.
         cast = re.compile(r"addrspacecast \(?(?P<src>[^,]*?)\* \S+ to [^,]*? addrspace\((?P<n>[13])\)\*")
         for f in self.functions:
-            module = f["module"]
-            offset, size = struct.unpack_from("<II", module, 8)  # the bitcode wrapper's
-            ir = subprocess.run([LLVM_DIS, "-o", "-", "-"], input=module[offset : offset + size], capture_output=True, check=True).stdout.decode()
+            ir = self.ir(f)
             bad = [line.strip() for line in ir.splitlines() for m in cast.finditer(line) if "addrspace(" not in m.group("src")]
             self.assertEqual(bad, [], f["name"])
 
