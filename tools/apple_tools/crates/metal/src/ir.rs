@@ -3697,6 +3697,14 @@ define void @partial(float addrspace(3)* %t, float** %pp) {\n  %p = addrspacecas
     }
 
     #[test]
+    fn a_packed_member_is_char_in_its_struct_tbaa_node() {
+        let ir = "%\"struct.metal::__packed\" = type { [3 x float] }\n%struct.V = type { %\"struct.metal::__packed\", float }\ndefine void @f(%struct.V addrspace(1)* %p) {\n  ret void\n}\n!0 = !{!\"omnipotent char\", !1, i64 0}\n!1 = !{!\"Simple C++ TBAA\"}\n!2 = !{!\"float\", !0, i64 0}\n!3 = !{!\"_ZTSN5metal8__packedIfLi3EEE\", !0, i64 0}\n!4 = !{!\"_ZTS1V\", !3, i64 0, !2, i64 12}\n!5 = !{!\"_ZTSN5metal8__packedIhLi4EEE\", !0, i64 0}\n!6 = !{!\"_ZTS1C\", !5, i64 0, !5, i64 4}\n";
+        let out = unwrap_packed(ir);
+        assert!(out.contains("!4 = !{!\"_ZTS1V\", !0, i64 0, !2, i64 12}"), "{out}");
+        assert!(out.contains("!6 = !{!\"_ZTS1C\", !0, i64 0, !0, i64 4}"), "{out}");
+    }
+
+    #[test]
     fn a_packed_element_is_read_with_no_tbaa() {
         let ir = "%\"struct.metal::__packed\" = type { [3 x float] }\n%struct.V = type { %\"struct.metal::__packed\", float }\ndefine void @f(%struct.V addrspace(1)* %p) {\n  %a = getelementptr inbounds %struct.V, %struct.V addrspace(1)* %p, i64 %i, i32 0, i32 0, i64 2\n  %x = load float, float addrspace(1)* %a, align 4, !tbaa !3, !alias.scope !5\n  %b = getelementptr inbounds %struct.V, %struct.V addrspace(1)* %p, i64 %i, i32 1\n  %y = load float, float addrspace(1)* %b, align 4, !tbaa !3\n  ret void\n}\ndefine void @g(float addrspace(1)* %a) {\n  %x = load float, float addrspace(1)* %a, align 4, !tbaa !3\n  ret void\n}\n";
         let out = unwrap_packed(ir);
@@ -3904,39 +3912,20 @@ pub fn unwrap_packed(ir: &str) -> String {
             out.replace_range(i..close, &inner);
         }
     }
-    // TBAA: a struct's packed member is its element type, as in Xcode's modules
+    // TBAA: a struct's packed member is `omnipotent char`, as any vector's (Xcode's probe q60, 2026-12-21)
     let char_id = regex!(r#"(?m)^!(\d+) = !\{!"omnipotent char", !\d+, i64 0\}$"#).captures(&out).map(|c| c[1].to_string());
     if let Some(char_id) = char_id {
-        let nodes: Vec<(String, String)> = regex!(r#"(?m)^!(\d+) = !\{!"_ZTSN5metal8__packedI(\w+?)Li\dEEE", !\d+, i64 0\}$"#).captures_iter(&out).map(|c| (c[1].to_string(), c[2].to_string())).collect();
-        let mut next = regex!(r"(?m)^!(\d+) = ").captures_iter(&out).map(|c| c[1].parse::<usize>().unwrap()).max().unwrap_or(0) + 1;
-        let mut extra = String::new();
-        for (id, mangled) in nodes {
-            let name = match mangled.as_str() {
-                "f" => "float",
-                "DF16_" => "half",
-                "DF16b" => "bfloat",
-                "i" | "j" => "int",
-                "s" | "t" => "short",
-                "l" | "m" => "long",
-                _ => continue,
-            };
-            let existing = Regex::new(&format!(r#"(?m)^!(\d+) = !\{{!"{name}", !{char_id}, i64 0\}}$"#)).unwrap().captures(&out).map(|c| c[1].to_string());
-            let elem = existing.unwrap_or_else(|| {
-                let n = next;
-                next += 1;
-                extra += &format!("!{n} = !{{!\"{name}\", !{char_id}, i64 0}}\n");
-                n.to_string()
-            });
+        let nodes: Vec<String> = regex!(r#"(?m)^!(\d+) = !\{!"_ZTSN5metal8__packedI\w+?Li\dEEE", !\d+, i64 0\}$"#).captures_iter(&out).map(|c| c[1].to_string()).collect();
+        for id in nodes {
             let re = Regex::new(&format!(r"(?m)^(!\d+ = !\{{!\x22_ZTS.*?)!{id}\b")).unwrap();
             loop {
-                let next_out = re.replace_all(&out, format!("${{1}}!{elem}").as_str()).to_string();
+                let next_out = re.replace_all(&out, format!("${{1}}!{char_id}").as_str()).to_string();
                 if next_out == out {
                     break;
                 }
                 out = next_out;
             }
         }
-        out += &extra;
     }
     // the types themselves
     for n in names {
