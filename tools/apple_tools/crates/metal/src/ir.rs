@@ -724,6 +724,129 @@ pub fn tag_user_calls(ir: &str, home: &std::collections::HashMap<String, String>
     })
 }
 
+/// A non-entry function's flat pointer parameter that every call in the module passes thread memory
+/// (a local's alloca, through GEPs and casts, or a parameter so marked; a recursive call passes its
+/// own) is marked "air-thread", for our opt's AIR alias analysis: thread memory is no other space's,
+/// as in Xcode's, whose `thread` method's `this` is a thread pointer (MLX's LoopedElemToLoc::next:
+/// its index and offset, kept in registers across its loop once they can't alias the constant
+/// shape and strides it reads, 2026-12-20). Our codegen is flat (a method's `thread` and `device`
+/// twins are one definition), so only the calls tell: a function used otherwise than called, or a
+/// call passing anything else, leaves the parameter as it is. The marks go after O2, as the explicit
+/// thread parameters' do.
+pub fn thread_pointer_params(ir: &str, entries: &[String]) -> String {
+    struct F {
+        params: Vec<(String, String)>,
+        body: String,
+    }
+    let mut fns: std::collections::HashMap<String, F> = Default::default();
+    let mut heads: Vec<(String, usize, usize)> = Vec::new();
+    for m in regex!(r"(?ms)^define [^\n]*\n.*?^\}").find_iter(ir) {
+        let text = m.as_str();
+        let head = text.lines().next().unwrap_or("");
+        let Some(c) = regex!(r#"@("?[\w.$]+"?)\("#).captures(head) else { continue };
+        let name = c[1].trim_matches('"').to_string();
+        let open = c.get(0).unwrap().end() - 1;
+        let close = balanced(head.as_bytes(), open, b'(', b')');
+        let params = split_args(&head[open + 1..close - 1]).iter().map(|p| p.rsplit_once(' ').map(|(t, v)| (t.to_string(), v.to_string())).unwrap_or_default()).collect();
+        heads.push((name.clone(), m.start() + open + 1, m.start() + close - 1));
+        fns.insert(name, F { params, body: text[head.len()..].to_string() });
+    }
+    // the candidates: (function, parameter index), a flat pointer not yet marked, of a function only ever called
+    let mut thread: BTreeSet<(String, usize)> = BTreeSet::new();
+    for (name, f) in &fns {
+        if entries.contains(name) {
+            continue;
+        }
+        let uses = Regex::new(&format!(r#"@"?{}"?(?:[^\w.$"]|$)"#, regex::escape(name))).unwrap().find_iter(ir).count();
+        let calls = Regex::new(&format!(r#"call [^@\n]*@"?{}"?\("#, regex::escape(name))).unwrap().find_iter(ir).count();
+        if calls == 0 || uses != calls + 1 {
+            continue;
+        }
+        for (k, (t, v)) in f.params.iter().enumerate() {
+            // a flat pointer: its type (first) directly starred
+            let flat = regex!(r#"^(?:%"[^"]*"|%[\w.$]+|\w+)\*(?: |$)"#).is_match(t) || regex!(r#"^(?:%"[^"]*"|%[\w.$]+|\w+)\*$"#).is_match(t);
+            if flat && !t.contains("\"air-thread\"") && v.starts_with('%') {
+                thread.insert((name.clone(), k));
+            }
+        }
+    }
+    // each call's arguments, by callee: (caller, callee, arguments)
+    let mut sites: Vec<(String, String, Vec<String>)> = Vec::new();
+    for (caller, f) in &fns {
+        for l in f.body.lines() {
+            let Some(c) = regex!(r#"call [^@]*@("?[\w.$]+"?)\("#).captures(l) else { continue };
+            let callee = c[1].trim_matches('"').to_string();
+            if !fns.contains_key(&callee) {
+                continue;
+            }
+            let open = c.get(0).unwrap().end() - 1;
+            let close = balanced(l.as_bytes(), open, b'(', b')');
+            sites.push((caller.clone(), callee, split_args(&l[open + 1..close - 1]).iter().map(|a| a.rsplit_once(' ').map(|(_, v)| v.to_string()).unwrap_or_default()).collect()));
+        }
+    }
+    // whether a value in a function is certainly thread memory, given the marks so far
+    fn certain(v: &str, f: &str, fns: &std::collections::HashMap<String, F>, thread: &BTreeSet<(String, usize)>, depth: u32) -> bool {
+        let Some(func) = fns.get(f) else { return false };
+        if depth > 32 {
+            return false;
+        }
+        if let Some(k) = func.params.iter().position(|(_, p)| p == v) {
+            return thread.contains(&(f.to_string(), k)) || func.params[k].0.contains("\"air-thread\"");
+        }
+        let Some(d) = Regex::new(&format!(r"(?m)^\s+{} = (.*)$", regex::escape(v))).unwrap().captures(&func.body).map(|c| c[1].to_string()) else { return false };
+        if d.starts_with("alloca ") {
+            return true;
+        }
+        if let Some(rest) = d.strip_prefix("getelementptr inbounds ").or_else(|| d.strip_prefix("getelementptr ")) {
+            let args = split_args(rest);
+            let base = args.get(1).and_then(|a| regex!(r#"^(?:%"[^"]*"|%\S+|\w+)\* (%[\w.]+)$"#).captures(a.trim()).map(|c| c[1].to_string()));
+            return base.is_some_and(|b| certain(&b, f, fns, thread, depth + 1));
+        }
+        if let Some(c) = regex!(r#"^bitcast (?:%"[^"]*"|%\S+|\w+)\* (%[\w.]+) to (?:%"[^"]*"|%\S+|\w+)\*$"#).captures(&d) {
+            return certain(&c[1], f, fns, thread, depth + 1);
+        }
+        false
+    }
+    // the greatest set every call agrees with (a recursion passing its own parameter keeps it)
+    loop {
+        let mut drop = Vec::new();
+        for (callee, k) in &thread {
+            for (caller, c, args) in sites.iter().filter(|s| &s.1 == callee) {
+                let _ = c;
+                if !args.get(*k).is_some_and(|a| certain(a, caller, &fns, &thread, 0)) {
+                    drop.push((callee.clone(), *k));
+                    break;
+                }
+            }
+        }
+        if drop.is_empty() {
+            break;
+        }
+        for d in drop {
+            thread.remove(&d);
+        }
+    }
+    if thread.is_empty() {
+        return ir.to_string();
+    }
+    // the marks, in the signatures (from the end, so the offsets hold)
+    let mut out = ir.to_string();
+    for (name, open, close) in heads.iter().rev() {
+        let marked: Vec<usize> = thread.iter().filter(|(n, _)| n == name).map(|(_, k)| *k).collect();
+        if marked.is_empty() {
+            continue;
+        }
+        let params = split_args(&out[*open..*close]);
+        let new: Vec<String> = params
+            .iter()
+            .enumerate()
+            .map(|(k, p)| if marked.contains(&k) { regex!(r" (%[\w.]+)$").replace(p.trim(), " \"air-thread\" $1").to_string() } else { p.trim().to_string() })
+            .collect();
+        out.replace_range(*open..*close, &new.join(", "));
+    }
+    out
+}
+
 /// A call inlined from a function that can't unwind can't either: newer
 /// LLVMs' inliner marks such calls nounwind (Xcode's does), LLVM 15's doesn't.
 /// So a tagged call (`tag_user_calls`) now in a function other than the one
@@ -2943,6 +3066,53 @@ pub fn coherent_accesses(ir: &str, coherent: &[(String, usize, String, bool)]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parameter_every_call_passes_thread_memory_is_marked_thread() {
+        let ir = r#"define void @k(i32 addrspace(1)* %d) {
+  %s = alloca %S, align 8
+  %p = getelementptr inbounds %S, %S* %s, i64 0, i32 1
+  call void @next(%S* noundef nonnull %s, i32 2)
+  call void @leaf(i32* noundef %p)
+  %c = bitcast i32 addrspace(1)* %d to i32*
+  call void @dev(i32* %c)
+  call void @dev(i32* %p)
+  call void @taken(i32* %p)
+  store void (i32*)* @taken, void (i32*)** null
+  ret void
+}
+
+define void @next(%S* noundef %this, i32 %n) {
+  %t = bitcast %S* %this to i8*
+  call void @next(%S* %this, i32 %n)
+  ret void
+}
+
+define void @leaf(i32* noundef %q) {
+  ret void
+}
+
+define void @dev(i32* %q) {
+  ret void
+}
+
+define void @taken(i32* %q) {
+  ret void
+}
+"#;
+        let out = thread_pointer_params(ir, &["k".to_string()]);
+        // an alloca, and a recursion passing its own
+        assert!(out.contains("define void @next(%S* noundef \"air-thread\" %this, i32 %n)"), "{out}");
+        // a GEP of an alloca
+        assert!(out.contains("define void @leaf(i32* noundef \"air-thread\" %q)"), "{out}");
+        // one call passes device memory (through a flat cast)
+        assert!(out.contains("define void @dev(i32* %q)"), "{out}");
+        // used otherwise than called
+        assert!(out.contains("define void @taken(i32* %q)"), "{out}");
+        // the entry's own, and the calls, are as they were
+        assert!(out.contains("define void @k(i32 addrspace(1)* %d)"));
+        assert_eq!(out.matches("air-thread").count(), 2);
+    }
 
     #[test]
     fn entries_move_as_the_text_edits_did() {

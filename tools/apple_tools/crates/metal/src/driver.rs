@@ -363,7 +363,7 @@ pub fn compile(o: &Options) -> Result<Output, String> {
     // which isn't noalias, where ours return through sret, and the scope declarations would
     // count as writes to the attribute inference)
     // the intrinsics resolved since (atomics) get their attributes; Xcode keeps no local value names
-    let scoped = ir::xcode_alias_scopes(&ir::tag_user_calls(&text, &home), &entries);
+    let scoped = ir::xcode_alias_scopes(&ir::tag_user_calls(&ir::thread_pointer_params(&text, &entries), &home), &entries);
     let o2b_in = if ir::constant_memory_immutable(&text) { ir::constant_tbaa(&intrinsics::apply(&ir::constant_loads_invariant(&scoped))) } else { intrinsics::apply(&scoped) };
     text = step(&o2b_in, "o2b", &[O2.1.as_str(), "-assume-default-is-flat-addrspace", "-enable-noalias-to-md-conversion=false"])?;
     drop(o2b_in);
