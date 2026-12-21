@@ -111,11 +111,6 @@ template <int N> __attribute__((always_inline)) inline __vector<half, N> __msl_b
 template <int N> __attribute__((always_inline)) inline __vector<bfloat, N> __msl_f16_to_bf16_v(__vector<half, N> a) {
   if constexpr (N == 2) return __msl_f16_to_bf16_v2(a); else if constexpr (N == 3) return __msl_f16_to_bf16_v3(a); else return __msl_f16_to_bf16_v4(a);
 }
-// the scalar casts half(x) and bfloat(x) (the rewriter names them so)
-template <class T> __attribute__((always_inline)) inline half __half(T x) { return (half)x; }
-__attribute__((always_inline)) inline half __half(bfloat x) { return __msl_bf16_to_f16(x); }
-template <class T> __attribute__((always_inline)) inline bfloat __bfloat(T x) { return (bfloat)x; }
-__attribute__((always_inline)) inline bfloat __bfloat(half x) { return __msl_f16_to_bf16(x); }
 // before the rest is inserted.
 // A scalar converts at the call (in the user's code, as Xcode converts it), then splats.
 // a vector as a bool vector: one air.convert to <N x i1> for any element type (probe q45 of 2026-12-15)

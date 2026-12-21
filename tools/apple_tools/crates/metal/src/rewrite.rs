@@ -83,18 +83,6 @@ pub fn rewrite(src: &str, ast_mode: bool, mangle: bool, air: (u32, u32)) -> Resu
         |c| format!("metal::__vec<{}>(", &c[1]),
     );
     s = replace_vec_ctors(&s);
-    // the scalar casts half(x) and bfloat(x): a conversion between the two is an intrinsic
-    // (not a declarator's parentheses, not a member or qualified name)
-    s = replace_where(
-        &s,
-        regex!(r"\b(half|bfloat)\s*\("),
-        |s, c| {
-            let m = c.get(0).unwrap();
-            let before = s[..m.start()].chars().last().unwrap_or(' ');
-            !(before == ':' || before == '.' || before == '>' || before == '_' || before.is_alphanumeric()) && !regex!(r"^\s*[*&]+\s*[A-Za-z_]\w*\s*\)").is_match(&s[m.end()..])
-        },
-        |c| format!("metal::__{}(", &c[1]),
-    );
     s = vector_casts(&s);
     s = typed_casts(&s);
     s = lazy_vector_args(&s);
@@ -1057,6 +1045,9 @@ mod tests {
         assert!(r.code.contains("metal::__vec<float4>(h)"), "{}", r.code);
         assert!(r.code.contains("metal::__vec<float2>(0.5f, 1.0f)"), "{}", r.code);
         assert!(r.code.contains("((half)0.5)"), "{}", r.code);
+        // the scalar casts stay casts (a call there keeps clang from making `c ? half(1.0f) : x` a select)
+        let r = rewrite("half b = c ? half(1.0f) : half(x); bfloat d = bfloat(b);", false, false, (2, 9)).unwrap();
+        assert!(r.code.contains("half b = c ? half(1.0f) : half(x); bfloat d = bfloat(b);"), "{}", r.code);
     }
 
     #[test]
