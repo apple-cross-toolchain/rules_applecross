@@ -80,6 +80,7 @@ ported_tools() {
     python3 ../../tests/actool_vector/actool_vector_test.py "$(tool actool)"
     python3 ../../tests/ibtool_xib/ibtool_xib_test.py "$(tool ibtool)"
     python3 ../../tests/pngcrush/pngcrush_test.py "$(tool pngcrush)"
+    python3 ../../tests/metal_headers/metal_headers_test.py
     cd swiftui_macros && bazel test //...
   )
   end
@@ -128,7 +129,7 @@ case "$mode" in
     stub_sdk_tests
     if changed toolchain/metal_clang; then metal_clang; fi
     if changed tools/apple_tools tools/system_tools tools/build-ported-tools.sh tools/xcode_equivalence.py \
-        tests/actool_catalog tests/actool_icon tests/actool_vector tests/ibtool_xib tests/pngcrush; then ported_tools; fi
+        tests/actool_catalog tests/actool_icon tests/actool_vector tests/ibtool_xib tests/pngcrush tests/metal_headers; then ported_tools; fi
     if changed ':(glob)**/MODULE.bazel' ':(glob)**/MODULE.bazel.lock' ':(glob)**/*.bzl' ':(glob)**/.bazelrc' ':(glob)**/.bazelversion' \
         tools/ubuntu-snapshot-mirror.cfg tools/check_download_mirrors.py tools/check-download-mirrors.sh tools/download-mirror-exclusions.txt; then mirrors; fi
     ;;
