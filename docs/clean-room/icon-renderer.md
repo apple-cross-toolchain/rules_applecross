@@ -324,3 +324,48 @@ appearance goes from the flat fallback to 90.2% exact, 98.6% within one
 level, its glyph being most of what is left (its tintable appearance, with
 no gradient, scores 94.0%). The other gradient documents still fall back
 for other reasons (more than one group, per-layer glass, lighting).
+
+## Glass-off layers
+
+A layer with `"glass": false` is drawn flat inside its group: no body, no
+glow, no layer rims. Read black-box from captures of Logan's own Storybook
+and Playground documents (an interposer of our own recording pipeline
+names, parameters and render targets; no shader code read) and from
+Xcode's flattened images of variants of Logan's documents.
+
+- The layer pass is unchanged: every layer of the group goes into one
+  RGBA16F raster at the union's bounds (`pass001`; Storybook's 776x552 at
+  124, 239, one empty row more than the bounds give). Linear gradients in
+  that pass interpolate the stops' encoded sRGB components and are dithered
+  there with the fill's 32x32 noise texture, at raster texel coordinates
+  (offset 0, channels r = i+2, g = i+1, b = i).
+- The composite draws, in order: the fill, the plane, the shadow, then the
+  layer raster as an image, premultiplied source-over, then the canvas rims
+  and the filter. There are no body, glow or layer-rim draws.
+- The model holds one answer per group: every layer glass or every layer
+  flat. Mixed groups, and flat groups in Dark and Tintable (not captured),
+  keep the flat renderer.
+
+Two smaller rules came out of the same work:
+
+- The SVG reader now takes strokes (filled as tiny-skia's outline) and a
+  fill's or stroke's opacity (scaling coverage, measured on flat layers
+  only), and draws a group's layers the last listed first, as the stack
+  does. Storybook's union raster: alpha exact on 99.6% of its non-zero
+  pixels, every channel within 1/512 on 98.7%. The misses are the
+  gradients' pre-dither values, a half ulp off (not established).
+- The hairline Any draws over a dark fill belongs to solid fills only. An
+  automatic gradient draws none: Storybook's edges are exact without it,
+  and Visor's document with its fill made automatic scores 97.1% exact
+  without against 96.1% with. Visor with its layers set to glass off, and
+  with translucency disabled, keeps it.
+
+Visor's document with every layer set to glass off: 99.5% exact, 100%
+within one level (iOS Any, every 7th pixel). Storybook's Any appearance
+moves from the flat fallback (7.8% exact, 35.4% within one) to 86.0% exact,
+99.0% within one. Playground still falls back (a clip path and radial
+gradients).
+
+Not established: Visor's variant with translucency disabled scores only
+79.3% exact on glass layers, so the rule that a disabled group draws as
+0.3 does not hold there.

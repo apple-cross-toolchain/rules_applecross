@@ -1567,13 +1567,20 @@ impl Document {
         let swaps = self.swaps_light_layers()?;
         let mut polys = Vec::new();
         let mut takes_fill: Option<bool> = None;
+        let mut flat: Option<bool> = None;
         let mut scaled = false;
-        for l in &g.layers {
+        // drawn as Icon Composer stacks them: the last listed first
+        for l in g.layers.iter().rev() {
             let ll = &l.looks[k];
             let image = self.images.iter().find(|i| i.file == l.image).unwrap();
-            if ll.hidden || ll.opacity != 1.0 || !ll.glass || ll.fill.is_some() || l.blend != 0 || !image.svg {
+            if ll.hidden || ll.opacity != 1.0 || ll.fill.is_some() || l.blend != 0 || !image.svg {
                 return Ok(None);
             }
+            // every layer of the group glass, or every one flat (drawn as an image; measured in Any only)
+            if flat.is_some_and(|f| f == ll.glass) || (!ll.glass && appearance != Appearance::Light) {
+                return Ok(None);
+            }
+            flat = Some(!ll.glass);
             // in dark, a light layer takes the fill's colour (`layered`); the model holds one answer for the group
             let takes = appearance == Appearance::Dark && image.light && swaps && !ll.opacity_for_appearance;
             if takes_fill.is_some_and(|t| t != takes) {
@@ -1586,6 +1593,10 @@ impl Document {
             let (tw, th) = (tree.size().width() as f64, tree.size().height() as f64);
             let at = |x: f64, y: f64| (r.0 as f64 + x * r.2 as f64 / tw, r.1 as f64 + y * r.3 as f64 / th);
             let Ok(layer) = crate::pathraster::svg_polygons(&image.data, &at) else { return Ok(None) };
+            // translucent fills are measured on flat layers only
+            if ll.glass && layer.iter().any(|p| p.opacity != 1.0) {
+                return Ok(None);
+            }
             polys.extend(layer);
         }
         // the layer rect Xcode draws the group's raster in: the union's bounds on whole pixels (Visor's 204,204,616,624).
@@ -1660,8 +1671,10 @@ impl Document {
             body: BodyWeight::Formula { translucency: if look.translucency > 0.0 { look.translucency as f64 } else { 0.3 }, y0_doc: y0 as f64, h_doc: h as f64 },
             shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
             dark_takes_fill: takes_fill.unwrap_or(false),
-            // Any over a dark fill draws Dark's hairline in the pass: dark by the background rule of `layered`
-            dark_fill: appearance == Appearance::Light && !self.fill.is_light_background()?,
+            // Any over a dark solid fill draws Dark's hairline in the pass: dark by the background rule of `layered`. An
+            // automatic gradient draws none however dark (Storybook, and Visor's document with its fill made automatic:
+            // 97.1% exact without against 96.1% with); glass off and translucency disabled keep it (Visor's variants)
+            dark_fill: appearance == Appearance::Light && matches!(self.fill, Fill::Solid(_)) && !self.fill.is_light_background()?,
             canvas: size,
             tex: size,
             layer: HalfImage { width: w, height: h, data: &raster },
@@ -1670,6 +1683,7 @@ impl Document {
             shadow: &shadow,
             stops,
             gradient,
+            flat: flat == Some(true),
             rim: RimParams::standard(size),
             canvas_rims: CanvasRims::Fields(&fields),
         };
