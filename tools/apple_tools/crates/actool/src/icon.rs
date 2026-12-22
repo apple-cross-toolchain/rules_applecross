@@ -1614,10 +1614,22 @@ impl Document {
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black
+        let doc_srgb = |c: &Color| c.rgb().1.map(|v| format!("{v:.5}"));
+        let mut gradient = None;
         let light_stops = match &self.fill {
             Fill::Solid(c) if c.space != 3 => {
-                let srgb = c.rgb().1.map(|v| format!("{v:.5}"));
+                let srgb = doc_srgb(c);
                 Some(glass::stop([srgb[0].as_str(), srgb[1].as_str(), srgb[2].as_str()]))
+            }
+            // an automatic gradient in its default orientation: Any's background; what a light layer's body takes
+            // from it in dark is not established
+            Fill::Automatic(c, o) if c.space != 3 && *o == Orientation::default() && takes_fill != Some(true) => {
+                let srgb = doc_srgb(c);
+                let (top, bottom, light) = glass::automatic_stops([srgb[0].as_str(), srgb[1].as_str(), srgb[2].as_str()]);
+                if appearance == Appearance::Light {
+                    gradient = Some((bottom, light));
+                }
+                Some(top)
             }
             _ => None,
         };
@@ -1657,6 +1669,7 @@ impl Document {
             field: Field::Half(HalfImage { width: size + 2, height: size + 2, data: &field }),
             shadow: &shadow,
             stops,
+            gradient,
             rim: RimParams::standard(size),
             canvas_rims: CanvasRims::Fields(&fields),
         };
