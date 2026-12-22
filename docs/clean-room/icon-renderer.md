@@ -278,3 +278,49 @@ rounding and the 127 x 127 ordered dither tile, LZFSE-compressed in
 8-bit image with 0 of 1,048,576 pixels differing; the relaxed rendering of
 Visor's document from its SVGs alone is byte-exact against that image on
 97.7% of pixels.
+
+## Automatic gradients
+
+How Xcode 27.2 turns an `automatic-gradient` fill into two stops, read
+black-box from the fill draw's uniforms (an interposer of our own on public
+API, recording the fragment buffer of the background draw for our own
+one-colour documents) over 426 colours: greys every 0.01, ramps of each
+primary and secondary, and Logan's icon colours. No shader code was read;
+only the parameters the draw receives and the images it produces.
+
+- The colour goes to Display P3 as a solid fill's does (the f32 matrix and
+  the ICC curve, see `glass::stop`), giving P (encoded).
+- Y' = 0.2126 P.r + 0.7152 P.g + 0.0722 P.b (Rec. 709 weights on the
+  encoded components; P3's own luminance row and Rec. 601 both misclassify
+  colours near the steps). S = Y' + 1.2 (P - Y'): the chroma raised by 1.2.
+- Y' <= 0.75: the top stop is S mixed toward white by t, clamped to [0, 1]:
+  t = 0.2 for Y' <= 0.25, 0.25 for Y' <= 0.5, 0.3 above. The bottom stop is
+  the colour itself.
+- Y' > 0.75 (a light colour): the top stop is the colour itself and the
+  bottom one 0.9 S, clamped.
+- Each stop then goes through the solid fill's chain (B lookup, P3 to sRGB
+  matrix, A lookup) to the half values the draw reads.
+
+Every stop of 418 of the 426 colours comes out bit for bit. The eight others
+differ in one channel by one table step, at a lookup index boundary or a
+component near zero, the same class as the solid chain's.
+
+The gradient is vertical over the band Dark's system gradient uses (102.4
+to 921.6 of 1024 units). With u the position in the band, t = 1.4287 u
+for a dark colour (top stop at the top, bottom stop from 70% down) and
+1.4287 u - 0.4285 for a light one (top stop down to 30%, the bottom stop
+at the bottom). The uniforms carry a second segment (3.334 u - 2.334, or
+infinite slopes for a light colour) that only repeats the end stop. u
+rounded to half and the mix B t + H(A H(1 - t)) fit a captured fill pass
+best (Printer's colour, before dithering to 8 bits: 90.1% of 16-bit values
+exact, 98.8% of the 8-bit image outside the glyph). Dark ignores the colour
+and draws the system-dark gradient (captured). What a light layer's body
+takes from an automatic gradient in Dark is not established: neither stop
+nor the gradient itself fits (61-65% exact), so that case keeps the flat
+renderer.
+
+Corpus effect (Logan's documents, iOS, every 7th pixel): Printer's Any
+appearance goes from the flat fallback to 90.2% exact, 98.6% within one
+level, its glyph being most of what is left (its tintable appearance, with
+no gradient, scores 94.0%). The other gradient documents still fall back
+for other reasons (more than one group, per-layer glass, lighting).

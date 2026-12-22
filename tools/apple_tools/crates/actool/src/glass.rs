@@ -93,12 +93,39 @@ fn p3_encode(y: f64) -> f64 {
     if y < c * dd { y / c } else { (y.powf(1.0 / g) - b) / a }
 }
 
-/// The CPU stop colour of a solid fill given the document's sRGB components as written.
-pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
+/// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
+fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
     let lin = doc_rgb.map(|s| srgb_decode(q3(s)));
-    let p3 = [0, 1, 2].map(|k| p3_encode(fdot(d::M1[k], lin)));
+    [0, 1, 2].map(|k| p3_encode(fdot(d::M1[k], lin)))
+}
+
+/// A Display P3 colour to the stop the fill draw reads: A[M2 . B[p3]].
+fn p3_stop(p3: [f64; 3]) -> [f64; 3] {
     let l = p3.map(|v| look(&d::FILTER_B, v));
     [0, 1, 2].map(|k| look(&d::FILTER_A, fdot(d::M2[k], l)))
+}
+
+/// The CPU stop colour of a solid fill given the document's sRGB components as written.
+pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
+    p3_stop(doc_p3(doc_rgb))
+}
+
+/// An automatic gradient's two stops, top then bottom, and whether the colour is light (the gradient then runs over
+/// the lower 70% of the band instead of the upper). Derived black-box from the fill draw's uniforms over 426 colours
+/// (docs/clean-room/icon-renderer.md, "Automatic gradients"): in Display P3, Y' = Rec. 709 weights of the encoded
+/// components, the chroma about Y' raised by 1.2, then mixed toward white by 0.2, 0.25 or 0.3 (Y' up to 0.25, 0.5,
+/// 0.75); above 0.75 the colour itself is the top stop and the bottom one is that saturated colour times 0.9. The
+/// colour itself goes through the solid fill's chain.
+pub fn automatic_stops(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
+    let p = doc_p3(doc_rgb);
+    let y = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    let s = p.map(|v| y + 1.2 * (v - y));
+    let base = p3_stop(p);
+    if y > 0.75 {
+        return (base, p3_stop(s.map(|v| clamp01(0.9 * v))), true);
+    }
+    let t = if y <= 0.25 { 0.2 } else if y <= 0.5 { 0.25 } else { 0.3 };
+    (p3_stop(s.map(|v| clamp01(v + t * (1.0 - v)))), base, false)
 }
 
 /// A texture of RGBA16F texels.
@@ -386,8 +413,10 @@ pub struct Glass<'a> {
     pub field: Field<'a>,
     /// The shadow mask, R8, S x S.
     pub shadow: &'a [u8],
-    /// The fill's CPU stop colour.
+    /// The fill's CPU stop colour (an automatic gradient's top stop).
     pub stops: [f64; 3],
+    /// An automatic gradient's bottom stop, and whether it runs over the band's lower 70% (a light colour).
+    pub gradient: Option<([f64; 3], bool)>,
     pub rim: RimParams,
     pub canvas_rims: CanvasRims<'a>,
 }
@@ -489,7 +518,19 @@ impl Glass<'_> {
         let scale = 1024.0 / s as f64;
         let n = noise(x, y);
         let mut c = match self.appearance {
-            Appearance::Any => [0, 1, 2].map(|j| dith(self.stops[j], n[j])),
+            Appearance::Any => match self.gradient {
+                None => [0, 1, 2].map(|j| dith(self.stops[j], n[j])),
+                // the uniforms map the band (102.4 over 819.2 units, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
+                // light colour: the top stop to 70% down, or from 30% down to the bottom. u as a half and the mix as
+                // B t + H(A H(1 - t)) fit the fill pass of a captured gradient best (Printer's colour: 90.1% of 16-bit
+                // values, 98.8% of 8-bit ones; the near-zero blue of its bottom stop and the upper band are what is left)
+                Some((bottom, light)) => {
+                    let u = h(((y as f64 + 0.5) * scale - 102.4) / 819.2);
+                    let t = clamp01(h(h(1.4287109375) * u - if light { h(0.428466796875) } else { 0.0 }));
+                    let om = h(1.0 - t);
+                    [0, 1, 2].map(|j| dith(h(h(bottom[j]) * t + h(h(self.stops[j]) * om)), n[j]))
+                }
+            },
             // Dark: a vertical grey gradient 0.1921 -> 0.078 from 102.4 over 819.3 units of the canvas, then the dither (the
             // ramp pinned on the disc's Dark replay: 628 of its 686 pinned rows, against 587 with 102.5 and 819.1)
             Appearance::Dark => {
@@ -713,6 +754,23 @@ mod tests {
         assert_eq!(h(1.1), 1.099609375);
     }
 
+    /// Stops read from the fill draw's uniforms (Xcode 27.2): a grey, a colour in each of the lower steps, and light
+    /// colours where the gradient turns (white, sRGB green, a cream).
+    #[test]
+    fn automatic_gradient_stops_are_the_measured_ones() {
+        let cases: [([&str; 3], [f64; 3], [f64; 3], bool); 6] = [
+            (["0.50000", "0.50000", "0.50000"], [0.62646484375; 3], [0.50244140625; 3], false),
+            (["0.20000", "0.40000", "0.60000"], [0.381591796875, 0.55322265625, 0.73681640625], [0.1990966796875, 0.400634765625, 0.6005859375], false),
+            (["0.18039", "0.45098", "0.98039"], [0.3603515625, 0.59033203125, 1.0322265625], [0.1806640625, 0.450927734375, 0.98193359375], false),
+            (["1.00000", "1.00000", "1.00000"], [1.0; 3], [0.89990234375; 3], true),
+            (["0.00000", "1.00000", "0.00000"], [-0.01200103759765625, 1.0, -0.004817962646484375], [-0.280029296875, 0.9306640625, -0.2156982421875], true),
+            (["0.92147", "0.89767", "0.75428"], [0.91943359375, 0.89990234375, 0.751953125], [0.83544921875, 0.80908203125, 0.65283203125], true),
+        ];
+        for (doc, top, bottom, light) in cases {
+            assert_eq!(automatic_stops(doc), (top, bottom, light), "{doc:?}");
+        }
+    }
+
     #[test]
     fn dither_and_filter_are_the_measured_ones() {
         let s = stop(["0.20000", "0.40000", "0.60000"]);
@@ -782,6 +840,7 @@ mod tests {
                 field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
                 shadow: &shadow,
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
+                gradient: None,
                 rim: RimParams::standard(1024),
                 canvas_rims: CanvasRims::Fields(&fields),
             };
@@ -813,6 +872,7 @@ mod tests {
             field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
             shadow: &shadow,
             stops: stop(["0.07059", "0.08235", "0.10588"]),
+            gradient: None,
             rim: RimParams::standard(1024),
             canvas_rims: CanvasRims::Fields(&fields),
         };
@@ -860,6 +920,7 @@ mod tests {
                 field: if rgb10 { Field::Rgb10 { width: canvas + 2, data: &field } } else { Field::Half(HalfImage { width: canvas + 2, height: canvas + 2, data: &field }) },
                 shadow: &shadow,
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
+                gradient: None,
                 rim: RimParams::mac(canvas),
                 appearance: Appearance::Any,
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
