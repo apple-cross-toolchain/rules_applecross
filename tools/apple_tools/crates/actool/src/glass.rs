@@ -417,6 +417,9 @@ pub struct Glass<'a> {
     pub stops: [f64; 3],
     /// An automatic gradient's bottom stop, and whether it runs over the band's lower 70% (a light colour).
     pub gradient: Option<([f64; 3], bool)>,
+    /// The group's layers have glass off: the composite draws their raster as an image (premultiplied source-over) after
+    /// the shadow, with no body, glow or layer rims.
+    pub flat: bool,
     pub rim: RimParams,
     pub canvas_rims: CanvasRims<'a>,
 }
@@ -547,7 +550,16 @@ impl Glass<'_> {
         let fw = self.field.width();
         let [rf, gf, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let (lx, ly) = self.layer_origin;
-        if x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height {
+        let on_layer = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
+        if self.flat {
+            if on_layer {
+                let p = self.layer.px(x - lx, y - ly);
+                if p[3] > 0.0 {
+                    let one = h(1.0 - p[3]);
+                    c = [0, 1, 2].map(|j| h(p[j] + h(c[j] * one)));
+                }
+            }
+        } else if on_layer {
             let cov = self.layer.px(x - lx, y - ly)[3];
             if cov > 0.0 {
                 let dd = (rf - 0.5) * 410.0;
@@ -590,7 +602,7 @@ impl Glass<'_> {
                 c = [0, 1, 2].map(|j| h(h(c[j] * (1.0 - k)) + if colour[j] == 1.0 { k } else { h(k * colour[j]) }));
             }
         }
-        if rf > 0.0 && rf < 0.95 {
+        if !self.flat && rf > 0.0 && rf < 0.95 {
             let dist = f(f(rf - 0.5) * 410.0);
             // the glow is anti-aliased on the field's distance with its screen-space derivative width (the 2x2 pixel
             // quad's partner texels, |ddx| + |ddy|, capped at 85): factor clamp(0.5 + 1.2 d / width), 1 beyond 0.42 px
@@ -614,7 +626,7 @@ impl Glass<'_> {
             let glow = h(h(h(0.03) * e) * aa);
             c = c.map(|v| h(v + glow));
         }
-        if rf > 0.5 && rf < 0.95 {
+        if !self.flat && rf > 0.5 && rf < 0.95 {
             // the rim light and rim read the field's distance at 409.6 units (0.4 x 1024), not the glow's 410: 32436 of
             // 36101 pinned (R, normal) groups of the disc's and Visor's rim-light replays, against 27880 with 410
             let dist = f(f(rf - 0.5) * 409.6);
@@ -841,6 +853,7 @@ mod tests {
                 shadow: &shadow,
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 gradient: None,
+                flat: false,
                 rim: RimParams::standard(1024),
                 canvas_rims: CanvasRims::Fields(&fields),
             };
@@ -873,6 +886,7 @@ mod tests {
             shadow: &shadow,
             stops: stop(["0.07059", "0.08235", "0.10588"]),
             gradient: None,
+            flat: false,
             rim: RimParams::standard(1024),
             canvas_rims: CanvasRims::Fields(&fields),
         };
@@ -921,6 +935,7 @@ mod tests {
                 shadow: &shadow,
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 gradient: None,
+                flat: false,
                 rim: RimParams::mac(canvas),
                 appearance: Appearance::Any,
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },

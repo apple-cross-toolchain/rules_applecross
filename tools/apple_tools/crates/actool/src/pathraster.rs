@@ -26,9 +26,17 @@
 //! primitives (a smoothstep of the distance over its fwidth; the fractional
 //! rectangle probes also show a sub-1/500 px placement shift of a GPU's
 //! vertex snapping), not by this rule; curves are flattened here by a fixed
-//! subdivision whose match to Xcode's flattening is not measured; layers
-//! drawn over one another blend in a rounding order not measured (Visor's
-//! don't overlap).
+//! subdivision whose match to Xcode's flattening is not measured.
+//! - Strokes are filled outlines (tiny-skia's stroker); a fill's or stroke's
+//!   opacity scales coverage. Layers draw the last listed first, source-over
+//!   in half. Storybook's four overlapping glass-off layers (strokes, rects,
+//!   circles, an opacity-0.9 fill, linear gradients): alpha exact on 99.6% of
+//!   its 387972 non-zero pixels, every channel within 1/512 on 98.7%.
+//! - Linear gradients interpolate the stops' encoded sRGB components and
+//!   dither with the fill's 32x32 noise at the texel. The pre-dither values
+//!   are not exact: Storybook's cover rows fit a line best with t = 0 about a
+//!   third of a pixel above the SVG's start, and no one line, ramp texture
+//!   or half-precision order fits all three channels (8-11% of rows).
 #![allow(dead_code)]
 
 use crate::colour::to_half;
@@ -40,6 +48,43 @@ pub struct Polygon {
     pub colour: [f64; 3],
     pub rings: Vec<Vec<(f64, f64)>>,
     pub even_odd: bool,
+    /// A linear gradient's paint instead of `colour`.
+    pub gradient: Option<Linear>,
+    /// The fill's or stroke's opacity, applied to coverage.
+    pub opacity: f64,
+}
+
+/// A linear gradient (pad spread): canvas to gradient space, the gradient vector there, and its stops (offset, sRGB colour).
+pub struct Linear {
+    /// The inverse of the gradient-space-to-canvas map, as (a, b, c, d, e, f): u = a x + c y + e, v = b x + d y + f.
+    pub inverse: [f64; 6],
+    pub p1: (f64, f64),
+    pub p2: (f64, f64),
+    pub stops: Vec<(f64, [f64; 3])>,
+}
+
+impl Linear {
+    /// The colour at canvas point (x, y): interpolated in the stops' encoded sRGB components, as Xcode's layer pass does
+    /// (Storybook's cover, `docs/clean-room/icon-renderer.md`).
+    fn at(&self, x: f64, y: f64) -> [f64; 3] {
+        let m = self.inverse;
+        let (u, v) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        let (dx, dy) = (self.p2.0 - self.p1.0, self.p2.1 - self.p1.1);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 { (((u - self.p1.0) * dx + (v - self.p1.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let first = &self.stops[0];
+        if t <= first.0 {
+            return first.1;
+        }
+        for w in self.stops.windows(2) {
+            let ((o0, c0), (o1, c1)) = (&w[0], &w[1]);
+            if t <= *o1 {
+                let l = if o1 > o0 { (t - o0) / (o1 - o0) } else { 1.0 };
+                return [0, 1, 2].map(|j| crate::glass::f(c0[j] + l * (c1[j] - c0[j])));
+            }
+        }
+        self.stops.last().unwrap().1
+    }
 }
 
 /// The texture rectangle of these polygons: (x, y, width, height), their bounds rounded out to whole pixels.
@@ -185,7 +230,16 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<u8> {
                 if a <= 0.0 {
                     continue;
                 }
-                let a = h(a);
+                let a = h(h(a) * p.opacity);
+                // a gradient's colour is dithered with the fill's noise at the texel, before coverage
+                let c = match &p.gradient {
+                    None => c,
+                    Some(g) => {
+                        let gc = g.at(px + 0.5, py + 0.5);
+                        let n = crate::glass::noise(x, y);
+                        [0, 1, 2].map(|j| crate::glass::dith(h(gc[j]), n[j]))
+                    }
+                };
                 let src = [h(c[0] * a), h(c[1] * a), h(c[2] * a), a];
                 let o = (y * w + x) * 4;
                 for k in 0..4 {
@@ -197,7 +251,7 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<u8> {
     out.iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
 }
 
-/// The polygons of an SVG of plain fills (as `vector::svg_fills` reads them), each point placed by `at` from the SVG's user
+/// The polygons of an SVG's fills and strokes (plain colours or linear gradients), each point placed by `at` from the SVG's user
 /// units onto the canvas; curves flattened into 16 segments each. An error names what this model doesn't cover.
 pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string())?;
@@ -215,67 +269,114 @@ fn collect(group: &usvg::Group, at: &dyn Fn(f64, f64) -> (f64, f64), out: &mut V
             usvg::Node::Group(g) => collect(g, at, out)?,
             usvg::Node::Path(p) if !p.is_visible() => {}
             usvg::Node::Path(p) => {
-                let fill = p.fill().ok_or("an SVG path without a fill")?;
-                let usvg::Paint::Color(c) = fill.paint() else { return Err("an SVG fill that is not a plain colour".into()) };
-                if p.stroke().is_some() || fill.opacity().get() != 1.0 {
-                    return Err("an SVG stroke or fill opacity".into());
+                if p.paint_order() != usvg::PaintOrder::FillAndStroke {
+                    return Err("an SVG path painting its stroke first".into());
                 }
                 let t = p.abs_transform();
                 let map = |q: usvg::tiny_skia_path::Point| {
                     let (x, y) = (q.x as f64, q.y as f64);
                     at(t.sx as f64 * x + t.kx as f64 * y + t.tx as f64, t.ky as f64 * x + t.sy as f64 * y + t.ty as f64)
                 };
-                let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
-                let mut cur: Vec<(f64, f64)> = Vec::new();
-                let mut last = (0.0, 0.0);
-                let mut finish = |cur: &mut Vec<(f64, f64)>| {
-                    if cur.len() >= 3 {
-                        rings.push(std::mem::take(cur));
-                    } else {
-                        cur.clear();
-                    }
-                };
-                for s in p.data().segments() {
-                    use usvg::tiny_skia_path::PathSegment;
-                    match s {
-                        PathSegment::MoveTo(a) => {
-                            finish(&mut cur);
-                            last = map(a);
-                            cur.push(last);
-                        }
-                        PathSegment::LineTo(a) => {
-                            last = map(a);
-                            cur.push(last);
-                        }
-                        PathSegment::QuadTo(b, a) => {
-                            let (b, a) = (map(b), map(a));
-                            for i in 1..=16 {
-                                let t = i as f64 / 16.0;
-                                let m = 1.0 - t;
-                                cur.push((m * m * last.0 + 2.0 * m * t * b.0 + t * t * a.0, m * m * last.1 + 2.0 * m * t * b.1 + t * t * a.1));
-                            }
-                            last = a;
-                        }
-                        PathSegment::CubicTo(b, c2, a) => {
-                            let (b, c2, a) = (map(b), map(c2), map(a));
-                            for i in 1..=16 {
-                                let t = i as f64 / 16.0;
-                                let m = 1.0 - t;
-                                let w = [m * m * m, 3.0 * m * m * t, 3.0 * m * t * t, t * t * t];
-                                cur.push((w[0] * last.0 + w[1] * b.0 + w[2] * c2.0 + w[3] * a.0, w[0] * last.1 + w[1] * b.1 + w[2] * c2.1 + w[3] * a.1));
-                            }
-                            last = a;
-                        }
-                        PathSegment::Close => finish(&mut cur),
-                    }
+                if let Some(fill) = p.fill() {
+                    let (colour, gradient) = paint(fill.paint(), &map)?;
+                    let rings = rings(p.data(), &map);
+                    out.push(Polygon { colour, rings, even_odd: fill.rule() == usvg::FillRule::EvenOdd, gradient, opacity: fill.opacity().get() as f64 });
                 }
-                finish(&mut cur);
-                out.push(Polygon { colour: [c.red, c.green, c.blue].map(|k| k as f64 / 255.0), rings, even_odd: fill.rule() == usvg::FillRule::EvenOdd });
+                // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
+                if let Some(stroke) = p.stroke() {
+                    if stroke.dasharray().is_some() {
+                        return Err("a dashed SVG stroke".into());
+                    }
+                    let outline = p.data().stroke(&stroke.to_tiny_skia(), 1.0).ok_or("an SVG stroke with no outline")?;
+                    let (colour, gradient) = paint(stroke.paint(), &map)?;
+                    let rings = rings(&outline, &map);
+                    out.push(Polygon { colour, rings, even_odd: false, gradient, opacity: stroke.opacity().get() as f64 });
+                }
             }
             _ => return Err("an SVG element other than a path".into()),
         }
     }
     Ok(())
+}
+
+/// A fill's or stroke's paint: a plain colour, or a linear gradient (pad, opaque stops) mapped onto the canvas.
+fn paint(paint: &usvg::Paint, map: &dyn Fn(usvg::tiny_skia_path::Point) -> (f64, f64)) -> Result<([f64; 3], Option<Linear>), String> {
+    Ok(match paint {
+        usvg::Paint::Color(c) => ([c.red, c.green, c.blue].map(|k| k as f64 / 255.0), None),
+        usvg::Paint::LinearGradient(g) => {
+            if g.spread_method() != usvg::SpreadMethod::Pad || g.stops().iter().any(|s| s.opacity().get() != 1.0) || g.stops().is_empty() {
+                return Err("an SVG gradient with another spread or translucent stops".into());
+            }
+            // gradient space -> user space (its transform) -> canvas (the path's transform, then `at`); `at` is affine,
+            // read off three points
+            let gt = g.transform();
+            let to_canvas = |u: f64, v: f64| {
+                let (x, y) = (gt.sx as f64 * u + gt.kx as f64 * v + gt.tx as f64, gt.ky as f64 * u + gt.sy as f64 * v + gt.ty as f64);
+                map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32))
+            };
+            let (o, ex, ey) = (to_canvas(0.0, 0.0), to_canvas(1000.0, 0.0), to_canvas(0.0, 1000.0));
+            let (a, b, c, d) = ((ex.0 - o.0) / 1000.0, (ex.1 - o.1) / 1000.0, (ey.0 - o.0) / 1000.0, (ey.1 - o.1) / 1000.0);
+            let det = a * d - b * c;
+            if det.abs() < 1e-12 {
+                return Err("a degenerate SVG gradient transform".into());
+            }
+            let (ia, ib, ic, id) = (d / det, -b / det, -c / det, a / det);
+            let inverse = [ia, ib, ic, id, -(ia * o.0 + ic * o.1), -(ib * o.0 + id * o.1)];
+            let stops = g.stops().iter().map(|s| (s.offset().get() as f64, [s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0))).collect();
+            ([0.0; 3], Some(Linear { inverse, p1: (g.x1() as f64, g.y1() as f64), p2: (g.x2() as f64, g.y2() as f64), stops }))
+        }
+        _ => return Err("an SVG paint that is not a plain colour or a linear gradient".into()),
+    })
+}
+
+/// A path's rings on the canvas, curves flattened into 16 segments each.
+fn rings(path: &usvg::tiny_skia_path::Path, map: &dyn Fn(usvg::tiny_skia_path::Point) -> (f64, f64)) -> Vec<Vec<(f64, f64)>> {
+    let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut cur: Vec<(f64, f64)> = Vec::new();
+    let mut last = (0.0, 0.0);
+    let finish = |cur: &mut Vec<(f64, f64)>, rings: &mut Vec<Vec<(f64, f64)>>| {
+        if cur.len() >= 3 {
+            rings.push(std::mem::take(cur));
+        } else {
+            cur.clear();
+        }
+    };
+    for s in path.segments() {
+        use usvg::tiny_skia_path::PathSegment;
+        match s {
+            PathSegment::MoveTo(a) => {
+                finish(&mut cur, &mut rings);
+                last = map(a);
+                cur.push(last);
+            }
+            PathSegment::LineTo(a) => {
+                last = map(a);
+                cur.push(last);
+            }
+            PathSegment::QuadTo(b, a) => {
+                let (b, a) = (map(b), map(a));
+                for i in 1..=16 {
+                    let t = i as f64 / 16.0;
+                    let m = 1.0 - t;
+                    cur.push((m * m * last.0 + 2.0 * m * t * b.0 + t * t * a.0, m * m * last.1 + 2.0 * m * t * b.1 + t * t * a.1));
+                }
+                last = a;
+            }
+            PathSegment::CubicTo(b, c2, a) => {
+                let (b, c2, a) = (map(b), map(c2), map(a));
+                for i in 1..=16 {
+                    let t = i as f64 / 16.0;
+                    let m = 1.0 - t;
+                    let w = [m * m * m, 3.0 * m * m * t, 3.0 * m * t * t, t * t * t];
+                    cur.push((w[0] * last.0 + w[1] * b.0 + w[2] * c2.0 + w[3] * a.0, w[0] * last.1 + w[1] * b.1 + w[2] * c2.1 + w[3] * a.1));
+                }
+                last = a;
+            }
+            PathSegment::Close => finish(&mut cur, &mut rings),
+        }
+    }
+    finish(&mut cur, &mut rings);
+    rings
 }
 
 /// Visor's own document's layers, as probe data for the capture tests: drawn in Icon Composer's order (the last listed first).
@@ -306,7 +407,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0 };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -337,5 +438,36 @@ mod tests {
         eprintln!("Visor union raster: {exact}/{total} channels exact, alpha {alpha_exact}/{} pixels", total / 4);
         // the Python model: 62 alpha misses of 226286 non-zero pixels, every one a half ulp; rgb follows alpha
         assert!(total - exact <= 400 && total / 4 - alpha_exact <= 80);
+    }
+
+    /// Storybook's union raster (four glass-off layers: strokes, rounded rects, circles, a translucent fill and linear
+    /// gradients) against Xcode's when `GLASS_DUMPS_BOOK` names the capture folder (pass001, 776x552, its last row
+    /// empty) and `BOOK_ICON` the document. Alpha 386286 of the 387972 non-zero pixels exact, 98.7% of pixels within
+    /// 1/512 in every channel; the gradients' pre-dither values miss by a half ulp (not established).
+    #[test]
+    fn storybook_union_raster_matches_capture() {
+        let (Ok(dir), Ok(doc)) = (std::env::var("GLASS_DUMPS_BOOK"), std::env::var("BOOK_ICON")) else { return };
+        let target = read(&dir, "pass001-");
+        let id = |x: f64, y: f64| (x, y);
+        let polys: Vec<Polygon> = ["Cover", "Pages", "Code", "Controls"]
+            .iter()
+            .flat_map(|n| svg_polygons(&std::fs::read(format!("{doc}/Assets/{n}.svg")).unwrap(), &id).unwrap())
+            .collect();
+        let b = bounds(&polys);
+        assert_eq!(b, (124, 239, 776, 551));
+        let got = raster(&polys, b);
+        let half = |d: &[u8], i: usize| crate::colour::half_to_f64(u16::from_le_bytes([d[i * 2], d[i * 2 + 1]]));
+        let (mut n, mut alpha, mut close) = (0, 0, 0);
+        for i in 0..776 * 551 {
+            let (g, t): (Vec<f64>, Vec<f64>) = (0..4).map(|k| (half(&got, i * 4 + k), half(&target, i * 4 + k))).unzip();
+            if g[3] == 0.0 && t[3] == 0.0 {
+                continue;
+            }
+            n += 1;
+            alpha += (g[3] == t[3]) as usize;
+            close += (0..4).all(|k| (g[k] - t[k]).abs() <= 1.0 / 512.0) as usize;
+        }
+        eprintln!("Storybook union raster: alpha {alpha}/{n} exact, {close}/{n} within 1/512");
+        assert!(n - alpha <= 2000 && n - close <= 6000);
     }
 }
