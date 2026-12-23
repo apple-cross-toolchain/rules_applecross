@@ -85,12 +85,21 @@ pub fn from_p3(c: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], l)))
 }
 
-/// The grey Tintable draws a layer's texel in: its colour to encoded Display P3 and back through the filter's tables, a whole
-/// number of 255ths a channel, and their Rec. 709 luma, a whole number too. A shape's paint is made grey before it is drawn
-/// (`solid_grey`, `stop_grey`), so this moves a grey by a level at most (docs/clean-room/icon-renderer.md).
-pub fn grey(c: [f64; 3]) -> f64 {
-    let q = |v: f64| (v * 255.0).round() / 255.0;
-    q(luma(from_p3(to_p3(c)).map(q)))
+/// Tintable's pass over a layer's image, a texel in 255ths (premultiplied) to its grey: an opaque texel takes the luma of its
+/// colour in linear light, encoded again, through the filter's tables; a translucent one's is taken of its colour divided by its
+/// alpha, in whole numbers, a reciprocal of 16 bits. All 256 opaque greys and 2418 of 2450 translucent whites over whites
+/// (docs/clean-room/icon-renderer.md).
+pub fn grey(c: [u8; 4]) -> u8 {
+    const W: [f64; 3] = [0.213, 0.715, 0.072];
+    if c[3] == 255 {
+        let l = [c[0], c[1], c[2]].map(|v| look(&d::FILTER_B, h(v as f64 / 255.0)));
+        let luma = h(h(h(h(W[0]) * l[0]) + h(h(W[2]) * l[2])) + h(h(W[1]) * l[1]));
+        return (look(&d::FILTER_A, luma) * 255.0).round() as u8;
+    }
+    let a = c[3].max(1) as u32;
+    let whole = [c[0], c[1], c[2]].map(|v| ((v as u32 * 255 * (65536 / a) + 32768) >> 16).min(255) as f64);
+    let g = (W[0] * whole[0] + W[1] * whole[1] + W[2] * whole[2]).round() as u32;
+    ((g * a + 127) / 255) as u8
 }
 
 /// The grey Tintable draws a shape of a plain colour in: its Rec. 709 luma, the weights halves, a whole number of 255ths.
@@ -931,7 +940,21 @@ mod tests {
             ([214, 84, 175], 118.0), ([77, 250, 215], 211.0), ([20, 39, 160], 44.0), ([174, 179, 254], 183.0),
         ];
         for (c, want) in greys {
-            assert_eq!((grey([solid_grey(of(c)); 3]) * 255.0).round(), want, "{c:?}");
+            let g = (solid_grey(of(c)) * 255.0).round() as u8;
+            assert_eq!(grey([g, g, g, 255]) as f64, want, "{c:?}");
+        }
+    }
+
+    /// Tintable's pass where alpha is not whole: a white of an alpha comes out a level under it for these alphas and no other
+    /// from 128 on, by the 16-bit reciprocal; and three opaque greys either side of a table's step.
+    #[test]
+    fn translucent_greys_are_the_measured_ones() {
+        let under = [145, 150, 166, 169, 173, 189, 190, 194, 197, 198, 200, 203, 205, 213, 215, 218, 220, 223, 226, 227, 230, 231, 235, 236, 241, 242, 243, 244];
+        for a in 128..=254u8 {
+            assert_eq!(grey([a; 4]), a - under.contains(&a) as u8, "{a}");
+        }
+        for (g, want) in [(212, 212), (225, 225), (226, 225)] {
+            assert_eq!(grey([g, g, g, 255]), want);
         }
     }
 
