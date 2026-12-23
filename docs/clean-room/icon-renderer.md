@@ -239,7 +239,8 @@ bounds a tolerance mode.
    from the layer quad's UV mapping (the body draw's uniforms carry 512 over
    the layer's height and the UV centre; eight probe documents), but no
    closed form of it fits more than 87.6% of rows, and scaled layers only
-   84–89%.
+   84–89%. (Since established: the layer's bounds are not whole pixels; see
+   the last section.)
 2. The edge zone (within 25.8 units of the boundary, about 2% of the
    canvas): the edge factor read in half from the field value gives 77% of
    those pixels exact at the 410 scale (409.6, the rims' scale, is worse).
@@ -253,8 +254,7 @@ bounds a tolerance mode.
    area inversion at that angle, capped at 15/32), but the field built from
    them is only 78% exact near the edge against 75% for exact geometry, so
    the flood's own choices are not yet reproduced; the shadow within one
-   level on 92.5% of its pixels (the downsample kernel's shape is not what
-   limits it). Together they cost Visor about 1,000 exact pixels of 65,536.
+   level on 92.5% of its pixels (since established: see the last section). Together they cost Visor about 1,000 exact pixels of 65,536.
 6. Analytic primitives (`<circle>`, `<ellipse>`, `<rect>`): Xcode draws them
    with a smoothstep of distance over fwidth plus a GPU vertex-snapping
    shift; 28% exact. Curve flattening of paths is unmeasured.
@@ -313,7 +313,9 @@ at the bottom). The uniforms carry a second segment (3.334 u - 2.334, or
 infinite slopes for a light colour) that only repeats the end stop. u
 rounded to half and the mix B t + H(A H(1 - t)) fit a captured fill pass
 best (Printer's colour, before dithering to 8 bits: 90.1% of 16-bit values
-exact, 98.8% of the 8-bit image outside the glyph). Dark ignores the colour
+exact, 98.8% of the 8-bit image outside the glyph); the band and the mix are
+since exact, see [Half precision](#half-precision-shadow-tiles-and-layer-fills-2026-12-23).
+Dark ignores the colour
 and draws the system-dark gradient (captured); what a light layer takes from
 the fill there is under [Groups](#groups-dark-and-tintable-2026-12-22).
 
@@ -446,7 +448,8 @@ own (one feature each, and swatches of 49 colours) and of Logan's documents.
 layers' own premultiplied colours, then subtracted: c - 0.5 o (a - rgb), o the
 shadow's opacity. A neutral shadow is the same with black at 0.1 o. White
 casts none. The strength is linear in o (0.2, 0.5 and 1) and the colour is the
-sRGB one. Tintable draws it as a neutral shadow.
+sRGB one. Tintable draws it as a neutral shadow. (The order of the steps is
+since established: see the last section.)
 
 **Combined lighting** lights a group's layers as one shape: one distance field
 of their union. With one layer the image is the individual one's, every pixel.
@@ -637,3 +640,98 @@ Not established:
 - empty pixels beside an edge at exactly 45 degrees, which Xcode leaves dark
   where ours has the faint light (62 pixels of Visor's, 4 levels);
 - the strokes and Tintable leftovers of the section above.
+
+## Half precision, shadow tiles and layer fills (2026-12-23)
+
+Read from Xcode's flattened images of Logan's documents and of about 40 probe
+documents of our own (rectangles, bars and thin marks with whole and
+fractional edges, one shadow or body each). The shadow's scale, offset and
+blur taps are the parameters of the recorded draws.
+
+**Why a rounding error can be two levels.** Any's colour filter reads its
+tables by a half whose low three bits are dropped, twice over. Above half
+brightness one step of a table is a whole level, so an error of one unit in
+the last place before the filter can come out as two levels. An image within
+one level everywhere needs values before the filter right to the last bit.
+
+**mix(a, b, t)** in half is H(H(a - a t) + b t), two fused steps. With it, the
+band's height 819.3 and the gradient's two constants as halves
+(1.4287109375 and 0.428466796875), Any's automatic gradient beside the glyph
+is exact at every pixel of 11 of 12 documents (columns 26 to 58, rows 300 to
+720). The twelfth, Storybook, is 95.9% exact: one channel of one stop is a
+table step low. Dark's system gradient and SVG gradients take the same mix.
+
+**SVG gradient stops** are kept in exact linear light, rounded to half and
+encoded by the filter's own table.
+
+**The body** is blended as H(H(k H(colour)) + H(c H(1 - k))). Its weight runs
+over the layer's own bounds, not those rounded to whole pixels: with
+Printer's 128 to 896 (it was read as 127 to 896, a scaled layer's raster being
+one pixel larger) all 516 rows whose weight the image pins are exact, against
+313.
+
+**Shapes over one another** in a layer's raster are blended as
+H(src + dst H(1 - a)), a = H(H(coverage) H(opacity)). Only one shape over
+another shows it: the bars on the cards of Applications (body pixels not exact:
+8.5% to 1.6%) and Issues (15.0% to 2.1%).
+
+**A layer's own gradient fill** is a rectangle over the layer's bounds, an
+analytic shape as below, masked by the layer's shapes. A side of a shape that
+lies on the bounds is so anti-aliased twice: a covered quarter leaves 0.04 of
+the fill, three quarters 0.63. USBImageImporter's and Images' shadows show it
+along their straight sides alone (pixels not exact: 7.5% to 1.4%).
+
+**Rectangles.** One with its axes along the canvas's, a `<rect>` or a plain
+path of four sides, is an analytic shape when its thinner side is at least 2.5
+drawn pixels, and otherwise a path, by area (measured: 2.34 is by area, 2.58 is
+not). The same holds in the shadow's tile, at the tile's size.
+
+**Shadows** are not made from the raster. Each layer is drawn again, by the
+same rules (curves flattened for the size, rectangles analytic or not), into an
+8-bit tile at 15/64 of the canvas's scale on a grid of its own, a canvas point
+X lying at (X + 16) 15/64. The tile is blurred across, then down, stored in 8
+bits after each, by six bilinear taps a side: a Gaussian of 5.25 texels, two
+texels a tap, the first tap taken on both sides of the texel itself (offset
+0.6626). It is read back bilinearly at (x + 0.5) 15/64.
+
+- A neutral shadow subtracts q = round(1024 H(0.1 o) H(a)) / 1024. No other
+  step size, nor none, fits.
+- A layer-colour one subtracts q = round(1024 H(0.5 o) H(a)) / 1024 and adds
+  H(H(0.5 o) H(rgb)), in two steps. White's shadow is not quite nothing for
+  that: Overcast's cloud, 14.1% of the shadow's pixels not exact before, 3.2%
+  after.
+
+The lowest group's neutral shadow is now 98.4% exact or better in every
+document, and 99.7% or better in the probes.
+
+Corpus effect (iOS, every pixel, percent exact and within one level), before
+and after:
+
+| Document | Any | Dark | Tintable |
+|---|---|---|---|
+| AgentUI | 97.9, 99.81 / 99.2, 99.88 | 96.8, 99.85 / 97.6, 99.83 | 98.7, 99.83 / 98.8, 99.83 |
+| Applications | 96.1, 99.61 / 98.7, 99.77 | 96.4, 99.68 / 98.0, 99.76 | 96.2, 99.34 / 96.4, 99.36 |
+| GitHubDrive | 93.4, 99.32 / 96.3, 99.61 | 93.7, 99.80 / 95.5, 99.80 | 99.2, 99.86 / 99.2, 99.86 |
+| Images | 94.3, 99.69 / 98.2, 99.86 | 92.0, 99.68 / 97.1, 99.85 | 87.0, 98.24 / 89.0, 98.68 |
+| Issues | 96.0, 99.56 / 98.3, 99.70 | 96.2, 99.69 / 97.8, 99.74 | 97.2, 99.52 / 97.4, 99.53 |
+| Monitor | 97.5, 99.81 / 98.9, 99.88 | 96.1, 99.87 / 97.5, 99.87 | 96.7, 99.59 / 96.7, 99.59 |
+| Overcast | 95.0, 99.60 / 98.5, 99.87 | 93.1, 99.80 / 95.1, 99.79 | 98.7, 99.85 / 98.8, 99.85 |
+| Playground | 93.7, 99.66 / 98.1, 99.88 | 93.7, 99.67 / 97.7, 99.88 | 95.8, 99.52 / 96.3, 99.59 |
+| Printer | 91.7, 99.29 / 97.4, 99.70 | 92.0, 99.75 / 95.9, 99.83 | 95.0, 99.39 / 97.8, 99.74 |
+| Shireworks | 96.7, 99.72 / 98.4, 99.72 | 96.9, 99.72 / 97.9, 99.72 | 98.7, 99.76 / 98.8, 99.77 |
+| Storybook | 87.0, 99.46 / 93.1, 99.95 | 92.4, 99.46 / 98.6, 99.95 | 94.0, 99.30 / 94.8, 99.40 |
+| USBImageImporter | 92.7, 99.43 / 97.4, 99.71 | 91.5, 99.56 / 96.4, 99.76 | 90.0, 99.15 / 91.8, 99.22 |
+| Visor | 98.1, 99.83 / 98.5, 99.83 | 97.3, 99.83 / 98.3, 99.83 | 98.9, 99.88 / 99.0, 99.88 |
+
+The pixels more than one level off fall in all but four places: AgentUI's Dark
+goes from 1578 to 1838, Overcast's from 2080 to 2163, and Monitor's Tintable
+from 4306 to 4342; GitHubDrive's Tintable stays at 1446.
+
+Not established:
+
+- a coloured layer's shadow: GitHubDrive's still has a quarter of its pixels
+  not exact, evenly up and down and in each channel by itself, so not by its
+  shape;
+- Storybook's red stop, one table step low;
+- the body near its edge (5 to 14% of its pixels not exact), and the rims;
+- single pixels where a rim starts, and the strokes, as in the sections above.
