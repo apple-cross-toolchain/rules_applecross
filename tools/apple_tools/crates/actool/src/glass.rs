@@ -65,11 +65,16 @@ pub fn filter_any(x: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], p)))
 }
 
-/// The grey Tintable draws a layer's colour in: the Rec. 709 luma of the filtered components, a whole number of 255ths (25 of 26
-/// swatches; docs/clean-room/icon-renderer.md).
+/// The grey Tintable draws a layer's texel in: its colour to encoded Display P3 and back through the filter's tables, a whole
+/// number of 255ths a channel, and their Rec. 709 luma, a whole number too. All of 27 solid colours, and 234 of the 238 greys
+/// of a gradient from black to white (docs/clean-room/icon-renderer.md).
 pub fn grey(c: [f64; 3]) -> f64 {
-    let c = filter_any(c.map(h));
-    ((0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * 255.0).round() / 255.0
+    let q = |v: f64| (v * 255.0).round() / 255.0;
+    let l = c.map(|v| look(&d::FILTER_B, h(v)));
+    let p = [0, 1, 2].map(|i| look(&d::FILTER_A, clamp01(hdot(d::TOP_H[i], l))));
+    let l = p.map(|v| look(&d::FILTER_B, v));
+    let c = [0, 1, 2].map(|i| q(look(&d::FILTER_A, hdot(d::TOS_H[i], l))));
+    q(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
 }
 
 /// The grey Tintable draws a gradient's stop in: the relative luminance, in linear light, back in the sRGB curve (Storybook).
@@ -858,7 +863,8 @@ pub fn mac_final(glass: &Glass, tables: &MacTables, x: usize, y: usize) -> [f64;
 mod tests {
     use super::*;
 
-    /// Xcode's 8-bit values for swatches of our own: an SVG gradient's constant stop, and a layer fill's Tintable grey.
+    /// Xcode's 8-bit values for swatches of our own: an SVG gradient's constant stop, a layer fill's Tintable grey, and an
+    /// SVG colour's.
     #[test]
     fn swatches() {
         let of = |c: [u8; 3]| c.map(|v| v as f64 / 255.0);
@@ -868,6 +874,11 @@ mod tests {
         }
         for (c, want) in [([255, 0, 0], 89.0), ([0, 255, 0], 210.0), ([0, 0, 255], 18.0), ([255, 255, 255], 255.0), ([214, 35, 123], 90.0)] {
             assert_eq!((fill_grey(of(c)) * 255.0).round(), want, "{c:?}");
+        }
+        // solid SVG colours in Tintable, the pairs near white where the filter's tables move a grey most among them
+        let greys = [([15, 122, 67], 95.0), ([254, 218, 160], 222.0), ([244, 241, 233], 242.0), ([238, 232, 185], 229.0), ([255, 52, 59], 96.0), ([77, 250, 215], 211.0), ([235, 235, 235], 234.0), ([241, 241, 241], 242.0), ([255, 255, 255], 255.0)];
+        for (c, want) in greys {
+            assert_eq!((grey(of(c)) * 255.0).round(), want, "{c:?}");
         }
     }
 
