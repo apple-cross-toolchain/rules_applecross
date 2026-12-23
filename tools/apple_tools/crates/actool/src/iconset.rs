@@ -5,11 +5,11 @@ use crate::car::{self, Rendition};
 use crate::image;
 use std::path::{Path, PathBuf};
 
-/// A bundle icon: an icon set's file copied, or bytes written.
+/// A bundle icon: an icon set's file, or its largest image resampled.
 #[derive(Clone)]
 pub enum BundleFile {
     Copy(PathBuf),
-    Write(Vec<u8>),
+    Resampled(image::Bgra),
 }
 
 pub struct Slot {
@@ -513,7 +513,7 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
         if slots.iter().any(|s| s.universal) {
             let px = (size * 2.0) as usize;
             let resized = image::resize(&master?.image.to_bgra(), px, px);
-            return Some(BundleFile::Write(image::plain_png(&resized.unpremultiplied_rgba(), true)));
+            return Some(BundleFile::Resampled(resized));
         }
         let s = slots.iter().find(|s| s.idiom == idiom && s.size == size && s.scale == 2)?;
         Some(BundleFile::Copy(s.file.clone()))

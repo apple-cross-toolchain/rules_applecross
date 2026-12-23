@@ -18,6 +18,7 @@ dependencies = [
  "libz-sys",
  "lzfse",
  "png 0.17.16",
+ "pngcrush",
  "resvg",
  "roxmltree",
  "serde_json",
@@ -1114,7 +1115,6 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "libz-sys",
- "png 0.17.16",
 ]
 
 [[package]]

@@ -1187,7 +1187,7 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
 #[allow(clippy::type_complexity)]
 fn per_size_deferral(o: &Options, platform: &str, scan: &Scan, document: bool, phone: bool, pad: bool, images: &imageset::Compiled) -> Result<Option<(String, Vec<iconset::Slot>, Vec<(u32, u16)>)>, String> {
     let Some(name) = o.app_icon.as_deref() else { return Ok(None) };
-    if document || o.platform != "iphonesimulator" {
+    if document || !matches!(o.platform.as_str(), "iphonesimulator" | "iphoneos") {
         return Ok(None);
     }
     let Some((_, dir)) = scan.icon_sets.iter().find(|(n, _)| n == name) else { return Ok(None) };
@@ -1213,8 +1213,8 @@ fn per_size_icon(o: &Options, out_dir: &Path, platform: &str, icon_name: &str, s
     let watch = o.target_devices.iter().any(|d| d == "watch");
     let mac = o.target_devices.iter().any(|d| d == "mac");
     match (o.platform.as_str(), phone || pad, watch, mac) {
-        ("iphonesimulator", true, false, false) | ("watchsimulator", false, true, false) | ("macosx", false, false, true) => {}
-        _ => return Err(format!("this actool compiles icon sets with an image per size for the iOS and watchOS simulators and macOS, with their own target devices, not --platform {}", o.platform)),
+        ("iphonesimulator" | "iphoneos", true, false, false) | ("watchsimulator", false, true, false) | ("macosx", false, false, true) => {}
+        _ => return Err(format!("this actool compiles icon sets with an image per size for iOS, the watchOS simulator and macOS, with their own target devices, not --platform {}", o.platform)),
     }
     // Its icons at `defer`'s scales and idioms were packed with the image
     // sets' images (per_size_deferral).
@@ -1224,13 +1224,27 @@ fn per_size_icon(o: &Options, out_dir: &Path, platform: &str, icon_name: &str, s
     if images.packable.iter().any(|p| p.1 == 0 && atlases.contains(&(p.0, p.2))) {
         return Err(format!("image sets packed at a scale and idiom of the {icon_name} icon set's atlases are not supported by this actool"));
     }
+    let cgbi = o.platform == "iphoneos" && o.compress_pngs;
     for (name, file) in &compiled.bundle_files {
         let p = out_dir.join(name);
         match file {
+            // A device build's are converted as copypng converts a bundle's
+            // PNGs, but for keeping their text.
+            iconset::BundleFile::Copy(source) if cgbi => {
+                let data = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+                let png = pngcrush::iphone(&data, pngcrush::Text::Kept).map_err(|e| format!("{}: {e}", source.display()))?;
+                std::fs::write(&p, png).map_err(|e| format!("{}: {e}", p.display()))?
+            }
             iconset::BundleFile::Copy(source) => {
                 std::fs::copy(source, &p).map_err(|e| format!("{}: {e}", source.display()))?;
             }
-            iconset::BundleFile::Write(bytes) => std::fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))?,
+            iconset::BundleFile::Resampled(image) if cgbi && image.opaque_rgba().is_none() => {
+                return Err("a translucent app icon of all sizes is not supported by this actool for devices".into());
+            }
+            iconset::BundleFile::Resampled(image) => {
+                let png = if cgbi { image::cgbi_png(image) } else { image::plain_png(&image.unpremultiplied_rgba(), true) };
+                std::fs::write(&p, png).map_err(|e| format!("{}: {e}", p.display()))?
+            }
         }
         outputs.push(p);
     }

@@ -122,16 +122,40 @@ pub fn decode_png_extended(bytes: &[u8]) -> Result<(Rgba, Option<Vec<u16>>), Str
     let info = reader.info();
     let Some(profile) = info.icc_profile.as_ref().filter(|p| !IDENTITY_PROFILES.contains(&fnv1a(p))) else {
         check_color_management(bytes)?;
+        check_depth(bytes, false)?;
         return Ok((decode_png(bytes)?, None));
     };
     // Chromaticities without a gamma change nothing (check_color_management).
     if info.source_gamma.is_some() || !matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba | png::ColorType::Indexed) {
         return Err("this PNG's ICC profile with a gamma, chromaticities or grey pixels is not supported by this actool".into());
     }
+    check_depth(bytes, true)?;
     let conversion = crate::colour::conversion(profile)?;
     let mut image = decode_png(bytes)?;
     let extended = conversion.convert(&mut image.data);
     Ok((image, extended))
+}
+
+/// Refuses a 16-bit PNG but for one that is an 8-bit colour image's: Xcode
+/// adds a 16-bit rendition to a grey one, and brings finer samples (and any
+/// whose profile it converts) to 8 bits neither cut nor rounded, in a way
+/// not established (docs/clean-room/actool.md).
+pub fn check_depth(bytes: &[u8], converted: bool) -> Result<(), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::IDENTITY);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    if reader.info().bit_depth != png::BitDepth::Sixteen {
+        return Ok(());
+    }
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let samples = &buf[..info.buffer_size()];
+    let channels = info.color_type.samples();
+    let colour = channels >= 3 && samples.chunks_exact(2 * channels).any(|p| p[0] != p[2] || p[0] != p[4]);
+    if converted || !colour || samples.chunks_exact(2).any(|v| v[0] != v[1]) {
+        return Err("a 16-bit PNG whose samples aren't an 8-bit colour image's is not supported by this actool: Xcode brings it to 8 bits in a way not established".into());
+    }
+    Ok(())
 }
 
 pub fn decode_png(bytes: &[u8]) -> Result<Rgba, String> {
@@ -560,4 +584,28 @@ fn exif(w: u32, h: u32, color_space: bool) -> Vec<u8> {
     e.extend_from_slice(&h.to_be_bytes());
     e.extend_from_slice(&0u32.to_be_bytes());
     e
+}
+
+#[cfg(test)]
+mod depth_tests {
+    fn png16(color: png::ColorType, samples: &[u16]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, 1, 1);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_be_bytes()).collect();
+        encoder.write_header().unwrap().write_image_data(&bytes).unwrap();
+        out
+    }
+
+    /// Those Xcode was seen to compile as the 8-bit image, and those not.
+    #[test]
+    fn sixteen_bit_images() {
+        let colour = png16(png::ColorType::Rgb, &[0x0101, 0x2020, 0xffff]);
+        assert!(super::check_depth(&colour, false).is_ok());
+        assert!(super::check_depth(&colour, true).is_err());
+        assert!(super::check_depth(&png16(png::ColorType::Rgb, &[0x0102, 0x2020, 0xffff]), false).is_err());
+        assert!(super::check_depth(&png16(png::ColorType::Rgb, &[0x2020; 3]), false).is_err());
+        assert!(super::check_depth(&png16(png::ColorType::Grayscale, &[0x2020]), false).is_err());
+    }
 }

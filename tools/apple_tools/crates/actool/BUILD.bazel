@@ -17,6 +17,7 @@ rust_binary(
         ":deflate_parts",
         "//crates/cf",
         "//crates/lzfse",
+        "//crates/pngcrush:pngcrush_lib",
         "//xcbuild/crates/xcbuild-acdriver",
         "@crates//:hayro",
         "@crates//:libz-sys",

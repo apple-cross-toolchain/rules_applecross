@@ -1,12 +1,20 @@
 load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 
-rust_binary(
-    name = "pngcrush",
-    srcs = glob(["src/**/*.rs"]),
+rust_library(
+    name = "pngcrush_lib",
+    srcs = ["src/lib.rs"],
+    crate_name = "pngcrush",
     visibility = ["//visibility:public"],
     deps = [
         "@crates//:flate2",
         "@crates//:libz-sys",
-        "@crates//:png",
     ],
+)
+
+rust_binary(
+    name = "pngcrush",
+    srcs = ["src/main.rs"],
+    visibility = ["//visibility:public"],
+    deps = [":pngcrush_lib"],
 )

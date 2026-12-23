@@ -38,6 +38,7 @@ flate2 = "1"
 lzfse = { path = "crates/lzfse" }
 macho = { path = "crates/macho" }
 plist = "1"
+pngcrush = { path = "crates/pngcrush" }
 rsa = { version = "0.9", features = ["sha2", "pem"] }
 rustyline = "15"
 serde = { version = "1", features = ["derive"] }
