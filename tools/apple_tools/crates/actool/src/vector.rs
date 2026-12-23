@@ -1,9 +1,10 @@
 //! Vector images, PDF and SVG: Xcode stores each as it is in a Vector
 //! rendition (layout 9) and also draws it into a bitmap at each of the
-//! platform's scales. The bitmaps are CoreGraphics' and CoreSVG's drawing,
-//! which this actool doesn't reproduce: it draws them itself (resvg, hayro),
-//! so a catalog with vector images compiles only relaxed
-//! (`--config=relax_actool_vector`; docs/clean-room/actool.md).
+//! platform's scales. Opaque fills and SVGs' plain strokes are drawn as
+//! CoreGraphics draws them (crate::cgraster, crate::cgstroke); an image with
+//! anything else is drawn by resvg or hayro and compiles only relaxed
+//! (`--config=relax_actool_vector`; docs/clean-room/actool.md, "Vector
+//! images' bitmaps").
 
 use crate::icon::{data_csi, tlv, LAYOUT_VECTOR};
 use crate::image::Rgba;
@@ -71,20 +72,36 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 }
 
 /// The image drawn at `scale` (its size in points, `points`, times it)
-/// into a bitmap of `pixels`, transparent where it paints nothing.
-pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<Rgba, String> {
+/// into a bitmap of `pixels`, transparent where it paints nothing; and
+/// whether everything in it is of a kind measured the same as Xcode's.
+pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
+    render_in(kind, data, points, scale, pixels, false)
+}
+
+/// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
+/// at that very scale from its top at its height (its SVG's numbers are
+/// rounded, its view box's too, and not fitted to the size), and clipped to
+/// its size: where the bitmap is rounded up, the top row and right column
+/// show only the part of a pixel it covers.
+pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
+    render_in(Kind::Svg, svg, points, scale, pixels, true)
+}
+
+fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: bool) -> Result<(Rgba, bool), String> {
     let (width, height) = pixels;
     let premultiplied: Vec<u8> = match kind {
         Kind::Svg => {
             let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string())?;
-            let fit = (scale * points.0 / tree.size().width() as f64, scale * points.1 / tree.size().height() as f64);
             // Opaque fills, drawn as CoreGraphics draws a PDF of them (Xcode
             // draws the two the same: probes of a PDF and an SVG of one
-            // drawing at 1x, 2x and 3x).
-            // Read in double precision where this actool can (crate::svgfills),
-            // else from usvg's float32 paths.
-            if let Some(fills) = crate::svgfills::fills(data, fit, tree.size().height() as f64).or_else(|| svg_fills(tree.root(), fit, tree.size().height() as f64)) {
-                return Ok(straight(draw_fills(&fills, 1.0, width as usize, height as usize), width, height));
+            // drawing at 1x, 2x and 3x). Read in double precision where this
+            // actool can (crate::svgfills), else from usvg's float32 paths.
+            let clip = glyph.then_some((points.0 * scale, points.1 * scale));
+            let own = (tree.size().width() as f64, tree.size().height() as f64);
+            let fills = crate::svgfills::fills(data, scale, points.1).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
+            if let Some((fills, known)) = fills {
+                let (drawn, exact) = draw_fills(&fills, 1.0, clip, width as usize, height as usize);
+                return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
             let s = scale as f32;
@@ -97,8 +114,11 @@ pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (
         // the bitmap's, where the bitmap is rounded up: probes of pages of
         // 200.5 x 150.75 and 200.25 x 150.5 points, a PDF's and an SVG's the
         // same).
-        Kind::Pdf if crate::pdf::fills(data).is_some() => draw_fills(&crate::pdf::fills(data).expect("fills").0, scale, width as usize, height as usize),
         Kind::Pdf => {
+            if let Some((fills, _)) = crate::pdf::fills(data) {
+                let (drawn, exact) = draw_fills(&fills, scale, None, width as usize, height as usize);
+                return Ok((straight(drawn, width, height), exact));
+            }
             use hayro::hayro_interpret::util::TransformExt;
             use hayro::vello_cpu;
             let pdf = hayro::hayro_syntax::Pdf::new(data.to_vec()).map_err(|e| format!("not a PDF Xcode could read ({e:?})"))?;
@@ -116,7 +136,7 @@ pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (
             pixmap.data_as_u8_slice().to_vec()
         }
     };
-    Ok(straight(premultiplied, width, height))
+    Ok((straight(premultiplied, width, height), false))
 }
 
 /// Straight alpha, as a PNG's pixels are (premultiplying again gives every
@@ -178,13 +198,15 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
 
 /// A page's fills drawn as CoreGraphics draws them into an 8-bit
 /// premultiplied sRGB bitmap at `scale`: each one's coverage
-/// (crate::cgraster), each channel composited as
-/// `floor((c · a + d · (255 − a)) / 255)` over what is there (384 of 384
-/// channels probed, over clear, opaque and translucent pixels). Rows top
-/// first.
-fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, width: usize, height: usize) -> Vec<u8> {
-    use crate::cgraster::{coverage, polygons, Element, Point, Rule};
-    let mut out = vec![0u8; width * height * 4];
+/// (crate::cgraster), each channel composited as `c · a / 255` plus
+/// `d · (255 − a) / 255`, each rounded to the nearest, over what is there
+/// (24,576 channels of an SVG's and a PDF's bitmaps, over clear and
+/// translucent pixels; opaque ones by whole catalogs). Rows top first; and
+/// whether every fill's coverage is of a kind measured exact. A `clip` is a
+/// rectangle of that size from the lower left corner.
+fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, width: usize, height: usize) -> (Vec<u8>, bool) {
+    use crate::cgraster::{coverage, coverage_in, polygons, Element, Point, Rule};
+    let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
     let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
     for f in fills {
         let path: Vec<Element> = f
@@ -199,28 +221,39 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, width: usize, height: usiz
             .collect();
         let rule = if f.even_odd { Rule::EvenOdd } else { Rule::NonZero };
         let colour = [f.colour[0], f.colour[1], f.colour[2], 255];
-        for (y, row) in coverage(&polygons(&path), width, height, rule).iter().enumerate() {
+        let (rows, exact) = match clip {
+            Some(clip) => coverage_in(&polygons(&path), width, height, rule, clip),
+            None => coverage(&polygons(&path), width, height, rule),
+        };
+        sure &= exact;
+        for (y, row) in rows.iter().enumerate() {
             let at = (height - 1 - y) * width * 4;
             for (x, &a) in row.iter().enumerate().filter(|(_, a)| **a != 0) {
                 let a = a as u32;
                 for (c, d) in colour.iter().zip(&mut out[at + x * 4..at + x * 4 + 4]) {
-                    *d = ((*c as u32 * a + *d as u32 * (255 - a)) / 255) as u8;
+                    *d = ((*c as u32 * a + 127) / 255 + (*d as u32 * (255 - a) + 127) / 255) as u8;
                 }
             }
         }
     }
-    out
+    (out, sure)
 }
 
 /// A Vector rendition (layout 9): flags 4, no size or scale, pixel format
 /// `PDF ` or `SVG ` (stored backwards), the composition and 0x3ee TLVs, and
 /// the file as `DWAR`, a flag and its length: an SVG LZFSE-compressed (flag
 /// 1) when that is smaller, a PDF uncompressed (flag 0) as CoreGraphics
-/// writes it again (crate::pdf), or as it is where this actool can't.
-pub fn csi(name: &str, kind: Kind, data: &[u8]) -> Vec<u8> {
+/// writes it again (crate::pdf), or as it is where this actool can't (then
+/// the second value says why).
+pub fn csi(name: &str, kind: Kind, data: &[u8]) -> (Vec<u8>, Option<String>) {
     let rewritten = match kind {
-        Kind::Pdf => crate::pdf::rewrite(data).inspect_err(|e| eprintln!("note: {name}: stored as it is, not as Xcode writes it again: {e}")).ok(),
+        Kind::Pdf => Some(crate::pdf::rewrite(data)),
         Kind::Svg => None,
+    };
+    let (rewritten, error) = match rewritten {
+        Some(Err(e)) => (None, Some(e)),
+        Some(Ok(d)) => (Some(d), None),
+        None => (None, None),
     };
     let data = rewritten.as_deref().unwrap_or(data);
     let (format, compressed) = match kind {
@@ -240,5 +273,5 @@ pub fn csi(name: &str, kind: Kind, data: &[u8]) -> Vec<u8> {
     composition.extend_from_slice(&1.0f32.to_le_bytes());
     tlv(&mut t, 0x3ec, &composition);
     tlv(&mut t, 0x3ee, &1u32.to_le_bytes());
-    data_csi(name, LAYOUT_VECTOR, 4, 0, 0, format, &t, &payload)
+    (data_csi(name, LAYOUT_VECTOR, 4, 0, 0, format, &t, &payload), error)
 }

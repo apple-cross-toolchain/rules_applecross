@@ -1,0 +1,552 @@
+{
+ "exact-pdf": {
+  "mac": {
+   "Assets.car": [
+    "8b7f3563570c908fc2ef1d506415d07bf1c24e4537df5f84a3dc88add6ad440f"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "c081f705c65627575dd0813365235f04a199d3cbea352fdb22c3210c9ff6f9e2"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "exact-svg": {
+  "mac": {
+   "Assets.car": [
+    "38abb36bfbb8e2178bb317316fb2752a9da739db73275411a429a086f4966e7a"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "67f1503dad610e9ddd56911482decb6102f568a8c093134e3832ed7256c9a739"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "exact-symbols": {
+  "mac": {
+   "Assets.car": [
+    "1f7a8f136b437dc2f436913ea60213c5e3d336c01ef56581f5b345a85a7d23d6"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "03da4cd7c13398eaffcf021c53590923fd0e2734ab7226bde430d405f45ce7f3"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "fractional": {
+  "mac": {
+   "Assets.car": [
+    "61725fabc0005a922e740c7f086baefb42e2b6d9ac3ec68b3fa426202fdf43de"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "78bbd1763963bd5d4d6468354a76d825f9de55d4fc3311a83a062bdf9236de32"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "icons": {
+  "mac": {
+   "Assets.car": [
+    "4be1854983d44ea366ac3a6049e04e4831d2c0930af5915a546afc551461f215"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "15f8970b38f71144250089c7f506cc37a7cbcf6aeeacc689efb781d036ac2845"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "mixed-pdf-png": {
+  "mac": {
+   "Assets.car": [
+    "0db374ab58badb36bd8545308b1b9aa646b0b22945a680d812fa32b48338f7ab"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "717b2e2f16e829642a26bbea5c295b00cd4264351d17b202fabc65b707a65f19"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "mixed-svg-png23": {
+  "mac": {
+   "Assets.car": [
+    "fe32d0544fb36f5eca97ea98762cf8962ba1eed3c59e43e614db2e0e2310d7c7"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "5dd6bf6fdce36172ceaaf79680c85b5317226d95cef388450d76ffb2a1d3ebb8"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "tv": {
+   "Assets.car": [
+    "4f2edee1a1773b08e4091facc84c2e3e0c9d311c4143f84f1963a2d9c700642d"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "packed": {
+  "mac": {
+   "Assets.car": [
+    "0e26ee57aaad248be39b7605d3cf09ed83a1f2230e6903d140c567a76aece0ad"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "e8b23c679f9b21bb03bb1df8de02750bdb4aebb4bf65bc1243e0beb41bc4f688"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "pdf": {
+  "mac": {
+   "Assets.car": [
+    "ae5eb3a39977be14555ff5525d01c882b1c8d0ce8e52e8118795bbe7516010a3"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "a64b4298e4076dbaa9c4c83d10553af801fc4b19a4f53f59f4bd2f07bda8047f"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "pdf-1x-dark": {
+  "mac": {
+   "Assets.car": [
+    "4a5a1581bf2c79a3603a4110ba5b4687e2436f61923eee60c52aadb9feb0521e",
+    "658029eaf432d8790bcfba0b43f55505db36449a74c551ac5921c816d8e59afe"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "99667a8e741595e3133743d9cca998e1c2c02a23a69e61fb581bdbcd32b9d7e8",
+    "fe6caf0ec1435bdc673f33888cdeac3bbb238c89bd283b8b16dcfffbe0d2880d"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "pdf-2x3x": {
+  "mac": {
+   "Assets.car": [
+    "79429b584f448ae15df6fbe46db3b1eb3d9230d6b1c343cef8084a39ad5f3e75"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "d96953d3bf53faa3c0c62400641b6c3eff41035d3c1d6ccc8272e8be58b1f143"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "pdf-per-scale": {
+  "mac": {
+   "Assets.car": [
+    "0c723634ea112a52957b11077ca3f9fd71c21c2632bb26079204a0788495ef55"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "4ae585e6d39645b94322b7f574892b34454e3a5b675790cf5c0c8c3ea43f864c"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "platform-tv": {
+  "tv": {
+   "Assets.car": [
+    "c98b83f97ccdea754ebafb6198a235e13858ff324d4b23c0b5de1b6a34f5046b"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "platform-vision": {
+  "vision": {
+   "Assets.car": [
+    "1624147904a9d95c81c9e20ec4636ad120d983818f0093a6b0980d554c57a909"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "platform-watch": {
+  "watch": {
+   "Assets.car": [
+    "0f82790fff030dc0e8997cfde45d07175ca158c034baedd143bd7bf9851ccf77"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg": {
+  "mac": {
+   "Assets.car": [
+    "2b2e9af28a177b8cd24ff833c7faa98f5f35d8d36868dc7b181baa338ad24b8d"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "0967a03a7e74037801b50ad4fa3482a161ce8294855324862651ba5f6c978a29"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-1x": {
+  "mac": {
+   "Assets.car": [
+    "c343b8561bf1728fee1bc61be0445030cb326fba2ca816e3630d287780342c89"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "e457ca5ce7a3c0ee27d5a1ba983be683a8fa51283f563acbd6bbedc164a0b443"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-1x2x": {
+  "mac": {
+   "Assets.car": [
+    "3e816ad01df9040fdf65a6fd9c1c378d627f2b7bfb473a3be072fcc08377acef"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "d943c34403a87217a615866e36e4a40584b24595357aaea6606010f8078af992"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-2x3x-p": {
+  "mac": {
+   "Assets.car": [
+    "fa61f344eb696b1db20d46829006dec41aea30500e1cfac1476d0750ac7f7a1f"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "c0ad092e32b4145e56aa1479a46a0fbfb11b442738c8459814a22a6a58d3c863"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-dark": {
+  "mac": {
+   "Assets.car": [
+    "729f0b96b0207e4f3103a2d407c776ddda1c4f77344a111f4ec4187bb31891e4",
+    "741aaf9ef9b8acf7427364c39b550d5407d437205485eff8de3f5206f2ffb9b0"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "cdd195bf0935868674a1107c53cf85b6f8cceb0340e0da00660d4a5cdc2a3b4e",
+    "dc561360b1d5cf704c57260b71643ffefc4d7d1f8ccd95783e4edefd023bd7ef"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-grey-opaque": {
+  "mac": {
+   "Assets.car": [
+    "e250c76ec0d043c8a43aece4575bfc6def49908e8312b2dc9a9f102cb1578ca9"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "6374a590eefdd3a19ae2b65d659b747b68d97495bf4c0fb0d0b634d4bc8050f4"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-idioms": {
+  "sim": {
+   "Assets.car": [
+    "4066710b72461b005c42ff1696e8bf8e6ab28636e30000d51a2fb11a9e003a17"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-per-scale": {
+  "mac": {
+   "Assets.car": [
+    "3e816ad01df9040fdf65a6fd9c1c378d627f2b7bfb473a3be072fcc08377acef"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "52163daa150745912ce83b4fd1ce1e306800993f14ec481d1fb9a5fa648491cf"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-per-scale-p": {
+  "mac": {
+   "Assets.car": [
+    "fcc9697d02d1e2ab222291d80e506b06e3a56f6a720c62113e056b1f87080600"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "fc8d5dc738951eb80454e58ee2f95e93bd22fd4b93332cf47907c00b5a4b550c"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-preserved-original": {
+  "mac": {
+   "Assets.car": [
+    "e4babb19010e9a822c7539fd71713ffada0d0732a367a0fc9392348abb12ae9f"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "1c9286770fd9bf8350a357c3c3c69cb6ea0930af7100b6ae63c96572dea9f7b0"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-preserved-template": {
+  "mac": {
+   "Assets.car": [
+    "7afba0538de83f0646064c6a1c41f7a1bd14699a0d5919ff3f43f18f1b7fac99"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "17d414e59ab60efe3d904ebf25372e6ea628f40db5cabc929217d62986610fb4"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-universal-plus-ipad": {
+  "sim": {
+   "Assets.car": [
+    "58ce54e282fffdc2bef4a82ae508743dfc9b88c660e67349624ab15940d53dc8"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbol": {
+  "mac": {
+   "Assets.car": [
+    "bccf95dea4a162ef19ed6fe3cea72dbf7f97a3e63ea66a7b4495486c33ddb126"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "d0dacd436b001d5d1434c7fb36c34cd5dbba9d74753929aeeda80c9bc5cff59a"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbol-small": {
+  "sim": {
+   "Assets.car": [
+    "d508aac54e285437e116bc50c7c1aefdf29291f9d0c878dbb05f1d92b5077f96"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbol-weights": {
+  "mac": {
+   "Assets.car": [
+    "0ef68e2592544e6e62fb2ed456a3053053691958ce652b3cd3dc696f77f3a670"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "5a2df83d8a8ab2d4d932f22c5950edb5fbf65a71da2110d178483f4acd921c38"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbols-and-image": {
+  "mac": {
+   "Assets.car": [
+    "51fc65d814c62ae424a320d32a3270dde5a6e1876a0ffb3ee084c1e584c86594"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "7e867c499c14bb781795c121fa2de0e48288fbaea1b0d3d60fb7595efab16dba"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "texture": {
+  "mac": {
+   "Assets.car": [
+    "2ec3c80dab9ed3fb3806aa3ffeb2114591043b16cc9f52ce61e9b8b3e88f58b4"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "cf3456e3c937d0bcfa75b61afcf64ff65aa3e6f16e4454df5a0714a2bd30e67e"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "texture-kinds": {
+  "sim": {
+   "Assets.car": [
+    "c136cd094125954f5b5b43ba7728860ce4cb9804ed628c23ad590992027afb23"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ }
+}

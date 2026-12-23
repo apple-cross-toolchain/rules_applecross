@@ -9,7 +9,7 @@
 //! - PDF 1.3: the content stream (object 4), the page (1), its resources
 //!   (3), the alpha states, each colour space's ICC profile and
 //!   `[ /ICCBased … ]` array, the pages (2, with the media box), the catalog
-//!   and an empty Info; a zero ID. Streams are zlib level 1.
+//!   and the Info; the file's own ID, or zeros. Streams are zlib level 1.
 //! - The content is `q Q`, then the drawing in `q … Q`. Its tokens are
 //!   separated by a space, or a newline once a line has 73 characters; a
 //!   rectangle's four operands are one token, as are a matrix's six.
@@ -26,6 +26,10 @@
 //!   that is one rectangle stays `re` where the CTM keeps it an upright
 //!   rectangle; otherwise rectangles are written as their four lines.
 //!   `v` and `y` become `c`; `F` is `f`; `s`, `b` and `b*` close the path.
+//! - The overprint mode comes last, an ExtGState as the alphas are, where it
+//!   changes. Marked content, the other ExtGState entries with no effect
+//!   here (`op false`, `SA`, `AIS`, `BM /Normal`, `SMask /None`) and every
+//!   Info entry but the producer and the creation date are left out.
 //! - A clip is written before the painting it applies to: its paths in
 //!   order, then the intersection of its rectangles. A clip restored away,
 //!   or added other than after the written ones before anything is painted,
@@ -184,6 +188,8 @@ struct State {
     clip: Vec<Clip>,
     /// The rectangles clipped to, as their intersection.
     clip_rect: Option<[f64; 4]>,
+    /// The overprint mode, `OPM`.
+    overprint_mode: i64,
 }
 
 impl State {
@@ -210,6 +216,7 @@ impl State {
             dash: (Vec::new(), 0.0),
             clip: Vec::new(),
             clip_rect: None,
+            overprint_mode: 0,
         }
     }
 }
@@ -218,6 +225,7 @@ enum Token {
     Number(f64),
     Name(String),
     Array(Vec<f64>),
+    Dictionary,
     Operator(String),
 }
 
@@ -273,6 +281,14 @@ fn tokens(data: &[u8]) -> Result<Vec<Token>, String> {
                 values.push(parse_number(w).ok_or("an array of other than numbers in a PDF's content is not supported by this actool")?);
             }
             out.push(Token::Array(values));
+        } else if data[i..].starts_with(b"<<") {
+            // A mark's properties, which nothing written needs.
+            let end = data[i..].windows(2).position(|w| w == b">>").ok_or("an unterminated dictionary in a PDF's content")?;
+            if data[i + 2..i + end].iter().any(|c| b"<(".contains(c)) {
+                return fail("a mark's properties with strings or dictionaries in a PDF are not supported by this actool");
+            }
+            i += end + 2;
+            out.push(Token::Dictionary);
         } else if delimiter(c) {
             return fail(format!("'{}' in a PDF's content is not supported by this actool", c as char));
         } else {
@@ -286,7 +302,7 @@ fn tokens(data: &[u8]) -> Result<Vec<Token>, String> {
     Ok(out)
 }
 
-/// The colour spaces and alpha states the content names, in order of use.
+/// The colour spaces and states (alphas, overprint modes) the content names, in order of use.
 #[derive(Default)]
 struct Resources {
     spaces: Vec<bool>,
@@ -332,6 +348,8 @@ struct Writer {
     /// The page's paintings while they are all opaque fills of a grey or
     /// RGB colour with no clip; None once one isn't.
     fills: Option<Vec<Fill>>,
+    /// The page's size.
+    size: (f64, f64),
     out: Vec<String>,
     /// What the written content has set, inside its `q`.
     written: State,
@@ -475,7 +493,7 @@ impl Writer {
     }
 
     /// Keeps a painting for drawing, while every one is an opaque fill of a
-    /// grey or RGB colour without a clip.
+    /// grey or RGB colour without a clip inside the page.
     fn record(&mut self, state: &State, path: &[Segment], op: &str) {
         let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8;
         let colour = match state.fill.0 {
@@ -483,7 +501,9 @@ impl Writer {
             Colour::Rgb([r, g, b]) => Some([byte(r), byte(g), byte(b)]),
             Colour::Cmyk(_) => None,
         };
-        let drawable = matches!(op, "f" | "f*") && state.fill.1 == 1.0 && state.clips().is_empty();
+        // (The page's size comes in float32.)
+        let whole = state.clip_rect.is_none_or(|[x, y, w, h]| x <= 0.0 && y <= 0.0 && x + w >= self.size.0 - 1e-4 && y + h >= self.size.1 - 1e-4);
+        let drawable = matches!(op, "f" | "f*") && state.fill.1 == 1.0 && state.stroke.1 == 1.0 && state.clip.is_empty() && whole;
         let (Some(fills), Some(colour), true) = (self.fills.as_mut(), colour, drawable) else {
             self.fills = None;
             return;
@@ -557,6 +577,12 @@ impl Writer {
         if strokes && state.stroke != self.written.stroke {
             self.colour(state.stroke, true);
         }
+        if state.overprint_mode != self.written.overprint_mode {
+            let name = self.resources.alpha("OPM", state.overprint_mode as f64);
+            self.push(name);
+            self.push("gs");
+            self.written.overprint_mode = state.overprint_mode;
+        }
         if strokes && state.ctm != IDENTITY {
             self.push("q");
             let matrix = state.ctm.map(|v| self.num(v)).join(" ");
@@ -629,7 +655,102 @@ fn profile(gray: bool) -> Result<Vec<u8>, String> {
 /// The PDF Xcode stores for a vector set's `data`.
 pub fn rewrite(data: &[u8]) -> Result<Vec<u8>, String> {
     let (content, resources, size, _) = draw(data)?;
-    assemble(&content, &resources, size, &profile)
+    let info = info(Pdf::new(data.to_vec()).map_err(|e| format!("not a PDF Xcode could read ({e:?})"))?.metadata())?;
+    assemble(&content, &resources, size, &info, &file_id(data)?, &profile)
+}
+
+/// The two halves of the file's ID in hexadecimal, which CoreGraphics
+/// keeps (an Illustrator file); zeros where it has none.
+fn file_id(data: &[u8]) -> Result<[String; 2], String> {
+    let mut found: Option<[String; 2]> = None;
+    let mut at = 0;
+    while let Some(i) = data[at..].windows(3).position(|w| w == b"/ID") {
+        at += i + 3;
+        let mut rest = data[at..].iter().copied().filter(|c| !c.is_ascii_whitespace()).take(70);
+        if data.get(at).is_some_and(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let half = |open: &[u8], rest: &mut dyn Iterator<Item = u8>| -> Option<String> {
+            if !open.iter().all(|c| rest.next() == Some(*c)) {
+                return None;
+            }
+            let hex: String = rest.take(32).map(char::from).collect();
+            (hex.len() == 32 && hex.bytes().all(|c| c.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+        };
+        let id = half(b"[<", &mut rest).zip(half(b"><", &mut rest)).filter(|_| rest.next() == Some(b'>') && rest.next() == Some(b']')).map(|(a, b)| [a, b]);
+        match (&found, id) {
+            (_, None) => return fail("a PDF whose ID isn't two hexadecimal strings of 16 bytes is not supported by this actool"),
+            (Some(f), Some(id)) if *f != id => return fail("a PDF with more than one ID is not supported by this actool"),
+            (_, id) => found = id,
+        }
+    }
+    Ok(found.unwrap_or_else(|| ["0".repeat(32), "0".repeat(32)]))
+}
+
+/// The Info dictionary's entries CoreGraphics keeps (19 probes): the
+/// producer as it is, and the creation date in UTC, as both dates. Every
+/// other entry is left out.
+fn info(meta: &hayro::hayro_syntax::metadata::Metadata) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    if let Some(p) = meta.producer.as_deref().filter(|p| !p.is_empty()) {
+        if !p.iter().all(|c| (b' '..=b'~').contains(c) && !b"()\\".contains(c)) {
+            return fail("a PDF whose producer holds other than plain ASCII is not supported by this actool");
+        }
+        out.push("/Producer".into());
+        out.push(format!("({})", String::from_utf8_lossy(p)));
+    }
+    match (&meta.creation_date, &meta.modification_date) {
+        (None, None) => {}
+        (None, Some(_)) => return fail("a PDF with a modification date alone is not supported by this actool"),
+        (Some(d), _) => {
+            let days = days_from_civil(d.year as i64, d.month as i64, d.day as i64);
+            // The offset's minutes have its hours' sign.
+            let (hours, minutes) = (d.utc_offset_hour as i64, d.utc_offset_minute as i64);
+            if hours == 0 && minutes != 0 {
+                return fail("a PDF date under an hour from UTC is not supported by this actool");
+            }
+            let offset = hours * 60 + if hours < 0 { -minutes } else { minutes };
+            let seconds = days * 86400 + d.hour as i64 * 3600 + d.minute as i64 * 60 + d.second as i64 - offset * 60;
+            let (y, m, day) = civil_from_days(seconds.div_euclid(86400));
+            let t = seconds.rem_euclid(86400);
+            let date = format!("(D:{y:04}{m:02}{day:02}{:02}{:02}{:02}Z00'00')", t / 3600, t / 60 % 60, t % 60);
+            out.extend(["/CreationDate".into(), date.clone(), "/ModDate".into(), date]);
+        }
+    }
+    Ok(out)
+}
+
+/// The days from 1970-01-01 to a date of the Gregorian calendar.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// The date that many days from 1970-01-01.
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+/// Whether some of a PDF's layers may be hidden: its default configuration
+/// turns some off, or names a state or usage of its own.
+fn hides_layers(pdf: &Pdf) -> bool {
+    use hayro::hayro_syntax::object::{Array, Dict};
+    let xref = pdf.xref();
+    let Some(root) = xref.get::<Dict<'_>>(xref.root_id()) else { return true };
+    let Some(layers) = root.get::<Dict<'_>>(b"OCProperties") else { return false };
+    let Some(config) = layers.get::<Dict<'_>>(b"D") else { return true };
+    let off = config.contains_key(b"OFF") && config.get::<Array<'_>>(b"OFF").is_none_or(|a| a.raw_iter().next().is_some());
+    off || config.contains_key(b"BaseState") || config.contains_key(b"AS")
 }
 
 /// The page of `data` as fills this actool draws as CoreGraphics does, when
@@ -657,7 +778,7 @@ fn draw(data: &[u8]) -> Result<(String, Resources, (f64, f64), Option<Vec<Fill>>
     let content = page.page_stream().ok_or("a PDF page without content")?;
     let resources = page.resources();
 
-    let mut w = Writer { fills: Some(Vec::new()), out: vec!["q".into(), "Q".into()], written: State::initial(), open: false, painted: false, error: None, resources: Resources::default() };
+    let mut w = Writer { fills: Some(Vec::new()), size: (media.x1, media.y1), out: vec!["q".into(), "Q".into()], written: State::initial(), open: false, painted: false, error: None, resources: Resources::default() };
     let mut state = State::initial();
     let mut stack: Vec<State> = Vec::new();
     let mut path: Vec<Segment> = Vec::new();
@@ -666,6 +787,8 @@ fn draw(data: &[u8]) -> Result<(String, Resources, (f64, f64), Option<Vec<Fill>>
     let mut pending_clip: Option<bool> = None;
     let mut operands: Vec<Token> = Vec::new();
 
+    // The marked content open.
+    let mut marks = 0;
     for t in tokens(content)? {
         let Token::Operator(op) = t else {
             operands.push(t);
@@ -763,8 +886,33 @@ fn draw(data: &[u8]) -> Result<(String, Resources, (f64, f64), Option<Vec<Fill>>
                         "Type" => {}
                         "ca" => state.fill.1 = dict.get::<f64>(b"ca").ok_or("an ExtGState's ca isn't a number")?,
                         "CA" => state.stroke.1 = dict.get::<f64>(b"CA").ok_or("an ExtGState's CA isn't a number")?,
+                        "OPM" => state.overprint_mode = dict.get::<i64>(b"OPM").filter(|m| (0..=1).contains(m)).ok_or("an ExtGState's OPM isn't 0 or 1")?,
+                        // What CoreGraphics leaves out (27 probes).
+                        "AIS" | "SA" | "TK" => {}
+                        "BM" if dict.get::<hayro::hayro_syntax::object::Name>(b"BM").is_some_and(|n| [&b"Normal"[..], b"Compatible"].contains(&n.as_ref())) => {}
+                        "SMask" if dict.get::<hayro::hayro_syntax::object::Name>(b"SMask").is_some_and(|n| n.as_ref() == b"None") => {}
+                        "OP" if dict.get::<bool>(b"OP") == Some(false) => {}
+                        "op" if dict.get::<bool>(b"op") == Some(false) => {}
                         other => return fail(format!("ExtGState key {other} in a PDF is not supported by this actool")),
                     }
+                }
+            }
+            // Marks aren't written again (seven probes); a hidden layer's
+            // content isn't either. `BX` and `EX` say what to do with operators
+            // that aren't known, and none here is unknown.
+            "BMC" | "BDC" => {
+                if matches!(operands.first(), Some(Token::Name(n)) if n == "OC") && hides_layers(&pdf) {
+                    return fail("a PDF with hidden layers is not supported by this actool");
+                }
+                marks += 1;
+            }
+            "MP" | "DP" => {}
+            "BX" | "EX" => want(0)?,
+            "EMC" => {
+                want(0)?;
+                marks -= 1;
+                if marks < 0 {
+                    return fail("a PDF's content ends more marks than it begins");
                 }
             }
             "m" => {
@@ -866,7 +1014,7 @@ fn draw(data: &[u8]) -> Result<(String, Resources, (f64, f64), Option<Vec<Fill>>
 
 /// The file CoreGraphics writes for a content stream, with `profile`'s ICC
 /// profiles.
-fn assemble(content: &str, res: &Resources, (width, height): (f64, f64), profile: &dyn Fn(bool) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+fn assemble(content: &str, res: &Resources, (width, height): (f64, f64), info: &[String], id: &[String; 2], profile: &dyn Fn(bool) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
     let spaces = res.spaces.len();
     let alphas = res.alphas.len();
     let space_object = |i: usize| 5 + i;
@@ -921,24 +1069,31 @@ fn assemble(content: &str, res: &Resources, (width, height): (f64, f64), profile
     let pages = format!("<< /Type /Pages /MediaBox [0 0 {} {}] /Count 1 /Kids [ 1 0 R ] >>", number(width)?, number(height)?);
     object(&mut file, 2, wrap(&pages).as_bytes());
     object(&mut file, catalog, b"<< /Type /Catalog /Pages 2 0 R >>");
-    object(&mut file, catalog + 1, b"<< >>");
+    let mut entries = vec!["<<".to_string()];
+    entries.extend_from_slice(info);
+    entries.push(">>".into());
+    object(&mut file, catalog + 1, lines(&entries).as_bytes());
     let size = catalog + 2;
     let xref = file.len();
     file.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
     for n in 1..size {
         file.extend_from_slice(format!("{:010} 00000 n \n", offsets[&n]).as_bytes());
     }
-    let zero = "<00000000000000000000000000000000>";
-    let trailer = format!("<< /Size {size} /Root {catalog} 0 R /Info {} 0 R /ID [ {zero} {zero} ] >>", catalog + 1);
+    let trailer = format!("<< /Size {size} /Root {catalog} 0 R /Info {} 0 R /ID [ <{}> <{}> ] >>", catalog + 1, id[0], id[1]);
     file.extend_from_slice(format!("trailer\n{}\nstartxref\n{xref}\n%%EOF\n", wrap(&trailer)).as_bytes());
     Ok(file)
 }
 
 /// `text`'s tokens, a newline after one that ends a line of 73 characters.
 fn wrap(text: &str) -> String {
+    lines(&text.split(' ').collect::<Vec<_>>())
+}
+
+/// `tokens` as `wrap` joins them.
+fn lines<T: AsRef<str>>(tokens: &[T]) -> String {
     let mut out = String::new();
     let mut column = 0;
-    for (i, t) in text.split(' ').enumerate() {
+    for (i, t) in tokens.iter().map(AsRef::as_ref).enumerate() {
         if i > 0 {
             if column >= 73 {
                 out.push('\n');
@@ -966,7 +1121,13 @@ fn set_colour(state: &mut State, stroke: bool, colour: Colour) {
 /// with the clip's rectangle, which is written after its paths (two
 /// probes).
 fn add_clip(state: &mut State, path: &[Segment], even_odd: bool) -> Result<(), String> {
-    let path = transformed(path, &state.ctm);
+    // A clip's rectangle may be given from any corner (an Illustrator page's
+    // and a probe's, from the top left).
+    let standard = match path {
+        [Segment::Rect(x, y, w, h)] => vec![Segment::Rect(x.min(x + w), y.min(y + h), w.abs(), h.abs())],
+        _ => path.to_vec(),
+    };
+    let path = transformed(&standard, &state.ctm);
     if let [Segment::Rect(x, y, w, h)] = path.as_slice() {
         let (x0, y0, x1, y1) = match state.clip_rect {
             Some([a, b, c, d]) => (a.max(*x), b.max(*y), (a + c).min(x + w), (b + d).min(y + h)),
@@ -1077,7 +1238,7 @@ mod tests {
         let no_profile = |_: bool| -> Result<Vec<u8>, String> { panic!("no profile is needed") };
         for (content, length, crc) in [("0 g 1 1 30 30 re f", 682, 0x23b6e06au32), ("0 1 1 0 k 1 1 30 30 re f", 689, 0xfe77bc9f)] {
             let (c, res, size, _) = draw(&pdf(content, "")).unwrap();
-            let file = assemble(&c, &res, size, &no_profile).unwrap();
+            let file = assemble(&c, &res, size, &[], &file_id(b"").unwrap(), &no_profile).unwrap();
             assert_eq!((file.len(), crate::image::crc32_of(&file)), (length, crc), "{content}");
         }
     }

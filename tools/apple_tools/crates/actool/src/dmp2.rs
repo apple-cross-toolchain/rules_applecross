@@ -355,8 +355,9 @@ fn stream(width: usize, height: usize, bgra: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// The `dmp2` stream of a GA8 image (premultiplied grey and alpha per
-/// pixel): mode 3 or mode 2 on the grey, whichever is smaller (no palette
-/// was ever seen for one).
+/// pixel): mode 3 or mode 2 on the grey, whichever is smaller, mode 2 when
+/// they are as long (two symbols' atlases, 224 and 291 bytes compressed; no
+/// palette was ever seen for one).
 fn stream_gray(width: usize, height: usize, ga: &[u8]) -> Result<Vec<u8>, String> {
     if width * height < 8 {
         return Ok(raw(width, height, ga, 2));
@@ -371,10 +372,7 @@ fn stream_gray(width: usize, height: usize, ga: &[u8]) -> Result<Vec<u8>, String
         let v: Vec<[i32; 3]> = rows.chunks_exact(2).map(|p| [p[0] as i32, 0, 0]).collect();
         transform_values(width, h, rows.chunks_exact(2).map(|p| p[1]).collect(), v, 1)
     });
-    if predictive.len() == lzfse_only.len() && !is_tolerant() {
-        return Err("this image's dmp2 modes tie, which is not established for this actool".into());
-    }
-    let (chosen, lzvn_input) = if predictive.len() < lzfse_only.len() {
+    let (chosen, lzvn_input) = if predictive.len() <= lzfse_only.len() {
         // Mode 2's strips go as a colour image's (one probe: 809 rows of
         // 862 pixels).
         let input = (strip_rows(3 * width + 1, height) == height).then(|| {
