@@ -30,8 +30,9 @@
 //! formula is not established); the triangle probe 180600 of 180600. Not
 //! modelled: the fractional rectangle probes show a sub-1/500 px placement
 //! shift of a GPU's vertex snapping.
-//! - Strokes are filled outlines (tiny-skia's stroker); a fill's or stroke's
-//!   opacity scales coverage. Layers draw the last listed first, source-over
+//! - Strokes are distances to their centre line; dashed ones are filled
+//!   outlines (tiny-skia's stroker). A fill's or stroke's opacity scales
+//!   coverage. Layers draw the last listed first, source-over
 //!   in half. Storybook's four overlapping glass-off layers (strokes, rects,
 //!   circles, an opacity-0.9 fill, linear gradients): alpha exact on 99.6% of
 //!   its 387972 non-zero pixels, every channel within 1/512 on 98.7%.
@@ -81,8 +82,8 @@ pub struct Primitive {
 pub enum Shape {
     /// An ellipse, or with corner radii a rectangle, by its centre and half its width and height.
     Box { centre: (f64, f64), half: (f64, f64), corner: Option<(f64, f64)> },
-    /// The straight line between two points, round at its ends.
-    Line((f64, f64), (f64, f64)),
+    /// Lines through points, round at their ends and joints.
+    Lines(Vec<Vec<(f64, f64)>>),
 }
 
 impl Primitive {
@@ -98,12 +99,16 @@ impl Primitive {
         let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         let (centre, half, corner) = match &self.shape {
             Shape::Box { centre, half, corner } => (centre, half, corner),
-            Shape::Line(a, b) => {
-                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                // a line of no length is a dot
-                let l2 = dx * dx + dy * dy;
-                let t = if l2 > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                return self.pen.unwrap_or(0.0) / 2.0 - (x - a.0 - t * dx).hypot(y - a.1 - t * dy);
+            Shape::Lines(lines) => {
+                let to = |a: (f64, f64), b: (f64, f64)| {
+                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                    // a line of no length is a dot
+                    let l2 = dx * dx + dy * dy;
+                    let t = if l2 > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                    (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
+                };
+                let near = lines.iter().flat_map(|l| l.windows(2)).map(|w| to(w[0], w[1])).fold(f64::INFINITY, f64::min);
+                return self.pen.unwrap_or(0.0) / 2.0 - near;
             }
         };
         let (px, py) = ((x - centre.0).abs(), (y - centre.1).abs());
@@ -132,13 +137,25 @@ impl Primitive {
     fn coverage(&self, x: usize, y: usize, origin: (i32, i32)) -> f64 {
         let at = |x: usize, y: usize| self.distance(origin.0 as f64 + x as f64 + 0.5, origin.1 as f64 + y as f64 + 0.5);
         let d = at(x, y);
-        let width = (at(x | 1, y) - at(x & !1, y)).abs() + (at(x, y | 1) - at(x, y & !1)).abs();
+        // the ramp of a stroke of several segments is a pixel wide whatever its direction
+        let width = match &self.shape {
+            Shape::Lines(l) if l.len() != 1 || l[0].len() != 2 => self.inverse[0].hypot(self.inverse[1]),
+            _ => (at(x | 1, y) - at(x & !1, y)).abs() + (at(x, y | 1) - at(x, y & !1)).abs(),
+        };
         let t = if width > 0.0 { (d / width + 0.5).clamp(0.0, 1.0) } else { (d > 0.0) as u8 as f64 };
         t * t * (3.0 - 2.0 * t)
     }
 }
 
 impl Polygon {
+    /// Its paint made the grey Tintable draws it in.
+    pub fn make_grey(&mut self) {
+        match &mut self.gradient {
+            Some(g) => g.make_grey(),
+            None => self.colour = [crate::glass::solid_grey(self.colour); 3],
+        }
+    }
+
     /// The bounds (x0, y0, x1, y1) of its points, cut to its clips'.
     pub fn extent(&self) -> (f64, f64, f64, f64) {
         self.clips.iter().map(|c| extent_of(&c.0)).fold(self.reach.unwrap_or_else(|| extent_of(&self.rings)), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))
@@ -584,18 +601,14 @@ fn rectangle(path: &usvg::tiny_skia_path::Path) -> bool {
     (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) || (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
 }
 
-/// The primitive a path's stroke is: a single straight segment with round ends (Storybook's lines of code). One of several
-/// segments is an outline (Applications' arrow head fits worse as the distance to its line).
+/// The primitive a path's stroke is, round at its ends and joints: the distance to its centre line, curves as fine chords.
 fn line(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive> {
-    use usvg::tiny_skia_path::PathSegment::*;
-    let mut segments = path.segments();
-    let (Some(MoveTo(a)), Some(LineTo(b)), None) = (segments.next(), segments.next(), segments.next()) else { return None };
-    if stroke.linecap() != usvg::LineCap::Round || a == b {
+    if stroke.linecap() != usvg::LineCap::Round || stroke.linejoin() != usvg::LineJoin::Round && path.segments().count() > 2 {
         return None;
     }
     let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
-    let at = |p: usvg::tiny_skia_path::Point| (p.x as f64, p.y as f64);
-    Some(Primitive { inverse, shape: Shape::Line(at(a), at(b)), pen: Some(stroke.width().get() as f64) })
+    let lines = chords(path, &|p| (p.x as f64, p.y as f64), true);
+    Some(Primitive { inverse, shape: Shape::Lines(lines), pen: Some(stroke.width().get() as f64) })
 }
 
 /// The inverse of an affine map, read off three points.
@@ -720,11 +733,23 @@ fn segments(p: &[(f64, f64)]) -> usize {
 
 /// A path's rings on the canvas, curves flattened as Xcode does, or (`fine`) into chords that keep to them.
 fn rings(path: &usvg::tiny_skia_path::Path, map: &Map, fine: bool) -> Vec<Vec<(f64, f64)>> {
+    let mut rings = chords(path, map, fine);
+    for r in &mut rings {
+        if r.len() > 3 && r.first() == r.last() {
+            r.pop();
+        }
+    }
+    rings.retain(|r| r.len() >= 3);
+    rings
+}
+
+/// A path's lines, one through its points for each of its parts; a closed one's last point is its first.
+fn chords(path: &usvg::tiny_skia_path::Path, map: &Map, fine: bool) -> Vec<Vec<(f64, f64)>> {
     let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
     let mut cur: Vec<(f64, f64)> = Vec::new();
     let mut last = (0.0, 0.0);
     let finish = |cur: &mut Vec<(f64, f64)>, rings: &mut Vec<Vec<(f64, f64)>>| {
-        if cur.len() >= 3 {
+        if cur.len() >= 2 {
             rings.push(std::mem::take(cur));
         } else {
             cur.clear();
@@ -763,7 +788,10 @@ fn rings(path: &usvg::tiny_skia_path::Path, map: &Map, fine: bool) -> Vec<Vec<(f
                 }
                 last = a;
             }
-            PathSegment::Close => finish(&mut cur, &mut rings),
+            PathSegment::Close => {
+                cur.extend(cur.first().copied());
+                finish(&mut cur, &mut rings)
+            }
         }
     }
     finish(&mut cur, &mut rings);
@@ -960,7 +988,7 @@ mod tests {
     #[test]
     fn degenerate_shapes() {
         let inverse = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        let dot = Primitive { inverse, shape: Shape::Line((8.0, 8.0), (8.0, 8.0)), pen: Some(6.0) };
+        let dot = Primitive { inverse, shape: Shape::Lines(vec![vec![(8.0, 8.0), (8.0, 8.0)]]), pen: Some(6.0) };
         assert_eq!((dot.distance(8.0, 8.0), dot.distance(8.0, 12.0)), (3.0, -1.0));
         assert_eq!((dot.coverage(8, 8, (0, 0)), dot.coverage(14, 8, (0, 0))), (1.0, 0.0));
         let flat = Primitive { inverse, shape: Shape::Box { centre: (8.0, 8.0), half: (4.0, 0.0), corner: None }, pen: None };

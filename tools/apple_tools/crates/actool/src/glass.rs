@@ -86,12 +86,16 @@ pub fn from_p3(c: [f64; 3]) -> [f64; 3] {
 }
 
 /// The grey Tintable draws a layer's texel in: its colour to encoded Display P3 and back through the filter's tables, a whole
-/// number of 255ths a channel, and their Rec. 709 luma, a whole number too. All of 27 solid colours, and 234 of the 238 greys
-/// of a gradient from black to white (docs/clean-room/icon-renderer.md).
+/// number of 255ths a channel, and their Rec. 709 luma, a whole number too. A shape's paint is made grey before it is drawn
+/// (`solid_grey`, `stop_grey`), so this moves a grey by a level at most (docs/clean-room/icon-renderer.md).
 pub fn grey(c: [f64; 3]) -> f64 {
     let q = |v: f64| (v * 255.0).round() / 255.0;
-    let c = from_p3(to_p3(c)).map(q);
-    q(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+    q(luma(from_p3(to_p3(c)).map(q)))
+}
+
+/// The grey Tintable draws a shape of a plain colour in: its Rec. 709 luma, the weights halves, a whole number of 255ths.
+pub fn solid_grey(c: [f64; 3]) -> f64 {
+    ((h(0.2126) * c[0] + h(0.7152) * c[1] + h(0.0722) * c[2]) * 255.0).round() / 255.0
 }
 
 /// A linear-light component as the gradients' stops are encoded: rounded to a half, then the filter's own table.
@@ -123,12 +127,20 @@ fn apply(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
 }
 
-/// The grey Tintable draws a layer's own fill in (a stop as `stop` gives it): the Rec. 709 luma of its Display P3 components,
-/// where an SVG's colour takes its sRGB ones. 49 swatches within a quarter level on average.
-pub fn fill_grey(c: [f64; 3]) -> f64 {
-    const P3: [[f64; 3]; 3] = [[0.8224621, 0.177538, 0.0], [0.0331941, 0.9668058, 0.0], [0.0170827, 0.0723974, 0.9105199]];
-    let p = apply(&P3, c.map(linear)).map(encoded);
-    0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+/// The Rec. 709 luma of encoded components.
+fn luma(c: [f64; 3]) -> f64 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// The grey Tintable draws a layer's own solid fill in: the luma of its Display P3 components, where an SVG's colour takes its
+/// sRGB ones, as a whole number of 255ths.
+pub fn fill_grey(doc_rgb: [&str; 3]) -> f64 {
+    (luma(doc_p3(doc_rgb)) * 255.0).round() / 255.0
+}
+
+/// The two stops Tintable draws a layer's automatic gradient between: the gradient of the colour's grey.
+pub fn automatic_greys(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
+    automatic([luma(doc_p3(doc_rgb)); 3])
 }
 
 /// An SVG gradient's stop colour in linear light, as Xcode draws it: clipped to the gamut of the Generic RGB colour space (pure red becomes
@@ -207,8 +219,12 @@ pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
 /// 0.75); above 0.75 the colour itself is the top stop and the bottom one is that saturated colour times 0.9. The
 /// colour itself goes through the solid fill's chain.
 pub fn automatic_stops(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
-    let p = doc_p3(doc_rgb);
-    let y = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    automatic(doc_p3(doc_rgb))
+}
+
+/// `automatic_stops` of a colour in encoded Display P3.
+fn automatic(p: [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
+    let y = luma(p);
     let s = p.map(|v| y + 1.2 * (v - y));
     let base = p3_stop(p);
     if y > 0.75 {
@@ -233,17 +249,24 @@ impl HalfImage<'_> {
     }
 }
 
+/// The other texel of a field texel's quad on one axis: the quads are the canvas's, and the field starts a texel before it.
+pub fn partner(i: usize) -> usize {
+    if i % 2 == 1 { i + 1 } else { i.saturating_sub(1) }
+}
+
 /// The layer's distance field: RGBA16F (iOS, and macOS canvases of 412 and 824) or RGB10A2 (smaller macOS canvases).
 #[derive(Clone)]
 pub enum Field<'a> {
     Half(HalfImage<'a>),
+    /// `derived`'s: what `across` gives is in A.
+    Derived(HalfImage<'a>),
     Rgb10 { width: usize, data: &'a [u8] },
 }
 
 impl Field<'_> {
     fn width(&self) -> usize {
         match self {
-            Field::Half(i) => i.width,
+            Field::Half(i) | Field::Derived(i) => i.width,
             Field::Rgb10 { width, .. } => *width,
         }
     }
@@ -251,7 +274,7 @@ impl Field<'_> {
     /// (R, G, B) at a texel.
     fn rgb(&self, x: usize, y: usize) -> [f64; 3] {
         match self {
-            Field::Half(i) => {
+            Field::Half(i) | Field::Derived(i) => {
                 let p = i.px(x, y);
                 [p[0], p[1], p[2]]
             }
@@ -259,6 +282,18 @@ impl Field<'_> {
                 let o = (y * width + x) * 4;
                 let w = u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
                 [(w & 1023) as f64 / 1023.0, ((w >> 10) & 1023) as f64 / 1023.0, ((w >> 20) & 1023) as f64 / 1023.0]
+            }
+        }
+    }
+
+    /// How far R steps to the other texels of a texel's 2 x 2 quad, across and down.
+    fn across(&self, x: usize, y: usize) -> f64 {
+        match self {
+            Field::Derived(i) => i.px(x, y)[3],
+            _ => {
+                let last = self.width() - 1;
+                let r = |x: usize, y: usize| self.rgb(x.min(last), y.min(last))[0];
+                (r(partner(x), y) - r(x, y)).abs() + (r(x, partner(y)) - r(x, y)).abs()
             }
         }
     }
@@ -724,6 +759,7 @@ impl Glass<'_> {
         let field = &self.field;
         let fw = field.width();
         let [rf, gf, bf] = field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
+        let across = field.across((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let mut out = [0.0; 3];
         if rf > 0.0 && rf < 0.95 {
             let dist = f(f(rf - 0.5) * FIELD_SCALE);
@@ -733,12 +769,7 @@ impl Glass<'_> {
             // within one ulp; 99.9% of the disc's and rectangle's ramp pixels exact). Where Xcode leaves the neighbouring
             // texel at zero (its field is zero over most of the outside) the capped width gives 0.5 + d/70.8: Visor's
             // hard edges, 2136/2136 exact with the cap at 85 (none without it).
-            let (qx, qy) = ((x + 1).min(fw - 1), (y + 1).min(fw - 1));
-            let px = if x % 2 == 0 { qx + 1 } else { qx - 1 };
-            let py = if y % 2 == 0 { qy + 1 } else { qy - 1 };
-            let rpx = field.rgb(px.min(fw - 1), qy)[0];
-            let rpy = field.rgb(qx, py.min(fw - 1))[0];
-            let width = f(f(f(rpx - rf) * FIELD_SCALE).abs() + f(f(rpy - rf) * FIELD_SCALE).abs()).min(85.0);
+            let width = f(across * FIELD_SCALE).min(85.0);
             let u = if width > 0.0 { dist / width } else if dist > 0.0 { 1.0 } else { -1.0 };
             let aa = h(clamp01(f(0.5 + f(1.2 * u))));
             // the glow's value per field level is a single half: d in half, the Gaussian's argument in f32 with sigma
@@ -756,11 +787,7 @@ impl Glass<'_> {
             let dpx = dist / scale;
             // the band's edges are anti-aliased on the pixel's fwidth of the distance, as the glow is (factor 1.2): the
             // disc's and Visor's rim-light replays go from 73225 to 74908 of 84276 pixels exact (the ramps' feet remain)
-            let (qx, qy) = ((x + 1).min(fw - 1), (y + 1).min(fw - 1));
-            let (px, py) = (if x % 2 == 0 { qx + 1 } else { qx - 1 }, if y % 2 == 0 { qy + 1 } else { qy - 1 });
-            let rpx = field.rgb(px.min(fw - 1), qy)[0];
-            let rpy = field.rgb(qx, py.min(fw - 1))[0];
-            let wr = f(f(f(rpx - rf) * FIELD_SCALE).abs() + f(f(rpy - rf) * FIELD_SCALE).abs()) / scale;
+            let wr = f(across * FIELD_SCALE) / scale;
             let wr = if wr > 0.0 { wr } else { 1.0 };
             for (i, (amp, cut)) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
@@ -891,12 +918,20 @@ mod tests {
             assert!((0..3).all(|j| (got[j] - want[j] as f64).abs() < 1.0), "{c:?}: {got:?}");
         }
         for (c, want) in [([255, 0, 0], 89.0), ([0, 255, 0], 210.0), ([0, 0, 255], 18.0), ([255, 255, 255], 255.0), ([214, 35, 123], 90.0)] {
-            assert_eq!((fill_grey(of(c)) * 255.0).round(), want, "{c:?}");
+            let doc = c.map(|v| format!("{:.5}", v as f64 / 255.0));
+            assert_eq!((fill_grey([&doc[0], &doc[1], &doc[2]]) * 255.0).round(), want, "{c:?}");
         }
-        // solid SVG colours in Tintable, the pairs near white where the filter's tables move a grey most among them
-        let greys = [([15, 122, 67], 95.0), ([254, 218, 160], 222.0), ([244, 241, 233], 242.0), ([238, 232, 185], 229.0), ([255, 52, 59], 96.0), ([77, 250, 215], 211.0), ([235, 235, 235], 234.0), ([241, 241, 241], 242.0), ([255, 255, 255], 255.0)];
+        // solid SVG colours in Tintable: every one measured
+        let greys = [
+            ([15, 122, 67], 95.0), ([235, 235, 235], 234.0), ([241, 241, 241], 242.0), ([255, 255, 255], 255.0), ([64, 64, 64], 64.0),
+            ([192, 192, 192], 192.0), ([32, 32, 32], 32.0), ([224, 224, 224], 224.0), ([128, 0, 0], 27.0), ([255, 52, 59], 96.0),
+            ([244, 241, 233], 242.0), ([237, 186, 111], 191.0), ([165, 77, 202], 105.0), ([24, 37, 48], 35.0), ([214, 35, 123], 79.0),
+            ([46, 217, 30], 167.0), ([63, 114, 31], 97.0), ([203, 25, 113], 69.0), ([23, 68, 148], 64.0), ([96, 190, 49], 160.0),
+            ([32, 30, 105], 36.0), ([254, 218, 160], 222.0), ([238, 232, 185], 229.0), ([153, 127, 92], 130.0), ([147, 37, 60], 62.0),
+            ([214, 84, 175], 118.0), ([77, 250, 215], 211.0), ([20, 39, 160], 44.0), ([174, 179, 254], 183.0),
+        ];
         for (c, want) in greys {
-            assert_eq!((grey(of(c)) * 255.0).round(), want, "{c:?}");
+            assert_eq!((grey([solid_grey(of(c)); 3]) * 255.0).round(), want, "{c:?}");
         }
     }
 
@@ -905,6 +940,16 @@ mod tests {
         assert_eq!(h(0.05), 0.04998779296875);
         assert_eq!(to_half(2.0 / 255.0), 0x2004);
         assert_eq!(h(1.1), 1.099609375);
+    }
+
+    /// The greys of two layers' automatic gradients, as Xcode's images show them to a twentieth of a level: the grey is taken
+    /// first, the gradient made of it.
+    #[test]
+    fn automatic_greys_are_the_measured_ones() {
+        for (doc, top, bottom) in [(["1.00000", "0.49327", "0.47400"], 184.67, 154.89), (["1.00000", "0.60000", "0.35000"], 196.72, 171.70)] {
+            let (t, b, light) = automatic_greys(doc);
+            assert!((t[0] * 255.0 - top).abs() < 0.05 && (b[0] * 255.0 - bottom).abs() < 0.05 && !light, "{doc:?}: {t:?} {b:?}");
+        }
     }
 
     /// Stops read from the fill draw's uniforms (Xcode 27.2): a grey, a colour in each of the lower steps, and light
@@ -1051,7 +1096,7 @@ mod tests {
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
         let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))), 1024));
-        let g = Glass { field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
+        let g = Glass { field: Field::Derived(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
         assert!(exact >= 63300 && within1 >= 65000);
