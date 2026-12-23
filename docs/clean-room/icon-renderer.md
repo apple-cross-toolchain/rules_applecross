@@ -375,7 +375,8 @@ are drawn once, at the end.
 
 **Several glass layers in a group** (individual lighting). The group has one
 body, drawn from the raster of all its layers, and one distance field, which
-holds at each texel the distance of the topmost layer covering it. The rims,
+holds at each texel the distance of the topmost layer covering it (its exact
+reach: see the last section). The rims,
 glow and body edge all read that field; where it jumps from one layer to
 another, the jump widens the rims' anti-aliasing. Drawing a body per layer
 draws the lower layers twice and does not fit.
@@ -567,9 +568,72 @@ it stays about a third of a level dark, which its rounding no longer hides.
 
 Not established:
 
-- the rims along slanted edges and at corners, which follow the distance field:
-  most of what is more than two levels off in the glass documents;
+- the rims along slanted edges and at corners, which follow the distance field
+  (since established for the most part: see the next section);
 - translucent shapes over one another in Tintable, up to a level off
   (Applications' cards), and Images' third of a level;
 - dashed and curved strokes, and those of several segments (Issues, GitHubDrive,
   Applications), drawn as tiny-skia's outlines.
+
+## Glass edges (2026-12-23)
+
+Fitted to Xcode's flattened images of six of Logan's glass documents (AgentUI,
+Applications, Issues, Monitor, Shireworks, Visor), then checked on all 18.
+The jump flood's form (steps 128 to 1, seeds along the Sobel gradient of the
+alphas, coverage kept between 1/32 and 31/32) was measured earlier on our own
+disc and squares.
+
+**Normals** are the central gradient of the distance blurred by a Gaussian
+of 4.5 texels. All six documents score best there (4, 4.25, 4.75 and 5 were
+tried), and boxes, repeated boxes and spread 1-2-1 passes of the same width do
+no better. This is what rounds the rims at corners: Shireworks goes from
+11,668 pixels more than one level off to 3,386.
+
+**Distances inside** are the flood's from the coverage's own seeds. A full or
+empty texel has a seed only where the alpha steps by more than 31/32 along one
+axis; taking the length of the gradient instead gives empty texels beside a
+slanted edge a seed on the wrong side of it. Outside, the exact distance
+scores better. Shireworks, Printer and USBImageImporter prefer the exact distance
+inside too, by up to 0.03%.
+
+**A group's field** starts as the lowest layer's own, everywhere. Each other
+layer's replaces it where that is less than a pixel outside the layer's shape.
+So one pixel past an upper layer's edge the field falls back to the lower
+layer's, the step widens the glow's anti-aliasing, and a faint light shows
+outside the edge: Visor's bar and jaw and AgentUI's front card have it, the
+lowest layer of each does not.
+
+**The body outside its edge** turns opaque again over one pixel: its weight is
+k + (1 - k) |d|. This replaces a fitted factor of the coverage that depended on
+the normal; the factor's values on a disc, 1.17, 1.31 and 1.51 at the top, the
+middle and the bottom, are 1/k at those rows. On dark dots over a white card the
+old factor was up to 12 levels off, and this is exact on nearly every pixel.
+
+Corpus effect (iOS, every pixel, percent within one level, and the pixels more
+than two levels off), before and after:
+
+| Document | Any | Dark | Tintable |
+|---|---|---|---|
+| AgentUI | 99.51, 2597 / 99.81, 448 | 99.48, 2788 / 99.85, 531 | 99.57, 1889 / 99.83, 471 |
+| Applications | 99.36, 2546 / 99.61, 1062 | 99.40, 2662 / 99.68, 1131 | 99.11, 2477 / 99.34, 1109 |
+| GitHubDrive | 99.18, 1687 / 99.32, 919 | 99.66, 1825 / 99.80, 1001 | 99.75, 1571 / 99.86, 880 |
+| Images | 99.26, 2751 / 99.69, 258 | 99.22, 2850 / 99.68, 305 | 97.83, 4105 / 98.24, 1403 |
+| Issues | 99.33, 2613 / 99.56, 1226 | 99.46, 2340 / 99.69, 906 | 99.30, 2274 / 99.52, 826 |
+| Monitor | 99.64, 1602 / 99.81, 311 | 99.67, 1777 / 99.87, 365 | 99.41, 1717 / 99.59, 404 |
+| Overcast | 99.47, 883 / 99.60, 216 | 99.56, 1630 / 99.80, 454 | 99.67, 1228 / 99.85, 363 |
+| Printer | 98.91, 1908 / 99.29, 369 | 99.32, 2032 / 99.75, 653 | 98.98, 2026 / 99.39, 394 |
+| Shireworks | 98.89, 6035 / 99.72, 857 | 98.89, 6009 / 99.72, 868 | 99.07, 5063 / 99.76, 720 |
+| USBImageImporter | 98.92, 3037 / 99.43, 495 | 99.03, 3208 / 99.56, 501 | 98.66, 3038 / 99.15, 547 |
+| Visor | 99.42, 3938 / 99.83, 321 | 99.42, 3927 / 99.83, 318 | 99.59, 2299 / 99.88, 258 |
+
+Storybook and Playground have no glass and are unchanged. No document scores
+lower in any appearance.
+
+Not established:
+
+- single pixels, up to 30 levels, where the rim starts on circles and rounded
+  ends: the field's step there is a fifth of a pixel, so a seed a few
+  hundredths off moves it;
+- empty pixels beside an edge at exactly 45 degrees, which Xcode leaves dark
+  where ours has the faint light (62 pixels of Visor's, 4 levels);
+- the strokes and Tintable leftovers of the section above.
