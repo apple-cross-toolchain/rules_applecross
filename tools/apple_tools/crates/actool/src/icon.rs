@@ -1758,7 +1758,7 @@ impl Document {
                 tex: size,
                 layer: HalfImage { width: g.width, height: g.height, data: &g.raster },
                 layer_origin: g.origin,
-                field: Field::Half(HalfImage { width: size + 2, height: size + 2, data: &g.field }),
+                field: Field::Derived(HalfImage { width: size + 2, height: size + 2, data: &g.field }),
                 shadow: &g.shadow,
                 colour_shadow: g.colour_shadow.as_deref(),
                 stops,

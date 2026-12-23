@@ -7,7 +7,7 @@
 //! Field (S + 2 texels, texel (tx, ty) at canvas (tx - 0.5, ty - 0.5)):
 //! R = H(clamp(0.5 + d/409.6)) with d the signed distance to the layer's
 //! outline (+ inside), G = H(0.5 - nx/2), B = H(0.5 - ny/2) with n the
-//! outward normal, A = 1. Inside, d is a jump flood's, from seeds the
+//! outward normal, A = the steps of R to the other texels of its quad. Inside, d is a jump flood's, from seeds the
 //! raster's alphas give; outside, the exact distance scores better. The
 //! normals are those of the distance blurred by a Gaussian of 4.5 texels
 //! (measured on Xcode's images of six documents: 4.25 and 4.75 both score
@@ -24,7 +24,7 @@
 #![allow(dead_code)]
 
 use crate::colour::{half_to_f64, to_half};
-use crate::glass::{from_p3, h, to_p3, FIELD_SCALE};
+use crate::glass::{from_p3, h, partner, to_p3, FIELD_SCALE};
 use crate::pathraster::{inside, raster, Polygon};
 
 fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
@@ -217,25 +217,43 @@ pub fn field(polys: &[Polygon], size: usize) -> Vec<u8> {
             let (gx, gy) = (at(tx + 1, ty) - at(tx.saturating_sub(1), ty), at(tx, ty + 1) - at(tx, ty.saturating_sub(1)));
             let g = gx.hypot(gy);
             let (nx, ny) = if g > 1e-9 { (-gx / g, -gy / g) } else { (0.0, 0.0) };
-            for c in [h((0.5 + distance[ty * w + tx] / FIELD_SCALE).clamp(0.0, 1.0)), h(0.5 - nx / 2.0), h(0.5 - ny / 2.0), 1.0] {
+            for c in [h((0.5 + distance[ty * w + tx] / FIELD_SCALE).clamp(0.0, 1.0)), h(0.5 - nx / 2.0), h(0.5 - ny / 2.0), 0.0] {
                 out.extend_from_slice(&to_half(c).to_le_bytes());
             }
         }
     }
+    steps(&mut out, w, |_| true);
     out
+}
+
+/// Fills in A of the field's texels that are `own`: the steps of R to the other texels of the quad.
+fn steps(field: &mut [u8], w: usize, own: impl Fn(usize) -> bool) {
+    let red: Vec<f64> = field.chunks_exact(8).map(red).collect();
+    for i in (0..w * w).filter(|i| own(*i)) {
+        let (x, y) = (i % w, i / w);
+        let step = |x: usize, y: usize| (red[y.min(w - 1) * w + x.min(w - 1)] - red[i]).abs();
+        field[i * 8 + 6..i * 8 + 8].copy_from_slice(&to_half(step(partner(x), y) + step(x, partner(y))).to_le_bytes());
+    }
+}
+
+/// A field texel's R.
+fn red(t: &[u8]) -> f64 {
+    half_to_f64(u16::from_le_bytes([t[0], t[1]]))
 }
 
 /// The distance field of a group of glass layers' shapes (`pathraster::svg_shapes`; the lowest first): the lowest layer's
 /// own, and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
-/// lower layer's again, and the step between the two widens the glow's and the rims' anti-aliasing.
+/// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
+/// lower one's.
 pub fn group_field(shapes: &[Vec<Polygon>], size: usize) -> Vec<u8> {
-    let distance = |t: &[u8]| half_to_f64(u16::from_le_bytes([t[0], t[1]]));
     let mut fields = shapes.iter().map(|s| field(s, size));
     let mut out = fields.next().expect("a group has layers");
     for own in fields {
-        for (t, o) in out.chunks_exact_mut(8).zip(own.chunks_exact(8)).filter(|(_, o)| distance(o) > 0.5 - 1.0 / FIELD_SCALE) {
-            t.copy_from_slice(o);
+        let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1.0 / FIELD_SCALE;
+        for i in (0..out.len() / 8).filter(|i| upper(*i)) {
+            out[i * 8..i * 8 + 8].copy_from_slice(&own[i * 8..i * 8 + 8]);
         }
+        steps(&mut out, size + 2, upper);
     }
     out
 }

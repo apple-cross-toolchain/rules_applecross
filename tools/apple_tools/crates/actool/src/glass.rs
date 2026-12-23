@@ -233,17 +233,24 @@ impl HalfImage<'_> {
     }
 }
 
+/// The other texel of a field texel's quad on one axis: the quads are the canvas's, and the field starts a texel before it.
+pub fn partner(i: usize) -> usize {
+    if i % 2 == 1 { i + 1 } else { i.saturating_sub(1) }
+}
+
 /// The layer's distance field: RGBA16F (iOS, and macOS canvases of 412 and 824) or RGB10A2 (smaller macOS canvases).
 #[derive(Clone)]
 pub enum Field<'a> {
     Half(HalfImage<'a>),
+    /// `derived`'s: what `across` gives is in A.
+    Derived(HalfImage<'a>),
     Rgb10 { width: usize, data: &'a [u8] },
 }
 
 impl Field<'_> {
     fn width(&self) -> usize {
         match self {
-            Field::Half(i) => i.width,
+            Field::Half(i) | Field::Derived(i) => i.width,
             Field::Rgb10 { width, .. } => *width,
         }
     }
@@ -251,7 +258,7 @@ impl Field<'_> {
     /// (R, G, B) at a texel.
     fn rgb(&self, x: usize, y: usize) -> [f64; 3] {
         match self {
-            Field::Half(i) => {
+            Field::Half(i) | Field::Derived(i) => {
                 let p = i.px(x, y);
                 [p[0], p[1], p[2]]
             }
@@ -259,6 +266,18 @@ impl Field<'_> {
                 let o = (y * width + x) * 4;
                 let w = u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
                 [(w & 1023) as f64 / 1023.0, ((w >> 10) & 1023) as f64 / 1023.0, ((w >> 20) & 1023) as f64 / 1023.0]
+            }
+        }
+    }
+
+    /// How far R steps to the other texels of a texel's 2 x 2 quad, across and down.
+    fn across(&self, x: usize, y: usize) -> f64 {
+        match self {
+            Field::Derived(i) => i.px(x, y)[3],
+            _ => {
+                let last = self.width() - 1;
+                let r = |x: usize, y: usize| self.rgb(x.min(last), y.min(last))[0];
+                (r(partner(x), y) - r(x, y)).abs() + (r(x, partner(y)) - r(x, y)).abs()
             }
         }
     }
@@ -724,6 +743,7 @@ impl Glass<'_> {
         let field = &self.field;
         let fw = field.width();
         let [rf, gf, bf] = field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
+        let across = field.across((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let mut out = [0.0; 3];
         if rf > 0.0 && rf < 0.95 {
             let dist = f(f(rf - 0.5) * FIELD_SCALE);
@@ -733,12 +753,7 @@ impl Glass<'_> {
             // within one ulp; 99.9% of the disc's and rectangle's ramp pixels exact). Where Xcode leaves the neighbouring
             // texel at zero (its field is zero over most of the outside) the capped width gives 0.5 + d/70.8: Visor's
             // hard edges, 2136/2136 exact with the cap at 85 (none without it).
-            let (qx, qy) = ((x + 1).min(fw - 1), (y + 1).min(fw - 1));
-            let px = if x % 2 == 0 { qx + 1 } else { qx - 1 };
-            let py = if y % 2 == 0 { qy + 1 } else { qy - 1 };
-            let rpx = field.rgb(px.min(fw - 1), qy)[0];
-            let rpy = field.rgb(qx, py.min(fw - 1))[0];
-            let width = f(f(f(rpx - rf) * FIELD_SCALE).abs() + f(f(rpy - rf) * FIELD_SCALE).abs()).min(85.0);
+            let width = f(across * FIELD_SCALE).min(85.0);
             let u = if width > 0.0 { dist / width } else if dist > 0.0 { 1.0 } else { -1.0 };
             let aa = h(clamp01(f(0.5 + f(1.2 * u))));
             // the glow's value per field level is a single half: d in half, the Gaussian's argument in f32 with sigma
@@ -756,11 +771,7 @@ impl Glass<'_> {
             let dpx = dist / scale;
             // the band's edges are anti-aliased on the pixel's fwidth of the distance, as the glow is (factor 1.2): the
             // disc's and Visor's rim-light replays go from 73225 to 74908 of 84276 pixels exact (the ramps' feet remain)
-            let (qx, qy) = ((x + 1).min(fw - 1), (y + 1).min(fw - 1));
-            let (px, py) = (if x % 2 == 0 { qx + 1 } else { qx - 1 }, if y % 2 == 0 { qy + 1 } else { qy - 1 });
-            let rpx = field.rgb(px.min(fw - 1), qy)[0];
-            let rpy = field.rgb(qx, py.min(fw - 1))[0];
-            let wr = f(f(f(rpx - rf) * FIELD_SCALE).abs() + f(f(rpy - rf) * FIELD_SCALE).abs()) / scale;
+            let wr = f(across * FIELD_SCALE) / scale;
             let wr = if wr > 0.0 { wr } else { 1.0 };
             for (i, (amp, cut)) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
@@ -1051,7 +1062,7 @@ mod tests {
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
         let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))), 1024));
-        let g = Glass { field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
+        let g = Glass { field: Field::Derived(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
         assert!(exact >= 63300 && within1 >= 65000);
