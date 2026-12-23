@@ -373,6 +373,14 @@ catalogs, watchOS 7 and 10).
 In BITMAPKEYS a subtype is a bit from a list (0: 0, 320: 8, 384: 9, 1792:
 16); size and layer are tracked too.
 
+A device build's `Assets.car` is the simulator's. Its bundle icons are
+too without `--compress-pngs`; with it, those copied are converted as
+[pngcrush.md](pngcrush.md#a-device-builds-app-icons) says, and those an icon
+of all sizes has resampled are CgBI PNGs (above): 40 builds of five catalogs
+for the device and the simulator, with and without the flag, for iOS 13 and
+16, and 59 more icon sets of other PNG formats. A translucent icon of all
+sizes is refused for devices.
+
 An icon set's atlases share their scale and idiom with the catalog's
 image sets: Xcode indexes them together in the image sets' group order
 (translucent colour, translucent grey, opaque colour, opaque grey), the
@@ -802,6 +810,16 @@ What compiled byte-identical against Xcode 27.0:
   are 1024-entry tables, a WebRTC catalog with a Display P3 image, and
   rules_xcodeproj's, whose display profile gives its image a 16-bit
   rendition: the 350-catalog comparison went from 98 byte-identical to 101.
+
+### 16-bit PNGs
+
+A 16-bit PNG is compiled when it is an 8-bit colour image's: every sample's
+two bytes alike, not all grey, and no profile to convert. Others are refused.
+Xcode adds a 16-bit rendition (`GRAY-16`) beside the 8-bit one for a grey
+image, RGB pixels that are all grey included, and its 8-bit pixels for finer
+samples are neither the high byte nor the rounded value. 28 probes, an icon
+set and an image set each of 14 images; this actool took the high byte
+before, without an error.
 
 ### Curves
 

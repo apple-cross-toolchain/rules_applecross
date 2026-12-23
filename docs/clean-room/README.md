@@ -77,7 +77,8 @@ top-level [README.md](../../README.md#byte-identical-output):
   (`tools/apple_tools/xcbuild`);
 - `ibtool`: files it can't compile left uncompiled, as the stub it replaced
   did;
-- `pngcrush`: PNGs other than 8-bit RGB and RGBA copied as they are;
+- `pngcrush`: PNGs with chunks whose conversion isn't established copied as
+  they are;
 - Metal: an empty library;
 - `docc`: archives with swift.org's render template, where the SDK archive
   lacks Xcode's ([docc.md](docc.md));

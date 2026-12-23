@@ -318,7 +318,7 @@ draw the icon from its layers:
 | `relax_ibtool` | `RULES_APPLECROSS_RELAX_IBTOOL` | Interface Builder files this ibtool can't reproduce, left uncompiled |
 | `relax_ibtool_layout` | `RULES_APPLECROSS_RELAX_IBTOOL_LAYOUT` | AppKit controls Auto Layout sizes by their content, which Xcode lays out again as it compiles, compiled with the document's frames |
 | `relax_momc` | `RULES_APPLECROSS_RELAX_MOMC` | Core Data models with several versions or a derived attribute, whose `VersionInfo.plist` has no entity version hashes or checksums, without the `.omo` Xcode writes beside a versioned model's current version; generated classes whose header doesn't name the user and the date |
-| `relax_pngcrush` | `RULES_APPLECROSS_RELAX_PNGCRUSH` | iOS PNG resources this pngcrush can't make Xcode's iPhone-optimized PNG of (other than 8-bit RGB and RGBA), copied as they are |
+| `relax_pngcrush` | `RULES_APPLECROSS_RELAX_PNGCRUSH` | iOS PNG resources this pngcrush can't make Xcode's iPhone-optimized PNG of (those with a few rare chunks), copied as they are |
 | `relax_metal` | `RULES_APPLECROSS_RELAX_METAL`, with `--@rules_applecross//toolchain:relax_metal` | Metal shaders compiled with LLVM 15 and this repository's `metal` (working; Xcode's bytes for many, not yet all; bundling on a Mac compiles them as Xcode does). Without the flag, an empty library, whose shaders fail at run time |
 | `relax_xcstrings` | `RULES_APPLECROSS_RELAX_XCSTRINGS` | String Catalog entries not yet reproduced, in their nearest form |
 | `relax_app_intents` | `RULES_APPLECROSS_RELAX_APP_INTENTS` | App Intents not yet reproduced, left out |
