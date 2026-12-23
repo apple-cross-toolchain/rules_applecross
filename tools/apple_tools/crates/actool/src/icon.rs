@@ -1624,8 +1624,7 @@ impl Document {
                     top = [if gradient.is_some() { grey } else { (grey * 255.0).round() / 255.0 }; 3];
                     gradient = gradient.map(|(bottom, light)| ([crate::glass::fill_grey(bottom); 3], light));
                 }
-                let ys = layer.iter().flat_map(|p| p.rings.iter().flatten()).map(|q| q.1);
-                let (y0, y1) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), y| (a.min(y), b.max(y)));
+                let Some((_, y0, _, y1)) = crate::pathraster::extent(layer.iter()) else { return Ok(None) };
                 for p in &mut layer {
                     p.colour = top;
                     p.opacity = 1.0;
@@ -1646,6 +1645,10 @@ impl Document {
                     }
                 }
             }
+            // the field of a clipped glass layer is not measured
+            if ll.glass && layer.iter().any(|p| !p.clips.is_empty()) {
+                return Ok(None);
+            }
             layers.push(layer);
             shapes.push(crate::pathraster::svg_shapes(&image.data, &at)?);
         }
@@ -1654,12 +1657,8 @@ impl Document {
         // A scaled layer gets one pixel more on each axis, placed about a centre half a pixel up and left (the 600-px disc
         // at 0.6, 0.8 and 1.2: rasters of 361, 481 and 721 px at 331..692 x 451..812, 271..752, 151..872; the body draw's
         // uniforms carry 512/361 and the centre 511.5); measured with content edges on whole pixels only.
-        let pts = polys.iter().flat_map(|p| p.rings.iter().flatten());
-        let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for &(x, y) in pts {
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-        }
-        if polys.is_empty() || x0 < 0.0 || y0 < 0.0 || x1 > CANVAS as f64 || y1 > CANVAS as f64 {
+        let Some((x0, y0, x1, y1)) = crate::pathraster::extent(polys.iter()) else { return Ok(None) };
+        if x0 < 0.0 || y0 < 0.0 || x1 > CANVAS as f64 || y1 > CANVAS as f64 {
             return Ok(None);
         }
         let (x0, y0, x1, y1) = if scaled {
@@ -1702,8 +1701,8 @@ impl Document {
     /// outside what the model covers (PNG layers, hidden or translucent
     /// layers, a fill that is a gradient of its own, Display P3 or translucent,
     /// a dark fill other than the system's, a group part glass and part
-    /// flat, blur, blend modes, SVG clips and radial gradients, layers
-    /// beyond the canvas), which keeps the flat rendering.
+    /// flat, blur, blend modes, a clipped SVG on a glass layer, layers beyond
+    /// the canvas), which keeps the flat rendering.
     pub fn render_glass(&self, appearance: Appearance) -> Result<Option<Rgba>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark

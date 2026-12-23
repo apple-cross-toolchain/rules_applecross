@@ -152,14 +152,14 @@ const SHADOW_TAPS: i64 = 11;
 /// The drop shadow of the layers (each its polygons, drawn in order) on a `size` canvas, as R8 texels. A layer's mask is its
 /// alpha: a translucent fill casts a lighter shadow.
 pub fn shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<u8> {
-    blurred(layers, size, |p, _, _| [p.opacity]).into_iter().flatten().collect()
+    blurred(layers, size, |p, x, y| [p.paint_at(x, y).1]).into_iter().flatten().collect()
 }
 
 /// The layer-colour shadow: the same blur of the layers' own colours, as premultiplied RGBA8 texels.
 pub fn colour_shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<[u8; 4]> {
     blurred(layers, size, |p, x, y| {
-        let c = p.gradient.as_ref().map_or(p.colour, |g| g.at(x, y));
-        [c[0] * p.opacity, c[1] * p.opacity, c[2] * p.opacity, p.opacity]
+        let (c, a) = p.paint_at(x, y);
+        [c[0] * a, c[1] * a, c[2] * a, a]
     })
 }
 
@@ -172,9 +172,8 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, paint: impl Fn(
     let k: Vec<f64> = weights.iter().map(|w| w / total).collect();
     let mut acc = vec![[0.0f64; N]; size * size];
     for layer in layers {
-        let pts: Vec<(f64, f64)> = layer.iter().flat_map(|p| p.rings.iter().flatten()).copied().collect();
-        let (minx, miny) = (pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min).floor(), pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min).floor());
-        let (maxx, maxy) = (pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max).ceil(), pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max).ceil());
+        let Some((minx, miny, maxx, maxy)) = crate::pathraster::extent(layer.iter()) else { continue };
+        let (minx, miny, maxx, maxy) = (minx.floor(), miny.floor(), maxx.ceil(), maxy.ceil());
         let (tw, th) = (((maxx - minx) * s).ceil() as usize + 38, ((maxy - miny) * s).ceil() as usize + 38);
         // the mask box-downsampled by 6x6 supersampling, 8-bit
         let n = 6;
@@ -187,7 +186,7 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, paint: impl Fn(
                         let cx = minx + (tx as f64 + (i as f64 + 0.5) / n as f64 - x0) / s;
                         let cy = miny + (ty as f64 + (j as f64 + 0.5) / n as f64 - x0) / s;
                         let mut v = [0.0; N];
-                        for p in layer.iter().filter(|p| inside(&p.rings, cx, cy, p.even_odd)) {
+                        for p in layer.iter().filter(|p| p.holds(cx, cy)) {
                             v = over(paint(p, cx, cy), v);
                         }
                         sum = std::array::from_fn(|c| sum[c] + v[c]);
@@ -263,7 +262,7 @@ mod tests {
     /// Two overlapping squares' outline is their union's, and one inside another leaves nothing.
     #[test]
     fn union_outline() {
-        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0 };
+        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![] };
         let length = |p: &[Polygon]| outline(p).iter().map(|(a, b)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()).sum::<f64>();
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(5.0, 5.0, 10.0)]) - 60.0).abs() < 1e-6);
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(2.0, 2.0, 5.0)]) - 40.0).abs() < 1e-6);

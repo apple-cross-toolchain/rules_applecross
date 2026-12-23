@@ -482,4 +482,20 @@ opaque probes score 88 to 97% exact in Any against a neutral one's 98.8%), a
 translucent layer's (85%), and Tintable greys that stay one level off
 (Applications' blues, near-white gradient stops).
 
-Still drawn flat: Playground (a clip path and radial gradients).
+## Clip paths and radial gradients (2026-12-22)
+
+Fitted to Xcode's flattened images of Logan's Playground document (three
+glass-off layers).
+
+- A clip path's coverage multiplies the path's, and the layer's bounds are the
+  clipped ones. Clips of one plain path only; a clip on a glass layer stays on
+  the flat renderer, its distance field not being measured.
+- A radial gradient (its focus at its centre) runs over the distance from its
+  centre, in the gradient's own space.
+- Stops of different opacity interpolate premultiplied (93.6% exact against
+  92.1% for plain components). The dither is added to the plain colour, before
+  coverage and opacity; added to the premultiplied one it scores 89.5%.
+
+Playground, drawn flat before (3.0% exact in Any and Dark, 54.2% in Tintable):
+93.6 / 99.6 in Any, 93.5 / 99.6 in Dark, 92.0 / 99.1 in Tintable. All 18 of
+Logan's documents now go through the composite in every appearance.

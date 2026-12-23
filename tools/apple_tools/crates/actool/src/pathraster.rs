@@ -53,9 +53,43 @@ pub struct Polygon {
     pub gradient: Option<Linear>,
     /// The fill's or stroke's opacity, applied to coverage.
     pub opacity: f64,
+    /// The clip paths it is drawn through: the rings of each and whether its rule is even-odd.
+    pub clips: Vec<(Vec<Vec<(f64, f64)>>, bool)>,
 }
 
-/// A linear gradient (pad spread): canvas to gradient space, the gradient vector there, and its stops (offset, sRGB colour).
+impl Polygon {
+    /// The bounds (x0, y0, x1, y1) of its points, cut to its clips'.
+    pub fn extent(&self) -> (f64, f64, f64, f64) {
+        let of = |rings: &[Vec<(f64, f64)>]| {
+            rings.iter().flatten().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)))
+        };
+        self.clips.iter().map(|c| of(&c.0)).fold(of(&self.rings), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))
+    }
+
+    /// Whether the point is painted.
+    pub fn holds(&self, x: f64, y: f64) -> bool {
+        inside(&self.rings, x, y, self.even_odd) && self.clips.iter().all(|(r, eo)| inside(r, x, y, *eo))
+    }
+
+    /// The paint at a point: its colour and opacity.
+    pub fn paint_at(&self, x: f64, y: f64) -> ([f64; 3], f64) {
+        match &self.gradient {
+            None => (self.colour, self.opacity),
+            Some(g) => {
+                let (c, a) = g.at(x, y);
+                (c, a * self.opacity)
+            }
+        }
+    }
+}
+
+/// The extent of several polygons; None without any.
+pub fn extent<'a>(polys: impl Iterator<Item = &'a Polygon>) -> Option<(f64, f64, f64, f64)> {
+    polys.map(Polygon::extent).filter(|e| e.0 < e.2 && e.1 < e.3).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// A gradient (pad spread), linear or radial: canvas to gradient space, the gradient vector there, and its stops (offset, sRGB
+/// colour).
 #[derive(Clone)]
 pub struct Linear {
     /// The inverse of the gradient-space-to-canvas map, as (a, b, c, d, e, f): u = a x + c y + e, v = b x + d y + f.
@@ -63,6 +97,10 @@ pub struct Linear {
     pub p1: (f64, f64),
     pub p2: (f64, f64),
     pub stops: Vec<(f64, [f64; 3])>,
+    /// The stops' opacities.
+    pub alphas: Vec<f64>,
+    /// Radial: the radius about `p1`.
+    pub radius: Option<f64>,
     /// Ease between the first and last stop with a smoothstep, as an icon's own gradient does on a layer.
     pub smooth: bool,
     /// Tintable's grey stops: the dithered colour's luma is drawn, so the three channels stay equal.
@@ -70,45 +108,44 @@ pub struct Linear {
 }
 
 impl Linear {
-    /// The colour at canvas point (x, y): interpolated in the stops' encoded sRGB components, as Xcode's layer pass does
+    /// The colour and opacity at canvas point (x, y): interpolated in the stops' encoded sRGB components, as Xcode's layer pass does
     /// (Storybook's cover, `docs/clean-room/icon-renderer.md`).
-    pub fn at(&self, x: f64, y: f64) -> [f64; 3] {
+    pub fn at(&self, x: f64, y: f64) -> ([f64; 3], f64) {
         let m = self.inverse;
         let (u, v) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         let (dx, dy) = (self.p2.0 - self.p1.0, self.p2.1 - self.p1.1);
         let len2 = dx * dx + dy * dy;
-        let t = if len2 > 0.0 { (((u - self.p1.0) * dx + (v - self.p1.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let t = if let Some(r) = self.radius { ((u - self.p1.0).hypot(v - self.p1.1) / r).min(1.0) } else if len2 > 0.0 { (((u - self.p1.0) * dx + (v - self.p1.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
         let t = if self.smooth { t * t * (3.0 - 2.0 * t) } else { t };
         let first = &self.stops[0];
         if t <= first.0 {
-            return first.1;
+            return (first.1, self.alphas[0]);
         }
-        for w in self.stops.windows(2) {
+        for (w, a) in self.stops.windows(2).zip(self.alphas.windows(2)) {
             let ((o0, c0), (o1, c1)) = (&w[0], &w[1]);
             if t <= *o1 {
                 let l = if o1 > o0 { (t - o0) / (o1 - o0) } else { 1.0 };
-                return [0, 1, 2].map(|j| crate::glass::f(c0[j] + l * (c1[j] - c0[j])));
+                let alpha = a[0] + l * (a[1] - a[0]);
+                // translucent stops interpolate premultiplied (Playground: 93.6% exact against 92.1%)
+                if a[0] != a[1] && alpha > 0.0 {
+                    return ([0, 1, 2].map(|j| (c0[j] * a[0] + l * (c1[j] * a[1] - c0[j] * a[0])) / alpha), alpha);
+                }
+                return ([0, 1, 2].map(|j| crate::glass::f(c0[j] + l * (c1[j] - c0[j]))), alpha);
             }
         }
-        self.stops.last().unwrap().1
+        (self.stops.last().unwrap().1, *self.alphas.last().unwrap())
     }
 }
 
 /// A vertical gradient down the canvas between two rows, eased with a smoothstep: what a light layer takes from an icon's
 /// automatic gradient in Dark.
 pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3]) -> Linear {
-    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], smooth: true, grey: false }
+    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], alphas: vec![1.0; 2], radius: None, smooth: true, grey: false }
 }
 
 /// The texture rectangle of these polygons: (x, y, width, height), their bounds rounded out to whole pixels.
 pub fn bounds(polys: &[Polygon]) -> (i32, i32, usize, usize) {
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for &(x, y) in polys.iter().flat_map(|p| p.rings.iter()).flatten() {
-        x0 = x0.min(x);
-        y0 = y0.min(y);
-        x1 = x1.max(x);
-        y1 = y1.max(y);
-    }
+    let Some((x0, y0, x1, y1)) = extent(polys.iter()) else { return (0, 0, 0, 0) };
     let (fx, fy) = (x0.floor(), y0.floor());
     (fx as i32, fy as i32, (x1.ceil() - fx) as usize, (y1.ceil() - fy) as usize)
 }
@@ -187,16 +224,16 @@ pub(crate) fn inside(rings: &[Vec<(f64, f64)>], px: f64, py: f64, even_odd: bool
 
 /// What each ring's area adds to the polygon's: 1 for an outline, -1 for a hole, 0 for a ring inside another that the fill
 /// rule fills on both sides. Rings that cross one another are taken by their first point.
-fn ring_signs(p: &Polygon) -> Vec<f64> {
-    (0..p.rings.len())
+fn ring_signs(rings: &[Vec<(f64, f64)>], even_odd: bool) -> Vec<f64> {
+    (0..rings.len())
         .map(|i| {
-            let ring = &p.rings[i];
+            let ring = &rings[i];
             let (x, y) = ring[0];
-            let others: Vec<Vec<(f64, f64)>> = p.rings.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, r)| r.clone()).collect();
+            let others: Vec<Vec<(f64, f64)>> = rings.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, r)| r.clone()).collect();
             let around = winding(&others, x, y);
             let signed: f64 = (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()])).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum();
             let own = if signed > 0.0 { 1 } else { -1 };
-            let filled = |w: i32| if p.even_odd { w % 2 != 0 } else { w != 0 };
+            let filled = |w: i32| if even_odd { w % 2 != 0 } else { w != 0 };
             match (filled(around), filled(around + own)) {
                 (false, true) => 1.0,
                 (true, false) => -1.0,
@@ -252,8 +289,10 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
     let (ox, oy, w, hh) = rect;
     let mut out = vec![0.0f64; w * hh * 4];
     for p in polys {
-        let sel = selected(&p.rings, ox, oy, w, hh);
-        let signs = ring_signs(p);
+        let areas: Vec<_> = std::iter::once((&p.rings, p.even_odd))
+            .chain(p.clips.iter().map(|c| (&c.0, c.1)))
+            .map(|(rings, eo)| (rings, eo, selected(rings, ox, oy, w, hh), ring_signs(rings, eo)))
+            .collect();
         let c = p.colour.map(h);
         let (bx, by, bw, bh) = bounds(std::slice::from_ref(p));
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
@@ -261,22 +300,29 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
         for y in y0..y1 {
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
-                let a = if sel.contains(&(x, y)) {
-                    p.rings.iter().zip(&signs).filter(|(_, s)| **s != 0.0).map(|(r, s)| s * pixel_area(r, px, py)).sum::<f64>().clamp(0.0, 1.0)
-                } else if inside(&p.rings, px + 0.5, py + 0.5, p.even_odd) {
-                    1.0
-                } else {
-                    0.0
-                };
+                // a clip's coverage multiplies the path's
+                let mut a = 1.0;
+                for (rings, eo, sel, signs) in &areas {
+                    a *= if sel.contains(&(x, y)) {
+                        rings.iter().zip(signs).filter(|(_, s)| **s != 0.0).map(|(r, s)| s * pixel_area(r, px, py)).sum::<f64>().clamp(0.0, 1.0)
+                    } else if inside(rings, px + 0.5, py + 0.5, *eo) {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    if a <= 0.0 {
+                        break;
+                    }
+                }
                 if a <= 0.0 {
                     continue;
                 }
-                let a = h(h(a) * p.opacity);
+                let (gc, opacity) = p.paint_at(px + 0.5, py + 0.5);
+                let a = h(h(a) * opacity);
                 // a gradient's colour is dithered with the fill's noise at the texel, before coverage
                 let c = match &p.gradient {
                     None => c,
                     Some(g) => {
-                        let gc = g.at(px + 0.5, py + 0.5);
                         let n = crate::glass::noise(x + dither.0, y + dither.1);
                         let c = [0, 1, 2].map(|j| crate::glass::dith(h(gc[j]), n[j]));
                         if g.grey { [h(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]); 3] } else { c }
@@ -293,12 +339,12 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
     out.iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
 }
 
-/// The polygons of an SVG's fills and strokes (plain colours or linear gradients), each point placed by `at` from the SVG's user
+/// The polygons of an SVG's fills and strokes (plain colours or gradients), each point placed by `at` from the SVG's user
 /// units onto the canvas; curves flattened into 16 segments each. An error names what this model doesn't cover.
 pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    collect(tree.root(), at, false, &mut out)?;
+    collect(tree.root(), at, false, &[], &mut out)?;
     Ok(out)
 }
 
@@ -308,17 +354,34 @@ pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<
 pub fn svg_shapes(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    collect(tree.root(), at, true, &mut out)?;
+    collect(tree.root(), at, true, &[], &mut out)?;
     Ok(out)
 }
 
-fn collect(group: &usvg::Group, at: &dyn Fn(f64, f64) -> (f64, f64), shapes: bool, out: &mut Vec<Polygon>) -> Result<(), String> {
-    if group.opacity().get() != 1.0 || group.clip_path().is_some() || group.mask().is_some() || !group.filters().is_empty() || group.blend_mode() != usvg::BlendMode::Normal {
-        return Err("an SVG group with opacity, a clip, a mask, a filter or a blend mode".into());
+/// The rings of a clip path of one plain path, and whether its rule is even-odd.
+fn clip_rings(clip: &usvg::ClipPath, group: usvg::Transform, at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<(Vec<Vec<(f64, f64)>>, bool), String> {
+    let (None, [usvg::Node::Path(p)]) = (clip.clip_path(), clip.root().children()) else { return Err("an SVG clip path of more than one path".into()) };
+    let t = group.pre_concat(clip.transform()).pre_concat(p.abs_transform());
+    let map = |q: usvg::tiny_skia_path::Point| {
+        let (x, y) = (q.x as f64, q.y as f64);
+        at(t.sx as f64 * x + t.kx as f64 * y + t.tx as f64, t.ky as f64 * x + t.sy as f64 * y + t.ty as f64)
+    };
+    Ok((rings(p.data(), &map), p.fill().is_some_and(|f| f.rule() == usvg::FillRule::EvenOdd)))
+}
+
+type Clips = [(Vec<Vec<(f64, f64)>>, bool)];
+
+fn collect(group: &usvg::Group, at: &dyn Fn(f64, f64) -> (f64, f64), shapes: bool, clips: &Clips, out: &mut Vec<Polygon>) -> Result<(), String> {
+    if group.opacity().get() != 1.0 || group.mask().is_some() || !group.filters().is_empty() || group.blend_mode() != usvg::BlendMode::Normal {
+        return Err("an SVG group with opacity, a mask, a filter or a blend mode".into());
+    }
+    let mut clips = clips.to_vec();
+    if let Some(clip) = group.clip_path() {
+        clips.push(clip_rings(clip, group.abs_transform(), at)?);
     }
     for node in group.children() {
         match node {
-            usvg::Node::Group(g) => collect(g, at, shapes, out)?,
+            usvg::Node::Group(g) => collect(g, at, shapes, &clips, out)?,
             usvg::Node::Path(p) if !p.is_visible() => {}
             usvg::Node::Path(p) => {
                 if p.paint_order() != usvg::PaintOrder::FillAndStroke {
@@ -333,7 +396,7 @@ fn collect(group: &usvg::Group, at: &dyn Fn(f64, f64) -> (f64, f64), shapes: boo
                     let even_odd = p.fill().is_some_and(|f| f.rule() == usvg::FillRule::EvenOdd);
                     let mut push = |rings: Vec<_>, even_odd| {
                         if !rings.is_empty() {
-                            out.push(Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0 });
+                            out.push(Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone() });
                         }
                     };
                     push(rings(p.data(), &map), even_odd);
@@ -345,14 +408,14 @@ fn collect(group: &usvg::Group, at: &dyn Fn(f64, f64) -> (f64, f64), shapes: boo
                 if let Some(fill) = p.fill() {
                     let (colour, gradient) = paint(fill.paint(), &map)?;
                     let rings = rings(p.data(), &map);
-                    out.push(Polygon { colour, rings, even_odd: fill.rule() == usvg::FillRule::EvenOdd, gradient, opacity: fill.opacity().get() as f64 });
+                    out.push(Polygon { colour, rings, even_odd: fill.rule() == usvg::FillRule::EvenOdd, gradient, opacity: fill.opacity().get() as f64, clips: clips.clone() });
                 }
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
                 if let Some(stroke) = p.stroke() {
                     let outline = stroke_outline(p, stroke)?;
                     let (colour, gradient) = paint(stroke.paint(), &map)?;
                     let rings = rings(&outline, &map);
-                    out.push(Polygon { colour, rings, even_odd: false, gradient, opacity: stroke.opacity().get() as f64 });
+                    out.push(Polygon { colour, rings, even_odd: false, gradient, opacity: stroke.opacity().get() as f64, clips: clips.clone() });
                 }
             }
             _ => return Err("an SVG element other than a path".into()),
@@ -371,33 +434,43 @@ fn stroke_outline(p: &usvg::Path, stroke: &usvg::Stroke) -> Result<usvg::tiny_sk
     dashed.as_ref().unwrap_or(p.data()).stroke(&pen, 1.0).ok_or("an SVG stroke with no outline".into())
 }
 
-/// A fill's or stroke's paint: a plain colour, or a linear gradient (pad, opaque stops) mapped onto the canvas.
-fn paint(paint: &usvg::Paint, map: &dyn Fn(usvg::tiny_skia_path::Point) -> (f64, f64)) -> Result<([f64; 3], Option<Linear>), String> {
+type Paint = ([f64; 3], Option<Linear>);
+
+/// A gradient's paint: linear from `p1` to `p2`, or radial about `p1`.
+fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &dyn Fn(usvg::tiny_skia_path::Point) -> (f64, f64)) -> Result<Paint, String> {
+    if g.spread_method() != usvg::SpreadMethod::Pad || g.stops().is_empty() {
+        return Err("an SVG gradient with another spread".into());
+    }
+    // gradient space -> user space (its transform) -> canvas (the path's transform, then `at`); `at` is affine,
+    // read off three points
+    let gt = g.transform();
+    let to_canvas = |u: f64, v: f64| {
+        let (x, y) = (gt.sx as f64 * u + gt.kx as f64 * v + gt.tx as f64, gt.ky as f64 * u + gt.sy as f64 * v + gt.ty as f64);
+        map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32))
+    };
+    let (o, ex, ey) = (to_canvas(0.0, 0.0), to_canvas(1000.0, 0.0), to_canvas(0.0, 1000.0));
+    let (a, b, c, d) = ((ex.0 - o.0) / 1000.0, (ex.1 - o.1) / 1000.0, (ey.0 - o.0) / 1000.0, (ey.1 - o.1) / 1000.0);
+    let det = a * d - b * c;
+    if det.abs() < 1e-12 {
+        return Err("a degenerate SVG gradient transform".into());
+    }
+    let (ia, ib, ic, id) = (d / det, -b / det, -c / det, a / det);
+    let inverse = [ia, ib, ic, id, -(ia * o.0 + ic * o.1), -(ib * o.0 + id * o.1)];
+    let alphas = g.stops().iter().map(|s| s.opacity().get() as f64).collect();
+    let stops = g.stops().iter().map(|s| (s.offset().get() as f64, crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0)))).collect();
+    Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, alphas, smooth: false, grey: false })))
+}
+
+/// A fill's or stroke's paint: a plain colour, or a gradient (pad) mapped onto the canvas.
+fn paint(paint: &usvg::Paint, map: &dyn Fn(usvg::tiny_skia_path::Point) -> (f64, f64)) -> Result<Paint, String> {
     Ok(match paint {
         usvg::Paint::Color(c) => ([c.red, c.green, c.blue].map(|k| k as f64 / 255.0), None),
-        usvg::Paint::LinearGradient(g) => {
-            if g.spread_method() != usvg::SpreadMethod::Pad || g.stops().iter().any(|s| s.opacity().get() != 1.0) || g.stops().is_empty() {
-                return Err("an SVG gradient with another spread or translucent stops".into());
-            }
-            // gradient space -> user space (its transform) -> canvas (the path's transform, then `at`); `at` is affine,
-            // read off three points
-            let gt = g.transform();
-            let to_canvas = |u: f64, v: f64| {
-                let (x, y) = (gt.sx as f64 * u + gt.kx as f64 * v + gt.tx as f64, gt.ky as f64 * u + gt.sy as f64 * v + gt.ty as f64);
-                map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32))
-            };
-            let (o, ex, ey) = (to_canvas(0.0, 0.0), to_canvas(1000.0, 0.0), to_canvas(0.0, 1000.0));
-            let (a, b, c, d) = ((ex.0 - o.0) / 1000.0, (ex.1 - o.1) / 1000.0, (ey.0 - o.0) / 1000.0, (ey.1 - o.1) / 1000.0);
-            let det = a * d - b * c;
-            if det.abs() < 1e-12 {
-                return Err("a degenerate SVG gradient transform".into());
-            }
-            let (ia, ib, ic, id) = (d / det, -b / det, -c / det, a / det);
-            let inverse = [ia, ib, ic, id, -(ia * o.0 + ic * o.1), -(ib * o.0 + id * o.1)];
-            let stops = g.stops().iter().map(|s| (s.offset().get() as f64, crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0)))).collect();
-            ([0.0; 3], Some(Linear { inverse, p1: (g.x1() as f64, g.y1() as f64), p2: (g.x2() as f64, g.y2() as f64), stops, smooth: false, grey: false }))
+        usvg::Paint::LinearGradient(g) => return gradient(g, (g.x1() as f64, g.y1() as f64), (g.x2() as f64, g.y2() as f64), None, map),
+        usvg::Paint::RadialGradient(g) if (g.fx(), g.fy()) == (g.cx(), g.cy()) => {
+            let c = (g.cx() as f64, g.cy() as f64);
+            return gradient(g, c, c, Some(g.r().get() as f64), map);
         }
-        _ => return Err("an SVG paint that is not a plain colour or a linear gradient".into()),
+        _ => return Err("an SVG paint that is not a plain colour or a linear or centred radial gradient".into()),
     })
 }
 
@@ -483,7 +556,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0 };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![] };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -500,6 +573,24 @@ mod tests {
         assert_eq!(at(512, 400), 1.0);
     }
 
+    /// A radial gradient drawn through a clip.
+    #[test]
+    fn clip_and_radial() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><clipPath id="c"><path d="M2.5 0H6V8H2.5Z"/></clipPath>
+<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="4" cy="4" r="4"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></radialGradient></defs>
+<g clip-path="url(#c)"><path d="M0 0H8V8H0Z" fill="url(#g)"/></g></svg>"##;
+        let polys = svg_polygons(svg, &|x, y| (x, y)).unwrap();
+        assert_eq!(polys[0].extent(), (2.5, 0.0, 6.0, 8.0));
+        assert!(polys[0].holds(3.0, 1.0) && !polys[0].holds(1.0, 1.0));
+        // half way out: half the opacity, and the premultiplied mix keeps the opaque stop's white
+        let (c, a) = polys[0].paint_at(4.0, 2.0);
+        assert!((a - 0.5).abs() < 1e-6 && c.iter().all(|v| (v - 1.0).abs() < 1e-6), "{c:?} {a}");
+        // the clip's edge covers half of column 2
+        let r = raster(&polys, (0, 0, 8, 8), (0, 0));
+        let alpha = |x: usize| crate::colour::half_to_f64(u16::from_le_bytes([r[(4 * 8 + x) * 8 + 6], r[(4 * 8 + x) * 8 + 7]]));
+        assert!(alpha(1) == 0.0 && (alpha(2) / polys[0].paint_at(2.5, 4.5).1 - 0.5).abs() < 0.01);
+    }
+
     /// A hole takes its area from the outline's edge pixels, whichever way it is drawn under the even-odd rule; a ring inside
     /// a filled one adds nothing under the non-zero rule.
     #[test]
@@ -511,10 +602,10 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0 };
-        assert_eq!(ring_signs(&p(true, false)), [1.0, -1.0]);
-        assert_eq!(ring_signs(&p(false, true)), [1.0, -1.0]);
-        assert_eq!(ring_signs(&p(false, false)), [1.0, 0.0]);
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![] };
+        assert_eq!(ring_signs(&p(true, false).rings, false), [1.0, -1.0]);
+        assert_eq!(ring_signs(&p(false, true).rings, true), [1.0, -1.0]);
+        assert_eq!(ring_signs(&p(false, false).rings, false), [1.0, 0.0]);
         let out = raster(&[p(true, false)], (0, 0, 10, 10), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 10 + x) * 8 + 6], out[(y * 10 + x) * 8 + 7]]));
         assert_eq!((at(3, 5), at(5, 5), at(2, 5)), (0.25, 0.0, 1.0));
