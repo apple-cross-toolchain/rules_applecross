@@ -65,12 +65,14 @@ pub struct Linear {
     pub stops: Vec<(f64, [f64; 3])>,
     /// Ease between the first and last stop with a smoothstep, as an icon's own gradient does on a layer.
     pub smooth: bool,
+    /// Tintable's grey stops: the dithered colour's luma is drawn, so the three channels stay equal.
+    pub grey: bool,
 }
 
 impl Linear {
     /// The colour at canvas point (x, y): interpolated in the stops' encoded sRGB components, as Xcode's layer pass does
     /// (Storybook's cover, `docs/clean-room/icon-renderer.md`).
-    fn at(&self, x: f64, y: f64) -> [f64; 3] {
+    pub fn at(&self, x: f64, y: f64) -> [f64; 3] {
         let m = self.inverse;
         let (u, v) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         let (dx, dy) = (self.p2.0 - self.p1.0, self.p2.1 - self.p1.1);
@@ -95,7 +97,7 @@ impl Linear {
 /// A vertical gradient down the canvas between two rows, eased with a smoothstep: what a light layer takes from an icon's
 /// automatic gradient in Dark.
 pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3]) -> Linear {
-    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], smooth: true }
+    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], smooth: true, grey: false }
 }
 
 /// The texture rectangle of these polygons: (x, y, width, height), their bounds rounded out to whole pixels.
@@ -276,7 +278,8 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
                     Some(g) => {
                         let gc = g.at(px + 0.5, py + 0.5);
                         let n = crate::glass::noise(x + dither.0, y + dither.1);
-                        [0, 1, 2].map(|j| crate::glass::dith(h(gc[j]), n[j]))
+                        let c = [0, 1, 2].map(|j| crate::glass::dith(h(gc[j]), n[j]));
+                        if g.grey { [h(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]); 3] } else { c }
                     }
                 };
                 let src = [h(c[0] * a), h(c[1] * a), h(c[2] * a), a];
@@ -391,8 +394,8 @@ fn paint(paint: &usvg::Paint, map: &dyn Fn(usvg::tiny_skia_path::Point) -> (f64,
             }
             let (ia, ib, ic, id) = (d / det, -b / det, -c / det, a / det);
             let inverse = [ia, ib, ic, id, -(ia * o.0 + ic * o.1), -(ib * o.0 + id * o.1)];
-            let stops = g.stops().iter().map(|s| (s.offset().get() as f64, [s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0))).collect();
-            ([0.0; 3], Some(Linear { inverse, p1: (g.x1() as f64, g.y1() as f64), p2: (g.x2() as f64, g.y2() as f64), stops, smooth: false }))
+            let stops = g.stops().iter().map(|s| (s.offset().get() as f64, crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0)))).collect();
+            ([0.0; 3], Some(Linear { inverse, p1: (g.x1() as f64, g.y1() as f64), p2: (g.x2() as f64, g.y2() as f64), stops, smooth: false, grey: false }))
         }
         _ => return Err("an SVG paint that is not a plain colour or a linear gradient".into()),
     })

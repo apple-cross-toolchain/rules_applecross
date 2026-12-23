@@ -424,7 +424,8 @@ corpus scores lower than before.
 Not established:
 
 - Tintable greys of gradients near white: Storybook's pages stay about one
-  level off, and account for most of its misses.
+  level off, and account for most of its misses (its 72.2 / 87.5 above is
+  77.0 / 92.9 with the next section's gradient rules).
 - Applications' and Monitor's Tintable: both scored slightly higher (91.9
   and 83.3% exact) before solid greys were rounded to 255ths, though the
   swatches need the rounding.
@@ -433,7 +434,52 @@ Not established:
 - Curve flattening: 64 segments a curve instead of 16 helps some documents,
   hurts others and costs four times as much, so 16 stays.
 
-Still drawn flat: Overcast (combined lighting, a shadow in the layer's
-colour), GitHubDrive (lighting and specular), Images and USBImageImporter
-(per-layer fill specializations) and Playground (a clip path and radial
-gradients).
+## Layer shadows, layer fills, lighting (2026-12-22)
+
+Read the same way, from Xcode's flattened images of 27 probe documents of our
+own (one feature each, and swatches of 49 colours) and of Logan's documents.
+
+**Layer-colour shadow.** The neutral shadow's downsample and blur, run on the
+layers' own premultiplied colours, then subtracted: c - 0.5 o (a - rgb), o the
+shadow's opacity. A neutral shadow is the same with black at 0.1 o. White
+casts none. The strength is linear in o (0.2, 0.5 and 1) and the colour is the
+sRGB one. Tintable draws it as a neutral shadow.
+
+**Combined lighting** lights a group's layers as one shape: one distance field
+of their union. With one layer the image is the individual one's, every pixel.
+
+**No specular**: the layers have no rims; the rest is unchanged.
+
+**A layer's own fill** colours its shapes, opaque whatever the SVG's opacity:
+a solid one as the icon's background is coloured, an automatic gradient eased
+over the layer's rows (above). In Dark a layer without a fill for dark goes
+by its fill, not its image, when deciding whether it is light and takes the
+icon's.
+
+**SVG gradient stops** are clipped to the gamut of the Generic RGB colour
+space: pure red is drawn as 255, 38, 0 and blue as 4, 51, 255. The published
+profile's colorants give all 49 swatches within 0.7 of a level; plain SVG
+colours are not clipped.
+
+**Tintable greys.** A layer's fill takes the Rec. 709 luma of its Display P3
+components, where an SVG's colour takes its sRGB ones; a solid one is rounded
+to a whole 255th, an automatic gradient's stops are not. Gradients are
+dithered per channel as elsewhere and the luma of the result is drawn, so the
+three channels are equal.
+
+Corpus effect (iOS, every 7th pixel, exact / within one level, percent), all
+drawn flat before:
+
+| Document | Any | Dark | Tintable |
+|---|---|---|---|
+| Overcast | 94.3 / 99.3 | 91.8 / 99.1 | 97.8 / 99.4 |
+| GitHubDrive | 92.8 / 99.0 | 93.1 / 99.5 | 98.7 / 99.6 |
+| Images | 93.2 / 99.1 | 90.9 / 99.0 | 84.2 / 98.3 |
+| USBImageImporter | 91.1 / 98.6 | 90.0 / 98.7 | 85.4 / 98.5 |
+
+Not established: the last 2% of the layer-colour shadow's strength (its
+opaque probes score 88 to 97% exact in Any against a neutral one's 98.8%), a
+translucent layer's (85%), and Tintable greys that stay one level off
+(Applications' blues, near-white gradient stops).
+
+Still drawn flat: Playground (a clip path and radial gradients).

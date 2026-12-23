@@ -74,9 +74,52 @@ pub fn grey(c: [f64; 3]) -> f64 {
 
 /// The grey Tintable draws a gradient's stop in: the relative luminance, in linear light, back in the sRGB curve (Storybook).
 pub fn grey_stop(c: [f64; 3]) -> f64 {
-    let dec = |v: f64| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-    let l = 0.2126 * dec(c[0]) + 0.7152 * dec(c[1]) + 0.0722 * dec(c[2]);
-    if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
+    let l = c.map(linear);
+    encoded(0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2])
+}
+
+/// The sRGB curve's inverse and the curve, odd about zero.
+fn linear(v: f64) -> f64 {
+    let a = v.abs();
+    (if a <= 0.04045 { a / 12.92 } else { ((a + 0.055) / 1.055).powf(2.4) }).copysign(v)
+}
+fn encoded(v: f64) -> f64 {
+    let a = v.abs();
+    (if a <= 0.0031308 { a * 12.92 } else { 1.055 * a.powf(1.0 / 2.4) - 0.055 }).copysign(v)
+}
+fn apply(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
+}
+
+/// The grey Tintable draws a layer's own fill in (a stop as `stop` gives it): the Rec. 709 luma of its Display P3 components,
+/// where an SVG's colour takes its sRGB ones. 49 swatches within a quarter level on average.
+pub fn fill_grey(c: [f64; 3]) -> f64 {
+    const P3: [[f64; 3]; 3] = [[0.8224621, 0.177538, 0.0], [0.0331941, 0.9668058, 0.0], [0.0170827, 0.0723974, 0.9105199]];
+    let p = apply(&P3, c.map(linear)).map(encoded);
+    0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+}
+
+/// An SVG gradient's stop colour as Xcode draws it: clipped to the gamut of the Generic RGB colour space (pure red becomes
+/// 255, 38, 0). The matrix is the published profile's colorants, sRGB's inverse to linear Generic RGB; 49 swatches within
+/// 0.7 of a level.
+pub fn gradient_stop(c: [f64; 3]) -> [f64; 3] {
+    const SRGB: [[f64; 3]; 3] = [[0.43607, 0.38515, 0.14307], [0.22249, 0.71687, 0.06061], [0.01392, 0.09708, 0.71410]];
+    const GENERIC: [[f64; 3]; 3] = [[0.45427, 0.35332, 0.15662], [0.24190, 0.67358, 0.08452], [0.01489, 0.09062, 0.71953]];
+    let g = apply(&inverse(&GENERIC), apply(&SRGB, c.map(linear)));
+    // the two whites differ in the fifth decimal
+    if g.iter().all(|v| (-1e-3..=1.001).contains(v)) {
+        return c;
+    }
+    apply(&inverse(&SRGB), apply(&GENERIC, g.map(clamp01))).map(|v| clamp01(encoded(v)))
+}
+
+fn inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let c = |i: usize, j: usize| {
+        let (a, b, p, q) = ((i + 1) % 3, (i + 2) % 3, (j + 1) % 3, (j + 2) % 3);
+        m[a][p] * m[b][q] - m[a][q] * m[b][p]
+    };
+    let det = m[0][0] * c(0, 0) + m[0][1] * c(0, 1) + m[0][2] * c(0, 2);
+    [0, 1, 2].map(|i| [0, 1, 2].map(|j| c(j, i) / det))
 }
 
 /// The document's colour component (as written, e.g. "0.80000") kept to 3 decimals, half up, as f32.
@@ -427,6 +470,9 @@ pub struct Glass<'a> {
     pub field: Field<'a>,
     /// The shadow mask, R8, S x S (unread at opacity 0).
     pub shadow: &'a [u8],
+    /// A layer-colour shadow's premultiplied RGBA8 texels, S x S, drawn instead of `shadow`: c - 0.5 o (a - rgb), the same
+    /// darkening a neutral shadow makes with black at 0.1 o (white casts none).
+    pub colour_shadow: Option<&'a [[u8; 4]]>,
     /// The fill's CPU stop colour (an automatic gradient's top stop).
     pub stops: [f64; 3],
     /// An automatic gradient's bottom stop, and whether it runs over the band's lower 70% (a light colour).
@@ -434,6 +480,8 @@ pub struct Glass<'a> {
     /// The group's layers have glass off: the composite draws their raster as an image (premultiplied source-over) after
     /// the shadow, with no body, glow or layer rims.
     pub flat: bool,
+    /// The group's specular: without it the layers have no rims.
+    pub specular: bool,
     /// The layer or group under this one, whose result this one draws over in place of the fill; its canvas rims are not drawn.
     pub below: Option<Box<Glass<'a>>>,
     pub rim: RimParams,
@@ -573,7 +621,10 @@ impl Glass<'_> {
             None => self.fill(x, y),
         };
         // shadow: plain subtraction of q from the R8 texel, no clamp
-        if self.shadow_opacity > 0.0 {
+        if let Some(t) = self.colour_shadow {
+            let t = t[y * s + x].map(|v| v as f64 / 255.0);
+            c = [0, 1, 2].map(|j| h(c[j] - f(h(0.5 * self.shadow_opacity) * h(t[3] - t[j]))));
+        } else if self.shadow_opacity > 0.0 {
             let a = self.shadow[y * s + x] as f64;
             let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round() / 1024.0;
             c = c.map(|v| h(v - q));
@@ -688,7 +739,7 @@ impl Glass<'_> {
             let rpy = field.rgb(qx, py.min(fw - 1))[0];
             let wr = f(f(f(rpx - rf) * 409.6).abs() + f(f(rpy - rf) * 409.6).abs()) / scale;
             let wr = if wr > 0.0 { wr } else { 1.0 };
-            for (i, (amp, cut)) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)].into_iter().enumerate() {
+            for (i, (amp, cut)) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
                 let ro = clamp01(0.5 + 1.2 * (p.start + p.width - dpx) / wr);
                 let dec = 1.0 - p.decay * (dpx - p.start) / p.width;
@@ -807,6 +858,19 @@ pub fn mac_final(glass: &Glass, tables: &MacTables, x: usize, y: usize) -> [f64;
 mod tests {
     use super::*;
 
+    /// Xcode's 8-bit values for swatches of our own: an SVG gradient's constant stop, and a layer fill's Tintable grey.
+    #[test]
+    fn swatches() {
+        let of = |c: [u8; 3]| c.map(|v| v as f64 / 255.0);
+        for (c, want) in [([255, 0, 0], [255, 38, 0]), ([0, 0, 255], [4, 51, 255]), ([255, 0, 255], [254, 64, 255]), ([203, 25, 113], [203, 35, 113]), ([214, 73, 60], [214, 73, 60])] {
+            let got = gradient_stop(of(c)).map(|v| v * 255.0);
+            assert!((0..3).all(|j| (got[j] - want[j] as f64).abs() < 1.0), "{c:?}: {got:?}");
+        }
+        for (c, want) in [([255, 0, 0], 89.0), ([0, 255, 0], 210.0), ([0, 0, 255], 18.0), ([255, 255, 255], 255.0), ([214, 35, 123], 90.0)] {
+            assert_eq!((fill_grey(of(c)) * 255.0).round(), want, "{c:?}");
+        }
+    }
+
     #[test]
     fn half_rounding_matches_ieee() {
         assert_eq!(h(0.05), 0.04998779296875);
@@ -891,6 +955,7 @@ mod tests {
                 appearance,
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
+                colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: false,
                 canvas: 1024,
@@ -902,6 +967,7 @@ mod tests {
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 gradient: None,
                 flat: false,
+                specular: true,
             below: None,
                 rim: RimParams::standard(1024),
                 canvas_rims: CanvasRims::Fields(&fields),
@@ -925,6 +991,7 @@ mod tests {
             appearance: Appearance::Any,
             body: BodyWeight::Formula { translucency: 0.35, y0_doc: 204.0, h_doc: 624.0 },
             shadow_opacity: 0.22,
+            colour_shadow: None,
             dark_takes_fill: true,
             dark_fill: true,
             canvas: 1024,
@@ -936,6 +1003,7 @@ mod tests {
             stops: stop(["0.07059", "0.08235", "0.10588"]),
             gradient: None,
             flat: false,
+            specular: true,
             below: None,
             rim: RimParams::standard(1024),
             canvas_rims: CanvasRims::Fields(&fields),
@@ -986,11 +1054,13 @@ mod tests {
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 gradient: None,
                 flat: false,
+                specular: true,
             below: None,
                 rim: RimParams::mac(canvas),
                 appearance: Appearance::Any,
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
+                colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: false,
                 canvas_rims: match &tables.fields {

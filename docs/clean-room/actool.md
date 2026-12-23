@@ -235,8 +235,8 @@ renderer (docs/clean-room/icon-renderer.md): Xcode's composite modelled draw
 by draw from the layers' polygons and made 8-bit by Xcode's own chain after
 the GPU (Display P3 and sRGB 16-bit conversions and the ordered dither, from
 measured tables); within one 8-bit level of Xcode's on 99% of Visor's pixels,
-byte-exact on most; the rest (combined lighting, PNG layers,
-layer fills, opacity, blur, blend modes, clip paths, radial gradients) and every
+byte-exact on most; the rest (PNG layers, opacity, blur, blend modes, two-colour
+fills, clip paths, radial gradients) and every
 macOS size are rendered flat (the fill, then each group's layers back to
 front with a blurred, downward-offset shadow; no glass, specular or
 translucency), stored as Xcode stores its. An app built that way shows the
