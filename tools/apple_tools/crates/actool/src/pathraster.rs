@@ -103,8 +103,6 @@ pub struct Linear {
     pub radius: Option<f64>,
     /// Ease between the first and last stop with a smoothstep, as an icon's own gradient does on a layer.
     pub smooth: bool,
-    /// Tintable's grey stops: the dithered colour's luma is drawn, so the three channels stay equal.
-    pub grey: bool,
 }
 
 impl Linear {
@@ -140,7 +138,7 @@ impl Linear {
 /// A vertical gradient down the canvas between two rows, eased with a smoothstep: what a light layer takes from an icon's
 /// automatic gradient in Dark.
 pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3]) -> Linear {
-    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], alphas: vec![1.0; 2], radius: None, smooth: true, grey: false }
+    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], alphas: vec![1.0; 2], radius: None, smooth: true }
 }
 
 /// The texture rectangle of these polygons: (x, y, width, height), their bounds rounded out to whole pixels.
@@ -324,8 +322,7 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
                     None => c,
                     Some(g) => {
                         let n = crate::glass::noise(x + dither.0, y + dither.1);
-                        let c = [0, 1, 2].map(|j| crate::glass::dith(h(gc[j]), n[j]));
-                        if g.grey { [h(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]); 3] } else { c }
+                        [0, 1, 2].map(|j| crate::glass::dith(h(gc[j]), n[j]))
                     }
                 };
                 let src = [h(c[0] * a), h(c[1] * a), h(c[2] * a), a];
@@ -337,6 +334,30 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
         }
     }
     out.iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
+}
+
+/// Tintable's conversion of a layer raster: each texel (premultiplied, its gradients' dither in it) made 8-bit and its colour
+/// replaced by its grey (`glass::grey`). Dithering before the 8-bit step is why a dark grey follows the green noise alone.
+pub fn greys(mut raster: Vec<u8>) -> Vec<u8> {
+    let q = |v: f64| (v * 255.0).round() / 255.0;
+    let mut seen = std::collections::HashMap::new();
+    for p in raster.chunks_exact_mut(8) {
+        let v = [0, 2, 4, 6].map(|i| u16::from_le_bytes([p[i], p[i + 1]]));
+        if v[3] == 0 {
+            continue;
+        }
+        let texel: [u8; 8] = *seen.entry(v).or_insert_with(|| {
+            let c = v.map(|b| q(crate::colour::half_to_f64(b)));
+            let g = crate::glass::grey([c[0], c[1], c[2]]);
+            let mut texel = [0; 8];
+            for (o, v) in texel.chunks_exact_mut(2).zip([g, g, g, c[3]]) {
+                o.copy_from_slice(&to_half(v).to_le_bytes());
+            }
+            texel
+        });
+        p.copy_from_slice(&texel);
+    }
+    raster
 }
 
 /// The polygons of an SVG's fills and strokes (plain colours or gradients), each point placed by `at` from the SVG's user
@@ -458,7 +479,7 @@ fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Opti
     let inverse = [ia, ib, ic, id, -(ia * o.0 + ic * o.1), -(ib * o.0 + id * o.1)];
     let alphas = g.stops().iter().map(|s| s.opacity().get() as f64).collect();
     let stops = g.stops().iter().map(|s| (s.offset().get() as f64, crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0)))).collect();
-    Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, alphas, smooth: false, grey: false })))
+    Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, alphas, smooth: false })))
 }
 
 /// A fill's or stroke's paint: a plain colour, or a gradient (pad) mapped onto the canvas.
