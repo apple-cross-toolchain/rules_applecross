@@ -578,7 +578,7 @@ struct GlassGroup {
     raster: Vec<u8>,
     field: Vec<u8>,
     shadow: Vec<u8>,
-    colour_shadow: Option<Vec<[u8; 4]>>,
+    colour_shadow: Option<Vec<[f64; 4]>>,
     translucency: f64,
     shadow_opacity: f64,
     flat: bool,

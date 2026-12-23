@@ -70,15 +70,24 @@ pub fn filter_any(x: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], p)))
 }
 
+/// A colour to encoded Display P3 through the filter's tables, as Xcode stores the 8-bit textures it draws from a layer.
+pub fn to_p3(c: [f64; 3]) -> [f64; 3] {
+    let l = c.map(|v| look(&d::FILTER_B, h(v)));
+    [0, 1, 2].map(|i| look(&d::FILTER_A, clamp01(hdot(d::TOP_H[i], l))))
+}
+
+/// And back: a component may fall outside 0 to 1.
+pub fn from_p3(c: [f64; 3]) -> [f64; 3] {
+    let l = c.map(|v| look(&d::FILTER_B, h(v)));
+    [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], l)))
+}
+
 /// The grey Tintable draws a layer's texel in: its colour to encoded Display P3 and back through the filter's tables, a whole
 /// number of 255ths a channel, and their Rec. 709 luma, a whole number too. All of 27 solid colours, and 234 of the 238 greys
 /// of a gradient from black to white (docs/clean-room/icon-renderer.md).
 pub fn grey(c: [f64; 3]) -> f64 {
     let q = |v: f64| (v * 255.0).round() / 255.0;
-    let l = c.map(|v| look(&d::FILTER_B, h(v)));
-    let p = [0, 1, 2].map(|i| look(&d::FILTER_A, clamp01(hdot(d::TOP_H[i], l))));
-    let l = p.map(|v| look(&d::FILTER_B, v));
-    let c = [0, 1, 2].map(|i| q(look(&d::FILTER_A, hdot(d::TOS_H[i], l))));
+    let c = from_p3(to_p3(c)).map(q);
     q(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
 }
 
@@ -453,12 +462,10 @@ pub enum CanvasRims<'a> {
 pub enum BodyWeight {
     /// The rows measured on the 1024 iOS disc document (exact for that document only).
     Measured,
-    /// The rule: 1 - k = smoothstep(v t), v the group's translucency (0 when disabled: an opaque body), t the row's position over the
-    /// layer's own bounds (not rounded to pixels) measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
-    /// Near the layer's edge the argument blends toward S = 0.8 v (1 - t) + 0.39 t: x = mix(v t, S, e), e = clamp(1 - d/25.8)
-    /// (measured over translucencies 0.1 to 1.0; at v = 0.3 this is the old edge falloff table, and the normal only seemed to
-    /// matter because it tracks t on a disc).
-    /// k = (1 - x)^2 (1 + 2x) evaluated as x = f32(v T_h), a = H(1 - x), b = H(1 + 2x), k = H(H(a a) b).
+    /// The rule: k = smoothstep(y), y = mix(mix(1, 1 - v, t), mix(1 - 0.8 v, 0.61, t), e), v the group's translucency (0 when
+    /// disabled: an opaque body), t the row's position over the layer's own bounds (not rounded to pixels) measured in field
+    /// texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2, and e = clamp(1 - d/25.8) by the layer's edge
+    /// (measured over translucencies 0.07 to 1.0).
     Formula { translucency: f64, y0_doc: f64, h_doc: f64 },
 }
 
@@ -491,9 +498,9 @@ pub struct Glass<'a> {
     pub field: Field<'a>,
     /// The shadow mask, R8, S x S (unread at opacity 0).
     pub shadow: &'a [u8],
-    /// A layer-colour shadow's premultiplied RGBA8 texels, S x S, drawn instead of `shadow`: c - 0.5 o (a - rgb), the same
+    /// A layer-colour shadow's premultiplied RGBA texels, S x S, drawn instead of `shadow`: c - 0.5 o (a - rgb), the same
     /// darkening a neutral shadow makes with black at 0.1 o (white casts none).
-    pub colour_shadow: Option<&'a [[u8; 4]]>,
+    pub colour_shadow: Option<&'a [[f64; 4]]>,
     /// The fill's CPU stop colour (an automatic gradient's top stop).
     pub stops: [f64; 3],
     /// An automatic gradient's bottom stop, and whether it runs over the band's lower 70% (a light colour).
@@ -643,7 +650,7 @@ impl Glass<'_> {
         if let Some(t) = self.colour_shadow {
             // its alpha is taken away as a neutral shadow's is, by 1024ths, and its colour given back: a white layer's shadow
             // (Overcast) is what the first step rounds off
-            let t = t[y * s + x].map(|v| h(v as f64 / 255.0));
+            let t = t[y * s + x].map(h);
             let k = h(0.5 * self.shadow_opacity);
             let q = (f(k * t[3]) * 1024.0).round() / 1024.0;
             c = [0, 1, 2].map(|j| h(h(c[j] - q) + h(k * t[j])));
@@ -673,25 +680,20 @@ impl Glass<'_> {
                     // a disabled group's body is opaque
                     BodyWeight::Formula { translucency: 0.0, .. } => cov,
                     BodyWeight::Formula { translucency, y0_doc, h_doc } => {
-                        // one coordinate: the row over the layer rect (in field texels) plus an edge term that fades over 25.8 units
-                        // and leans with the normal; 1 - k = smoothstep(v T)
+                        // the weight is smoothstep(y), y falling down the layer from 1 to 1 - v and, by its edge, from 1 - 0.8 v to
+                        // 0.61: the shaders' mixes in half, exact on every interior row pinned by our documents' images but for
+                        // some of two (USBImageImporter's and Images')
                         let fw = (s + 2) as f64 / 1024.0;
-                        let t = f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw));
-                        // the shader's v is 1 - c29 with c29 = H(1 - v), the half tile constant: 501 of 536 measured rows exact
-                        // against 436 with v itself
-                        let vp = 1.0 - h(1.0 - translucency);
-                        // the edge blends the argument toward S = 0.8 v (1 - t) + 0.39 t over 25.8 units: t' = t + e (S/v - t),
-                        // e in half straight from the field value, e = H((H(0.5 + 25.8/410) - R) H(410/25.8)): 80% of the measured
-                        // edge-zone pixels exact against 64% with e = 1 - d/25.8 in float
-                        let edge = h((h(0.5 + 25.8 / 410.0) - rf) * h(410.0 / 25.8)).clamp(0.0, 1.0);
-                        let s_edge = (h(0.8) * translucency * (1.0 - t) + h(0.39) * t) / vp;
-                        let tt = h(t + h(edge * (s_edge - t)));
-                        let x = f(vp * tt);
-                        let (a, b) = (h(1.0 - x), h(1.0 + 2.0 * x));
+                        let t = h(f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw)));
+                        let inside = mix(1.0, h(1.0 - translucency), t);
+                        let rim = mix(h(1.0 - 0.8 * translucency), h(0.61), t);
+                        // the edge fades over 25.8 units
+                        let d = f(h(rf - 0.5) * 410.0);
+                        let y = h(inside + clamp01(f(1.0 - d * h(1.0 / 25.8))) * h(rim - inside));
+                        let k = h(h(y * y) * h(3.0 - 2.0 * y));
                         // outside the edge the body turns opaque again over one pixel: k + (1 - k) |d|. The factor once fitted
                         // on a disc (1.17, 1.31 and 1.51 at its top, middle and bottom, a pixel out) is 1/k there, and a dark
                         // dot over a white card, where the factor fails by 12 levels, is exact on nearly every pixel with this
-                        let k = h(h(a * a) * b);
                         h((k + (1.0 - k) * (-dd).clamp(0.0, 1.0)) * cov)
                     }
                 };

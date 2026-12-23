@@ -24,7 +24,7 @@
 #![allow(dead_code)]
 
 use crate::colour::{half_to_f64, to_half};
-use crate::glass::h;
+use crate::glass::{from_p3, h, to_p3};
 use crate::pathraster::{inside, raster, Polygon};
 
 fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
@@ -260,14 +260,23 @@ pub fn shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<u8> {
     blurred(layers, size, |t| [t[3]]).into_iter().flatten().collect()
 }
 
-/// The layer-colour shadow: the same blur of the layers' own colours, as premultiplied RGBA8 texels.
-pub fn colour_shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<[u8; 4]> {
-    blurred(layers, size, |t| t)
+/// The layer-colour shadow: the same blur of the layers' own colours, as premultiplied RGBA. The tile holds Display P3 and is taken
+/// back to sRGB as it is read, so its 8 bits leave each channel its own noise, but for greys'.
+pub fn colour_shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<[f64; 4]> {
+    // a colour is converted without its alpha
+    let straight = |t: [f64; 4], convert: fn([f64; 3]) -> [f64; 3]| match t {
+        [_, _, _, 0.0] => [0.0; 4],
+        [r, g, b, a] => {
+            let [r, g, b] = convert([r / a, g / a, b / a]);
+            [r * a, g * a, b * a, a]
+        }
+    };
+    blurred(layers, size, |t| straight(t, to_p3)).into_iter().map(|t| straight(t.map(|v| v as f64 / 255.0), from_p3)).collect()
 }
 
 /// The layers' tiles, each drawn as a layer's raster is, blurred across then down, and read back bilinearly over one another:
 /// what `take` keeps of a texel, premultiplied, the last of it alpha. Every step is stored in 8 bits.
-fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([u8; 4]) -> [u8; N]) -> Vec<[u8; N]> {
+fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([f64; 4]) -> [f64; N]) -> Vec<[u8; N]> {
     const R: usize = SHADOW_REACH;
     // the tile's texel (0, 0) with room for the blur about it
     const EDGE: usize = R + 3;
@@ -295,7 +304,7 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([
         let edge = -(EDGE as i32);
         let tile: Vec<[u8; N]> = raster(layer, (edge, edge, n, n), (0, 0))
             .chunks_exact(8)
-            .map(|t| take([0, 2, 4, 6].map(|i| round(255.0 * half_to_f64(u16::from_le_bytes([t[i], t[i + 1]]))))))
+            .map(|t| take([0, 2, 4, 6].map(|i| half_to_f64(u16::from_le_bytes([t[i], t[i + 1]])))).map(|v| round(255.0 * v)))
             .collect();
         let tile = blur(&blur(&tile, 1), n);
         let place = |p: usize| {
