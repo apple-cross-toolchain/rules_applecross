@@ -542,8 +542,8 @@ bounds are the curve's own. The quadratic's constant rests on two corners.
 canvas's, and the stroke of one straight segment with round ends are drawn as
 distances: coverage is smoothstep(d / fwidth(d) + 0.5), the derivatives taken
 over the 2x2 texels of a quad counted from the raster's corner. A rectangle
-turned off the axes is an ordinary path, and so is a stroke of several
-segments.
+turned off the axes is an ordinary path. (A stroke of several segments is
+drawn by distance too: see the last section.)
 
 Corpus effect (iOS, every pixel, percent within one level, and the pixels more
 than 16 levels off), before and after:
@@ -808,3 +808,64 @@ Not established:
 - which layer's field an outside pixel reads about an upper layer's corners;
 - Tintable where translucent layers overlap (Images, USBImageImporter);
 - the dashed ring of Issues, GitHubDrive's stroke and Applications' arrow.
+
+## Strokes, a lower layer's light and Tintable's paints (2026-12-23)
+
+Read from Xcode's flattened images of Logan's documents.
+
+**Strokes of several segments, and of curves,** are drawn as distances to the
+centre line, with round ends and joins: coverage is smoothstep(d + 0.5), d the
+depth inside the stroke's edge in pixels. The ramp is one pixel wide in every
+direction, where the stroke of a single straight segment, and those of circles
+and rectangles, keep the ramp of a quad's derivatives (above).
+
+**A lower layer's light** takes its anti-aliasing width from the steps of its
+own field over a quad. Only the pixels outside an upper layer see the step from
+that layer's field to the one below.
+
+**Tintable makes a shape's paint grey before drawing it**, and the pass over
+the layer's raster comes after:
+
+- a plain colour becomes its Rec. 709 luma, a whole number of 255ths, so
+  translucent shapes over one another blend greys and not colours. White at 255
+  under a purple of 56 at 0.30 is 195.3, and Xcode's 195. The luma's weights
+  are halves: (254, 218, 160) is 221.51 with them and 221.47 without, and
+  Xcode's 222. All of the 27 solid colours measured come out so;
+- a layer's own automatic gradient is that of a grey. The fill becomes the luma
+  of its encoded Display P3 and the gradient's two stops are made from it, by
+  the rule of any automatic gradient. USBImageImporter's come to 184.65 and
+  154.89 (184.67 and 154.89 measured), Images' to 196.73 and 171.70 (196.72 and
+  171.70).
+
+The second replaces the greys made of the finished gradient's stops, and was
+Images' third of a level.
+
+Tried and rejected, each scoring lower: quads counted from the other parity,
+seeds from the alpha of translucent shapes, and opacities rounded to 8 bits.
+
+iOS, every pixel, percent exact and within one level, and the pixels further
+off. The section above has the scores before for most:
+
+| Document | Any | Dark | Tintable |
+|---|---|---|---|
+| AgentUI | 99.7, 99.95, 509 | 98.2, 99.91, 901 | 99.5, 99.94, 610 |
+| Applications | 99.4, 99.93, 768 | 98.7, 99.93, 779 | 97.5, 99.64, 3831 |
+| GitHubDrive | 98.1, 99.83, 1749 | 97.6, 99.94, 680 | 99.6, 99.97, 369 |
+| Images | 98.6, 99.92, 824 | 97.8, 99.92, 812 | 96.7, 99.66, 3598 |
+| Issues | 98.7, 99.77, 2417 | 98.2, 99.80, 2060 | 98.8, 99.83, 1740 |
+| Monitor | 99.4, 99.92, 814 | 97.9, 99.92, 859 | 97.9, 99.78, 2301 |
+| Overcast | 99.1, 99.93, 739 | 96.6, 99.88, 1285 | 99.4, 99.92, 820 |
+| Playground | 98.1, 99.88, 1223 | 97.7, 99.88, 1223 | 96.3, 99.59, 4279 |
+| Printer | 98.5, 99.86, 1465 | 96.6, 99.92, 841 | 98.8, 99.88, 1269 |
+| Shireworks | 99.1, 99.90, 1008 | 98.6, 99.90, 1045 | 99.3, 99.91, 953 |
+| Storybook | 93.1, 99.95, 557 | 98.6, 99.95, 538 | 95.1, 99.45, 5805 |
+| USBImageImporter | 98.2, 99.85, 1559 | 97.3, 99.89, 1178 | 97.4, 99.81, 1968 |
+| Visor | 99.3, 99.94, 599 | 98.9, 99.94, 642 | 99.5, 99.96, 460 |
+
+Not established:
+
+- where dashes end, and whether their ends are square (Issues' ring);
+- GitHubDrive's coloured shadow, by single levels;
+- the first pixels inside a slanted or curved edge, by single levels;
+- the pass itself on gradients' greys in Tintable, by a level (Storybook,
+  Playground, Applications' cards).

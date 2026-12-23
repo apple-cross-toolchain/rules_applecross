@@ -30,8 +30,9 @@
 //! formula is not established); the triangle probe 180600 of 180600. Not
 //! modelled: the fractional rectangle probes show a sub-1/500 px placement
 //! shift of a GPU's vertex snapping.
-//! - Strokes are filled outlines (tiny-skia's stroker); a fill's or stroke's
-//!   opacity scales coverage. Layers draw the last listed first, source-over
+//! - Strokes are distances to their centre line; dashed ones are filled
+//!   outlines (tiny-skia's stroker). A fill's or stroke's opacity scales
+//!   coverage. Layers draw the last listed first, source-over
 //!   in half. Storybook's four overlapping glass-off layers (strokes, rects,
 //!   circles, an opacity-0.9 fill, linear gradients): alpha exact on 99.6% of
 //!   its 387972 non-zero pixels, every channel within 1/512 on 98.7%.

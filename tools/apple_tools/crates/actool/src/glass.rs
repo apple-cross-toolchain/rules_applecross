@@ -93,9 +93,9 @@ pub fn grey(c: [f64; 3]) -> f64 {
     q(luma(from_p3(to_p3(c)).map(q)))
 }
 
-/// The grey Tintable draws a shape of a plain colour in: its Rec. 709 luma, a whole number of 255ths.
+/// The grey Tintable draws a shape of a plain colour in: its Rec. 709 luma, the weights halves, a whole number of 255ths.
 pub fn solid_grey(c: [f64; 3]) -> f64 {
-    (luma(c) * 255.0).round() / 255.0
+    ((h(0.2126) * c[0] + h(0.7152) * c[1] + h(0.0722) * c[2]) * 255.0).round() / 255.0
 }
 
 /// A linear-light component as the gradients' stops are encoded: rounded to a half, then the filter's own table.
@@ -921,8 +921,15 @@ mod tests {
             let doc = c.map(|v| format!("{:.5}", v as f64 / 255.0));
             assert_eq!((fill_grey([&doc[0], &doc[1], &doc[2]]) * 255.0).round(), want, "{c:?}");
         }
-        // solid SVG colours in Tintable, the pairs near white where the filter's tables move a grey most among them
-        let greys = [([15, 122, 67], 95.0), ([254, 218, 160], 222.0), ([244, 241, 233], 242.0), ([238, 232, 185], 229.0), ([255, 52, 59], 96.0), ([77, 250, 215], 211.0), ([235, 235, 235], 234.0), ([241, 241, 241], 242.0), ([255, 255, 255], 255.0)];
+        // solid SVG colours in Tintable: every one measured
+        let greys = [
+            ([15, 122, 67], 95.0), ([235, 235, 235], 234.0), ([241, 241, 241], 242.0), ([255, 255, 255], 255.0), ([64, 64, 64], 64.0),
+            ([192, 192, 192], 192.0), ([32, 32, 32], 32.0), ([224, 224, 224], 224.0), ([128, 0, 0], 27.0), ([255, 52, 59], 96.0),
+            ([244, 241, 233], 242.0), ([237, 186, 111], 191.0), ([165, 77, 202], 105.0), ([24, 37, 48], 35.0), ([214, 35, 123], 79.0),
+            ([46, 217, 30], 167.0), ([63, 114, 31], 97.0), ([203, 25, 113], 69.0), ([23, 68, 148], 64.0), ([96, 190, 49], 160.0),
+            ([32, 30, 105], 36.0), ([254, 218, 160], 222.0), ([238, 232, 185], 229.0), ([153, 127, 92], 130.0), ([147, 37, 60], 62.0),
+            ([214, 84, 175], 118.0), ([77, 250, 215], 211.0), ([20, 39, 160], 44.0), ([174, 179, 254], 183.0),
+        ];
         for (c, want) in greys {
             assert_eq!((grey([solid_grey(of(c)); 3]) * 255.0).round(), want, "{c:?}");
         }

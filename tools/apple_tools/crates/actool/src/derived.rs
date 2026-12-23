@@ -7,8 +7,9 @@
 //! Field (S + 2 texels, texel (tx, ty) at canvas (tx - 0.5, ty - 0.5)):
 //! R = H(clamp(0.5 + d/409.6)) with d the signed distance to the layer's
 //! outline (+ inside), G = H(0.5 - nx/2), B = H(0.5 - ny/2) with n the
-//! outward normal, A = the steps of R to the other texels of its quad. Inside, d is a jump flood's, from seeds the
-//! raster's alphas give; outside, the exact distance scores better. The
+//! outward normal, A = the steps of R to the other texels of its quad.
+//! Inside, d is a jump flood's, from seeds the raster's alphas give;
+//! outside, the exact distance scores better. The
 //! normals are those of the distance blurred by a Gaussian of 4.5 texels
 //! (measured on Xcode's images of six documents: 4.25 and 4.75 both score
 //! lower), which is what rounds the rims at corners.
