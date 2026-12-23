@@ -571,6 +571,8 @@ struct GroupLook {
 /// A group's inputs of the glass composite (`Document::render_glass`).
 struct GlassGroup {
     origin: (usize, usize),
+    /// The first row and the height of its layers' own bounds, not rounded: what the body's weight is measured along.
+    rows: (f64, f64),
     width: usize,
     height: usize,
     raster: Vec<u8>,
@@ -1627,10 +1629,12 @@ impl Document {
                         top = [if gradient.is_some() { grey } else { (grey * 255.0).round() / 255.0 }; 3];
                         gradient = gradient.map(|(bottom, light)| ([crate::glass::fill_grey(bottom); 3], light));
                     }
-                    let (_, y0, _, y1) = crate::pathraster::extent(layer.iter())?;
+                    let bounds = crate::pathraster::extent(layer.iter())?;
+                    let (_, y0, _, y1) = bounds;
                     for p in &mut layer {
                         p.colour = top;
                         p.opacity = 1.0;
+                        p.within = gradient.is_some().then(|| crate::pathraster::Primitive::upright(bounds));
                         p.gradient = gradient.map(|(bottom, light)| {
                             let h = y1 - y0;
                             let rows = if light { (y0 + 0.3 * h, y1) } else { (y0, y0 + 0.7 * h) };
@@ -1661,6 +1665,7 @@ impl Document {
         if x0 < 0.0 || y0 < 0.0 || x1 > CANVAS as f64 || y1 > CANVAS as f64 {
             return Ok(None);
         }
+        let rows = (y0, y1 - y0);
         let (x0, y0, x1, y1) = if scaled {
             let (w, h) = ((x1.ceil() - x0.floor()) as i32 + 1, (y1.ceil() - y0.floor()) as i32 + 1);
             let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -1679,6 +1684,7 @@ impl Document {
         let raster = crate::pathraster::raster(&polys, (x0, y0, w, h), if scaled { (31, 31) } else { (0, 0) });
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
+            rows,
             width: w,
             height: h,
             raster: if appearance == Appearance::Tinted { crate::pathraster::greys(raster) } else { raster },
@@ -1744,7 +1750,7 @@ impl Document {
                     Appearance::Dark => glass::Appearance::Dark,
                     Appearance::Tinted => glass::Appearance::Tintable,
                 },
-                body: BodyWeight::Formula { translucency: g.translucency, y0_doc: g.origin.1 as f64, h_doc: g.height as f64 },
+                body: BodyWeight::Formula { translucency: g.translucency, y0_doc: g.rows.0, h_doc: g.rows.1 },
                 shadow_opacity: g.shadow_opacity,
                 dark_takes_fill: false,
                 dark_fill,

@@ -454,7 +454,7 @@ pub enum BodyWeight {
     /// The rows measured on the 1024 iOS disc document (exact for that document only).
     Measured,
     /// The rule: 1 - k = smoothstep(v t), v the group's translucency (0 when disabled: an opaque body), t the row's position over the
-    /// layer's document rect measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
+    /// layer's own bounds (not rounded to pixels) measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
     /// Near the layer's edge the argument blends toward S = 0.8 v (1 - t) + 0.39 t: x = mix(v t, S, e), e = clamp(1 - d/25.8)
     /// (measured over translucencies 0.1 to 1.0; at v = 0.3 this is the old edge falloff table, and the normal only seemed to
     /// matter because it tracks t on a disc).
@@ -625,7 +625,7 @@ impl Glass<'_> {
             // ramp pinned on the disc's Dark replay: 628 of its 686 pinned rows, against 587 with 102.5 and 819.1)
             Appearance::Dark => {
                 let t = clamp01(h(((y as f64 + 0.5) * scale - 102.4) / 819.3));
-                let g = h(h(h(0.1921) * (1.0 - t)) + h(h(0.078) * t));
+                let g = mix(h(0.1921), h(0.078), t);
                 [0, 1, 2].map(|j| dith(g, n[j]))
             }
             Appearance::Tintable => [0, 1, 2].map(|j| dith(0.0, n[j])),
@@ -641,8 +641,12 @@ impl Glass<'_> {
         };
         // shadow: plain subtraction of q from the R8 texel, no clamp
         if let Some(t) = self.colour_shadow {
-            let t = t[y * s + x].map(|v| v as f64 / 255.0);
-            c = [0, 1, 2].map(|j| h(c[j] - f(h(0.5 * self.shadow_opacity) * h(t[3] - t[j]))));
+            // its alpha is taken away as a neutral shadow's is, by 1024ths, and its colour given back: a white layer's shadow
+            // (Overcast) is what the first step rounds off
+            let t = t[y * s + x].map(|v| h(v as f64 / 255.0));
+            let k = h(0.5 * self.shadow_opacity);
+            let q = (f(k * t[3]) * 1024.0).round() / 1024.0;
+            c = [0, 1, 2].map(|j| h(h(c[j] - q) + h(k * t[j])));
         } else if self.shadow_opacity > 0.0 {
             let a = self.shadow[y * s + x] as f64;
             let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round() / 1024.0;

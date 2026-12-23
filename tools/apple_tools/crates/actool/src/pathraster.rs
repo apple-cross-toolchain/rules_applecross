@@ -62,6 +62,9 @@ pub struct Polygon {
     pub reach: Option<(f64, f64, f64, f64)>,
     /// The shape its coverage is computed from instead of its rings.
     pub primitive: Option<Primitive>,
+    /// The rectangle a layer's own fill is drawn as, the polygon masking it: where one of its sides lies on the rectangle's, its
+    /// coverage is taken twice.
+    pub within: Option<Primitive>,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
@@ -83,6 +86,12 @@ pub enum Shape {
 }
 
 impl Primitive {
+    /// A rectangle of the canvas by its bounds.
+    pub fn upright((x0, y0, x1, y1): (f64, f64, f64, f64)) -> Primitive {
+        let shape = Shape::Box { centre: ((x0 + x1) / 2.0, (y0 + y1) / 2.0), half: ((x1 - x0) / 2.0, (y1 - y0) / 2.0), corner: Some((0.0, 0.0)) };
+        Primitive { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], shape, pen: None }
+    }
+
     /// The signed distance inside the outline of a point of the canvas, in the shape's own units.
     fn distance(&self, x: f64, y: f64) -> f64 {
         let m = &self.inverse;
@@ -376,7 +385,7 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
-                let mut a = p.primitive.as_ref().map_or(1.0, |s| s.coverage(x, y, (ox, oy)));
+                let mut a: f64 = p.primitive.iter().chain(&p.within).map(|s| s.coverage(x, y, (ox, oy))).product();
                 for (rings, eo, sel, signs) in &areas {
                     a *= if sel.contains(&(x, y)) {
                         rings.iter().zip(signs).filter(|(_, s)| **s != 0.0).map(|(r, s)| s * pixel_area(r, px, py)).sum::<f64>().clamp(0.0, 1.0)
@@ -393,7 +402,7 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
                     continue;
                 }
                 let (gc, opacity) = p.paint_at(px + 0.5, py + 0.5);
-                let a = h(h(a) * opacity);
+                let a = h(h(a) * h(opacity));
                 // a gradient's colour is dithered with the fill's noise at the texel, before coverage
                 let c = match &p.gradient {
                     None => c,
@@ -404,8 +413,9 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
                 };
                 let src = [h(c[0] * a), h(c[1] * a), h(c[2] * a), a];
                 let o = (y * w + x) * 4;
+                let under = h(1.0 - a);
                 for k in 0..4 {
-                    out[o + k] = h(src[k] + out[o + k] * (1.0 - a));
+                    out[o + k] = h(src[k] + out[o + k] * under);
                 }
             }
         }
@@ -618,7 +628,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                     let fine = rings(path, &map, true);
                     let reach = extent_of(&fine);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
-                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), primitive }
+                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), primitive, within: None }
                 };
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
@@ -784,7 +794,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None, within: None };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -830,7 +840,7 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None };
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None, within: None };
         assert_eq!(ring_signs(&p(true, false).rings, false), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, true).rings, true), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, false).rings, false), [1.0, 0.0]);
