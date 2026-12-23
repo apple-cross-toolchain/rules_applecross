@@ -100,13 +100,20 @@ impl Primitive {
             Shape::Box { centre, half, corner } => (centre, half, corner),
             Shape::Line(a, b) => {
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                // a line of no length is a dot
+                let l2 = dx * dx + dy * dy;
+                let t = if l2 > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
                 return self.pen.unwrap_or(0.0) / 2.0 - (x - a.0 - t * dx).hypot(y - a.1 - t * dy);
             }
         };
         let (px, py) = ((x - centre.0).abs(), (y - centre.1).abs());
         // about an ellipse's centre, or that of a rectangle's corner; unequal radii are not measured
-        let round = |x: f64, y: f64, r: (f64, f64)| if r.0 == r.1 { r.0 - x.hypot(y) } else { (1.0 - (x / r.0).hypot(y / r.1)) * r.0.min(r.1) };
+        let round = |x: f64, y: f64, r: (f64, f64)| match r {
+            (a, b) if a == b => a - x.hypot(y),
+            // one without a width or a height covers nothing
+            (a, b) if a.min(b) <= 0.0 => -x.hypot(y),
+            (a, b) => (1.0 - (x / a).hypot(y / b)) * a.min(b),
+        };
         let d = match corner {
             None => round(px, py, *half),
             Some(r) => {
@@ -947,5 +954,31 @@ mod tests {
         }
         eprintln!("Storybook union raster: alpha {alpha}/{n} exact, {close}/{n} within 1/512");
         assert!(n - alpha <= 2000 && n - close <= 6000);
+    }
+
+    /// A line of no length is a dot as wide as its pen, and an ellipse without a height is nothing, not NaN.
+    #[test]
+    fn degenerate_shapes() {
+        let inverse = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let dot = Primitive { inverse, shape: Shape::Line((8.0, 8.0), (8.0, 8.0)), pen: Some(6.0) };
+        assert_eq!((dot.distance(8.0, 8.0), dot.distance(8.0, 12.0)), (3.0, -1.0));
+        assert_eq!((dot.coverage(8, 8, (0, 0)), dot.coverage(14, 8, (0, 0))), (1.0, 0.0));
+        let flat = Primitive { inverse, shape: Shape::Box { centre: (8.0, 8.0), half: (4.0, 0.0), corner: None }, pen: None };
+        assert_eq!((flat.distance(8.0, 9.0), flat.coverage(8, 9, (0, 0))), (-1.0, 0.0));
+    }
+
+    /// A layer's own fill is a rectangle over the layer's bounds that its shapes mask: a side on the bounds is anti-aliased twice.
+    #[test]
+    fn a_layer_fill_s_rectangle() {
+        let square = vec![vec![(1.25, 1.0), (7.0, 1.0), (7.0, 9.0), (1.25, 9.0)]];
+        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None, within: None };
+        let filled = Polygon { within: Some(Primitive::upright(plain.extent())), ..plain.clone() };
+        let alpha = |p: &Polygon, x: usize| {
+            let t = &raster(std::slice::from_ref(p), (0, 0, 10, 10), (0, 0))[(5 * 10 + x) * 8..];
+            crate::colour::half_to_f64(u16::from_le_bytes([t[6], t[7]]))
+        };
+        assert_eq!((alpha(&plain, 1), alpha(&plain, 4)), (0.75, 1.0));
+        assert!((alpha(&filled, 1) - 0.75 * 0.84375).abs() < 1e-3);
+        assert_eq!(alpha(&filled, 4), 1.0);
     }
 }
