@@ -147,6 +147,14 @@ impl Primitive {
 }
 
 impl Polygon {
+    /// Its paint made the grey Tintable draws it in.
+    pub fn make_grey(&mut self) {
+        match &mut self.gradient {
+            Some(g) => g.make_grey(),
+            None => self.colour = [crate::glass::solid_grey(self.colour); 3],
+        }
+    }
+
     /// The bounds (x0, y0, x1, y1) of its points, cut to its clips'.
     pub fn extent(&self) -> (f64, f64, f64, f64) {
         self.clips.iter().map(|c| extent_of(&c.0)).fold(self.reach.unwrap_or_else(|| extent_of(&self.rings)), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))

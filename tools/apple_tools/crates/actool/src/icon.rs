@@ -228,16 +228,19 @@ type GlassStops = ([f64; 3], Option<([f64; 3], bool)>);
 
 impl Fill {
     /// None for a fill the composite's model does not cover (two colours, a turned gradient, Display P3, translucent).
-    fn glass_stops(&self) -> Option<GlassStops> {
+    /// `grey`: a layer's in Tintable.
+    fn glass_stops(&self, grey: bool) -> Option<GlassStops> {
         let srgb = |c: &Color| c.rgb().1.map(|v| format!("{v:.5}"));
         match self {
             Fill::Solid(c) if c.space != 3 && c.alpha() == 1.0 => {
                 let s = srgb(c);
-                Some((crate::glass::stop([s[0].as_str(), s[1].as_str(), s[2].as_str()]), None))
+                let s = [s[0].as_str(), s[1].as_str(), s[2].as_str()];
+                Some((if grey { [crate::glass::fill_grey(s); 3] } else { crate::glass::stop(s) }, None))
             }
             Fill::Automatic(c, o) if c.space != 3 && c.alpha() == 1.0 && *o == Orientation::default() => {
                 let s = srgb(c);
-                let (top, bottom, light) = crate::glass::automatic_stops([s[0].as_str(), s[1].as_str(), s[2].as_str()]);
+                let stops = if grey { crate::glass::automatic_greys } else { crate::glass::automatic_stops };
+                let (top, bottom, light) = stops([s[0].as_str(), s[1].as_str(), s[2].as_str()]);
                 Some((top, Some((bottom, light))))
             }
             _ => None,
@@ -1617,18 +1620,12 @@ impl Document {
             // `greys` makes the rest of the raster grey
             let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
-            let takes = if light { Some(fill) } else { ll.fill.as_ref().map(Fill::glass_stops) };
+            let takes = if light { Some(fill) } else { ll.fill.as_ref().map(|f| f.glass_stops(appearance == Appearance::Tinted)) };
             // the layer's polygons laid out by a map from the SVG's units
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64)| -> Option<Vec<crate::pathraster::Polygon>> {
                 let mut layer = crate::pathraster::svg_polygons(&image.data, at).ok()?;
                 if let Some(fill) = takes {
-                    let (mut top, mut gradient) = fill?;
-                    if appearance == Appearance::Tinted {
-                        // a solid fill's grey is a whole number of 255ths, an automatic gradient's stops are not
-                        let grey = crate::glass::fill_grey(top);
-                        top = [if gradient.is_some() { grey } else { (grey * 255.0).round() / 255.0 }; 3];
-                        gradient = gradient.map(|(bottom, light)| ([crate::glass::fill_grey(bottom); 3], light));
-                    }
+                    let (top, gradient) = fill?;
                     let bounds = crate::pathraster::extent(layer.iter())?;
                     let (_, y0, _, y1) = bounds;
                     for p in &mut layer {
@@ -1642,7 +1639,7 @@ impl Document {
                         });
                     }
                 } else if appearance == Appearance::Tinted {
-                    layer.iter_mut().filter_map(|p| p.gradient.as_mut()).for_each(|g| g.make_grey());
+                    layer.iter_mut().for_each(|p| p.make_grey());
                 }
                 Some(layer)
             };
@@ -1714,7 +1711,7 @@ impl Document {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black
-        let takes = self.fill.glass_stops();
+        let takes = self.fill.glass_stops(false);
         let (light_stops, gradient) = (takes.map(|t| t.0), takes.and_then(|t| t.1));
         // the lowest group first, each drawn over the one before
         let mut groups = Vec::new();
