@@ -97,7 +97,7 @@ A symbol set without a symbol (no `filename` in its `symbols`, or no
 `symbols` list: Xcode's Accessory Setup Extension template has one)
 compiles to nothing, beside other assets too; the catalog's `Assets.car` is
 the same without it (`tests/actool_catalog` SY001). A symbol set with an SF
-Symbols template is compiled only relaxed ([Symbol sets](#symbol-sets)).
+Symbols template is compiled as [Symbol sets](#symbol-sets) says.
 
 A sticker pack compiles to nothing, its stickers too, with the arguments
 rules_apple passes for a Messages extension (`--include-sticker-content`,
@@ -704,7 +704,9 @@ premultiplied grey and alpha per pixel, and mode 2 the alpha plane, the
 row codes and one 16-bit residual per pixel (high bytes, then low), the
 predictors working on the grey alone. No palette was seen for one, even
 of 16 grey-alpha pairs. Grey rows' costs are the same sums of the one
-value, so their ties go by the order above.
+value, so their ties go by the order above. Where modes 2 and 3 are as
+long, Xcode takes mode 2 (two symbols' atlases, 224 and 291 bytes
+compressed).
 
 An image of more than 4 MiB (4 bytes a pixel) is `MLEC` with flags 1 (3
 when opaque), method 11 and a count of `KCBC` chunks: each `KCBC`, two zero
@@ -736,7 +738,7 @@ screen's two 1125 x 932 chunks, which Xcode stores as plain palettes, and
 14 probes of chunked images, byte-identical. Where it might be smaller,
 how Xcode splits it isn't established, and the image is refused. Every layer in the
 examples uses mode 4. Where a row's predictor isn't established and mode 2
-could be the smallest, the image is refused; so are ties between modes
+could be the smallest, the image is refused; so are ties between a colour image's modes
 (each accepted with `--config=relax_actool_storage`, above).
 Mode 1 stores the pixels as they are after the header, with no length
 (BGRA, or grey and alpha for GA8): images of fewer than 8 pixels (1x1 to
@@ -1145,7 +1147,8 @@ image, the 60 pt @3x image the iPhone XR's icon is made from, and the iPad
 bundle icon's; rules_apple's `app_icons_ios_with_bad_size`). Other idioms'
 are refused, as is a single-size icon's 1024 px image of another size.
 
-Refused: vector images (SVG, PDF) unless relaxed ([Vector
+Refused: vector images (SVG, PDF) with more in them than this actool is
+known to draw as Xcode does, unless relaxed ([Vector
 images](#vector-images)), other properties, and image sets on other
 platforms. 90 random catalogs of one to four image sets (opaque,
 translucent, single-colour, tiled and noisy images, 20 to 420 px, with and
@@ -1282,7 +1285,8 @@ of packing, appearances and rendering intents beside PNG images:
   smaller, as an Icon Composer document's SVG layers are.
 - **A PDF** is written again through CoreGraphics (flag 0): PDF 1.3, its
   colours in an ICC-based sRGB space, its drawing re-serialized and
-  compressed, and a zero document ID and empty info, so it is deterministic.
+  compressed. The document's own ID is kept, or zeros written for none; its
+  Info keeps the producer and the creation date alone.
 - **A single image without a scale, or at 1x,** is drawn at every scale.
   Images one per scale are drawn otherwise:
   - a PDF at its own size;
@@ -1310,6 +1314,9 @@ values at a formatting threshold, which it refuses.
   (`0.0999999999` is `0.10`), else 7 significant digits, zeros kept
   (`0.6939910`). Values within 1% of a threshold are refused, as are
   rounding ties.
+- Marked content is dropped, as are the ExtGState entries with no effect
+  here (`op false`, `SA`, `AIS`, `BM /Normal`, `SMask /None`). The overprint
+  mode (`OPM`) is written last, in an ExtGState of its own.
 - RGB and grey are written in ICC spaces, the Mac's sRGB and Generic Gray
   Gamma 2.2 profiles, which the SDK archive carries
   (`usr/share/colorsync`, from `tools/package-sdks.sh` on the Mac that
@@ -1321,49 +1328,104 @@ values at a formatting threshold, which it refuses.
   page not at the origin or with a crop box, rotation or user unit of its
   own, and more than one page.
 
-Matching the bitmaps needs CoreGraphics' and CoreSVG's drawing, pixel for
-pixel, which this actool doesn't reproduce. So vector images are refused
-strictly. With `--config=relax_actool_vector` they compile:
+### Vector images' bitmaps
 
-- **The bitmaps:** a PDF page or an SVG that only fills paths with
-  opaque colours is drawn as CoreGraphics draws it
-  (`crates/actool/src/cgraster.rs`; Xcode draws the two kinds the same: a
-  PDF and an SVG of one drawing give byte-identical bitmaps). Others are
-  drawn by resvg (SVGs) and hayro (PDFs).
-  - **Fills:** CoreGraphics' fixed-point scan converter, found black-box
-    by drawing paths through CoreGraphics' public API into bitmaps on a Mac
-    and reading the pixels back (the research is on the branch
-    `coregraphics-fills-research`). It is exact for random edges, wedges
-    and rectangles, and ±1 in some rows holding a vertex of triangles and
-    curves, so these bitmaps stay relaxed.
-  - **Colour and compositing:** a grey or RGB colour becomes sRGB bytes as
-    `floor(v · 255 + 0.5)`, and each fill composites over the bitmap as
-    `floor((c · a + d · (255 − a)) / 255)` per premultiplied channel, a
-    its coverage (384 of 384 channels probed, over clear, opaque and
-    translucent pixels).
-  - **SVGs in double precision:** CoreSVG keeps an SVG's numbers as
-    doubles, so where it can this actool reads the SVG itself
-    (`crates/actool/src/svgfills.rs`: groups, transforms, paths of lines
-    and cubics, rectangles, circles and ellipses as four cubics, polygons,
-    fills and fill rules) rather than from usvg's float32 paths. A circle
-    drawn at 2x and 3x then matches Xcode's, as it did at 1x only. Xcode
-    draws a circle the same whichever quadrant its cubics start in and
-    whichever way they turn (a probe of all eight). Arcs and quadratic
-    curves, whose conversion isn't established, use usvg's paths.
-  - **Placement:** the page or SVG is drawn from the bitmap's lower left
-    corner, so where a side's pixels are rounded up, the slack is at the
-    top (pages of 200.5 x 150.75 and 200.25 x 150.5 points, PDFs and SVGs,
-    1x to 3x).
-  - Of the corpus's 26 vector catalogs, 21 compile byte-identical to
-    Xcode's with the config; the others hold strokes, SVG circles, or PDF
-    features beyond opaque fills.
-- **The PDF:** as CoreGraphics writes it (below, "Exact PDFs") where the
+**What is compiled strictly.** A vector image compiles without a config when
+everything in it is of a kind measured against CoreGraphics' or Xcode's own
+drawing, and, for a PDF, when its page is one this actool writes again as
+CoreGraphics does ("Exact PDFs"). That is a rule about kinds, not a proof for
+each image: some kinds leave a rare pixel one level off (a byte of coverage),
+and an image holding one compiles strictly all the same. The rates measured:
+
+| Drawing | Pixels off by one |
+| --- | --- |
+| random edges, clipped wedges, rectangles | none |
+| random polygons | 1 to 4 of 430,000 to 510,000 edge pixels |
+| pentagons on a 1/8 px grid | 13 of 380,742 |
+| random cubics | 8, in 4,500 shapes |
+| strokes | 36 of 100,000 shapes have one |
+| symbols' glyphs, unclipped | 5 of 1,257,451 |
+
+Of 18 asset catalogs from real apps, 4 of them with vector images or symbols,
+17 compile strictly: 16 to Xcode's bytes, and one to an order of its own of
+the kind `tools/xcode_equivalence.py` accepts. The one refused holds a linear
+gradient and strokes along curves outside the domain below.
+
+Everything else is refused, and `--config=relax_actool_vector` accepts this
+actool's own drawing of it, by resvg (SVGs) and hayro (PDFs) where it isn't
+the scan converter's:
+
+- quadratic curves, gradients, opacity, dashes, masks, text and images;
+- clips other than a rectangle over the whole view;
+- strokes a pixel wide or less, strokes in PDFs, and strokes along curves
+  outside the domain below;
+- shapes with a vertex beside the canvas (left or right of it, level with one
+  of its rows): about 1 in 200 edge pixels in such a row is a level off.
+
+How they are drawn:
+
+- **Fills** (`crates/actool/src/cgraster.rs`; its header has the rules):
+  CoreGraphics' fixed-point scan converter, found black-box by drawing paths
+  through CoreGraphics' public API into bitmaps on a Mac and reading the
+  pixels back (the research is on the branch `coregraphics-fills-research`).
+  Xcode draws the two kinds of file the same: a PDF and an SVG of one drawing
+  give byte-identical bitmaps.
+- **Colour and compositing:** a grey or RGB colour becomes sRGB bytes as
+  `floor(v · 255 + 0.5)`. Each fill composites over the bitmap per
+  premultiplied channel as `c · a / 255` plus `d · (255 − a) / 255`, a its
+  coverage, each term rounded to the nearest.
+- **SVGs in double precision:** CoreSVG keeps an SVG's numbers as doubles, so
+  this actool reads the SVG itself (`crates/actool/src/svgfills.rs`) rather
+  than from usvg's float32 paths.
+  - Circles and ellipses are four cubics. Xcode draws a circle the same
+    whichever quadrant its cubics start in and whichever way they turn (a
+    probe of all eight). A rounded rectangle starts at the middle of its right
+    side and goes down.
+  - An arc is converted as the SVG specification's appendix does, its centre's
+    numerator and denominator with fused multiply-adds and its angles with
+    `acos`, and preceded by a line of no length. 76 of 80 half circles that
+    end on a symbol's baseline give the float32 depth Xcode stores; the other
+    four are circles whose ellipse is rotated by 45 or 90 degrees.
+  - `style` beats attributes, and attributes beat a style sheet's classes. Of
+    several classes the last named wins, and of one class's rules the last. A
+    style sheet applies only to the elements after it.
+  - `display` and `visibility` are ignored: hidden elements are drawn.
+    `filter` is ignored on a group and applied to a shape (refused).
+- **Placement:** the page or SVG is drawn from the bitmap's lower left
+  corner, so where a side's pixels are rounded up, the slack is at the top
+  (pages of 200.5 x 150.75 and 200.25 x 150.5 points, PDFs and SVGs, 1x to
+  3x).
+
+#### Strokes
+
+A stroke wider than a pixel is the nonzero fill of its outline, which this
+actool builds as CoreGraphics' public `CGPath.copy(strokingWithWidth:)`
+returns it (`crates/actool/src/cgstroke.rs`): offsets of the lines and cubics
+on each side, joins, caps and closed contours. Filling that outline gives
+CoreGraphics' own stroke in every case accepted.
+
+- **A subpath of no length** (`m x,y h` too) draws its cap: a circle for a
+  round one, starting at (−√½, +√½) of the half width; for a square one, a
+  square turned 45 degrees, starting at its left corner; for a butt one,
+  nothing.
+- **Curves** are accepted where they are nearly circular arcs, since how
+  CoreGraphics divides others isn't established. Either the tangents' and
+  handles' ratios are at least 0.85, the handles' length within 0.15 of an
+  arc's, the turn at most 2.4 radians, the misfit at most 0.08, the handles at
+  least 0.1 px and the offset's not reversed; or the curve is all but exactly
+  an arc, of any radius. One pixel in about 175,000 is off up to a misfit of
+  0.06, 4 in 13,442 from there to 0.08, and none of 20,320 for exact arcs
+  with a stroke wider than their radius.
+
+#### Storage
+
+- **The PDF:** as CoreGraphics writes it (above, "Exact PDFs") where the
   page is within what this actool replays, else stored as it is, which
   CoreUI reads all the same.
 - **The bitmaps' encoding:** where Xcode's choice between valid dmp2
   streams isn't established (tied modes, compressed or not, a palette in
-  strips), the encoder takes one rather than refusing, for these bitmaps
-  and the atlases holding them alone.
+  strips), the encoder with the config takes one rather than refusing, for
+  these bitmaps and the atlases holding them alone.
 - **Their atlases:** packed next-fit, closed once their area reaches the
   cap, where the next image would fit in the closed atlas. Image sets of
   bitmaps refuse that case, as Xcode sometimes keeps adding a few more
@@ -1372,9 +1434,13 @@ strictly. With `--config=relax_actool_vector` they compile:
   mixed sizes at 1x. An app's 23 equal SVG icons, and its whole catalog,
   compile with Xcode's atlases.
 - **Every other byte is Xcode's:** each rendition's key, name, flags, size,
-  TLVs and storage, and the atlases' layout (tests/actool_vector,
-  twenty-two catalogs for the simulator and macOS, and three for tvOS,
-  watchOS and visionOS).
+  TLVs and storage, and the atlases' layout.
+- **Tests:** `tests/actool_vector`, whose `exact.json` holds the hashes of
+  what Xcode 27.2 wrote in eight runs: each case compiled strictly must match
+  one. Xcode writes some catalogs with appearances in either of two orders,
+  a different one from run to run, so those have two hashes. PDFs need the
+  Mac's colour profile (above, "Exact PDFs"), and aren't checked strictly
+  without it.
 - **Supported:** per appearance and idiom (universal, the Mac's on macOS,
   or iPhone's and iPad's on iOS for both devices), one file without a
   scale or one per scale, on iOS, macOS, tvOS, watchOS and visionOS.
@@ -1416,11 +1482,15 @@ glyph off its margin, absolute and relative path commands, curves and arcs,
 two paths, two symbol sets, a symbol beside an image set, one 10 units
 square, three to five glyphs of six weights and all three sizes), a real
 one and the tests' four, deployment targets iOS 13 to 18
-and 26 and macOS 14 and 26. The SVG and its metrics are byte-identical; the bitmaps
-are drawn with resvg rather than CoreGraphics, so a symbol set is compiled
-only with `--config=relax_actool_vector`, as vector images are
+and 26 and macOS 14 and 26, then 150 catalogs of random glyphs. A symbol set
+compiles strictly where Regular-M's drawing is of the kinds a [vector
+image's](#vector-images-bitmaps) may be and no glyph has an arc with a
+rotated ellipse, whose last digit isn't established; others need
+`--config=relax_actool_vector`. Of the random glyphs' 300 compiles (iOS and
+macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
+2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
-symbol-weights):
+symbol-weights, exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
@@ -1446,10 +1516,15 @@ symbol-weights):
   control points 4/3 tan(a/4) of a radius along its tangents (probes of
   each command, and of arcs of 90 to 200 degrees starting off an axis,
   circular and elliptical). Each command keeps its letter, absolute or
-  relative, and its numbers are written as C's `%g` writes them. Stored with `DWAR` as an SVG layer is, LZFSE-compressed when
+  relative, and its numbers are written as C's `%g` writes them, a negative
+  zero as `-0` with a space before it (a number below zero has none). The
+  bounds are measured in the template's own coordinates, the group's
+  translation added, and scaled before they are subtracted, which decides
+  `%g`'s ties. Stored with `DWAR` as an SVG layer is, LZFSE-compressed when
   that is smaller. Its TLVs: `0x3ec`, `0x3ee` 1, `0x3fa` (its metrics) and
   `0x3fb` (1, 0, 0). The metrics: 3, the medium size, then as floats the
-  depth below the baseline times s, its size's guides' distance times s,
+  depth below the baseline (the lowest point times s, less the size's
+  Baseline guide times s), its size's guides' distance times s,
   0, then twice 0.5 times s and the medium size times 35/512; then, for
   Regular-M, 3 and each size's index and points (0 small, 1 medium, 2
   large), and for the others 0.
@@ -1461,6 +1536,16 @@ symbol-weights):
   bitmaps. Equal areas are taken by identifier, then the smaller size
   first. Their links name the SVG's file and have a layout of 0 as their
   own.
+- **Regular-M's drawing** takes the template's own numbers, not the rounded
+  ones of the SVG stored, at points times scale over the medium size, from
+  the glyph's height down, so the slack is at the top as in any SVG. It is
+  clipped to the glyph's own size with antialiasing: each side of the clip is
+  rounded to 1/256 px and its coverage taken times 255/256, truncated; the two
+  axes' product over 255 is truncated, and so is a pixel's coverage times the
+  clip's over 255. CoreGraphics' own `clip(to:)` gives the same. Along the
+  clip's sides, 2 pixels of about 1.7 million are off. A lone rectangle takes
+  the clip on each axis first, then multiplies the axes (3 off of about
+  182,000 edge pixels).
 - **Their keys** add the deployment (5), glyph weight and glyph size
   attributes (the bitmaps' 4 and 2: Regular-M's), and the key format orders them as the
   platform's does: on iOS 7, 13, 12, 15, 16, 26, 27, 9, 25, 17, 1, 2; on

@@ -860,7 +860,7 @@ pub fn sticker_icon(name: &str, dir: &std::path::Path, id: u16) -> Result<Option
 /// beside one without a scale Xcode reports an error; other mixes are
 /// refused.
 #[allow(clippy::too_many_arguments)]
-fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &str, phone_and_pad: bool, flags: u32, preserves: bool, id: u16, out: &mut Compiled, images: &mut Vec<SetImage>) -> Result<(), String> {
+fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &str, phone_and_pad: bool, relax: bool, flags: u32, preserves: bool, id: u16, out: &mut Compiled, images: &mut Vec<SetImage>) -> Result<(), String> {
     let scales: &[u32] = match platform {
         "ios" => &[1, 2, 3],
         "macosx" | "atv" => &[1, 2],
@@ -956,6 +956,15 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             let points = crate::vector::size(kind, &data).map_err(|e| format!("{}: {e}", path.display()))?;
             Ok((kind, data, points))
         };
+        let stored = |name: &str, kind, data: &[u8]| -> Result<Vec<u8>, String> {
+            let (csi, error) = crate::vector::csi(name, kind, data);
+            match error {
+                Some(e) if !relax => return Err(format!("{}: can't be stored as Xcode writes it again: {e}; --config=relax_actool_vector stores it as it is", dir.join(name).display())),
+                Some(e) => eprintln!("note: {name}: stored as it is, not as Xcode writes it again: {e}"),
+                None => {}
+            }
+            Ok(csi)
+        };
         let attrs_of = |part: u16, scale: Option<u16>| {
             let mut attrs = vec![(car::ATTR_IDENTIFIER, id), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, part)];
             attrs.extend(scale.map(|s| (car::ATTR_SCALE, s)));
@@ -970,11 +979,11 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
         if preserves {
             for (scale, name) in &files {
                 let (kind, data, _) = read(name)?;
-                out.renditions.push(Rendition { attrs: attrs_of(car::PART_VECTOR_IMAGE, Some(*scale as u16)), csi: crate::vector::csi(name, kind, &data) });
+                out.renditions.push(Rendition { attrs: attrs_of(car::PART_VECTOR_IMAGE, Some(*scale as u16)), csi: stored(name, kind, &data)? });
             }
         } else {
             let (kind, data, _) = read(&highest.1)?;
-            out.renditions.push(Rendition { attrs: attrs_of(car::PART_IMAGE, None), csi: crate::vector::csi(&highest.1, kind, &data) });
+            out.renditions.push(Rendition { attrs: attrs_of(car::PART_IMAGE, None), csi: stored(&highest.1, kind, &data)? });
         }
         let one = files.iter().find(|f| f.0 == 1);
         for &scale in scales {
@@ -994,7 +1003,10 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                 crate::vector::Kind::Svg => points,
             };
             let pixels = (crate::vector::pixels(kind, drawn.0, scale as f64), crate::vector::pixels(kind, drawn.1, scale as f64));
-            let image = crate::vector::render(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels).map_err(|e| format!("{}: {e}", path.display()))?;
+            let (image, exact) = crate::vector::render(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels).map_err(|e| format!("{}: {e}", path.display()))?;
+            if !exact && !relax {
+                return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (opaque fills and, in SVGs, plain strokes, not past its sides); --config=relax_actool_vector accepts its own drawing", path.display()));
+            }
             // The slice, where it is short of the bitmap: from its top-left
             // corner (y counting from the bottom).
             let slice = (crate::vector::slice_pixels(size.0, scale as f64), crate::vector::slice_pixels(size.1, scale as f64));
@@ -1040,10 +1052,7 @@ fn read_sets(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platfor
         let listed = contents["images"].as_array().map(Vec::as_slice).unwrap_or_default();
         let vector = |e: &serde_json::Value| e["filename"].as_str().is_some_and(|f| crate::vector::Kind::of(f).is_some() && dir.join(f).is_file());
         if listed.iter().any(vector) {
-            if !relax_vector {
-                return Err(format!("{}: vector images (PDF, SVG) are compiled only relaxed: Xcode also draws them into bitmaps with CoreGraphics, which this actool doesn't reproduce; --config=relax_actool_vector accepts its own drawing", dir.display()));
-            }
-            vector_set(dir, listed, platform, phone_and_pad, flags, preserves, id, out, images)?;
+            vector_set(dir, listed, platform, phone_and_pad, relax_vector, flags, preserves, id, out, images)?;
             out.facets.push(Facet { name: name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] });
             continue;
         }

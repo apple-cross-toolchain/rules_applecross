@@ -1312,7 +1312,7 @@ impl Document {
             facets.push(facet(&image.facet, car::PART_IMAGE));
             let id = name_identifier(&image.facet);
             let csi = if image.svg {
-                crate::vector::csi("image.svg", crate::vector::Kind::Svg, &image.data)
+                crate::vector::csi("image.svg", crate::vector::Kind::Svg, &image.data).0
             } else {
                 // As a tvOS stack's layers: opaque when its PNG has no
                 // alpha. Grey ones as GA8, opaque when every pixel is, as

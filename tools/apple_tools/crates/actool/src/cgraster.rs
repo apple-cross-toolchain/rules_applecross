@@ -1,6 +1,6 @@
 //! Path filling as CoreGraphics does it for a vector image's bitmap, found
-//! black-box from its public drawing API (docs/clean-room/actool.md, "Exact
-//! PDFs", the relaxed bitmaps): an 8-bit coverage mask from a fixed-point
+//! black-box from its public drawing API (docs/clean-room/actool.md, "Vector
+//! images' bitmaps"): an 8-bit coverage mask from a fixed-point
 //! scan converter.
 //!
 //! - Coordinates go through float32, then round half up to 1/4096 of a pixel.
@@ -12,23 +12,32 @@
 //!   the edge is the floor of the line through the lower vertex at the
 //!   truncated slope. The edge ends there at its top y, not at the vertex,
 //!   and gets such a point at every vertex y of the path inside its span, and
-//!   at every y where two edges that share no vertex cross (rounded up).
+//!   at every y where two edges change places (`crossings`).
+//! - An edge either of whose slopes truncates to nothing is drawn as a
+//!   vertical one at its middle x, rounded down (56 near-level and
+//!   near-vertical edges, swept in 1/4096 px).
 //! - A column crossing belongs to the row whose two neighbouring points
-//!   bracket it in x, wherever its own y drifted.
+//!   bracket it in x, wherever its own y drifted; one at a pixel's corner, to
+//!   the row above of an edge that goes left.
 //! - Each row is swept in bands cut at those ys; in each band the winding
 //!   rule picks the edges that bound filled spans, and only those add their
-//!   area (Green's theorem) to the pixels. In a row a vertex cuts into bands,
-//!   the pixel where an opening edge tops out in the band gets the area to
-//!   its right rounded up to 1/4096 px², unless a closing edge tops out in
-//!   the same pixel. Alpha is floor(256 · area), at most 255.
+//!   area (Green's theorem) to the pixels. A piece of an edge belongs to the
+//!   band of the stretch between the two points it was cut from, not to that
+//!   of its own middle. In a row with a vertex or crossing in it or at its
+//!   upper side, the box over the band from an opening edge's top x to its
+//!   pixel's right side, as high as from the band's bottom, is rounded up to
+//!   1/4096 px², unless the closing edge tops out in the same pixel. Then the
+//!   box between their tops is exact, and nothing (not less) if rounding put
+//!   them the wrong way round. Alpha is floor(256 · area), at most 255.
 //! - A lone axis-aligned rectangle takes a path of its own (`rect_fast`).
 //! - Cubics are halved at t = 1/2 until 3/4 of the largest second difference
 //!   of their control points, per coordinate, is at most 1/20 of a pixel.
 //!
 //! Measured against CoreGraphics' own drawing: exact for random edges,
-//! clipped wedges and rectangles; ±1 in some rows holding a vertex of
-//! triangles and curves (docs/clean-room/actool.md), which is why its
-//! bitmaps are compiled only relaxed.
+//! clipped wedges and rectangles; a pixel one level off in about
+//! 100,000 to 500,000 edge pixels of random polygons, and 8 in 4,500 random
+//! cubic shapes. In a row level with a vertex beside the canvas it is 1 in
+//! 200, so `coverage_in` reports those and strict mode refuses them.
 
 use std::collections::HashMap;
 
@@ -158,6 +167,17 @@ fn clip(poly: &[Point], w: f64, h: f64) -> Vec<Point> {
 /// A point of an edge's polyline in units.
 type Fixed = (i64, i64);
 
+/// An edge's ends as it is stepped: its own, or for one whose slope either
+/// way truncates to nothing, those of a vertical edge at its middle x.
+fn stepped(bottom: Fixed, top: Fixed) -> (Fixed, Fixed) {
+    let (dx, dy) = ((top.0 - bottom.0).abs(), top.1 - bottom.1);
+    if dx != 0 && (dx * UNIT < dy || dy * UNIT < dx) {
+        let x = floor_div(bottom.0 + top.0, 2);
+        return ((x, bottom.1), (x, top.1));
+    }
+    (bottom, top)
+}
+
 /// Values of b at each integer a strictly between the ends, stepping from
 /// (pa, pb) towards qa: (a in pixels, b in units).
 fn stepper(pa: i64, pb: i64, qa: i64, qb: i64) -> Vec<(i64, i64)> {
@@ -179,10 +199,11 @@ fn stepper(pa: i64, pb: i64, qa: i64, qb: i64) -> Vec<(i64, i64)> {
     out
 }
 
-/// An edge's pieces bottom to top, each with its row: from the lower vertex
+/// An edge's pieces bottom to top, each with its row and the y halfway up
+/// the stretch between points it is of (its own ends can drift past those): from the lower vertex
 /// through its row crossings, the points at `breaks` (ys in units) and its
 /// column crossings to where the row stepper ends.
-fn pieces(bottom: Fixed, top: Fixed, breaks: &[i64]) -> Vec<(Fixed, Fixed, i64)> {
+fn pieces(bottom: Fixed, top: Fixed, breaks: &[i64]) -> Vec<(Fixed, Fixed, i64, f64)> {
     let ((bx, by), (tx, ty)) = (bottom, top);
     let rows = stepper(by, bx, ty, tx);
     let cols: HashMap<i64, i64> = stepper(bx, by, tx, ty).into_iter().collect();
@@ -204,18 +225,24 @@ fn pieces(bottom: Fixed, top: Fixed, breaks: &[i64]) -> Vec<(Fixed, Fixed, i64)>
     for w in ends.windows(2) {
         let (a, b) = (w[0], w[1]);
         let row = floor_div(a.1, UNIT);
+        let middle = (a.1 + b.1) as f64 / 2.0 / UNIT as f64;
         let (lo, hi) = (a.0.min(b.0), a.0.max(b.0));
         let mut ks: Vec<i64> = ((floor_div(lo, UNIT) + 1)..=(-floor_div(-hi, UNIT) - 1)).filter(|k| cols.contains_key(k)).collect();
         if b.0 < a.0 {
+            // An edge going left from a pixel's corner has its column
+            // crossing there in this row, at the column stepper's own y.
+            if a.0.rem_euclid(UNIT) == 0 && a.1.rem_euclid(UNIT) == 0 && cols.contains_key(&(a.0 / UNIT)) {
+                ks.push(a.0 / UNIT);
+            }
             ks.reverse();
         }
         let mut prev = a;
         for k in ks {
             let p = (k * UNIT, cols[&k]);
-            out.push((prev, p, row));
+            out.push((prev, p, row, middle));
             prev = p;
         }
-        out.push((prev, b, row));
+        out.push((prev, b, row, middle));
     }
     out
 }
@@ -239,18 +266,33 @@ fn integral(a: (f64, f64), b: (f64, f64), x: f64) -> f64 {
 
 /// A lone axis-aligned rectangle's coverage, CoreGraphics' rectangle path:
 /// per axis, in 1/8192 of a pixel, the start edge snapped down to its 1/256
-/// step and coverage (w - 1) >> 5; alpha floor(ax · ay / 255).
-fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<u8>>> {
-    if polys.len() != 1 || polys[0].len() != 4 {
+/// step and coverage (w - 1) >> 5; alpha floor(ax · ay / 255). A clip's
+/// coverage is multiplied in on each axis first, each product so too (3 of
+/// 182,000 pixels along random clips' edges a level off; every other order
+/// of the four has 7 in 100 off or more).
+fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>) -> Option<Vec<Vec<u8>>> {
+    if polys.len() != 1 {
         return None;
     }
-    let p = &polys[0];
-    // Axis-aligned once slopes are truncated to 1/4096: a side whose minor
-    // extent times 4096 is under its major extent counts as straight.
+    // Without points along its level sides, as a square-capped level line's
+    // outline has (one along an upright side makes it no rectangle).
+    let all = &polys[0];
+    let n = all.len();
+    let along = |i: usize| {
+        let (a, b, c) = (all[(i + n - 1) % n], all[i], all[(i + 1) % n]);
+        a.y == b.y && b.y == c.y
+    };
+    let p: Vec<Point> = (0..n).filter(|&i| !along(i)).map(|i| all[i]).collect();
+    if p.len() != 4 {
+        return None;
+    }
+    // Axis-aligned once slopes are truncated to 1/4096: a nearly vertical
+    // side whose width times 4096 is under its height counts as vertical (a
+    // nearly level one doesn't count as level).
     let axis = (0..4).all(|i| {
         let (a, b) = (p[i], p[(i + 1) % 4]);
         let (dx, dy) = ((fixed(b.x) - fixed(a.x)).abs(), (fixed(b.y) - fixed(a.y)).abs());
-        dx == 0 || dy == 0 || dx * 4096 < dy || dy * 4096 < dx
+        dx == 0 || dy == 0 || dx * 4096 < dy
     });
     let (x0, x1) = p.iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q.x), hi.max(q.x)));
     let (y0, y1) = p.iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q.y), hi.max(q.y)));
@@ -268,13 +310,56 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<u8>>> {
             })
             .collect()
     };
-    let (cx, cy) = (cov(x0, x1, w), cov(y0, y1, h));
+    let (mut cx, mut cy) = (cov(x0, x1, w), cov(y0, y1, h));
+    if let Some(clip) = clip {
+        for (axis, edge) in [(&mut cx, clip.0), (&mut cy, clip.1)] {
+            for (i, a) in axis.iter_mut().enumerate() {
+                *a = *a * clipped(edge, i) / 255;
+            }
+        }
+    }
     Some(cy.iter().map(|&ay| cx.iter().map(|&ax| (ax * ay / 255) as u8).collect()).collect())
 }
 
-/// The ys (in units) where two edges that share no vertex cross: the lines
-/// through each edge's lower vertex at its truncated slope, rounded up.
-fn crossings(polys: &[Vec<Fixed>]) -> Vec<i64> {
+/// How much a clip rectangle from 0 to `edge` covers of pixel `at` along an
+/// axis, of 255: its edge rounded to 1/256 of a pixel, times 255/256,
+/// truncated.
+fn clipped(edge: f64, at: usize) -> i64 {
+    ((edge * 256.0).round() as i64 - at as i64 * 256).clamp(0, 256) * 255 / 256
+}
+
+/// `coverage` inside a clip rectangle from the origin to `clip`: each
+/// pixel's coverage times the clip's (its two axes' product over 255,
+/// truncated), again over 255 and truncated (two pixels off of 1.7 million
+/// along the edges of random polygons' and curves' clips); a lone
+/// rectangle's as `rect_fast` has it.
+pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (f64, f64)) -> (Vec<Vec<u8>>, bool) {
+    if let Some(r) = rect_fast(polys, w, h, Some(clip)) {
+        return (r, true);
+    }
+    let (mut rows, known) = coverage(polys, w, h, rule);
+    for (y, row) in rows.iter_mut().enumerate() {
+        for (x, a) in row.iter_mut().enumerate() {
+            *a = (*a as i64 * (clipped(clip.0, x) * clipped(clip.1, y) / 255) / 255) as u8;
+        }
+    }
+    (rows, known)
+}
+
+/// Two edges (by their place among the polygons' that aren't level) that
+/// cross at `from` and change places at `at`.
+struct Swap {
+    edges: (usize, usize),
+    from: f64,
+    at: i64,
+}
+
+/// The ys (in units) where two edges change places: where the lines through
+/// each edge's lower vertex at its truncated slope cross, the next unit up. Two
+/// that share their lower vertex and lean the same way start in path order,
+/// and change places 1 unit up when the earlier one is the left one. Also
+/// whether there is any other than those.
+fn crossings(polys: &[Vec<Fixed>]) -> (Vec<i64>, Vec<Swap>) {
     let mut edges: Vec<(Fixed, Fixed)> = Vec::new();
     for p in polys {
         for i in 0..p.len() {
@@ -284,13 +369,22 @@ fn crossings(polys: &[Vec<Fixed>]) -> Vec<i64> {
             }
         }
     }
-    let mut out = Vec::new();
+    let (mut out, mut swaps) = (Vec::new(), Vec::new());
     for i in 0..edges.len() {
         for j in i + 1..edges.len() {
             let ((p0, p1), (q0, q1)) = (edges[i], edges[j]);
-            if p0 == q0 || p0 == q1 || p1 == q0 || p1 == q1 {
+            if p0 == q0 {
+                // Left of the later edge just above the shared vertex.
+                let (d, e) = (p1.0 - p0.0, q1.0 - q0.0);
+                if d * e > 0 && d * (q1.1 - q0.1) < e * (p1.1 - p0.1) {
+                    out.push(p0.1 + 1);
+                }
                 continue;
             }
+            if p0 == q1 || p1 == q0 {
+                continue;
+            }
+            let ((p0, p1), (q0, q1)) = (stepped(p0, p1), stepped(q0, q1));
             let m1 = (p1.0 - p0.0) * UNIT / (p1.1 - p0.1);
             let m2 = (q1.0 - q0.0) * UNIT / (q1.1 - q0.1);
             if m1 == m2 {
@@ -298,19 +392,26 @@ fn crossings(polys: &[Vec<Fixed>]) -> Vec<i64> {
             }
             let y = ((q0.0 - p0.0) as f64 * UNIT as f64 + p0.1 as f64 * m1 as f64 - q0.1 as f64 * m2 as f64) / (m1 - m2) as f64;
             if y > p0.1.max(q0.1) as f64 && y < p1.1.min(q1.1) as f64 {
-                out.push(y.ceil() as i64);
+                let at = y.floor() as i64 + 1;
+                out.push(at);
+                swaps.push(Swap { edges: (i, j), from: y, at });
             }
         }
     }
-    out
+    (out, swaps)
 }
 
 /// The 8-bit coverage of `polys` filled by `rule` on a `w` x `h` canvas,
-/// rows bottom first.
-pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec<u8>> {
-    if let Some(r) = rect_fast(polys, w, h) {
-        return r;
+/// rows bottom first, and whether it is of the kind measured exact (see the
+/// module's comment): a lone rectangle, or one with no vertex beside the canvas.
+pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Vec<u8>>, bool) {
+    if let Some(r) = rect_fast(polys, w, h, None) {
+        return (r, true);
     }
+    // In rows level with a vertex beside the canvas about 1 pixel of an edge
+    // in 200 is a level off; past its top or bottom doesn't matter.
+    let beside = |p: &Point| (p.x < -1e-9 || p.x > w as f64 + 1e-9) && p.y >= 0.0 && p.y <= h as f64;
+    let known = !polys.iter().flatten().any(beside);
     let polys: Vec<Vec<Fixed>> = polys
         .iter()
         .map(|p| clip(p, w as f64, h as f64))
@@ -318,15 +419,18 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec
         .map(|p| p.iter().map(|q| (fixed(q.x), fixed(q.y))).collect())
         .collect();
     let mut breaks: Vec<i64> = polys.iter().flatten().map(|p| p.1).collect();
-    breaks.extend(crossings(&polys));
+    let (crossings, swaps) = crossings(&polys);
+    breaks.extend(crossings);
     breaks.sort_unstable();
     breaks.dedup();
     // Edges bottom to top, each with its direction in the path.
     struct Edge {
         bottom: (f64, f64),
         top: (f64, f64),
+        /// dx/dy, truncated to 1/4096.
+        slope: f64,
         dir: i32,
-        pieces: Vec<((f64, f64), (f64, f64), i64)>,
+        pieces: Vec<((f64, f64), (f64, f64), i64, f64)>,
     }
     let u = UNIT as f64;
     let to_f = |p: Fixed| (p.0 as f64 / u, p.1 as f64 / u);
@@ -338,8 +442,10 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec
                 continue;
             }
             let (bottom, top, dir) = if b.1 > a.1 { (a, b, 1) } else { (b, a, -1) };
-            let pieces = pieces(bottom, top, &breaks).into_iter().map(|(a, b, r)| (to_f(a), to_f(b), r)).collect();
-            edges.push(Edge { bottom: to_f(bottom), top: to_f(top), dir, pieces });
+            let (bottom, top) = stepped(bottom, top);
+            let pieces = pieces(bottom, top, &breaks).into_iter().map(|(a, b, r, m)| (to_f(a), to_f(b), r, m)).collect();
+            let slope = ((top.0 - bottom.0) * UNIT / (top.1 - bottom.1)) as f64 / u;
+            edges.push(Edge { slope, bottom: to_f(bottom), top: to_f(top), dir, pieces });
         }
     }
     let vbreaks: Vec<f64> = breaks.iter().map(|&b| b as f64 / u).collect();
@@ -349,7 +455,7 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec
         let mut bands = vec![yf];
         bands.extend(vbreaks.iter().copied().filter(|&b| yf < b && b < yf + 1.0));
         bands.push(yf + 1.0);
-        let banded = bands.len() > 2;
+        let banded = bands.len() > 2 || vbreaks.contains(&(yf + 1.0));
         for bi in 0..bands.len() - 1 {
             let (v0, v1) = (bands[bi], bands[bi + 1]);
             let ym = (v0 + v1) / 2.0;
@@ -357,17 +463,24 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| e.bottom.1 < ym && ym < e.top.1)
-                .map(|(i, e)| (e.bottom.0 + (e.top.0 - e.bottom.0) * (ym - e.bottom.1) / (e.top.1 - e.bottom.1), i))
+                .map(|(i, e)| (e.bottom.0 + e.slope * (ym - e.bottom.1), i))
                 .collect();
             active.sort_by(|a, b| a.0.total_cmp(&b.0));
-            // Per pixel: the opening edges' area to the right, with and
-            // without the top-out rounding; the closing edges'; and whether a
-            // closing edge tops out there.
+            // Those that have crossed but not changed places, or the other
+            // way round.
+            for s in swaps.iter().filter(|s| (s.from < ym * u) != ((s.at as f64) < ym * u)) {
+                if let Some(i) = active.windows(2).position(|w| (w[0].1, w[1].1) == s.edges || (w[1].1, w[0].1) == s.edges) {
+                    active.swap(i, i + 1);
+                }
+            }
+            // Per pixel: the opening edges' area to the right, and the closing
+            // edges'.
             let mut opening = vec![0.0f64; w];
-            let mut opening_exact = vec![0.0f64; w];
             let mut closing = vec![0.0f64; w];
-            let mut closing_top = vec![false; w];
             let mut winding = 0;
+            // The open span: the pixel its edge tops out in, its height in
+            // the row and its top x.
+            let mut span: Option<(usize, f64, f64)> = None;
             for &(_, i) in &active {
                 let e = &edges[i];
                 let before = winding;
@@ -378,14 +491,11 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec
                     Rule::NonZero => continue,
                     Rule::EvenOdd => before % 2 == 0,
                 };
-                let in_band = |a: (f64, f64), b: (f64, f64), r: i64| {
-                    let m = (a.1 + b.1) / 2.0;
-                    r == y as i64 && ((v0 <= m && m < v1) || (bi == bands.len() - 2 && m >= v1) || (bi == 0 && m < v0))
-                };
+                let in_band = |r: i64, m: f64| r == y as i64 && v0 <= m && m < v1;
                 let mut right_of: Vec<(usize, f64)> = Vec::new();
                 let (mut top_pt, mut bottom_y) = ((0.0f64, f64::MIN), f64::MAX);
-                for &(a, b, r) in &e.pieces {
-                    if !in_band(a, b, r) || a.1 == b.1 {
+                for &(a, b, r, m) in &e.pieces {
+                    if !in_band(r, m) || a.1 == b.1 {
                         continue;
                     }
                     let d = b.1 - a.1;
@@ -418,35 +528,30 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec
                 }
                 if !opens {
                     // Its top point, the first of equals.
-                    let top = e.pieces.iter().filter(|&&(a, b, r)| in_band(a, b, r)).flat_map(|&(a, b, _)| [a, b]).fold(None, |t: Option<(f64, f64)>, p| if t.is_none_or(|t| p.1 > t.1) { Some(p) } else { t });
-                    if let Some((tx, _)) = top {
-                        closing_top[((tx - 1e-12).floor().max(0.0) as usize).min(w - 1)] = true;
+                    let top = e.pieces.iter().filter(|p| in_band(p.2, p.3)).flat_map(|p| [p.0, p.1]).fold(None, |t: Option<(f64, f64)>, p| if t.is_none_or(|t| p.1 > t.1) { Some(p) } else { t });
+                    if let (true, Some((pixel, height, x)), Some((end, _))) = (banded, span.take(), top) {
+                        if (end.floor().max(0.0) as usize) != pixel {
+                            let rect = height * ((pixel + 1) as f64 - x);
+                            opening[pixel] += ceil_unit(rect) - rect;
+                        } else if end < x {
+                            opening[pixel] += height * (x - end);
+                        }
                     }
                 } else if !right_of.is_empty() {
                     let pt = (top_pt.0 - 1e-12).floor().max(0.0) as usize;
-                    let rect = (top_pt.1 - bottom_y) * ((pt + 1) as f64 - top_pt.0);
-                    let mut per: Vec<(usize, f64)> = Vec::new();
+                    span = Some((pt, top_pt.1 - bottom_y.max(v0), top_pt.0));
                     for (x, r) in right_of {
-                        match per.iter_mut().find(|p| p.0 == x) {
-                            Some(p) => p.1 += r,
-                            None => per.push((x, r)),
-                        }
-                    }
-                    for (x, r) in per {
-                        opening[x] += if x == pt && banded { ceil_unit(rect) + (r - rect) } else { r };
-                        opening_exact[x] += r;
+                        opening[x] += r;
                     }
                 }
             }
             for x in 0..w {
-                if opening[x] != 0.0 || opening_exact[x] != 0.0 {
-                    row[x] += if closing[x] != 0.0 && closing_top[x] { opening_exact[x] } else { opening[x] };
-                }
-                row[x] += closing[x];
+                row[x] += opening[x] + closing[x];
             }
         }
     }
-    acc.into_iter().map(|r| r.into_iter().map(|v| ((v.clamp(0.0, 1.0) * 256.0 + 1e-9).floor() as i64).min(255) as u8).collect()).collect()
+    let rows = acc.into_iter().map(|r| r.into_iter().map(|v| ((v.clamp(0.0, 1.0) * 256.0 + 1e-9).floor() as i64).min(255) as u8).collect()).collect();
+    (rows, known)
 }
 
 #[cfg(test)]
@@ -460,7 +565,7 @@ mod tests {
     #[test]
     fn pixel_aligned_rectangle_is_solid() {
         let path = [Element::Move(p(1.0, 1.0)), Element::Line(p(3.0, 1.0)), Element::Line(p(3.0, 3.0)), Element::Line(p(1.0, 3.0)), Element::Close];
-        let cov = coverage(&polygons(&path), 4, 4, Rule::NonZero);
+        let (cov, _) = coverage(&polygons(&path), 4, 4, Rule::NonZero);
         assert_eq!(cov, vec![vec![0, 0, 0, 0], vec![0, 255, 255, 0], vec![0, 255, 255, 0], vec![0, 0, 0, 0]]);
     }
 
@@ -468,7 +573,7 @@ mod tests {
     fn half_pixel_triangle_covers_half() {
         // The lower-right half of one pixel.
         let path = [Element::Move(p(0.0, 0.0)), Element::Line(p(1.0, 0.0)), Element::Line(p(1.0, 1.0)), Element::Close];
-        let cov = coverage(&polygons(&path), 1, 1, Rule::NonZero);
+        let (cov, _) = coverage(&polygons(&path), 1, 1, Rule::NonZero);
         assert_eq!(cov, vec![vec![128]]);
     }
 }

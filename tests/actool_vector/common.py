@@ -1,6 +1,7 @@
 """Shared by the vector image golden test and its update script: the cases,
 the actool command for each platform, and the digest of an output."""
 
+import hashlib
 import importlib.util
 import os
 import subprocess
@@ -15,6 +16,16 @@ _spec = importlib.util.spec_from_file_location("actool_icon_common", os.path.joi
 _icon = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_icon)
 tool_env = _icon.tool_env
+
+# The colour profile a PDF is stored again with, Xcode's own: given our
+# actool when DEVELOPER_DIR has it; without it a strict run refuses PDFs.
+PROFILE = "Toolchains/XcodeDefault.xctoolchain/usr/share/colorsync/srgb.icc"
+_profile = os.path.join(os.environ.get("DEVELOPER_DIR", ""), PROFILE)
+HAS_PROFILE = os.path.exists(_profile)
+if HAS_PROFILE:
+    _copy = os.path.join(tool_env(["ours"])["DEVELOPER_DIR"], PROFILE)
+    os.makedirs(os.path.dirname(_copy), exist_ok=True)
+    os.symlink(os.path.abspath(_profile), _copy)
 
 # Each platform's arguments, as rules_apple passes them (minimum OS 26).
 PLATFORMS = {
@@ -52,12 +63,17 @@ def compile_catalog(tool, catalog, platform, out, env=None):
     return r.returncode, r.stdout + r.stderr
 
 
-def digests(out):
+def exact(out):
+    """Every output file's SHA-256, by path within `out`."""
+    return digests(out, lambda _, data: hashlib.sha256(data).hexdigest())
+
+
+def digests(out, digest=vector_output_digest):
     """Every output file's digest, by path within `out`."""
     result = {}
     for directory, _, files in os.walk(out):
         for f in files:
             path = os.path.join(directory, f)
             with open(path, "rb") as fh:
-                result[os.path.relpath(path, out)] = vector_output_digest(path, fh.read())
+                result[os.path.relpath(path, out)] = digest(path, fh.read())
     return result

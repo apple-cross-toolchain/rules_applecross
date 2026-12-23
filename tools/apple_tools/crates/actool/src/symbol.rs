@@ -2,10 +2,10 @@
 //! (docs/clean-room/actool.md "Symbol sets"). Xcode stores each of the
 //! template's glyphs (a weight at a size) again as a small SVG of its own,
 //! with its metrics, and draws the Regular-M one with CoreGraphics into a
-//! bitmap per size and scale; this actool
-//! writes the SVG and metrics as Xcode does and draws the bitmaps with
-//! resvg, which isn't CoreGraphics: compiled only relaxed, as vector images
-//! are (`--config=relax_actool_vector`).
+//! bitmap per size and scale. This actool writes the SVG and metrics as
+//! Xcode does and draws the bitmaps as crate::vector draws an SVG's; a glyph
+//! with something there it doesn't draw exactly is compiled only relaxed
+//! (`--config=relax_actool_vector`).
 
 use crate::car::{self, Facet, Rendition};
 use crate::imageset::SymbolBitmap;
@@ -19,11 +19,16 @@ struct Glyph {
     weight: u16,
     size: u16,
     svg: String,
+    /// The same with the template's own numbers, unrounded: what Xcode's
+    /// bitmaps are drawn from.
+    drawn: String,
+    /// Whether an arc of it is rotated.
+    turned: bool,
     width: f64,
     height: f64,
-    /// The template's lowest point, in its units (positive below the
-    /// baseline).
-    max_y: f64,
+    /// Its lowest point's depth below its size's Baseline guide, in points
+    /// at the medium size.
+    depth: f64,
     /// Its size's distance from baseline to capline, in template units.
     cap_height: f64,
 }
@@ -63,9 +68,6 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         let Some((scales, points)) = sizes(platform) else {
             return Err(format!("{}: symbol sets for this platform are not supported by this actool", dir.display()));
         };
-        if !relax_vector {
-            return Err(format!("{}: a symbol set is compiled only relaxed: Xcode draws its glyph into bitmaps with CoreGraphics, which this actool doesn't reproduce; --config=relax_actool_vector accepts its own drawing", dir.display()));
-        }
         let contents = crate::read_json(&dir.join("Contents.json"))?;
         for key in contents.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
             if !["info", "symbols"].contains(&key.as_str()) {
@@ -88,6 +90,9 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         let id = identifier(name);
         facets.push(Facet { name: name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id), (car::ATTR_DEPLOYMENT, DEPLOYMENT)] });
         let glyph_attrs = |part: u16, weight: u16, size: u16| vec![(car::ATTR_GLYPH_WEIGHT, weight), (car::ATTR_GLYPH_SIZE, size), (car::ATTR_DEPLOYMENT, DEPLOYMENT), (car::ATTR_IDENTIFIER, id), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, part)];
+        if glyphs.iter().any(|g| g.turned) && !relax_vector {
+            return Err(format!("{}: the size of a glyph with a rotated arc isn't known to its last digit; --config=relax_actool_vector accepts it", path.display()));
+        }
         // Each glyph is stored as it is, none interpolated; only Regular-M's
         // lists the platform's point sizes, and only it is drawn (probes of
         // three to five glyphs of six weights and all three sizes).
@@ -100,13 +105,16 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         let glyph = glyphs.iter().find(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM).expect("checked");
         for &scale in scales {
             for (size, &pt) in points.iter().enumerate() {
-                let f = pt as f64 / medium;
                 // Its view box's side times (point size × scale) / medium,
                 // rounded up, in doubles and in that order (45 of 45 sizes
                 // of three glyphs, where an exact product rounds either way).
-                let pixels = |v: f64| (v * ((pt * scale) as f64 / medium)).ceil() as u32;
+                let k = (pt * scale) as f64 / medium;
+                let pixels = |v: f64| (v * k).ceil() as u32;
                 let (w, h) = (pixels(glyph.width), pixels(glyph.height));
-                let image = crate::vector::render(crate::vector::Kind::Svg, glyph.svg.as_bytes(), (glyph.width * f, glyph.height * f), scale as f64, (w, h)).map_err(|e| format!("{}: {e}", path.display()))?;
+                let (image, exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h)).map_err(|e| format!("{}: {e}", path.display()))?;
+                if !exact && !relax_vector {
+                    return Err(format!("{}: its glyph has shapes this actool isn't known to draw as CoreGraphics does (quadratic curves, for one); --config=relax_actool_vector accepts its own drawing", path.display()));
+                }
                 let mut attrs = glyph_attrs(car::PART_IMAGE, WEIGHT_REGULAR, SIZE_MEDIUM);
                 attrs.push((car::ATTR_SCALE, scale as u16));
                 if size > 0 {
@@ -144,7 +152,7 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium: f64, points: Option<[u32; 3]>) -
     for v in [3u32, medium as u32] {
         m.extend_from_slice(&v.to_le_bytes());
     }
-    for v in [glyph.max_y * s, glyph.cap_height * s, 0.0, 0.5 * s, medium * 35.0 / 512.0, 0.5 * s, medium * 35.0 / 512.0] {
+    for v in [glyph.depth, glyph.cap_height * s, 0.0, 0.5 * s, medium * 35.0 / 512.0, 0.5 * s, medium * 35.0 / 512.0] {
         m.extend_from_slice(&(v as f32).to_le_bytes());
     }
     let points = points.unwrap_or_default();
@@ -181,10 +189,10 @@ fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
     let group = |id: &str| doc.descendants().find(|n| n.has_tag_name("g") && n.attribute("id") == Some(id));
     let guides = group("Guides").ok_or("an SF Symbols template without guides is not supported by this actool")?;
     let guide = |id: &str| -> Option<f64> { guides.children().find(|n| n.attribute("id") == Some(id)).and_then(|n| n.attribute("y1")).and_then(|v| v.parse().ok()) };
-    let mut cap_heights = [0.0; 3];
+    let (mut baselines, mut cap_heights) = ([0.0; 3], [0.0; 3]);
     for (i, (size, standard)) in SIZES.iter().enumerate() {
         match (guide(&format!("Baseline-{size}")), guide(&format!("Capline-{size}"))) {
-            (Some(b), Some(c)) if ((b - c) - standard).abs() < 1e-6 => cap_heights[i] = b - c,
+            (Some(b), Some(c)) if ((b - c) - standard).abs() < 1e-6 => (baselines[i], cap_heights[i]) = (b, b - c),
             _ => return Err(format!("an SF Symbols template whose {size} guides aren't the SF Symbols app's is not supported by this actool")),
         }
     }
@@ -199,7 +207,7 @@ fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
         if glyphs.iter().any(|g: &Glyph| (g.weight, g.size) == (weight, size)) {
             return Err(format!("an SF Symbols template with two {id} glyphs is not supported by this actool"));
         }
-        glyphs.push(glyph(node, weight, size, cap_heights[size as usize - 1], scale)?);
+        glyphs.push(glyph(node, weight, size, baselines[size as usize - 1], cap_heights[size as usize - 1], scale)?);
     }
     if !glyphs.iter().any(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM) {
         return Err("an SF Symbols template without a Regular-M glyph, which Xcode requires, is not supported by this actool".into());
@@ -212,49 +220,52 @@ fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
 /// numbers but before a minus), its view box their bounds (SVG's, arcs'
 /// radii scaled up to reach), the group moved to its corner (probes of
 /// paths, margins, offsets and commands).
-fn glyph(group: roxmltree::Node, weight: u16, size: u16, cap_height: f64, scale: f64) -> Result<Glyph, String> {
-    // Its position on the template's canvas doesn't count (a probe).
+fn glyph(group: roxmltree::Node, weight: u16, size: u16, baseline: f64, cap_height: f64, scale: f64) -> Result<Glyph, String> {
+    let mut bounds = Bounds::default();
     for a in group.attributes() {
-        let translation = a.name() == "transform" && a.value().strip_prefix("matrix(1 0 0 1 ").is_some_and(|r| r.ends_with(')'));
-        if a.name() != "id" && !translation {
+        let translation = || -> Option<(f64, f64)> {
+            let (x, y) = a.value().strip_prefix("matrix(1 0 0 1 ")?.strip_suffix(')')?.trim().split_once(' ')?;
+            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+        };
+        if a.name() == "id" {
+            continue;
+        }
+        if let Some(origin) = (a.name() == "transform").then(translation).flatten() {
+            bounds.origin = origin;
+        } else {
             return Err(format!("the glyph group's {} attribute is not supported by this actool", a.name()));
         }
     }
-    let mut paths = Vec::new();
-    let mut bounds = Bounds::default();
+    let (mut paths, mut own) = (Vec::new(), Vec::new());
     for p in group.children().filter(|n| n.is_element()) {
         if !p.has_tag_name("path") || p.attributes().any(|a| a.name() != "d") {
             return Err(format!("a glyph's <{}> other than a path with its data alone is not supported by this actool", p.tag_name().name()));
         }
         let d = p.attribute("d").unwrap_or("");
         paths.push(rewrite(d, &mut bounds)?);
+        own.push(d.to_string());
     }
     let (Some((min_x, max_x)), Some((min_y, max_y))) = (bounds.x, bounds.y) else {
         return Err("an empty glyph is not supported by this actool".into());
     };
     let (width, height) = ((max_x - min_x) * scale, (max_y - min_y) * scale);
-    let mut svg = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    svg += &format!(
-        "<svg version=\"1.1\" viewBox=\"0 0 {} {}\"><g id=\"s\" transform=\"matrix({} 0 0 {} {} {})\">",
-        g(width),
-        g(height),
-        g(scale),
-        g(scale),
-        g(-min_x * scale),
-        g(-min_y * scale)
-    );
-    for p in &paths {
-        svg += &format!("<path d=\"{p}\"/>");
-    }
-    svg += "</g></svg>\n";
-    Ok(Glyph { weight, size, svg, width, height, max_y, cap_height })
+    // Scaled, then moved.
+    let between = |from: f64, to: f64| to * scale - from * scale;
+    let (left, top, depth) = (between(min_x, bounds.origin.0), between(min_y, bounds.origin.1), between(baseline, max_y));
+    let write = |number: fn(f64) -> String, paths: &[String]| {
+        let [w, h, s, x, y] = [width, height, scale, left, top].map(number);
+        let paths: String = paths.iter().map(|p| format!("<path d=\"{p}\"/>")).collect();
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg version=\"1.1\" viewBox=\"0 0 {w} {h}\"><g id=\"s\" transform=\"matrix({s} 0 0 {s} {x} {y})\">{paths}</g></svg>\n")
+    };
+    let (svg, drawn) = (write(g, &paths), write(|v| v.to_string(), &own));
+    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, width, height, depth, cap_height })
 }
 
 /// A number as C's `%g` writes it (six significant digits, no trailing
-/// zeros), a negative zero as 0.
+/// zeros), a negative zero `-0`.
 fn g(v: f64) -> String {
     if v == 0.0 {
-        return "0".into();
+        return if v.is_sign_negative() { "-0" } else { "0" }.into();
     }
     let e = format!("{v:.5e}");
     let (mantissa, exp) = e.split_once('e').expect("an exponent");
@@ -267,8 +278,15 @@ fn g(v: f64) -> String {
     }
 }
 
+/// The bounds of a glyph's points on the template's canvas, where its group
+/// is moved to `origin`: that far from 0, sums round otherwise, which
+/// decides the last digit of a number that is a tie to six (4 of 48 probes).
 #[derive(Default)]
 struct Bounds {
+    origin: (f64, f64),
+    /// Whether an arc among them is rotated: then their last digits aren't
+    /// established (crate::svgfills::arc).
+    turned: bool,
     x: Option<(f64, f64)>,
     y: Option<(f64, f64)>,
 }
@@ -276,8 +294,8 @@ struct Bounds {
 impl Bounds {
     fn add(&mut self, x: f64, y: f64) {
         let grow = |b: &mut Option<(f64, f64)>, v: f64| *b = Some(b.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))));
-        grow(&mut self.x, x);
-        grow(&mut self.y, y);
+        grow(&mut self.x, x + self.origin.0);
+        grow(&mut self.y, y + self.origin.1);
     }
 }
 
@@ -308,11 +326,11 @@ fn rewrite(d: &str, bounds: &mut Bounds) -> Result<String, String> {
         };
         out.push(if abs { letter.to_ascii_uppercase() } else { letter });
         for (k, v) in numbers.iter().enumerate() {
-            let s = g(*v);
-            if k > 0 && !s.starts_with('-') {
+            // None before a minus, but one before a negative zero's.
+            if k > 0 && *v >= 0.0 {
                 out.push(' ');
             }
-            out += &s;
+            out += &g(*v);
         }
         // Absolute points.
         let (ox, oy) = if abs { (0.0, 0.0) } else { (cx, cy) };
@@ -368,7 +386,13 @@ fn rewrite(d: &str, bounds: &mut Bounds) -> Result<String, String> {
             }
             'a' => {
                 let end = p(5);
-                arc_bounds(bounds, (cx, cy), numbers[0], numbers[1], numbers[2], numbers[3] != 0.0, numbers[4] != 0.0, end);
+                bounds.add(cx, cy);
+                bounds.add(end.0, end.1);
+                let cubics = crate::svgfills::arc((cx, cy), (numbers[0], numbers[1]), numbers[2], numbers[3] != 0.0, numbers[4] != 0.0, end);
+                for (x, y) in cubics.into_iter().flatten().flatten() {
+                    bounds.add(x, y);
+                }
+                bounds.turned |= numbers[2] != 0.0;
                 (cx, cy) = end;
                 last_cubic = None;
                 last_quad = None;
@@ -381,79 +405,4 @@ fn rewrite(d: &str, bounds: &mut Bounds) -> Result<String, String> {
         }
     }
     Ok(out)
-}
-
-/// An elliptical arc's points as the cubics it is drawn with: SVG's
-/// endpoint to centre conversion (radii scaled up when too small to reach),
-/// then a cubic for each 90 degrees from its start and one for the rest,
-/// their control points 4/3 tan(a/4) of a radius along the tangents.
-#[allow(clippy::too_many_arguments)]
-fn arc_bounds(b: &mut Bounds, p0: (f64, f64), rx: f64, ry: f64, rotation: f64, large: bool, sweep: bool, p1: (f64, f64)) {
-    b.add(p0.0, p0.1);
-    b.add(p1.0, p1.1);
-    let (mut rx, mut ry) = (rx.abs(), ry.abs());
-    if rx == 0.0 || ry == 0.0 || p0 == p1 {
-        return;
-    }
-    let phi = rotation.to_radians();
-    let (cos, sin) = (phi.cos(), phi.sin());
-    let (dx, dy) = ((p0.0 - p1.0) / 2.0, (p0.1 - p1.1) / 2.0);
-    let (x1, y1) = (cos * dx + sin * dy, -sin * dx + cos * dy);
-    let lambda = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry);
-    if lambda > 1.0 {
-        rx *= lambda.sqrt();
-        ry *= lambda.sqrt();
-    }
-    let num = (rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1).max(0.0);
-    let den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
-    let mut coef = (num / den).sqrt();
-    if large == sweep {
-        coef = -coef;
-    }
-    let (cxp, cyp) = (coef * rx * y1 / ry, -coef * ry * x1 / rx);
-    let (cx, cy) = (cos * cxp - sin * cyp + (p0.0 + p1.0) / 2.0, sin * cxp + cos * cyp + (p0.1 + p1.1) / 2.0);
-    let angle = |ux: f64, uy: f64, vx: f64, vy: f64| (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
-    let theta1 = angle(1.0, 0.0, (x1 - cxp) / rx, (y1 - cyp) / ry);
-    let mut delta = angle((x1 - cxp) / rx, (y1 - cyp) / ry, (-x1 - cxp) / rx, (-y1 - cyp) / ry);
-    if !sweep && delta > 0.0 {
-        delta -= std::f64::consts::TAU;
-    } else if sweep && delta < 0.0 {
-        delta += std::f64::consts::TAU;
-    }
-    // Sines and cosines exact at a quarter turn, as Xcode's are: where a
-    // cubic meets an axis, its control point lies on the bounds, not a
-    // rounding error beyond them (probes of 180 and 270 degree arcs).
-    let exact = |v: f64| {
-        if v.abs() < 1e-12 {
-            0.0
-        } else if (v.abs() - 1.0).abs() < 1e-12 {
-            v.signum()
-        } else {
-            v
-        }
-    };
-    let sin_cos = |t: f64| (exact(t.sin()), exact(t.cos()));
-    let point = |t: f64| {
-        let (st, ct) = sin_cos(t);
-        (cx + rx * ct * cos - ry * st * sin, cy + rx * ct * sin + ry * st * cos)
-    };
-    let tangent = |t: f64| {
-        let (st, ct) = sin_cos(t);
-        (-rx * st * cos - ry * ct * sin, -rx * st * sin + ry * ct * cos)
-    };
-    let quarter = std::f64::consts::FRAC_PI_2.copysign(delta);
-    let mut from = theta1;
-    let mut left = delta.abs();
-    while left > 0.0 {
-        let step = if left > std::f64::consts::FRAC_PI_2 { quarter } else { left.copysign(delta) };
-        let to = from + step;
-        let k = 4.0 / 3.0 * (step / 4.0).tan();
-        let (a, d) = (point(from), point(to));
-        let (ta, td) = (tangent(from), tangent(to));
-        for (x, y) in [a, (a.0 + k * ta.0, a.1 + k * ta.1), (d.0 - k * td.0, d.1 - k * td.1), d] {
-            b.add(x, y);
-        }
-        left -= step.abs();
-        from = to;
-    }
 }
