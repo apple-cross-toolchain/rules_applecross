@@ -17,6 +17,7 @@ mod dmp2;
 mod flattened;
 mod glass;
 mod glass_data;
+mod gradient;
 mod icon;
 mod iconset;
 mod md5;

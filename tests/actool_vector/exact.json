@@ -1,4 +1,22 @@
 {
+ "exact-gradients": {
+  "mac": {
+   "Assets.car": [
+    "f36361d609383213bee1d3793633ab9a28595f3e8ded94be1cd5c437ba909161"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "776ceab44c4f640dbc7794c90aca73cc79fb568a15362e97a60e1322cc294312"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-pdf": {
   "mac": {
    "Assets.car": [
@@ -369,6 +387,24 @@
   "sim": {
    "Assets.car": [
     "4066710b72461b005c42ff1696e8bf8e6ab28636e30000d51a2fb11a9e003a17"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "svg-opaque-packed": {
+  "mac": {
+   "Assets.car": [
+    "e96508b6b1bcff53f1b33e39ac5e6a3fd516f0b5dcdc1cf80933e64336731c68"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "e3e7401bd70872aa857bd4a6996ebc61201bac23b1713e5a8bd6c1b30004eb83"
    ],
    "partial.plist": [
     "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"

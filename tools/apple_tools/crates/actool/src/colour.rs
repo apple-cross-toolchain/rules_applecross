@@ -170,7 +170,7 @@ fn matrix(colorants: &[[i32; 3]; 3]) -> [[i64; 3]; 3] {
     m.map(|row| row.map(|v| ((v * (1 << shift) as f64 + 0.5).floor() as i64) << (16 - shift)))
 }
 
-fn invert(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+pub fn invert(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let [[a, b, c], [d, e, f], [g, h, i]] = *m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
     [[e * i - f * h, c * h - b * i, b * f - c * e], [f * g - d * i, a * i - c * g, c * d - a * f], [d * h - e * g, b * g - a * h, a * e - b * d]]

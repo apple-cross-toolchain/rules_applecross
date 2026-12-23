@@ -113,7 +113,9 @@ pub fn compile_all(
                 .filter(|i| {
                     // A symbol's bitmaps pack as translucent grey ones, opaque
                     // or not (a probe of a rectangle filling its bitmap).
-                    let (o, g) = if i.deployment != 0 { (false, true) } else { (is_opaque(i), is_gray(i)) };
+                    // And a vector image's as translucent ones (15 probes),
+                    // though one stored alone is opaque if its pixels are.
+                    let (o, g) = if i.deployment != 0 { (false, true) } else { (is_opaque(i) && !drawn(i), is_gray(i)) };
                     (i.scale, i.appearance, i.idiom, i.deployment) == (scale, appearance, idiom, deployment) && o == opaque && g == gray && (gamut == 0 || i.extended.is_some())
                 })
                 .collect();

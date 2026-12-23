@@ -341,7 +341,13 @@ impl Resources {
 pub struct Fill {
     pub path: Vec<crate::cgraster::Element>,
     pub even_odd: bool,
-    pub colour: [u8; 3],
+    /// Premultiplied.
+    pub colour: [u8; 4],
+    /// Painted with this instead of the colour, in pixels.
+    pub gradient: Option<crate::gradient::Gradient>,
+    /// Instead of the path: fills drawn apart, then over what is there with
+    /// this opacity.
+    pub layer: Option<(Vec<Fill>, u8)>,
 }
 
 struct Writer {
@@ -525,7 +531,7 @@ impl Writer {
                 }
             }
         }
-        fills.push(Fill { path: elements, even_odd: op == "f*", colour });
+        fills.push(Fill { path: elements, even_odd: op == "f*", colour: [colour[0], colour[1], colour[2], 255], gradient: None, layer: None });
     }
 
     fn paint(&mut self, state: &State, path: &[Segment], op: &str) {

@@ -1,0 +1,4 @@
+<svg width="42" height="63" viewBox="0 0 42 63" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g opacity=".7"><path d="M4.2 50.4L21 6.3L37.8 44.1Z" fill="#CCD94A"/><g opacity=".35"><circle cx="21" cy="31.5" r="16.8" fill="#C1C472"/><rect x="8.4" y="9.45" width="25.2" height="40.95" fill="url(#g)"/></g></g>
+<defs><linearGradient id="g" x1="33.1609" y1="56.8271" x2="41.6031" y2="43.5424" gradientUnits="userSpaceOnUse"><stop stop-color="white" stop-opacity="0.4411"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient></defs>
+</svg>
