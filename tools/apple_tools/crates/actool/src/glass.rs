@@ -697,11 +697,11 @@ impl Glass<'_> {
             // (Overcast) is what the first step rounds off
             let t = t[y * s + x].map(h);
             let k = h(0.5 * self.shadow_opacity);
-            let q = (f(k * t[3]) * 1024.0).round() / 1024.0;
+            let q = (f(k * t[3]) * 1024.0).round_ties_even() / 1024.0;
             c = [0, 1, 2].map(|j| h(h(c[j] - q) + h(k * t[j])));
         } else if self.shadow_opacity > 0.0 {
             let a = self.shadow[y * s + x] as f64;
-            let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round() / 1024.0;
+            let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round_ties_even() / 1024.0;
             c = c.map(|v| h(v - q));
         }
         let fw = self.field.width();

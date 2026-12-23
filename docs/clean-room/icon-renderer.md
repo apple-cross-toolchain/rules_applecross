@@ -692,7 +692,8 @@ same rules (curves flattened for the size, rectangles analytic or not), into an
 X lying at (X + 16) 15/64. The tile is blurred across, then down, stored in 8
 bits after each, by six bilinear taps a side: a Gaussian of 5.25 texels, two
 texels a tap, the first tap taken on both sides of the texel itself (offset
-0.6626). It is read back bilinearly at (x + 0.5) 15/64.
+0.6626). It is read back at (x + 0.5) 15/64, through a quadratic B-spline (see
+the last section).
 
 - A neutral shadow subtracts q = round(1024 H(0.1 o) H(a)) / 1024. No other
   step size, nor none, fits.
@@ -959,8 +960,7 @@ ramps, not outlines filled by area.
 - The curves of a stroke with flat or square ends are flattened by the rule for
   curves, a quadratic being made a cubic first. The number of pieces is that of
   the curve at the canvas's scale but not turned. Those of a stroke with round
-  ends still fit best as fine chords (GitHubDrive: 1749 pixels more than one
-  level off against 2410).
+  ends take more pieces (see the last section).
 - A butt end is cut square to the curve itself. A square end is square to the
   last chord and goes on along it.
 - One straight line keeps the ramp of an analytic shape where it isn't turned;
@@ -1017,7 +1017,7 @@ Not established:
   coloured ones and the translucent ones;
 - the outermost pixels of a straight line's four corners at some widths, up to 16
   percent of the coverage off;
-- a round-ended stroke with mitred or bevelled corners, drawn with fine chords;
+- a round-ended stroke with mitred or bevelled corners;
 - where a dash crosses the seam of a closed path, and the light about the dashes
   of Issues' ring.
 
@@ -1062,3 +1062,56 @@ Not established:
   gamut, one channel of each off by about a tenth of a level;
 - the red of Storybook's dark automatic background, a level under in 6% of its
   pixels.
+
+## The shadow's tile read back, and round-ended curves (2026-12-23)
+
+From Xcode's images of probes of our own made the same day (one rectangle, or
+GitHubDrive's branch, on a mid grey, glass off, with a neutral or a layer-colour
+shadow). A layer-colour shadow shows a level of its tile five times as strongly
+as a neutral one. Beside a long straight edge a column of pixels has one shadow
+colour and a hundred different dithers, which leave a single choice of the four
+8-bit numbers in most columns; so the shadow's image can be read off exactly,
+and compared with what each way of reading the tile back would give.
+
+- **The tile is read back through a quadratic B-spline**, not bilinearly: the
+  weights of the nearest texel and its two neighbours, f of the way across it,
+  are (1 - f)^2 / 2, 3/4 - (f - 1/2)^2 and f^2 / 2, on each axis. Bilinear
+  reading fell short by 0.1 of the ramp's second difference at a texel's centre
+  and by nothing half way between two, which is that filter's excess. Averages
+  of a box from 0.4 to 0.7 of a texel were tried: 0.5, the B-spline, is best in
+  all five documents. Of 301 columns read off, 21 still differ, most
+  within 0.035 of a tie. How Xcode takes the samples can't be told from this.
+- **The blur's taps** are read at 256ths of a texel, into halves; their sum is
+  kept in more precision than a half. Every stage (the tile drawn, blurred
+  across, blurred down, and the shadow's image) is stored in 8 bits: leaving any
+  of the four unrounded is worse.
+- **The colour is divided by its alpha in halves**, converted, and multiplied
+  back in halves.
+- **q, the 1024ths a shadow takes away, rounds ties to even**: at alphas of 61,
+  65 and 68 of 255 the products are ties exactly, and no other choice of texels
+  fits those columns.
+- **The curves of a stroke with round ends** are flattened too, by the rule for
+  curves with a tolerance of 0.08 of a pixel in place of 0.25: n =
+  ceil(sqrt(0.75 m / 0.08)) for a cubic. The displacement of the edge along
+  GitHubDrive's branch shows the chords, up to 0.03 of a pixel inside the curve.
+  57 chords leave none (under 0.003 anywhere), and 56 and 58 seven times as many
+  edge pixels more than one level off, or more; the shadow's tile takes 28.
+  Those two bound the tolerance to 0.0786 to 0.0814.
+
+| | Before: exact, over one level | After |
+|---|---|---|
+| probe: purple rectangle, whole opacity | 98.79, 129 | 99.54, 32 |
+| probe: red rectangle, whole opacity | 98.62, 1772 | 99.56, 1260 |
+| probe: grey rectangle, whole opacity | 99.10, 50 | 99.68, 10 |
+| GitHubDrive, Any | 98.11, 1749 | 99.10, 870 |
+| GitHubDrive, Dark | 97.57, 680 | 98.61, 399 |
+| GitHubDrive, Tintable | 99.57, 372 | 99.62, 195 |
+
+Every other document with a shadow gains a little, a neutral one being read the
+same way: over the corpus the pixels more than one level off go from 45,123 to
+42,693.
+
+Not established:
+
+- whether the 0.08 depends on the stroke's width (only one of 63 was measured);
+- the last hundredths of a level of the reading back, which decide ties.

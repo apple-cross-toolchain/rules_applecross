@@ -282,38 +282,42 @@ pub fn shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<u8> {
 /// The layer-colour shadow: the same blur of the layers' own colours, as premultiplied RGBA. The tile holds Display P3 and is taken
 /// back to sRGB as it is read, so its 8 bits leave each channel its own noise, but for greys'.
 pub fn colour_shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<[f64; 4]> {
+    use crate::glass::h;
     // a colour is converted without its alpha
-    let straight = |t: [f64; 4], convert: fn([f64; 3]) -> [f64; 3]| match t {
-        [_, _, _, 0.0] => [0.0; 4],
-        [r, g, b, a] => {
-            let [r, g, b] = convert([r / a, g / a, b / a]);
-            [r * a, g * a, b * a, a]
-        }
+    let tile = |[r, g, b, a]: [f64; 4]| {
+        let [r, g, b] = if a > 0.0 { to_p3([r / a, g / a, b / a]) } else { [0.0; 3] };
+        [r * a, g * a, b * a, a]
     };
-    blurred(layers, size, |t| straight(t, to_p3)).into_iter().map(|t| straight(t.map(|v| v as f64 / 255.0), from_p3)).collect()
+    let back = |t: [u8; 4]| {
+        let [r, g, b, a] = t.map(|v| h(v as f64 / 255.0));
+        let [r, g, b] = if a > 0.0 { from_p3([h(r / a), h(g / a), h(b / a)]) } else { [0.0; 3] };
+        [h(r * a), h(g * a), h(b * a), a]
+    };
+    blurred(layers, size, tile).into_iter().map(back).collect()
 }
 
-/// The layers' tiles, each drawn as a layer's raster is, blurred across then down, and read back bilinearly over one another:
-/// what `take` keeps of a texel, premultiplied, the last of it alpha. Every step is stored in 8 bits.
+/// The layers' tiles, each drawn as a layer's raster is, blurred across then down, and read back over one another through a
+/// quadratic B-spline: what `take` keeps of a texel, premultiplied, the last of it alpha. Every step is stored in 8 bits.
 fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([f64; 4]) -> [f64; N]) -> Vec<[u8; N]> {
     const R: usize = SHADOW_REACH;
-    // the tile's texel (0, 0) with room for the blur about it
+    // the tile's texel (0, 0) with room for the blur about it, an even number: edges are smoothed by quads of the tile
     const EDGE: usize = R + 3;
     let n = (size as f64 * SHADOW_SCALE).ceil() as usize + 2 * EDGE;
-    let mut kernel = [0.0; 2 * R + 1];
-    for (at, w) in SHADOW_TAPS {
-        for (i, w) in [(at as usize, w * (1.0 - at.fract())), (at as usize + 1, w * at.fract())] {
-            kernel[R + i] += w;
-            kernel[R - i] += w;
-        }
-    }
     let round = |v: f64| v.round().clamp(0.0, 255.0) as u8;
     let blur = |t: &[[u8; N]], step: usize| -> Vec<[u8; N]> {
         let mut out = vec![[0; N]; n * n];
         for y in R..n - R {
             for x in R..n - R {
                 let o = y * n + x;
-                out[o] = std::array::from_fn(|c| round((0..=2 * R).map(|i| kernel[i] * t[o + i * step - R * step][c] as f64).sum()));
+                out[o] = std::array::from_fn(|c| {
+                    // a tap is read between two texels, by 256ths, into a half
+                    let tap = |near: usize, far: usize, f: f64| crate::glass::h((t[near][c] as f64 * (1.0 - f) + t[far][c] as f64 * f) / 255.0);
+                    let sum: f64 = SHADOW_TAPS.iter().map(|(at, w)| {
+                        let (i, f) = (*at as usize, (at.fract() * 256.0).round() / 256.0);
+                        w * (tap(o + i * step, o + (i + 1) * step, f) + tap(o - i * step, o - (i + 1) * step, f))
+                    }).sum();
+                    round(255.0 * sum)
+                });
             }
         }
         out
@@ -326,23 +330,21 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([
             .map(|t| take([0, 2, 4, 6].map(|i| half_to_f64(u16::from_le_bytes([t[i], t[i + 1]])))).map(|v| round(255.0 * v)))
             .collect();
         let tile = blur(&blur(&tile, 1), n);
+        // the nearest texel, and the weights of the one before it, it and the one after
         let place = |p: usize| {
-            let t = (p as f64 + 0.5) * SHADOW_SCALE - 0.5 + EDGE as f64;
-            (t as usize, t.fract())
+            let t = (p as f64 + 0.5) * SHADOW_SCALE + EDGE as f64;
+            let f = t.fract();
+            (t as usize, [0.5 * (1.0 - f) * (1.0 - f), 0.75 - (f - 0.5) * (f - 0.5), 0.5 * f * f])
         };
         for y in 0..size {
-            let (j, g) = place(y);
+            let (j, down) = place(y);
             for x in 0..size {
-                let (i, f) = place(x);
-                let o = j * n + i;
-                let four = [tile[o], tile[o + 1], tile[o + n], tile[o + n + 1]];
-                if four.iter().all(|t| t[N - 1] == 0) {
+                let (i, across) = place(x);
+                let rows = [j - 1, j, j + 1].map(|j| &tile[j * n + i - 1..j * n + i + 2]);
+                if rows.iter().all(|r| r.iter().all(|t| t[N - 1] == 0)) {
                     continue;
                 }
-                let t = std::array::from_fn(|c| {
-                    let v = four.map(|t| t[c] as f64 / 255.0);
-                    (v[0] * (1.0 - f) + v[1] * f) * (1.0 - g) + (v[2] * (1.0 - f) + v[3] * f) * g
-                });
+                let t = std::array::from_fn(|c| rows.iter().zip(down).map(|(r, w)| w * r.iter().zip(across).map(|(t, w)| w * t[c] as f64).sum::<f64>()).sum::<f64>() / 255.0);
                 acc[y * size + x] = over(t, acc[y * size + x]);
             }
         }
