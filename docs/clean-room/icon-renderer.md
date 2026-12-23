@@ -864,8 +864,78 @@ off. The section above has the scores before for most:
 
 Not established:
 
-- where dashes end, and whether their ends are square (Issues' ring);
 - GitHubDrive's coloured shadow, by single levels;
 - the first pixels inside a slanted or curved edge, by single levels;
-- the pass itself on gradients' greys in Tintable, by a level (Storybook,
-  Playground, Applications' cards).
+- the pass itself on gradients' greys in Tintable (since established: see the
+  next section).
+
+## Tintable's image and pass, and dashes (2026-12-23)
+
+Read from Xcode's flattened images of seven documents of our own, glass off, on
+a plain fill: 2500 cells of greys under translucent black and white, of white
+over white and of grey over grey, forty gradients of greys and forty of
+colours, and dashed lines, rings and a curve with flat and with round ends. In
+Any, ours of the five without dashes are exact but for 0.25% of the coloured
+gradients' pixels. This replaces the pass of the earlier sections.
+
+**The image has 8 bits.** In Tintable the shapes, their paints grey, are blended
+in halves into an 8-bit image, each rounded to it before the next. (In the other
+appearances the image holds halves.)
+
+**An opaque texel** becomes the luma of its colour in linear light, encoded
+again: the filter's tables both ways, and
+
+    h(h(0.213 r + 0.072 b) + 0.715 g)
+
+in halves, the weights halves too. Of the weights and orders tried it is the
+only one that gives all 256 greys. (The luma was taken of the encoded colour
+before, which is as good for a grey and wrong for a gradient's dither.)
+
+**A translucent texel** of colour c and alpha a, whole numbers, becomes
+
+    u = min(255, (255 c floor(65536 / a) + 32768) >> 16)
+    grey = (luma(u) a + 127) / 255
+
+What shows the reciprocal: white comes out one level under its alpha for 28
+alphas from 145 to 244 and for none of the other 99 from 128 on, which is where
+255 a floor(65536 / a) falls short. The tables take no part, but for greys of
+178, 190, 213, 219, 231 and 237, a level off.
+
+| Our probe, Tintable | Before | After |
+|---|---|---|
+| greys under black and white | 99.15 | 99.96 |
+| white over white | 74.68 | 99.96 |
+| grey over grey | 92.25 | 98.94 |
+| gradients of greys | 95.76 | 99.46 |
+| gradients of colours | 95.44 | 98.78 |
+
+**Dashes** are distances like other strokes, with the one-pixel ramp. The curve
+is flattened first, by the rule for curves, and the dashes are cut from those
+lines, each end square to its line. Where the piece at a flat end is shorter
+than a pixel the cut is a pixel further out: 0.08 to 0.83 of a pixel do so, 1.05
+does not. Of our dashed probes' pixels 187 and 78 are more than one level off,
+where 12,744 and 12,362 were.
+
+Corpus effect (iOS, every pixel, percent exact and the pixels more than one
+level off), before and after, where it is more than a tenth of a percent:
+
+| Document | Appearance | Before | After |
+|---|---|---|---|
+| Applications | Tintable | 97.5, 3831 | 99.3, 835 |
+| Images | Tintable | 96.7, 3598 | 98.6, 1355 |
+| Issues | Any | 98.7, 2417 | 99.1, 1739 |
+| Issues | Dark | 98.2, 2060 | 98.6, 1596 |
+| Issues | Tintable | 98.8, 1740 | 99.2, 1355 |
+| Playground | Tintable | 96.3, 4279 | 99.2, 849 |
+| Storybook | Tintable | 95.1, 5805 | 98.9, 524 |
+| USBImageImporter | Tintable | 97.4, 1968 | 98.3, 1409 |
+
+The others move by less than 50 pixels either way.
+
+Not established:
+
+- translucent greys of those six values, and the luma of a translucent gradient's
+  dither;
+- where a dash crosses the seam of a closed path;
+- flat ends without dashes, and mitred corners, drawn as tiny-skia's outlines;
+- the light about the dashes of Issues' ring.

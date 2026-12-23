@@ -1678,13 +1678,14 @@ impl Document {
         let size = CANVAS as usize;
         let flat = flat == Some(true);
         // a scaled raster's dither starts a texel earlier on each axis (Printer in Dark: 90.6% exact against 68.5%)
-        let raster = crate::pathraster::raster(&polys, (x0, y0, w, h), if scaled { (31, 31) } else { (0, 0) });
+        let draw = if appearance == Appearance::Tinted { crate::pathraster::grey_raster } else { crate::pathraster::raster };
+        let raster = draw(&polys, (x0, y0, w, h), if scaled { (31, 31) } else { (0, 0) });
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
             rows,
             width: w,
             height: h,
-            raster: if appearance == Appearance::Tinted { crate::pathraster::greys(raster) } else { raster },
+            raster,
             // combined lighting lights the layers as one shape
             field: if look.lighting == 2 { crate::derived::group_field(&shapes, size) } else { crate::derived::field(&shapes.concat(), size) },
             shadow: crate::derived::shadow(&tiles, size),

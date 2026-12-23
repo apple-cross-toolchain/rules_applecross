@@ -78,12 +78,16 @@ pub struct Primitive {
     pub pen: Option<f64>,
 }
 
+/// A line through points and its bounds (x0, y0, x1, y1).
+type Line = (Vec<(f64, f64)>, (f64, f64, f64, f64));
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// An ellipse, or with corner radii a rectangle, by its centre and half its width and height.
     Box { centre: (f64, f64), half: (f64, f64), corner: Option<(f64, f64)> },
-    /// Lines through points, round at their ends and joints.
-    Lines(Vec<Vec<(f64, f64)>>),
+    /// Lines through points, each with its bounds, round at their joints and, unless `flat`, their ends. `ramp`: the edge's ramp is a pixel wide
+    /// whatever its direction, that of a stroke of several segments, curves or dashes.
+    Lines { lines: Vec<Line>, flat: bool, ramp: bool },
 }
 
 impl Primitive {
@@ -99,16 +103,31 @@ impl Primitive {
         let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         let (centre, half, corner) = match &self.shape {
             Shape::Box { centre, half, corner } => (centre, half, corner),
-            Shape::Lines(lines) => {
-                let to = |a: (f64, f64), b: (f64, f64)| {
+            Shape::Lines { lines, flat, ramp } => {
+                let pen = self.pen.unwrap_or(0.0) / 2.0;
+                // a line whose bounds are further than its edge's ramp reaches covers nothing here
+                let pixel = m[0].hypot(m[1]);
+                let reach = pen + if *ramp { 2.0 * pixel } else { f64::INFINITY };
+                let near = |(_, b): &&Line| x > b.0 - reach && y > b.1 - reach && x < b.2 + reach && y < b.3 + reach;
+                // the distance to one segment, and the room to a flat end: a line's end segments go on past it, so that the nearest
+                // segment tells which
+                let to = |a: (f64, f64), b: (f64, f64), first: bool, last: bool| {
                     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                     // a line of no length is a dot
-                    let l2 = dx * dx + dy * dy;
-                    let t = if l2 > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                    (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
+                    let l = dx.hypot(dy);
+                    let (ux, uy) = if l > 0.0 { (dx / l, dy / l) } else { (0.0, 0.0) };
+                    let along = (x - a.0) * ux + (y - a.1) * uy;
+                    let t = along.clamp(if first { f64::NEG_INFINITY } else { 0.0 }, if last { f64::INFINITY } else { l });
+                    // an end piece shorter than a pixel is cut a pixel further out
+                    let out = if l < pixel { pixel } else { 0.0 };
+                    let room = (if first { along } else { f64::INFINITY }).min(if last { l - along } else { f64::INFINITY }) + out;
+                    ((x - a.0 - t * ux).hypot(y - a.1 - t * uy), room)
                 };
-                let near = lines.iter().flat_map(|l| l.windows(2)).map(|w| to(w[0], w[1])).fold(f64::INFINITY, f64::min);
-                return self.pen.unwrap_or(0.0) / 2.0 - near;
+                let depth = |(l, _): &Line| {
+                    let near = (1..l.len()).map(|i| to(l[i - 1], l[i], *flat && i == 1, *flat && i + 1 == l.len())).fold((f64::INFINITY, 0.0), |a, b| if b.0 < a.0 { b } else { a });
+                    (pen - near.0).min(near.1)
+                };
+                return lines.iter().filter(near).map(depth).fold(f64::NEG_INFINITY, f64::max);
             }
         };
         let (px, py) = ((x - centre.0).abs(), (y - centre.1).abs());
@@ -137,9 +156,8 @@ impl Primitive {
     fn coverage(&self, x: usize, y: usize, origin: (i32, i32)) -> f64 {
         let at = |x: usize, y: usize| self.distance(origin.0 as f64 + x as f64 + 0.5, origin.1 as f64 + y as f64 + 0.5);
         let d = at(x, y);
-        // the ramp of a stroke of several segments is a pixel wide whatever its direction
         let width = match &self.shape {
-            Shape::Lines(l) if l.len() != 1 || l[0].len() != 2 => self.inverse[0].hypot(self.inverse[1]),
+            Shape::Lines { ramp: true, .. } => self.inverse[0].hypot(self.inverse[1]),
             _ => (at(x | 1, y) - at(x & !1, y)).abs() + (at(x, y | 1) - at(x, y & !1)).abs(),
         };
         let t = if width > 0.0 { (d / width + 0.5).clamp(0.0, 1.0) } else { (d > 0.0) as u8 as f64 };
@@ -392,6 +410,11 @@ fn selected(rings: &[Vec<(f64, f64)>], ox: i32, oy: i32, w: usize, h: usize) -> 
 /// The raster of the polygons, drawn in order, as RGBA16F premultiplied texels of the texture rectangle `rect`; a gradient's
 /// dither is read `dither` texels on.
 pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize)) -> Vec<u8> {
+    draw(polys, rect, dither, |v| v).iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
+}
+
+/// `raster`, each shape blended into an image that keeps its texels as `kept` gives them.
+fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize), kept: impl Fn(f64) -> f64) -> Vec<f64> {
     let (ox, oy, w, hh) = rect;
     let mut out = vec![0.0f64; w * hh * 4];
     for p in polys {
@@ -439,36 +462,26 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
                 let o = (y * w + x) * 4;
                 let under = h(1.0 - a);
                 for k in 0..4 {
-                    out[o + k] = h(src[k] + out[o + k] * under);
+                    out[o + k] = kept(h(src[k] + out[o + k] * under));
                 }
             }
         }
     }
-    out.iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
+    out
 }
 
-/// Tintable's conversion of a layer raster: each texel (premultiplied, its gradients' dither in it) made 8-bit and its colour
-/// replaced by its grey (`glass::grey`). Dithering before the 8-bit step is why a dark grey follows the green noise alone.
-pub fn greys(mut raster: Vec<u8>) -> Vec<u8> {
-    let q = |v: f64| (v * 255.0).round() / 255.0;
-    let mut seen = HashMap::new();
-    for p in raster.chunks_exact_mut(8) {
-        let v = [0, 2, 4, 6].map(|i| u16::from_le_bytes([p[i], p[i + 1]]));
-        if v[3] == 0 {
-            continue;
-        }
-        let texel: [u8; 8] = *seen.entry(v).or_insert_with(|| {
-            let c = v.map(|b| q(crate::colour::half_to_f64(b)));
-            let g = crate::glass::grey([c[0], c[1], c[2]]);
-            let mut texel = [0; 8];
-            for (o, v) in texel.chunks_exact_mut(2).zip([g, g, g, c[3]]) {
-                o.copy_from_slice(&to_half(v).to_le_bytes());
-            }
-            texel
-        });
-        p.copy_from_slice(&texel);
+/// `raster` in Tintable: the shapes, their paints made grey (`make_grey`), are blended into an 8-bit image, whose texels then
+/// become greys (`glass::grey`). Dithering before the 8 bits is why a dark grey follows the green noise alone.
+pub fn grey_raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize)) -> Vec<u8> {
+    let image = draw(polys, rect, dither, |v| h((v * 255.0).round() / 255.0));
+    let mut out = Vec::with_capacity(image.len() * 2);
+    let half = |v: u8| to_half(v as f64 / 255.0).to_le_bytes();
+    for t in image.chunks_exact(4) {
+        let c = [0, 1, 2, 3].map(|k| (t[k] * 255.0).round() as u8);
+        let g = half(crate::glass::grey(c));
+        out.extend([g, g, g, half(c[3])].concat());
     }
-    raster
+    out
 }
 
 /// The polygons of an SVG's fills and strokes (plain colours or gradients), each point placed by `at` from the SVG's user
@@ -601,14 +614,47 @@ fn rectangle(path: &usvg::tiny_skia_path::Path) -> bool {
     (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) || (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
 }
 
-/// The primitive a path's stroke is, round at its ends and joints: the distance to its centre line, curves as fine chords.
-fn line(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive> {
-    if stroke.linecap() != usvg::LineCap::Round || stroke.linejoin() != usvg::LineJoin::Round && path.segments().count() > 2 {
+/// The primitive a path's stroke is: the distance to its centre line, curves as fine chords, or to each of its dashes, cut from
+/// the line as the canvas's curves are flattened. Flat ends are measured on dashes alone, and only round or smooth joints.
+fn line(path: &usvg::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive> {
+    let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
+    let dashes = match &stroke.to_tiny_skia().dash {
+        Some(d) => {
+            let m = &inverse;
+            let mut flattened = usvg::tiny_skia_path::PathBuilder::new();
+            for line in chords(path.data(), map, false) {
+                for (i, (x, y)) in line.iter().enumerate() {
+                    let (x, y) = ((m[0] * x + m[2] * y + m[4]) as f32, (m[1] * x + m[3] * y + m[5]) as f32);
+                    if i == 0 { flattened.move_to(x, y) } else { flattened.line_to(x, y) }
+                }
+            }
+            Some(flattened.finish()?.dash(d, 1.0)?)
+        }
+        None => None,
+    };
+    let flat = match stroke.linecap() {
+        usvg::LineCap::Round => false,
+        usvg::LineCap::Butt if dashes.is_some() => true,
+        _ => return None,
+    };
+    let of = |p: &usvg::tiny_skia_path::Path| chords(p, &|p| (p.x as f64, p.y as f64), true);
+    let centre = of(path.data());
+    if stroke.linejoin() != usvg::LineJoin::Round && !centre.iter().all(|l| smooth(l)) {
         return None;
     }
-    let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
-    let lines = chords(path, &|p| (p.x as f64, p.y as f64), true);
-    Some(Primitive { inverse, shape: Shape::Lines(lines), pen: Some(stroke.width().get() as f64) })
+    let ramp = dashes.is_some() || centre.len() != 1 || centre[0].len() != 2;
+    let lines = dashes.as_ref().map_or(centre, of).into_iter().map(|l| {
+        let bounds = extent_of(std::slice::from_ref(&l));
+        (l, bounds)
+    }).collect();
+    let shape = Shape::Lines { lines, flat, ramp };
+    Some(Primitive { inverse, shape, pen: Some(stroke.width().get() as f64) })
+}
+
+/// Whether a line turns by less than 0.2 radians at every point.
+fn smooth(line: &[(f64, f64)]) -> bool {
+    let steps: Vec<(f64, f64)> = line.windows(2).map(|w| (w[1].0 - w[0].0, w[1].1 - w[0].1)).filter(|d| *d != (0.0, 0.0)).collect();
+    steps.windows(2).all(|w| (w[0].0 * w[1].1 - w[0].1 * w[1].0).atan2(w[0].0 * w[1].0 + w[0].1 * w[1].1).abs() < 0.2)
 }
 
 /// The inverse of an affine map, read off three points.
@@ -653,9 +699,12 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
                 let stroke = |s: &usvg::Stroke| -> Result<Polygon, String> {
-                    let own = shape.clone().map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
-                    let ring = own.or_else(|| line(p.data(), s, &map)).filter(|_| s.dasharray().is_none());
-                    Ok(polygon(&stroke_outline(p, s)?, false, ring))
+                    let own = shape.clone().filter(|_| s.dasharray().is_none()).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
+                    let ring = own.or_else(|| line(p, s, &map));
+                    let outline = stroke_outline(p, s)?;
+                    let drawn = polygon(&outline, false, ring);
+                    // dashes have too many points to measure a field from their fine outlines
+                    Ok(if s.dasharray().is_some() { Polygon { rings: rings(&outline, &map, false), ..drawn } } else { drawn })
                 };
                 if reading.shapes {
                     out.push(polygon(p.data(), p.fill().is_some_and(even_odd), shape.clone()));
@@ -988,7 +1037,7 @@ mod tests {
     #[test]
     fn degenerate_shapes() {
         let inverse = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        let dot = Primitive { inverse, shape: Shape::Lines(vec![vec![(8.0, 8.0), (8.0, 8.0)]]), pen: Some(6.0) };
+        let dot = Primitive { inverse, shape: Shape::Lines { lines: vec![(vec![(8.0, 8.0), (8.0, 8.0)], (8.0, 8.0, 8.0, 8.0))], flat: false, ramp: false }, pen: Some(6.0) };
         assert_eq!((dot.distance(8.0, 8.0), dot.distance(8.0, 12.0)), (3.0, -1.0));
         assert_eq!((dot.coverage(8, 8, (0, 0)), dot.coverage(14, 8, (0, 0))), (1.0, 0.0));
         let flat = Primitive { inverse, shape: Shape::Box { centre: (8.0, 8.0), half: (4.0, 0.0), corner: None }, pen: None };
@@ -1008,5 +1057,21 @@ mod tests {
         assert_eq!((alpha(&plain, 1), alpha(&plain, 4)), (0.75, 1.0));
         assert!((alpha(&filled, 1) - 0.75 * 0.84375).abs() < 1e-3);
         assert_eq!(alpha(&filled, 4), 1.0);
+    }
+
+    /// Dashes are distances: a flat end at 0.9 of a pixel covers smoothstep(0.9) of it, and one whose last piece is shorter than a
+    /// pixel is cut a pixel further out (Xcode's images of our dashed lines and ring).
+    #[test]
+    fn dashes_are_distances() {
+        let read = |body: &str| svg_polygons(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 60 40">{body}</svg>"#).as_bytes(), &|x, y| (x, y)).unwrap();
+        let alpha = |body: &str, x: usize, y: usize| {
+            let t = &raster(&read(body), (0, 0, 60, 40), (0, 0))[(y * 60 + x) * 8 + 6..];
+            crate::colour::half_to_f64(u16::from_le_bytes([t[0], t[1]]))
+        };
+        let line = r##"<path d="M10 20H50" fill="none" stroke="#000" stroke-width="10" stroke-dasharray="6.9 5"/>"##;
+        assert_eq!((alpha(line, 15, 20), alpha(line, 17, 20)), (1.0, 0.0));
+        assert!((alpha(line, 16, 20) - 0.972).abs() < 0.001);
+        let bent = r##"<path d="M10 20H16.5V21" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round" stroke-dasharray="7 9"/>"##;
+        assert_eq!(alpha(bent, 16, 20), 1.0);
     }
 }
