@@ -184,8 +184,8 @@ Open rounding items, each with its structure known and its last ulp not:
 The landing rule asks for a real document's sidecar byte for byte. Nothing
 reaches it yet; this is what does and does not. Logan's decision of
 2026-12-06: the renderer ships behind `--config=relax_actool_icon_composer`
-as a within-one-level mode (iOS documents of one group of SVG layers over a
-solid fill; strict mode keeps the sidecar and the default does not change),
+as a within-one-level mode (then iOS documents of one group of SVG layers
+over a solid fill; strict mode keeps the sidecar and the default does not change),
 while the byte-exact items below stay open.
 
 ### Byte-exact today, per stage
@@ -314,16 +314,13 @@ infinite slopes for a light colour) that only repeats the end stop. u
 rounded to half and the mix B t + H(A H(1 - t)) fit a captured fill pass
 best (Printer's colour, before dithering to 8 bits: 90.1% of 16-bit values
 exact, 98.8% of the 8-bit image outside the glyph). Dark ignores the colour
-and draws the system-dark gradient (captured). What a light layer's body
-takes from an automatic gradient in Dark is not established: neither stop
-nor the gradient itself fits (61-65% exact), so that case keeps the flat
-renderer.
+and draws the system-dark gradient (captured); what a light layer takes from
+the fill there is under [Groups](#groups-dark-and-tintable-2026-12-22).
 
 Corpus effect (Logan's documents, iOS, every 7th pixel): Printer's Any
 appearance goes from the flat fallback to 90.2% exact, 98.6% within one
 level, its glyph being most of what is left (its tintable appearance, with
-no gradient, scores 94.0%). The other gradient documents still fall back
-for other reasons (more than one group, per-layer glass, lighting).
+no gradient, scores 94.0%).
 
 ## Glass-off layers
 
@@ -343,8 +340,7 @@ Xcode's flattened images of variants of Logan's documents.
   layer raster as an image, premultiplied source-over, then the canvas rims
   and the filter. There are no body, glow or layer-rim draws.
 - The model holds one answer per group: every layer glass or every layer
-  flat. Mixed groups, and flat groups in Dark and Tintable (not captured),
-  keep the flat renderer.
+  flat. Mixed groups keep the flat renderer.
 
 Two smaller rules came out of the same work:
 
@@ -366,6 +362,78 @@ moves from the flat fallback (7.8% exact, 35.4% within one) to 86.0% exact,
 99.0% within one. Playground still falls back (a clip path and radial
 gradients).
 
-Not established: Visor's variant with translucency disabled scores only
-79.3% exact on glass layers, so the rule that a disabled group draws as
-0.3 does not hold there.
+## Groups, Dark and Tintable (2026-12-22)
+
+Read black-box from Xcode's flattened images of Logan's documents, of
+variants of them and of small probe documents of our own (colour swatches,
+opacities, two overlapping layers). No captures of the passes were needed
+and no shader code was read; each rule is the one that fits the images.
+
+**Groups.** Groups composite one over another, the last listed first. Each
+draws its shadow, body, glow and layer rims; the canvas rims and the filter
+are drawn once, at the end.
+
+**Several glass layers in a group** (individual lighting). The group has one
+body, drawn from the raster of all its layers, and one distance field, which
+holds at each texel the distance of the topmost layer covering it. The rims,
+glow and body edge all read that field; where it jumps from one layer to
+another, the jump widens the rims' anti-aliasing. Drawing a body per layer
+draws the lower layers twice and does not fit.
+
+**A layer's field shape** is the outline of the union of every path it
+fills, `fill="none"` included, and of its strokes with the dashes cut. The
+shadow mask weighs each layer by its fill opacity. In the raster, a hole's
+edge coverage is subtracted.
+
+**Disabled translucency** draws the body opaque: its weight is the coverage.
+This replaces the earlier reading that a disabled group draws as 0.3 (Visor
+with translucency disabled, Any: 79.3% to 99.0% exact).
+
+**Dark, a light layer taking the fill.** The layer's shapes become opaque.
+An automatic gradient runs over the layer's own rows, not the canvas's, with
+the two stops Any's background uses and a smoothstep of s, where u is the
+position in the layer and s = u / 0.7, or (u - 0.3) / 0.7 for a light colour,
+clamped to [0, 1].
+
+**Scaled artwork's dither** starts one texel earlier on each axis (noise
+offset 31, 31). Printer's Dark: 68.5% to 90.6% exact.
+
+**Tintable greys.** A solid colour becomes the Rec. 709 luma of its filtered
+value, rounded to a whole 255th: 25 of 26 unambiguous swatches, with
+(254, 218, 160) one level off. A gradient's stop becomes its linear-light
+luminance, encoded back to sRGB; Storybook's cover is within 0.3 of a level.
+
+Corpus effect (Logan's documents, iOS, every 7th pixel, exact / within one
+level, percent). Main drew those marked * with the flat fallback, at 0 to 8%
+exact in Any and Dark and 48 to 60% in Tintable:
+
+| Document | Any | Dark | Tintable |
+|---|---|---|---|
+| Applications * | 94.9 / 99.0 | 95.2 / 99.0 | 87.2 / 98.0 |
+| Issues * | 95.3 / 99.1 | 95.6 / 99.2 | 94.9 / 99.1 |
+| Monitor * | 97.0 / 99.4 | 95.4 / 99.4 | 82.8 / 97.5 |
+| Shireworks * | 94.9 / 98.6 | 95.1 / 98.6 | 97.3 / 98.8 |
+| AgentUI * | 97.2 / 99.4 | 95.8 / 99.3 | 95.4 / 99.2 |
+| Printer (Dark *) | 90.6 / 98.7 | 90.6 / 99.1 | 94.0 / 98.8 |
+| Storybook (Dark, Tintable *) | 86.6 / 99.1 | 91.9 / 99.1 | 72.2 / 87.5 |
+| Visor | 97.7 / 99.4 | 96.9 / 99.4 | 98.6 / 99.6 |
+
+Visor's Tintable was 78.8 / 79.0 before the grey rule. No image of the
+corpus scores lower than before.
+
+Not established:
+
+- Tintable greys of gradients near white: Storybook's pages stay about one
+  level off, and account for most of its misses.
+- Applications' and Monitor's Tintable: both scored slightly higher (91.9
+  and 83.3% exact) before solid greys were rounded to 255ths, though the
+  swatches need the rounding.
+- The rims at sharp corners, where Xcode's normals are smoother than ours,
+  and the anti-aliasing of analytic circles.
+- Curve flattening: 64 segments a curve instead of 16 helps some documents,
+  hurts others and costs four times as much, so 16 stays.
+
+Still drawn flat: Overcast (combined lighting, a shadow in the layer's
+colour), GitHubDrive (lighting and specular), Images and USBImageImporter
+(per-layer fill specializations) and Playground (a clip path and radial
+gradients).

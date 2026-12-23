@@ -547,6 +547,19 @@ struct GroupLook {
     position: Position,
 }
 
+/// A group's inputs of the glass composite (`Document::render_glass`).
+struct GlassGroup {
+    origin: (usize, usize),
+    width: usize,
+    height: usize,
+    raster: Vec<u8>,
+    field: Vec<u8>,
+    shadow: Vec<u8>,
+    translucency: f64,
+    shadow_opacity: f64,
+    flat: bool,
+}
+
 struct Group {
     name: String,
     blend: u32,
@@ -1546,27 +1559,15 @@ impl Document {
         Ok(Rgba { width: CANVAS as usize, height: CANVAS as usize, data })
     }
 
-    /// This actool's glass rendering of an appearance (relaxed): the
-    /// document's one group of SVG layers as `glass` models Xcode's
-    /// composite, its inputs derived from the layers' polygons alone
-    /// (`pathraster`, `derived`), its half values made 8-bit as Xcode's
-    /// chain after the GPU does (`output`). None for a document
-    /// outside what the model covers (several groups, PNG layers, hidden or
-    /// translucent layers, layer fills, gradient or Display P3 light fills, a
-    /// dark fill other than the system's, blur, blend modes, combined
-    /// lighting, no specular, a layer-colour shadow, layers beyond the
-    /// canvas), which keeps the flat rendering.
-    pub fn render_glass(&self, appearance: Appearance) -> Result<Option<Rgba>, String> {
-        use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
+    /// One group's inputs of the glass composite; None where the model doesn't cover the group.
+    fn glass_group(&self, g: &Group, appearance: Appearance, fill: Option<([f64; 3], Option<([f64; 3], bool)>)>) -> Result<Option<GlassGroup>, String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
-        let [g] = self.groups.as_slice() else { return Ok(None) };
         let look = &g.looks[k];
         if look.hidden || look.opacity != 1.0 || look.blur != 0.0 || look.lighting != 2 || !look.specular || g.blend != 0 || !matches!(look.shadow_kind, 0 | 3) {
             return Ok(None);
         }
         let swaps = self.swaps_light_layers()?;
-        let mut polys = Vec::new();
-        let mut takes_fill: Option<bool> = None;
+        let (mut layers, mut shapes) = (Vec::new(), Vec::new());
         let mut flat: Option<bool> = None;
         let mut scaled = false;
         // drawn as Icon Composer stacks them: the last listed first
@@ -1576,29 +1577,44 @@ impl Document {
             if ll.hidden || ll.opacity != 1.0 || ll.fill.is_some() || l.blend != 0 || !image.svg {
                 return Ok(None);
             }
-            // every layer of the group glass, or every one flat (drawn as an image; measured in Any only)
-            if flat.is_some_and(|f| f == ll.glass) || (!ll.glass && appearance != Appearance::Light) {
+            // every layer of the group glass, or every one flat (drawn as an image)
+            if flat.is_some_and(|f| f == ll.glass) {
                 return Ok(None);
             }
             flat = Some(!ll.glass);
-            // in dark, a light layer takes the fill's colour (`layered`); the model holds one answer for the group
-            let takes = appearance == Appearance::Dark && image.light && swaps && !ll.opacity_for_appearance;
-            if takes_fill.is_some_and(|t| t != takes) {
-                return Ok(None);
-            }
-            takes_fill = Some(takes);
             let r = rect(image.width, image.height, look.position, ll.position)?;
             scaled |= look.position.scale * ll.position.scale != 1.0;
             let tree = usvg::Tree::from_data(&image.data, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
             let (tw, th) = (tree.size().width() as f64, tree.size().height() as f64);
             let at = |x: f64, y: f64| (r.0 as f64 + x * r.2 as f64 / tw, r.1 as f64 + y * r.3 as f64 / th);
-            let Ok(layer) = crate::pathraster::svg_polygons(&image.data, &at) else { return Ok(None) };
-            // translucent fills are measured on flat layers only
-            if ll.glass && layer.iter().any(|p| p.opacity != 1.0) {
-                return Ok(None);
+            let Ok(mut layer) = crate::pathraster::svg_polygons(&image.data, &at) else { return Ok(None) };
+            // in dark, a light layer takes the fill's colour (`layered`), an automatic gradient's eased over the layer's own rows,
+            // its shapes opaque; tintable draws the layer's greys
+            if appearance == Appearance::Dark && image.light && swaps && !ll.opacity_for_appearance {
+                let Some((top, gradient)) = fill else { return Ok(None) };
+                let ys = layer.iter().flat_map(|p| p.rings.iter().flatten()).map(|q| q.1);
+                let (y0, y1) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), y| (a.min(y), b.max(y)));
+                for p in &mut layer {
+                    p.colour = top;
+                    p.opacity = 1.0;
+                    p.gradient = gradient.map(|(bottom, light)| {
+                        let h = y1 - y0;
+                        let rows = if light { (y0 + 0.3 * h, y1) } else { (y0, y0 + 0.7 * h) };
+                        crate::pathraster::eased(rows, top, bottom)
+                    });
+                }
+            } else if appearance == Appearance::Tinted {
+                for p in &mut layer {
+                    p.colour = [crate::glass::grey(p.colour); 3];
+                    for (_, c) in p.gradient.iter_mut().flat_map(|g| &mut g.stops) {
+                        *c = [crate::glass::grey_stop(*c); 3];
+                    }
+                }
             }
-            polys.extend(layer);
+            layers.push(layer);
+            shapes.push(crate::pathraster::svg_shapes(&image.data, &at)?);
         }
+        let polys: Vec<_> = layers.iter().flatten().cloned().collect();
         // the layer rect Xcode draws the group's raster in: the union's bounds on whole pixels (Visor's 204,204,616,624).
         // A scaled layer gets one pixel more on each axis, placed about a centre half a pixel up and left (the 600-px disc
         // at 0.6, 0.8 and 1.2: rasters of 361, 481 and 721 px at 331..692 x 451..812, 271..752, 151..872; the body draw's
@@ -1623,6 +1639,35 @@ impl Document {
             return Ok(None);
         }
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        let size = CANVAS as usize;
+        let flat = flat == Some(true);
+        Ok(Some(GlassGroup {
+            origin: (x0 as usize, y0 as usize),
+            width: w,
+            height: h,
+            // a scaled raster's dither starts a texel earlier on each axis (Printer in Dark: 90.6% exact against 68.5%)
+            raster: crate::pathraster::raster(&polys, (x0, y0, w, h), if scaled { (31, 31) } else { (0, 0) }),
+            field: crate::derived::group_field(&layers, &shapes, size),
+            shadow: crate::derived::shadow(&layers, size),
+            translucency: look.translucency as f64,
+            shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
+            flat,
+        }))
+    }
+
+    /// This actool's glass rendering of an appearance (relaxed): the
+    /// document's groups of SVG layers as `glass` models Xcode's composite,
+    /// one over another, their inputs derived from the layers' polygons
+    /// alone (`pathraster`, `derived`), its half values made 8-bit as
+    /// Xcode's chain after the GPU does (`output`). None for a document
+    /// outside what the model covers (PNG layers, hidden or translucent
+    /// layers, layer fills, a light fill that is a gradient of its own or
+    /// Display P3, a dark fill other than the system's, a group part glass
+    /// and part flat, blur, blend modes, combined lighting, no specular, a
+    /// layer-colour shadow, SVG clips and radial gradients, layers beyond
+    /// the canvas), which keeps the flat rendering.
+    pub fn render_glass(&self, appearance: Appearance) -> Result<Option<Rgba>, String> {
+        use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black
         let doc_srgb = |c: &Color| c.rgb().1.map(|v| format!("{v:.5}"));
@@ -1632,61 +1677,69 @@ impl Document {
                 let srgb = doc_srgb(c);
                 Some(glass::stop([srgb[0].as_str(), srgb[1].as_str(), srgb[2].as_str()]))
             }
-            // an automatic gradient in its default orientation: Any's background; what a light layer's body takes
-            // from it in dark is not established
-            Fill::Automatic(c, o) if c.space != 3 && *o == Orientation::default() && takes_fill != Some(true) => {
+            // an automatic gradient in its default orientation
+            Fill::Automatic(c, o) if c.space != 3 && *o == Orientation::default() => {
                 let srgb = doc_srgb(c);
                 let (top, bottom, light) = glass::automatic_stops([srgb[0].as_str(), srgb[1].as_str(), srgb[2].as_str()]);
-                if appearance == Appearance::Light {
-                    gradient = Some((bottom, light));
-                }
+                gradient = Some((bottom, light));
                 Some(top)
             }
             _ => None,
         };
+        let takes = light_stops.map(|top| (top, gradient));
+        // the lowest group first, each drawn over the one before
+        let mut groups = Vec::new();
+        for g in self.groups.iter().rev() {
+            match self.glass_group(g, appearance, takes)? {
+                Some(g) => groups.push(g),
+                None => return Ok(None),
+            }
+        }
+        if groups.is_empty() {
+            return Ok(None);
+        }
         let stops = match appearance {
             Appearance::Light => match light_stops {
                 Some(s) => s,
                 None => return Ok(None),
             },
-            Appearance::Dark => match (&self.dark_fill, takes_fill, light_stops) {
-                (Fill::SystemDark, Some(true), None) | (Fill::SystemDark, None, _) => return Ok(None),
-                (Fill::SystemDark, _, s) => s.unwrap_or([0.0; 3]),
-                _ => return Ok(None),
-            },
+            Appearance::Dark if matches!(self.dark_fill, Fill::SystemDark) => [0.0; 3],
+            Appearance::Dark => return Ok(None),
             Appearance::Tinted => [0.0; 3],
         };
         let size = CANVAS as usize;
-        let raster = crate::pathraster::raster(&polys, (x0, y0, w, h));
-        let field = crate::derived::field(&polys, size);
-        let shadow = crate::derived::shadow(&polys, size);
         let fields = IosFields::load();
-        let glass = Glass {
-            appearance: match appearance {
-                Appearance::Light => glass::Appearance::Any,
-                Appearance::Dark => glass::Appearance::Dark,
-                Appearance::Tinted => glass::Appearance::Tintable,
-            },
-            // disabled, translucency draws as 0.3 (the tile constants of a disabled group are those of 0.3)
-            body: BodyWeight::Formula { translucency: if look.translucency > 0.0 { look.translucency as f64 } else { 0.3 }, y0_doc: y0 as f64, h_doc: h as f64 },
-            shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
-            dark_takes_fill: takes_fill.unwrap_or(false),
-            // Any over a dark solid fill draws Dark's hairline in the pass: dark by the background rule of `layered`. An
-            // automatic gradient draws none however dark (Storybook, and Visor's document with its fill made automatic:
-            // 97.1% exact without against 96.1% with); glass off and translucency disabled keep it (Visor's variants)
-            dark_fill: appearance == Appearance::Light && matches!(self.fill, Fill::Solid(_)) && !self.fill.is_light_background()?,
-            canvas: size,
-            tex: size,
-            layer: HalfImage { width: w, height: h, data: &raster },
-            layer_origin: (x0 as usize, y0 as usize),
-            field: Field::Half(HalfImage { width: size + 2, height: size + 2, data: &field }),
-            shadow: &shadow,
-            stops,
-            gradient,
-            flat: flat == Some(true),
-            rim: RimParams::standard(size),
-            canvas_rims: CanvasRims::Fields(&fields),
-        };
+        // Any over a dark solid fill draws Dark's hairline in the pass: dark by the background rule of `layered`. An
+        // automatic gradient draws none however dark (Storybook, and Visor's document with its fill made automatic:
+        // 97.1% exact without against 96.1% with); glass off and translucency disabled keep it (Visor's variants)
+        let dark_fill = appearance == Appearance::Light && matches!(self.fill, Fill::Solid(_)) && !self.fill.is_light_background()?;
+        let mut glass: Option<Glass> = None;
+        for g in &groups {
+            glass = Some(Glass {
+                appearance: match appearance {
+                    Appearance::Light => glass::Appearance::Any,
+                    Appearance::Dark => glass::Appearance::Dark,
+                    Appearance::Tinted => glass::Appearance::Tintable,
+                },
+                body: BodyWeight::Formula { translucency: g.translucency, y0_doc: g.origin.1 as f64, h_doc: g.height as f64 },
+                shadow_opacity: g.shadow_opacity,
+                dark_takes_fill: false,
+                dark_fill,
+                canvas: size,
+                tex: size,
+                layer: HalfImage { width: g.width, height: g.height, data: &g.raster },
+                layer_origin: g.origin,
+                field: Field::Half(HalfImage { width: size + 2, height: size + 2, data: &g.field }),
+                shadow: &g.shadow,
+                stops,
+                gradient: gradient.filter(|_| appearance == Appearance::Light),
+                flat: g.flat,
+                below: glass.take().map(Box::new),
+                rim: RimParams::standard(size),
+                canvas_rims: CanvasRims::Fields(&fields),
+            });
+        }
+        let glass = glass.unwrap();
         // the 8-bit image as Xcode makes it from the composite: Display P3 16-bit, sRGB 16-bit, ordered dither
         let output = crate::output::Output::load();
         let mut data = Vec::with_capacity(size * size * 4);

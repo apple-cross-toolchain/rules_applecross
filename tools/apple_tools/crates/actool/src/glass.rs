@@ -65,6 +65,20 @@ pub fn filter_any(x: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], p)))
 }
 
+/// The grey Tintable draws a layer's colour in: the Rec. 709 luma of the filtered components, a whole number of 255ths (25 of 26
+/// swatches; docs/clean-room/icon-renderer.md).
+pub fn grey(c: [f64; 3]) -> f64 {
+    let c = filter_any(c.map(h));
+    ((0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * 255.0).round() / 255.0
+}
+
+/// The grey Tintable draws a gradient's stop in: the relative luminance, in linear light, back in the sRGB curve (Storybook).
+pub fn grey_stop(c: [f64; 3]) -> f64 {
+    let dec = |v: f64| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let l = 0.2126 * dec(c[0]) + 0.7152 * dec(c[1]) + 0.0722 * dec(c[2]);
+    if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
+}
+
 /// The document's colour component (as written, e.g. "0.80000") kept to 3 decimals, half up, as f32.
 fn q3(s: &str) -> f64 {
     let (neg, s) = match s.strip_prefix('-') {
@@ -375,7 +389,7 @@ pub enum CanvasRims<'a> {
 pub enum BodyWeight {
     /// The rows measured on the 1024 iOS disc document (exact for that document only).
     Measured,
-    /// The rule: 1 - k = smoothstep(v t), v the group's translucency (0.3 when disabled), t the row's position over the
+    /// The rule: 1 - k = smoothstep(v t), v the group's translucency (0 when disabled: an opaque body), t the row's position over the
     /// layer's document rect measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
     /// Near the layer's edge the argument blends toward S = 0.8 v (1 - t) + 0.39 t: x = mix(v t, S, e), e = clamp(1 - d/25.8)
     /// (measured over translucencies 0.1 to 1.0; at v = 0.3 this is the old edge falloff table, and the normal only seemed to
@@ -409,9 +423,9 @@ pub struct Glass<'a> {
     pub layer: HalfImage<'a>,
     /// The layer rect's origin on the target.
     pub layer_origin: (usize, usize),
-    /// The layer's distance field, S + 2 texels: R = 0.5 + d/410 (d in 1024-unit canvas space), G, B the normal.
+    /// The distance field of the topmost layer at each texel, S + 2 texels: R = 0.5 + d/410 (d in 1024-unit canvas space), G, B the normal.
     pub field: Field<'a>,
-    /// The shadow mask, R8, S x S.
+    /// The shadow mask, R8, S x S (unread at opacity 0).
     pub shadow: &'a [u8],
     /// The fill's CPU stop colour (an automatic gradient's top stop).
     pub stops: [f64; 3],
@@ -420,6 +434,8 @@ pub struct Glass<'a> {
     /// The group's layers have glass off: the composite draws their raster as an image (premultiplied source-over) after
     /// the shadow, with no body, glow or layer rims.
     pub flat: bool,
+    /// The layer or group under this one, whose result this one draws over in place of the fill; its canvas rims are not drawn.
+    pub below: Option<Box<Glass<'a>>>,
     pub rim: RimParams,
     pub canvas_rims: CanvasRims<'a>,
 }
@@ -517,10 +533,14 @@ impl Glass<'_> {
         if x >= self.canvas || y >= self.canvas {
             return None;
         }
-        let s = self.canvas;
-        let scale = 1024.0 / s as f64;
+        Some(self.rims(x, y, self.groups(x, y)))
+    }
+
+    /// The fill, dithered.
+    fn fill(&self, x: usize, y: usize) -> [f64; 3] {
+        let scale = 1024.0 / self.canvas as f64;
         let n = noise(x, y);
-        let mut c = match self.appearance {
+        match self.appearance {
             Appearance::Any => match self.gradient {
                 None => [0, 1, 2].map(|j| dith(self.stops[j], n[j])),
                 // the uniforms map the band (102.4 over 819.2 units, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
@@ -542,13 +562,24 @@ impl Glass<'_> {
                 [0, 1, 2].map(|j| dith(g, n[j]))
             }
             Appearance::Tintable => [0, 1, 2].map(|j| dith(0.0, n[j])),
+        }
+    }
+
+    /// The fill and every group from the lowest to this one: shadow, body, glow and layer rims.
+    fn groups(&self, x: usize, y: usize) -> [f64; 3] {
+        let s = self.canvas;
+        let mut c = match &self.below {
+            Some(g) => g.groups(x, y),
+            None => self.fill(x, y),
         };
         // shadow: plain subtraction of q from the R8 texel, no clamp
-        let a = self.shadow[y * s + x] as f64;
-        let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round() / 1024.0;
-        c = c.map(|v| h(v - q));
+        if self.shadow_opacity > 0.0 {
+            let a = self.shadow[y * s + x] as f64;
+            let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round() / 1024.0;
+            c = c.map(|v| h(v - q));
+        }
         let fw = self.field.width();
-        let [rf, gf, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
+        let [rf, _, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let (lx, ly) = self.layer_origin;
         let on_layer = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
         if self.flat {
@@ -565,6 +596,8 @@ impl Glass<'_> {
                 let dd = (rf - 0.5) * 410.0;
                 let k = match self.body {
                     BodyWeight::Measured => h(k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64) * edge_falloff(dd, 1.0 - 2.0 * bf) * cov),
+                    // a disabled group's body is opaque
+                    BodyWeight::Formula { translucency: 0.0, .. } => cov,
                     BodyWeight::Formula { translucency, y0_doc, h_doc } => {
                         // one coordinate: the row over the layer rect (in field texels) plus an edge term that fades over 25.8 units
                         // and leans with the normal; 1 - k = smoothstep(v T)
@@ -602,7 +635,20 @@ impl Glass<'_> {
                 c = [0, 1, 2].map(|j| h(h(c[j] * (1.0 - k)) + if colour[j] == 1.0 { k } else { h(k * colour[j]) }));
             }
         }
-        if !self.flat && rf > 0.0 && rf < 0.95 {
+        if self.flat {
+            return c;
+        }
+        self.light(x, y).into_iter().filter(|v| *v != 0.0).fold(c, |c, v| c.map(|w| h(w + v)))
+    }
+
+    /// What the group's light adds at the pixel: the glow, the rim light and the rim.
+    fn light(&self, x: usize, y: usize) -> [f64; 3] {
+        let scale = 1024.0 / self.canvas as f64;
+        let field = &self.field;
+        let fw = field.width();
+        let [rf, gf, bf] = field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
+        let mut out = [0.0; 3];
+        if rf > 0.0 && rf < 0.95 {
             let dist = f(f(rf - 0.5) * 410.0);
             // the glow is anti-aliased on the field's distance with its screen-space derivative width (the 2x2 pixel
             // quad's partner texels, |ddx| + |ddy|, capped at 85): factor clamp(0.5 + 1.2 d / width), 1 beyond 0.42 px
@@ -613,8 +659,8 @@ impl Glass<'_> {
             let (qx, qy) = ((x + 1).min(fw - 1), (y + 1).min(fw - 1));
             let px = if x % 2 == 0 { qx + 1 } else { qx - 1 };
             let py = if y % 2 == 0 { qy + 1 } else { qy - 1 };
-            let rpx = self.field.rgb(px.min(fw - 1), qy)[0];
-            let rpy = self.field.rgb(qx, py.min(fw - 1))[0];
+            let rpx = field.rgb(px.min(fw - 1), qy)[0];
+            let rpy = field.rgb(qx, py.min(fw - 1))[0];
             let width = f(f(f(rpx - rf) * 410.0).abs() + f(f(rpy - rf) * 410.0).abs()).min(85.0);
             let u = if width > 0.0 { dist / width } else if dist > 0.0 { 1.0 } else { -1.0 };
             let aa = h(clamp01(f(0.5 + f(1.2 * u))));
@@ -624,9 +670,9 @@ impl Glass<'_> {
             let dh = h(f(rf - 0.5) * 410.0);
             let e = h((-f(f(dh * dh) / f(59.98 * 59.98))).exp());
             let glow = h(h(h(0.03) * e) * aa);
-            c = c.map(|v| h(v + glow));
+            out[0] = glow;
         }
-        if !self.flat && rf > 0.5 && rf < 0.95 {
+        if rf > 0.5 && rf < 0.95 {
             // the rim light and rim read the field's distance at 409.6 units (0.4 x 1024), not the glow's 410: 32436 of
             // 36101 pinned (R, normal) groups of the disc's and Visor's rim-light replays, against 27880 with 410
             let dist = f(f(rf - 0.5) * 409.6);
@@ -638,21 +684,23 @@ impl Glass<'_> {
             // disc's and Visor's rim-light replays go from 73225 to 74908 of 84276 pixels exact (the ramps' feet remain)
             let (qx, qy) = ((x + 1).min(fw - 1), (y + 1).min(fw - 1));
             let (px, py) = (if x % 2 == 0 { qx + 1 } else { qx - 1 }, if y % 2 == 0 { qy + 1 } else { qy - 1 });
-            let rpx = self.field.rgb(px.min(fw - 1), qy)[0];
-            let rpy = self.field.rgb(qx, py.min(fw - 1))[0];
+            let rpx = field.rgb(px.min(fw - 1), qy)[0];
+            let rpy = field.rgb(qx, py.min(fw - 1))[0];
             let wr = f(f(f(rpx - rf) * 409.6).abs() + f(f(rpy - rf) * 409.6).abs()) / scale;
             let wr = if wr > 0.0 { wr } else { 1.0 };
-            for (amp, cut) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)] {
+            for (i, (amp, cut)) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)].into_iter().enumerate() {
                 let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
                 let ro = clamp01(0.5 + 1.2 * (p.start + p.width - dpx) / wr);
                 let dec = 1.0 - p.decay * (dpx - p.start) / p.width;
                 let ang = clamp01((ndl - cut) / (1.0 - cut));
-                let add = h(h(amp) * h(f(ri * ro * dec * ang)));
-                if add != 0.0 {
-                    c = c.map(|v| h(v + add));
-                }
+                out[1 + i] = h(h(amp) * h(f(ri * ro * dec * ang)));
             }
         }
+        out
+    }
+
+    /// The canvas rims over the last group.
+    fn rims(&self, x: usize, y: usize, mut c: [f64; 3]) -> [f64; 3] {
         match &self.canvas_rims {
             CanvasRims::Tables(rims) => {
                 for (r, w) in rims.iter().zip([1.1, 1.1, 1.0]) {
@@ -712,7 +760,7 @@ impl Glass<'_> {
                 }
             }
         }
-        Some(c)
+        c
     }
 
     /// The flattened canvas pixel: the composite through the colour filter (and, on iOS, the post-pass white rim).
@@ -854,6 +902,7 @@ mod tests {
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 gradient: None,
                 flat: false,
+            below: None,
                 rim: RimParams::standard(1024),
                 canvas_rims: CanvasRims::Fields(&fields),
             };
@@ -887,6 +936,7 @@ mod tests {
             stops: stop(["0.07059", "0.08235", "0.10588"]),
             gradient: None,
             flat: false,
+            below: None,
             rim: RimParams::standard(1024),
             canvas_rims: CanvasRims::Fields(&fields),
         };
@@ -896,14 +946,14 @@ mod tests {
         eprintln!("Visor iOS Any: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
         assert!(exact >= 64800 && within1 >= 65400);
         // the same with this actool's raster of the three SVG layers in place of Xcode's pass 1
-        let modelled = crate::pathraster::raster(&crate::pathraster::probe::visor(), (204, 204, 616, 624));
+        let modelled = crate::pathraster::raster(&crate::pathraster::probe::visor(), (204, 204, 616, 624), (0, 0));
         let g = Glass { layer: HalfImage { width: 616, height: 624, data: &modelled }, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any from this actool's raster: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
         assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
-        let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&polys, 1024));
+        let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&crate::pathraster::probe::visor_layers(), 1024));
         let g = Glass { field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
@@ -936,6 +986,7 @@ mod tests {
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 gradient: None,
                 flat: false,
+            below: None,
                 rim: RimParams::mac(canvas),
                 appearance: Appearance::Any,
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },

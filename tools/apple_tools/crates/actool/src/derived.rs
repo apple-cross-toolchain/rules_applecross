@@ -5,8 +5,8 @@
 //! (docs/clean-room/icon-renderer.md).
 //!
 //! Field (S + 2 texels, texel (tx, ty) at canvas (tx - 0.5, ty - 0.5)):
-//! R = H(clamp(0.5 + d/410)) with d the exact signed distance to the union's
-//! boundary (+ inside), G = H(0.5 - nx/2), B = H(0.5 - ny/2) with n the
+//! R = H(clamp(0.5 + d/410)) with d the exact signed distance to the layer's
+//! outline (+ inside), G = H(0.5 - nx/2), B = H(0.5 - ny/2) with n the
 //! outward unit vector at the nearest boundary point, A = 1. Against Visor's
 //! capture inside the shape: R exact on 92% of texels, the rest one half ulp
 //! (Xcode's jump flood seeds sub-pixel edge points from the raster's alphas
@@ -27,9 +27,9 @@
 //! kernel's exact taps are not measured.
 #![allow(dead_code)]
 
-use crate::colour::to_half;
+use crate::colour::{half_to_f64, to_half};
 use crate::glass::h;
-use crate::pathraster::{inside, Polygon};
+use crate::pathraster::{inside, raster, Polygon};
 
 fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -38,38 +38,71 @@ fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
     (((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt(), q)
 }
 
-/// The signed distance (+ inside) from (x, y) to the union of the polygons and the nearest boundary point.
-fn signed_distance(polys: &[Polygon], x: f64, y: f64) -> (f64, (f64, f64)) {
-    let mut best: Option<(f64, (f64, f64))> = None;
-    for p in polys {
-        let mut near = (f64::INFINITY, (0.0, 0.0));
-        for ring in &p.rings {
-            let n = ring.len();
-            for i in 0..n {
-                let c = nearest((x, y), ring[i], ring[(i + 1) % n]);
-                if c.0 < near.0 {
-                    near = c;
+type Segment = ((f64, f64), (f64, f64));
+
+/// The outline of the polygons' union: their edges, cut where they cross one another, less every piece with the union on
+/// both of its sides.
+fn outline(polys: &[Polygon]) -> Vec<Segment> {
+    let filled = |x: f64, y: f64| polys.iter().any(|p| inside(&p.rings, x, y, p.even_odd));
+    let edges: Vec<Segment> = polys
+        .iter()
+        .flat_map(|p| &p.rings)
+        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+        .filter(|(a, b)| a != b)
+        .collect();
+    let mut out = Vec::new();
+    for &(a, b) in &edges {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let mut cuts = vec![0.0, 1.0];
+        for &(c, d) in &edges {
+            let (ex, ey) = (d.0 - c.0, d.1 - c.1);
+            let det = dx * ey - dy * ex;
+            let (cx, cy) = (c.0 - a.0, c.1 - a.1);
+            if det.abs() > 1e-12 {
+                let (t, u) = ((cx * ey - cy * ex) / det, (cx * dy - cy * dx) / det);
+                if t > 0.0 && t < 1.0 && (0.0..=1.0).contains(&u) {
+                    cuts.push(t);
+                }
+            } else if (cx * dy - cy * dx).abs() < 1e-9 {
+                // on one line: cut where the other edge starts and ends
+                let l2 = dx * dx + dy * dy;
+                for q in [c, d] {
+                    let t = ((q.0 - a.0) * dx + (q.1 - a.1) * dy) / l2;
+                    if t > 0.0 && t < 1.0 {
+                        cuts.push(t);
+                    }
                 }
             }
         }
-        let s = if inside(&p.rings, x, y, p.even_odd) { near.0 } else { -near.0 };
-        if best.map_or(true, |b| s > b.0) {
-            best = Some((s, near.1));
+        cuts.sort_by(f64::total_cmp);
+        let l = (dx * dx + dy * dy).sqrt();
+        let (nx, ny) = (-dy / l * 1e-4, dx / l * 1e-4);
+        let at = |t: f64| (a.0 + t * dx, a.1 + t * dy);
+        for w in cuts.windows(2) {
+            if (w[1] - w[0]) * l < 1e-9 {
+                continue;
+            }
+            let m = at((w[0] + w[1]) / 2.0);
+            if filled(m.0 + nx, m.1 + ny) != filled(m.0 - nx, m.1 - ny) {
+                out.push((at(w[0]), at(w[1])));
+            }
         }
     }
-    best.unwrap_or((f64::NEG_INFINITY, (0.0, 0.0)))
+    out
 }
 
 /// The distance field of the polygons for a canvas of `size` pixels: (size + 2)² RGBA16F texels.
 pub fn field(polys: &[Polygon], size: usize) -> Vec<u8> {
     let w = size + 2;
+    let edges = outline(polys);
     let mut out = Vec::with_capacity(w * w * 8);
     for ty in 0..w {
         for tx in 0..w {
             let (u, v) = (tx as f64 - 0.5, ty as f64 - 0.5);
-            let (d, q) = signed_distance(polys, u, v);
+            // the signed distance (+ inside) to the union's outline and the nearest point on it
+            let (l, q) = edges.iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
+            let d = if polys.iter().any(|p| inside(&p.rings, u, v, p.even_odd)) { l } else { -l };
             let r = h((0.5 + d / 410.0).clamp(0.0, 1.0));
-            let l = ((u - q.0).powi(2) + (v - q.1).powi(2)).sqrt();
             let (mut nx, mut ny) = if l > 1e-9 { ((u - q.0) / l, (v - q.1) / l) } else { (0.0, 0.0) };
             if d > 0.0 {
                 nx = -nx;
@@ -83,21 +116,49 @@ pub fn field(polys: &[Polygon], size: usize) -> Vec<u8> {
     out
 }
 
+/// The distance field of a group of glass layers (each its fills and strokes, and its shapes, `pathraster::svg_shapes`; the
+/// lowest first): at each texel that of the topmost layer that covers the pixel or whose shape holds its centre. The steps
+/// where one layer ends over another are what Xcode's rims show there: hidden in the upper layer's anti-aliased edge, and
+/// widened by the jump in the distance one pixel on.
+pub fn group_field(layers: &[Vec<Polygon>], shapes: &[Vec<Polygon>], size: usize) -> Vec<u8> {
+    let mut out = field(&shapes.concat(), size);
+    if layers.len() < 2 {
+        return out;
+    }
+    let w = size + 2;
+    for (layer, shape) in layers.iter().zip(shapes) {
+        let own = field(shape, size);
+        let raster = raster(layer, (0, 0, size, size), (0, 0));
+        for ty in 0..w {
+            for tx in 0..w {
+                let o = (ty * w + tx) * 8;
+                let half = |b: &[u8]| half_to_f64(u16::from_le_bytes([b[0], b[1]]));
+                let covered = (1..=size).contains(&tx) && (1..=size).contains(&ty) && half(&raster[((ty - 1) * size + tx - 1) * 8 + 6..]) > 0.0;
+                if covered || half(&own[o..]) > 0.5 {
+                    out[o..o + 8].copy_from_slice(&own[o..o + 8]);
+                }
+            }
+        }
+    }
+    out
+}
+
 const SHADOW_SCALE: f64 = 0.2342;
 const SHADOW_TILE_ORIGIN: f64 = 18.55;
 const SHADOW_SIGMA: f64 = 5.15;
 const SHADOW_OFFSET: f64 = 16.0;
 const SHADOW_TAPS: i64 = 11;
 
-/// The drop shadow of the layers (each a polygon, drawn in order) on a `size` canvas, as R8 texels.
-pub fn shadow(layers: &[Polygon], size: usize) -> Vec<u8> {
+/// The drop shadow of the layers (each its polygons, drawn in order) on a `size` canvas, as R8 texels. A layer's mask is its
+/// alpha: a translucent fill casts a lighter shadow.
+pub fn shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<u8> {
     let (s, x0, off) = (SHADOW_SCALE, SHADOW_TILE_ORIGIN, SHADOW_OFFSET);
     let weights: Vec<f64> = (-SHADOW_TAPS..=SHADOW_TAPS).map(|i| (-(i * i) as f64 / (2.0 * SHADOW_SIGMA * SHADOW_SIGMA)).exp()).collect();
     let total: f64 = weights.iter().sum();
     let k: Vec<f64> = weights.iter().map(|w| w / total).collect();
     let mut acc = vec![0.0f64; size * size];
     for layer in layers {
-        let pts: Vec<(f64, f64)> = layer.rings.iter().flatten().copied().collect();
+        let pts: Vec<(f64, f64)> = layer.iter().flat_map(|p| p.rings.iter().flatten()).copied().collect();
         let (minx, miny) = (pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min).floor(), pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min).floor());
         let (maxx, maxy) = (pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max).ceil(), pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max).ceil());
         let (tw, th) = (((maxx - minx) * s).ceil() as usize + 38, ((maxy - miny) * s).ceil() as usize + 38);
@@ -106,17 +167,15 @@ pub fn shadow(layers: &[Polygon], size: usize) -> Vec<u8> {
         let mut tile = vec![0u8; tw * th];
         for ty in 0..th {
             for tx in 0..tw {
-                let mut count = 0;
+                let mut sum = 0.0;
                 for j in 0..n {
                     for i in 0..n {
                         let cx = minx + (tx as f64 + (i as f64 + 0.5) / n as f64 - x0) / s;
                         let cy = miny + (ty as f64 + (j as f64 + 0.5) / n as f64 - x0) / s;
-                        if inside(&layer.rings, cx, cy, layer.even_odd) {
-                            count += 1;
-                        }
+                        sum += layer.iter().filter(|p| inside(&p.rings, cx, cy, p.even_odd)).fold(0.0, |a, p| p.opacity + a * (1.0 - p.opacity));
                     }
                 }
-                tile[ty * tw + tx] = (255.0 * count as f64 / (n * n) as f64).round_ties_even() as u8;
+                tile[ty * tw + tx] = (255.0 * sum / (n * n) as f64).round_ties_even() as u8;
             }
         }
         let at = |t: &[u8], x: i64, y: i64| t[(y.clamp(0, th as i64 - 1) as usize) * tw + x.clamp(0, tw as i64 - 1) as usize] as f64;
@@ -171,6 +230,15 @@ mod tests {
         std::fs::read(p).unwrap()
     }
 
+    /// Two overlapping squares' outline is their union's, and one inside another leaves nothing.
+    #[test]
+    fn union_outline() {
+        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0 };
+        let length = |p: &[Polygon]| outline(p).iter().map(|(a, b)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()).sum::<f64>();
+        assert!((length(&[sq(0.0, 0.0, 10.0), sq(5.0, 5.0, 10.0)]) - 60.0).abs() < 1e-6);
+        assert!((length(&[sq(0.0, 0.0, 10.0), sq(2.0, 2.0, 5.0)]) - 40.0).abs() < 1e-6);
+    }
+
     /// The derived field and shadow against Visor's captured pass034 and pass038 when `GLASS_DUMPS_VISOR` names the folder.
     #[test]
     fn visor_field_and_shadow_near_capture() {
@@ -193,7 +261,7 @@ mod tests {
         }
         eprintln!("Visor field R inside: exact {exact}/{inside_n}, within one half ulp {within1}/{inside_n}");
         assert!(exact * 100 >= inside_n * 90 && within1 * 1000 >= inside_n * 995);
-        let sh = shadow(&polys, 1024);
+        let sh = shadow(&crate::pathraster::probe::visor_layers(), 1024);
         assert_eq!(sh.len(), shadow_cap.len());
         let (mut n, mut e0, mut e1, mut e2) = (0, 0, 0, 0);
         for (a, b) in sh.iter().zip(&shadow_cap) {
