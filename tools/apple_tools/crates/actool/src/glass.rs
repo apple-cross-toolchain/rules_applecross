@@ -36,6 +36,11 @@ pub fn dith(c: f64, n: u8) -> f64 {
     h(c + h(f(h(n as f64 / 255.0) - 0.5) * k))
 }
 
+/// The shaders' mix(a, b, t) in half: two fused steps, b t + (a - a t).
+pub fn mix(a: f64, b: f64, t: f64) -> f64 {
+    h(h(a - a * t) + b * t)
+}
+
 /// A table lookup indexed by the half's bits >> 3, sign carried through.
 fn look(table: &[u16; 4096], v: f64) -> f64 {
     let bits = to_half(v);
@@ -77,10 +82,20 @@ pub fn grey(c: [f64; 3]) -> f64 {
     q(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
 }
 
-/// The grey Tintable draws a gradient's stop in: the relative luminance, in linear light, back in the sRGB curve (Storybook).
-pub fn grey_stop(c: [f64; 3]) -> f64 {
-    let l = c.map(linear);
-    encoded(0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2])
+/// A linear-light component as the gradients' stops are encoded: rounded to a half, then the filter's own table.
+fn encoded_stop(l: f64) -> f64 {
+    look(&d::FILTER_A, clamp01(h(l)))
+}
+
+/// The colour a gradient's stop is drawn in, from its linear light (`gradient_stop`). Fitted to 49 swatches: 110 of 114 middling
+/// channels come out within half a half's step of what reproduces Xcode's pixels, where the plain colour is up to three off.
+pub fn stop_colour(l: [f64; 3]) -> [f64; 3] {
+    l.map(encoded_stop)
+}
+
+/// The grey Tintable draws a gradient's stop in: its relative luminance, encoded the same way.
+pub fn stop_grey(l: [f64; 3]) -> [f64; 3] {
+    [encoded_stop(0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]); 3]
 }
 
 /// The sRGB curve's inverse and the curve, odd about zero.
@@ -104,18 +119,19 @@ pub fn fill_grey(c: [f64; 3]) -> f64 {
     0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
 }
 
-/// An SVG gradient's stop colour as Xcode draws it: clipped to the gamut of the Generic RGB colour space (pure red becomes
+/// An SVG gradient's stop colour in linear light, as Xcode draws it: clipped to the gamut of the Generic RGB colour space (pure red becomes
 /// 255, 38, 0). The matrix is the published profile's colorants, sRGB's inverse to linear Generic RGB; 49 swatches within
 /// 0.7 of a level.
 pub fn gradient_stop(c: [f64; 3]) -> [f64; 3] {
     const SRGB: [[f64; 3]; 3] = [[0.43607, 0.38515, 0.14307], [0.22249, 0.71687, 0.06061], [0.01392, 0.09708, 0.71410]];
     const GENERIC: [[f64; 3]; 3] = [[0.45427, 0.35332, 0.15662], [0.24190, 0.67358, 0.08452], [0.01489, 0.09062, 0.71953]];
-    let g = apply(&inverse(&GENERIC), apply(&SRGB, c.map(linear)));
+    let c = c.map(linear);
+    let g = apply(&inverse(&GENERIC), apply(&SRGB, c));
     // the two whites differ in the fifth decimal
     if g.iter().all(|v| (-1e-3..=1.001).contains(v)) {
         return c;
     }
-    apply(&inverse(&SRGB), apply(&GENERIC, g.map(clamp01))).map(|v| clamp01(encoded(v)))
+    apply(&inverse(&SRGB), apply(&GENERIC, g.map(clamp01))).map(clamp01)
 }
 
 fn inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
@@ -438,7 +454,7 @@ pub enum BodyWeight {
     /// The rows measured on the 1024 iOS disc document (exact for that document only).
     Measured,
     /// The rule: 1 - k = smoothstep(v t), v the group's translucency (0 when disabled: an opaque body), t the row's position over the
-    /// layer's document rect measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
+    /// layer's own bounds (not rounded to pixels) measured in field texels: t = (y + 1.5 - y0 FW/1024) / (h FW/1024), FW = canvas + 2.
     /// Near the layer's edge the argument blends toward S = 0.8 v (1 - t) + 0.39 t: x = mix(v t, S, e), e = clamp(1 - d/25.8)
     /// (measured over translucencies 0.1 to 1.0; at v = 0.3 this is the old edge falloff table, and the normal only seemed to
     /// matter because it tracks t on a disc).
@@ -596,22 +612,20 @@ impl Glass<'_> {
         match self.appearance {
             Appearance::Any => match self.gradient {
                 None => [0, 1, 2].map(|j| dith(self.stops[j], n[j])),
-                // the uniforms map the band (102.4 over 819.2 units, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
-                // light colour: the top stop to 70% down, or from 30% down to the bottom. u as a half and the mix as
-                // B t + H(A H(1 - t)) fit the fill pass of a captured gradient best (Printer's colour: 90.1% of 16-bit
-                // values, 98.8% of 8-bit ones; the near-zero blue of its bottom stop and the upper band are what is left)
+                // the uniforms map the band (102.4 over 819.3 units, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
+                // light colour: the top stop to 70% down, or from 30% down to the bottom. With u and t halves and the
+                // shaders' mix, the fill beside the glyph is Xcode's at every pixel of eleven of our twelve documents
                 Some((bottom, light)) => {
-                    let u = h(((y as f64 + 0.5) * scale - 102.4) / 819.2);
+                    let u = h(((y as f64 + 0.5) * scale - 102.4) / 819.3);
                     let t = clamp01(h(h(1.4287109375) * u - if light { h(0.428466796875) } else { 0.0 }));
-                    let om = h(1.0 - t);
-                    [0, 1, 2].map(|j| dith(h(h(bottom[j]) * t + h(h(self.stops[j]) * om)), n[j]))
+                    [0, 1, 2].map(|j| dith(mix(h(self.stops[j]), h(bottom[j]), t), n[j]))
                 }
             },
             // Dark: a vertical grey gradient 0.1921 -> 0.078 from 102.4 over 819.3 units of the canvas, then the dither (the
             // ramp pinned on the disc's Dark replay: 628 of its 686 pinned rows, against 587 with 102.5 and 819.1)
             Appearance::Dark => {
                 let t = clamp01(h(((y as f64 + 0.5) * scale - 102.4) / 819.3));
-                let g = h(h(h(0.1921) * (1.0 - t)) + h(h(0.078) * t));
+                let g = mix(h(0.1921), h(0.078), t);
                 [0, 1, 2].map(|j| dith(g, n[j]))
             }
             Appearance::Tintable => [0, 1, 2].map(|j| dith(0.0, n[j])),
@@ -627,8 +641,12 @@ impl Glass<'_> {
         };
         // shadow: plain subtraction of q from the R8 texel, no clamp
         if let Some(t) = self.colour_shadow {
-            let t = t[y * s + x].map(|v| v as f64 / 255.0);
-            c = [0, 1, 2].map(|j| h(c[j] - f(h(0.5 * self.shadow_opacity) * h(t[3] - t[j]))));
+            // its alpha is taken away as a neutral shadow's is, by 1024ths, and its colour given back: a white layer's shadow
+            // (Overcast) is what the first step rounds off
+            let t = t[y * s + x].map(|v| h(v as f64 / 255.0));
+            let k = h(0.5 * self.shadow_opacity);
+            let q = (f(k * t[3]) * 1024.0).round() / 1024.0;
+            c = [0, 1, 2].map(|j| h(h(c[j] - q) + h(k * t[j])));
         } else if self.shadow_opacity > 0.0 {
             let a = self.shadow[y * s + x] as f64;
             let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round() / 1024.0;
@@ -686,7 +704,7 @@ impl Glass<'_> {
                         [p[0] / p[3], p[1] / p[3], p[2] / p[3]]
                     }
                 };
-                c = [0, 1, 2].map(|j| h(h(c[j] * (1.0 - k)) + if colour[j] == 1.0 { k } else { h(k * colour[j]) }));
+                c = [0, 1, 2].map(|j| h(h(k * h(colour[j])) + h(c[j] * h(1.0 - k))));
             }
         }
         if self.flat {
@@ -867,7 +885,7 @@ mod tests {
     fn swatches() {
         let of = |c: [u8; 3]| c.map(|v| v as f64 / 255.0);
         for (c, want) in [([255, 0, 0], [255, 38, 0]), ([0, 0, 255], [4, 51, 255]), ([255, 0, 255], [254, 64, 255]), ([203, 25, 113], [203, 35, 113]), ([214, 73, 60], [214, 73, 60])] {
-            let got = gradient_stop(of(c)).map(|v| v * 255.0);
+            let got = stop_colour(gradient_stop(of(c))).map(|v| v * 255.0);
             assert!((0..3).all(|j| (got[j] - want[j] as f64).abs() < 1.0), "{c:?}: {got:?}");
         }
         for (c, want) in [([255, 0, 0], 89.0), ([0, 255, 0], 210.0), ([0, 0, 255], 18.0), ([255, 255, 255], 255.0), ([214, 35, 123], 90.0)] {
@@ -1030,7 +1048,7 @@ mod tests {
         assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
-        let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&crate::pathraster::probe::visor_layers(), 1024));
+        let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))), 1024));
         let g = Glass { field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");

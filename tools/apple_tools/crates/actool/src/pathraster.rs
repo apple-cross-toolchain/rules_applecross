@@ -20,7 +20,7 @@
 //!   quadratic, m the length of the largest second difference of its control points on each axis (Wang's bound for a quarter
 //!   of a pixel). Read off the curves of two flat documents, each of which one n fits: 7 and 8 (a 60 degree arc in two
 //!   directions), 14, 20 and 21; the quadratic's 2 is read off two corners alone.
-//! - `<circle>`, `<ellipse>` and `<rect>` are not paths: coverage is smoothstep(d / fwidth(d) + 0.5), d the signed distance
+//! - `<circle>`, `<ellipse>` and a rectangle at least 2.5 pixels thick, a `<rect>` or a plain path, are not paths: coverage is smoothstep(d / fwidth(d) + 0.5), d the signed distance
 //!   inside the outline, its derivatives taken over the 2x2 texels of a GPU quad (`Primitive`).
 //! - Premultiplied colour rgb = H(H(c) · H(a)), alpha H(a), c the fill's
 //!   components k/255.
@@ -62,6 +62,9 @@ pub struct Polygon {
     pub reach: Option<(f64, f64, f64, f64)>,
     /// The shape its coverage is computed from instead of its rings.
     pub primitive: Option<Primitive>,
+    /// The rectangle a layer's own fill is drawn as, the polygon masking it: where one of its sides lies on the rectangle's, its
+    /// coverage is taken twice.
+    pub within: Option<Primitive>,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
@@ -83,6 +86,12 @@ pub enum Shape {
 }
 
 impl Primitive {
+    /// A rectangle of the canvas by its bounds.
+    pub fn upright((x0, y0, x1, y1): (f64, f64, f64, f64)) -> Primitive {
+        let shape = Shape::Box { centre: ((x0 + x1) / 2.0, (y0 + y1) / 2.0), half: ((x1 - x0) / 2.0, (y1 - y0) / 2.0), corner: Some((0.0, 0.0)) };
+        Primitive { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], shape, pen: None }
+    }
+
     /// The signed distance inside the outline of a point of the canvas, in the shape's own units.
     fn distance(&self, x: f64, y: f64) -> f64 {
         let m = &self.inverse;
@@ -91,13 +100,20 @@ impl Primitive {
             Shape::Box { centre, half, corner } => (centre, half, corner),
             Shape::Line(a, b) => {
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                // a line of no length is a dot
+                let l2 = dx * dx + dy * dy;
+                let t = if l2 > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
                 return self.pen.unwrap_or(0.0) / 2.0 - (x - a.0 - t * dx).hypot(y - a.1 - t * dy);
             }
         };
         let (px, py) = ((x - centre.0).abs(), (y - centre.1).abs());
         // about an ellipse's centre, or that of a rectangle's corner; unequal radii are not measured
-        let round = |x: f64, y: f64, r: (f64, f64)| if r.0 == r.1 { r.0 - x.hypot(y) } else { (1.0 - (x / r.0).hypot(y / r.1)) * r.0.min(r.1) };
+        let round = |x: f64, y: f64, r: (f64, f64)| match r {
+            (a, b) if a == b => a - x.hypot(y),
+            // one without a width or a height covers nothing
+            (a, b) if a.min(b) <= 0.0 => -x.hypot(y),
+            (a, b) => (1.0 - (x / a).hypot(y / b)) * a.min(b),
+        };
         let d = match corner {
             None => round(px, py, *half),
             Some(r) => {
@@ -163,6 +179,8 @@ pub struct Linear {
     pub p1: (f64, f64),
     pub p2: (f64, f64),
     pub stops: Vec<(f64, [f64; 3])>,
+    /// An SVG's stops in linear light, which Tintable's greys come from; empty for an icon's own gradient.
+    pub linear: Vec<[f64; 3]>,
     /// The stops' opacities.
     pub alphas: Vec<f64>,
     /// Radial: the radius about `p1`.
@@ -172,6 +190,13 @@ pub struct Linear {
 }
 
 impl Linear {
+    /// Its stops made the greys Tintable draws them in.
+    pub fn make_grey(&mut self) {
+        for (stop, l) in self.stops.iter_mut().zip(&self.linear) {
+            stop.1 = crate::glass::stop_grey(*l);
+        }
+    }
+
     /// The colour and opacity at canvas point (x, y): interpolated in the stops' encoded sRGB components, as Xcode's layer pass does
     /// (Storybook's cover, `docs/clean-room/icon-renderer.md`).
     pub fn at(&self, x: f64, y: f64) -> ([f64; 3], f64) {
@@ -194,7 +219,7 @@ impl Linear {
                 if a[0] != a[1] && alpha > 0.0 {
                     return ([0, 1, 2].map(|j| (c0[j] * a[0] + l * (c1[j] * a[1] - c0[j] * a[0])) / alpha), alpha);
                 }
-                return ([0, 1, 2].map(|j| crate::glass::f(c0[j] + l * (c1[j] - c0[j]))), alpha);
+                return ([0, 1, 2].map(|j| crate::glass::mix(c0[j], c1[j], h(l))), alpha);
             }
         }
         (self.stops.last().unwrap().1, *self.alphas.last().unwrap())
@@ -204,7 +229,7 @@ impl Linear {
 /// A vertical gradient down the canvas between two rows, eased with a smoothstep: what a light layer takes from an icon's
 /// automatic gradient in Dark.
 pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3]) -> Linear {
-    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], alphas: vec![1.0; 2], radius: None, smooth: true }
+    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], linear: vec![], alphas: vec![1.0; 2], radius: None, smooth: true }
 }
 
 /// The texture rectangle of these polygons: (x, y, width, height), their bounds rounded out to whole pixels.
@@ -367,7 +392,7 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
-                let mut a = p.primitive.as_ref().map_or(1.0, |s| s.coverage(x, y, (ox, oy)));
+                let mut a: f64 = p.primitive.iter().chain(&p.within).map(|s| s.coverage(x, y, (ox, oy))).product();
                 for (rings, eo, sel, signs) in &areas {
                     a *= if sel.contains(&(x, y)) {
                         rings.iter().zip(signs).filter(|(_, s)| **s != 0.0).map(|(r, s)| s * pixel_area(r, px, py)).sum::<f64>().clamp(0.0, 1.0)
@@ -384,7 +409,7 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
                     continue;
                 }
                 let (gc, opacity) = p.paint_at(px + 0.5, py + 0.5);
-                let a = h(h(a) * opacity);
+                let a = h(h(a) * h(opacity));
                 // a gradient's colour is dithered with the fill's noise at the texel, before coverage
                 let c = match &p.gradient {
                     None => c,
@@ -395,8 +420,9 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
                 };
                 let src = [h(c[0] * a), h(c[1] * a), h(c[2] * a), a];
                 let o = (y * w + x) * 4;
+                let under = h(1.0 - a);
                 for k in 0..4 {
-                    out[o + k] = h(src[k] + out[o + k] * (1.0 - a));
+                    out[o + k] = h(src[k] + out[o + k] * under);
                 }
             }
         }
@@ -522,10 +548,40 @@ fn primitive(path: &usvg::tiny_skia_path::Path, rect: bool, map: &Map) -> Option
         (true, Some(MoveTo(a)), Some(p)) => Some((a.x as f64 - left, p.y as f64 - top)),
         _ => Some((0.0, 0.0)),
     };
+    // a rectangle too thin is drawn as a path, by area
+    if rect {
+        let at = |x: f32, y: f32| map(usvg::tiny_skia_path::Point::from_xy(x, y));
+        let (o, x, y) = (at(b.left(), b.top()), at(b.right(), b.top()), at(b.left(), b.bottom()));
+        if (x.0 - o.0).hypot(x.1 - o.1).min((y.0 - o.0).hypot(y.1 - o.1)) < THIN {
+            return None;
+        }
+    }
     let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
     // a rectangle turned off the axes is drawn as a path (Applications' cards: its edges are the paths' above)
     let turned = inverse[1].hypot(inverse[2]) > 1e-6 && inverse[0].hypot(inverse[3]) > 1e-6;
     (!rect || !turned).then_some(Primitive { inverse, shape: Shape::Box { centre: (left + w / 2.0, top + h / 2.0), half: (w / 2.0, h / 2.0), corner }, pen: None })
+}
+
+/// The drawn pixels a rectangle's thinner side needs for it to be an analytic shape (between 2.34 and 2.58).
+const THIN: f64 = 2.5;
+
+/// Whether a path is one rectangle with its sides along the axes: Xcode draws one as it does a `<rect>`.
+fn rectangle(path: &usvg::tiny_skia_path::Path) -> bool {
+    use usvg::tiny_skia_path::PathSegment::*;
+    let mut points = Vec::new();
+    for (i, s) in path.segments().enumerate() {
+        match s {
+            MoveTo(p) if i == 0 => points.push(p),
+            LineTo(p) => points.push(p),
+            Close => {}
+            _ => return false,
+        }
+    }
+    if points.len() == 5 && points[0] == points[4] {
+        points.pop();
+    }
+    let [a, b, c, d] = points[..] else { return false };
+    (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) || (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
 }
 
 /// The primitive a path's stroke is: a single straight segment with round ends (Storybook's lines of code). One of several
@@ -579,7 +635,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                     let fine = rings(path, &map, true);
                     let reach = extent_of(&fine);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
-                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), primitive }
+                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), primitive, within: None }
                 };
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
@@ -598,7 +654,8 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                 }
                 if let Some(fill) = p.fill() {
                     let (colour, gradient) = paint(fill.paint(), &map)?;
-                    out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..polygon(p.data(), even_odd(fill), shape.clone()) });
+                    let filled = shape.clone().or_else(|| rectangle(p.data()).then(|| primitive(p.data(), true, &map)).flatten());
+                    out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..polygon(p.data(), even_odd(fill), filled) });
                 }
                 if let Some(s) = p.stroke() {
                     let (colour, gradient) = paint(s.paint(), &map)?;
@@ -636,8 +693,9 @@ fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Opti
     };
     let inverse = inverse(&to_canvas).ok_or("a degenerate SVG gradient transform")?;
     let alphas = g.stops().iter().map(|s| s.opacity().get() as f64).collect();
-    let stops = g.stops().iter().map(|s| (s.offset().get() as f64, crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0)))).collect();
-    Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, alphas, smooth: false })))
+    let linear: Vec<_> = g.stops().iter().map(|s| crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0))).collect();
+    let stops = g.stops().iter().zip(&linear).map(|(s, l)| (s.offset().get() as f64, crate::glass::stop_colour(*l))).collect();
+    Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, linear, alphas, smooth: false })))
 }
 
 /// A fill's or stroke's paint: a plain colour, or a gradient (pad) mapped onto the canvas.
@@ -721,13 +779,12 @@ pub(crate) mod probe {
     const JAW: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#F4F1E9" d="M 264 594 L 438 634 L 462 828 H 426 L 282 680 Z M 760 594 L 586 634 L 562 828 H 598 L 742 680 Z"/></svg>"##;
     const FOREHEAD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#F4F1E9" d="M 360 204 H 664 L 784 324 V 414 L 760 428 H 264 L 240 414 V 324 Z"/></svg>"##;
 
-    pub fn visor_layers() -> Vec<Vec<Polygon>> {
-        let id = |x: f64, y: f64| (x, y);
-        [FOREHEAD, JAW, VISOR].iter().map(|svg| svg_polygons(svg, &id).unwrap()).collect()
+    pub fn visor_layers(at: &dyn Fn(f64, f64) -> (f64, f64)) -> Vec<Vec<Polygon>> {
+        [FOREHEAD, JAW, VISOR].iter().map(|svg| svg_polygons(svg, at).unwrap()).collect()
     }
 
     pub fn visor() -> Vec<Polygon> {
-        visor_layers().into_iter().flatten().collect()
+        visor_layers(&|x, y| (x, y)).into_iter().flatten().collect()
     }
 }
 
@@ -744,7 +801,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None, within: None };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -790,7 +847,7 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None };
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None, within: None };
         assert_eq!(ring_signs(&p(true, false).rings, false), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, true).rings, true), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, false).rings, false), [1.0, 0.0]);
@@ -842,6 +899,7 @@ mod tests {
         assert_eq!(analytic(r##"<circle r="9" cx="50" cy="50" stroke="#fff"/><rect id="a" width="20" height="9" rx="3"/><path d="M0 0H9V9Z"/>"##), [true, true, true, false]);
         assert_eq!(analytic(r#"<rect width="20" height="9" transform="rotate(5)"/><rect width="20" height="9" transform="rotate(90)"/>"#), [false, true]);
         assert_eq!(analytic(&line.replace("H440", "H440V400")), [false]);
+        assert_eq!(analytic(r#"<path d="M0 0H9V9H0Z"/><path d="M0 0H2V9H0Z"/><path d="M0 0H9V9H1Z"/><rect width="2" height="9"/>"#), [true, false, false, false]);
         let cap = read(line)[0].primitive.clone().unwrap();
         // the group's raster starts on an odd row
         let at = |x: usize, y: usize| cap.coverage(x - 220, y - 339, (220, 339));
@@ -896,5 +954,31 @@ mod tests {
         }
         eprintln!("Storybook union raster: alpha {alpha}/{n} exact, {close}/{n} within 1/512");
         assert!(n - alpha <= 2000 && n - close <= 6000);
+    }
+
+    /// A line of no length is a dot as wide as its pen, and an ellipse without a height is nothing, not NaN.
+    #[test]
+    fn degenerate_shapes() {
+        let inverse = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let dot = Primitive { inverse, shape: Shape::Line((8.0, 8.0), (8.0, 8.0)), pen: Some(6.0) };
+        assert_eq!((dot.distance(8.0, 8.0), dot.distance(8.0, 12.0)), (3.0, -1.0));
+        assert_eq!((dot.coverage(8, 8, (0, 0)), dot.coverage(14, 8, (0, 0))), (1.0, 0.0));
+        let flat = Primitive { inverse, shape: Shape::Box { centre: (8.0, 8.0), half: (4.0, 0.0), corner: None }, pen: None };
+        assert_eq!((flat.distance(8.0, 9.0), flat.coverage(8, 9, (0, 0))), (-1.0, 0.0));
+    }
+
+    /// A layer's own fill is a rectangle over the layer's bounds that its shapes mask: a side on the bounds is anti-aliased twice.
+    #[test]
+    fn a_layer_fill_s_rectangle() {
+        let square = vec![vec![(1.25, 1.0), (7.0, 1.0), (7.0, 9.0), (1.25, 9.0)]];
+        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None, within: None };
+        let filled = Polygon { within: Some(Primitive::upright(plain.extent())), ..plain.clone() };
+        let alpha = |p: &Polygon, x: usize| {
+            let t = &raster(std::slice::from_ref(p), (0, 0, 10, 10), (0, 0))[(5 * 10 + x) * 8..];
+            crate::colour::half_to_f64(u16::from_le_bytes([t[6], t[7]]))
+        };
+        assert_eq!((alpha(&plain, 1), alpha(&plain, 4)), (0.75, 1.0));
+        assert!((alpha(&filled, 1) - 0.75 * 0.84375).abs() < 1e-3);
+        assert_eq!(alpha(&filled, 4), 1.0);
     }
 }

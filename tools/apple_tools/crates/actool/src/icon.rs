@@ -571,6 +571,8 @@ struct GroupLook {
 /// A group's inputs of the glass composite (`Document::render_glass`).
 struct GlassGroup {
     origin: (usize, usize),
+    /// The first row and the height of its layers' own bounds, not rounded: what the body's weight is measured along.
+    rows: (f64, f64),
     width: usize,
     height: usize,
     raster: Vec<u8>,
@@ -1590,7 +1592,7 @@ impl Document {
             return Ok(None);
         }
         let swaps = self.swaps_light_layers()?;
-        let (mut layers, mut shapes) = (Vec::new(), Vec::new());
+        let (mut layers, mut tiles, mut shapes) = (Vec::new(), Vec::new(), Vec::new());
         let mut flat: Option<bool> = None;
         let mut scaled = false;
         // drawn as Icon Composer stacks them: the last listed first
@@ -1610,41 +1612,48 @@ impl Document {
             let tree = usvg::Tree::from_data(&image.data, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
             let (tw, th) = (tree.size().width() as f64, tree.size().height() as f64);
             let at = |x: f64, y: f64| (r.0 as f64 + x * r.2 as f64 / tw, r.1 as f64 + y * r.3 as f64 / th);
-            let Ok(mut layer) = crate::pathraster::svg_polygons(&image.data, &at) else { return Ok(None) };
             // a layer's own fill, or in dark for a light layer the icon's (`layered`), colours its shapes, opaque, an automatic
             // gradient eased over the layer's own rows; tintable draws the greys of a fill and of gradients' stops, and
             // `greys` makes the rest of the raster grey
             let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             let takes = if light { Some(fill) } else { ll.fill.as_ref().map(Fill::glass_stops) };
-            if let Some(fill) = takes {
-                let Some((mut top, mut gradient)) = fill else { return Ok(None) };
-                if appearance == Appearance::Tinted {
-                    // a solid fill's grey is a whole number of 255ths, an automatic gradient's stops are not
-                    let grey = crate::glass::fill_grey(top);
-                    top = [if gradient.is_some() { grey } else { (grey * 255.0).round() / 255.0 }; 3];
-                    gradient = gradient.map(|(bottom, light)| ([crate::glass::fill_grey(bottom); 3], light));
+            // the layer's polygons laid out by a map from the SVG's units
+            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64)| -> Option<Vec<crate::pathraster::Polygon>> {
+                let mut layer = crate::pathraster::svg_polygons(&image.data, at).ok()?;
+                if let Some(fill) = takes {
+                    let (mut top, mut gradient) = fill?;
+                    if appearance == Appearance::Tinted {
+                        // a solid fill's grey is a whole number of 255ths, an automatic gradient's stops are not
+                        let grey = crate::glass::fill_grey(top);
+                        top = [if gradient.is_some() { grey } else { (grey * 255.0).round() / 255.0 }; 3];
+                        gradient = gradient.map(|(bottom, light)| ([crate::glass::fill_grey(bottom); 3], light));
+                    }
+                    let bounds = crate::pathraster::extent(layer.iter())?;
+                    let (_, y0, _, y1) = bounds;
+                    for p in &mut layer {
+                        p.colour = top;
+                        p.opacity = 1.0;
+                        p.within = gradient.is_some().then(|| crate::pathraster::Primitive::upright(bounds));
+                        p.gradient = gradient.map(|(bottom, light)| {
+                            let h = y1 - y0;
+                            let rows = if light { (y0 + 0.3 * h, y1) } else { (y0, y0 + 0.7 * h) };
+                            crate::pathraster::eased(rows, top, bottom)
+                        });
+                    }
+                } else if appearance == Appearance::Tinted {
+                    layer.iter_mut().filter_map(|p| p.gradient.as_mut()).for_each(|g| g.make_grey());
                 }
-                let Some((_, y0, _, y1)) = crate::pathraster::extent(layer.iter()) else { return Ok(None) };
-                for p in &mut layer {
-                    p.colour = top;
-                    p.opacity = 1.0;
-                    p.gradient = gradient.map(|(bottom, light)| {
-                        let h = y1 - y0;
-                        let rows = if light { (y0 + 0.3 * h, y1) } else { (y0, y0 + 0.7 * h) };
-                        crate::pathraster::eased(rows, top, bottom)
-                    });
-                }
-            } else if appearance == Appearance::Tinted {
-                for (_, c) in layer.iter_mut().filter_map(|p| p.gradient.as_mut()).flat_map(|g| &mut g.stops) {
-                    *c = [crate::glass::grey_stop(*c); 3];
-                }
-            }
+                Some(layer)
+            };
+            let Some(layer) = polygons(&at) else { return Ok(None) };
+            let Some(tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y))) else { return Ok(None) };
             // the field of a clipped glass layer is not measured
             if ll.glass && layer.iter().any(|p| !p.clips.is_empty()) {
                 return Ok(None);
             }
             layers.push(layer);
+            tiles.push(tile);
             shapes.push(crate::pathraster::svg_shapes(&image.data, &at)?);
         }
         let polys: Vec<_> = layers.iter().flatten().cloned().collect();
@@ -1656,6 +1665,7 @@ impl Document {
         if x0 < 0.0 || y0 < 0.0 || x1 > CANVAS as f64 || y1 > CANVAS as f64 {
             return Ok(None);
         }
+        let rows = (y0, y1 - y0);
         let (x0, y0, x1, y1) = if scaled {
             let (w, h) = ((x1.ceil() - x0.floor()) as i32 + 1, (y1.ceil() - y0.floor()) as i32 + 1);
             let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -1674,14 +1684,15 @@ impl Document {
         let raster = crate::pathraster::raster(&polys, (x0, y0, w, h), if scaled { (31, 31) } else { (0, 0) });
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
+            rows,
             width: w,
             height: h,
             raster: if appearance == Appearance::Tinted { crate::pathraster::greys(raster) } else { raster },
             // combined lighting lights the layers as one shape
             field: if look.lighting == 2 { crate::derived::group_field(&shapes, size) } else { crate::derived::field(&shapes.concat(), size) },
-            shadow: crate::derived::shadow(&layers, size),
+            shadow: crate::derived::shadow(&tiles, size),
             // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
-            colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&layers, size)),
+            colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&tiles, size)),
             translucency: look.translucency as f64,
             shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
             flat,
@@ -1739,7 +1750,7 @@ impl Document {
                     Appearance::Dark => glass::Appearance::Dark,
                     Appearance::Tinted => glass::Appearance::Tintable,
                 },
-                body: BodyWeight::Formula { translucency: g.translucency, y0_doc: g.origin.1 as f64, h_doc: g.height as f64 },
+                body: BodyWeight::Formula { translucency: g.translucency, y0_doc: g.rows.0, h_doc: g.rows.1 },
                 shadow_opacity: g.shadow_opacity,
                 dark_takes_fill: false,
                 dark_fill,
