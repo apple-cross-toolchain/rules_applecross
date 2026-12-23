@@ -37,8 +37,8 @@ build:relax_actool_icon_composer --action_env=RULES_APPLECROSS_RELAX_ACTOOL_ICON
 # Xcode's byte for byte); kept so existing configurations still parse.
 build:relax_actool_tvos_radiosity --action_env=RULES_APPLECROSS_RELAX_ACTOOL_TVOS_RADIOSITY=1
 # Vector images (PDF, SVG) and symbol sets holding more than this actool draws
-# as CoreGraphics does (gradients, opacity, dashes): their bitmaps its own
-# drawing, and a PDF it can't write again stored as it is.
+# as CoreGraphics does (most gradients between colours, dashes): their bitmaps
+# its own drawing, and a PDF it can't write again stored as it is.
 build:relax_actool_vector --action_env=RULES_APPLECROSS_RELAX_ACTOOL_VECTOR=1
 build:relax_actool_texture --action_env=RULES_APPLECROSS_RELAX_ACTOOL_TEXTURE=1
 # Images stored as this actool chooses where Xcode's choice isn't established:

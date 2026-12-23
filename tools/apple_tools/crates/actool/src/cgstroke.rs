@@ -505,6 +505,7 @@ pub fn stroke(path: &[Element], width: f64, style: &Style) -> (Vec<Element>, boo
                 }
                 cur = p;
             }
+            Element::Quadratic(..) => unreachable!("raised to a cubic first"),
             Element::Cubic(c1, c2, p) => {
                 let p = pt(p);
                 drawn = true;

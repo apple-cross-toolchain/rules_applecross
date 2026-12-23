@@ -62,6 +62,7 @@ pub enum Element {
     Move(Point),
     Line(Point),
     Cubic(Point, Point, Point),
+    Quadratic(Point, Point),
     Close,
 }
 
@@ -98,11 +99,37 @@ pub fn polygons(path: &[Element]) -> Vec<Vec<Point>> {
                 }
                 current.push(p);
             }
+            Element::Quadratic(c, p) => {
+                let p0 = *current.last().unwrap_or(&p);
+                let f = |p: Point| Point { x: (p.x as f32) as f64, y: (p.y as f32) as f64 };
+                let start = current.len();
+                flatten_quadratic([f(p0), f(c), f(p)], 0, &mut current);
+                let r = |v: f64| (v * UNIT as f64 + 0.5).floor() / UNIT as f64;
+                for q in &mut current[start..] {
+                    *q = Point { x: r(q.x), y: r(q.y) };
+                }
+                current.push(p);
+            }
             Element::Close => finish(&mut current, &mut out),
         }
     }
     finish(&mut current, &mut out);
     out
+}
+
+/// Pushes the points a quadratic is halved at: where the cubic it is would
+/// be, but for rounding.
+fn flatten_quadratic(q: [Point; 3], depth: u32, out: &mut Vec<Point>) {
+    let d = (q[0].x - 2.0 * q[1].x + q[2].x).abs().max((q[0].y - 2.0 * q[1].y + q[2].y).abs());
+    if d <= 0.15 / 0.75 || depth > 12 {
+        return;
+    }
+    let mid = |a: Point, b: Point| Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 };
+    let (a, b) = (mid(q[0], q[1]), mid(q[1], q[2]));
+    let m = mid(a, b);
+    flatten_quadratic([q[0], a, m], depth + 1, out);
+    out.push(m);
+    flatten_quadratic([m, b, q[2]], depth + 1, out);
 }
 
 /// Pushes the points a cubic is halved at, in order, between its ends.

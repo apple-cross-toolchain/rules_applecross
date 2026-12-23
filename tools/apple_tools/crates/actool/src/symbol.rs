@@ -113,7 +113,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 let (w, h) = (pixels(glyph.width), pixels(glyph.height));
                 let (image, exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h)).map_err(|e| format!("{}: {e}", path.display()))?;
                 if !exact && !relax_vector {
-                    return Err(format!("{}: its glyph has shapes this actool isn't known to draw as CoreGraphics does (quadratic curves, for one); --config=relax_actool_vector accepts its own drawing", path.display()));
+                    return Err(format!("{}: its glyph has shapes this actool isn't known to draw as CoreGraphics does (strokes along some curves, for one); --config=relax_actool_vector accepts its own drawing", path.display()));
                 }
                 let mut attrs = glyph_attrs(car::PART_IMAGE, WEIGHT_REGULAR, SIZE_MEDIUM);
                 attrs.push((car::ATTR_SCALE, scale as u16));

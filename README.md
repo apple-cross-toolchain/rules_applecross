@@ -71,8 +71,9 @@ one fails:
   [docs/clean-room/actool.md](docs/clean-room/actool.md)).
 - Vector images (PDF, SVG) in image sets: Xcode keeps the file and draws it
   into a bitmap at each scale with CoreGraphics. This actool draws opaque
-  fills, and in SVGs plain strokes, as CoreGraphics does (a rare pixel is one
-  level off), and refuses the rest: gradients, opacity, dashes and others.
+  fills, and in SVGs plain strokes, opacity and fades of black or white, as
+  CoreGraphics does (a rare pixel is one level off), and refuses the rest:
+  most gradients between colours, dashes and others.
   `--config=relax_actool_vector` accepts its own drawing (resvg, hayro) of
   those
   ([docs/clean-room/actool.md](docs/clean-room/actool.md#vector-images)).
@@ -310,7 +311,7 @@ draw the icon from its layers:
 | --- | --- | --- |
 | `relax_actool_icon_composer` | `RULES_APPLECROSS_RELAX_ACTOOL_ICON_COMPOSER` | Icon Composer documents whose flattened images are this actool's (their layers are Xcode's) |
 | `relax_actool_tvos_radiosity` | `RULES_APPLECROSS_RELAX_ACTOOL_TVOS_RADIOSITY` | nothing any more: tvOS radiosity images are Xcode's byte for byte since 2026-12-07 (kept so existing configurations still parse) |
-| `relax_actool_vector` | `RULES_APPLECROSS_RELAX_ACTOOL_VECTOR` | vector images (PDF, SVG) and symbol sets holding more than this actool draws as CoreGraphics does (gradients, opacity, dashes and others), whose bitmaps are then its own drawing, and whose PDFs, where this actool can't write them as CoreGraphics does, are stored as they are |
+| `relax_actool_vector` | `RULES_APPLECROSS_RELAX_ACTOOL_VECTOR` | vector images (PDF, SVG) and symbol sets holding more than this actool draws as CoreGraphics does (most gradients between colours, dashes and others), whose bitmaps are then its own drawing, and whose PDFs, where this actool can't write them as CoreGraphics does, are stored as they are |
 | `relax_actool_texture` | `RULES_APPLECROSS_RELAX_ACTOOL_TEXTURE` | texture sets whose smaller mipmap levels and ASTC levels are this actool's (their description, keys and storage are Xcode's) |
 | `relax_actool_storage` | `RULES_APPLECROSS_RELAX_ACTOOL_STORAGE` | images stored as this actool chooses where Xcode's choice isn't established: dmp2 streams near a margin or tied, bitmap keys for an identifier count whose order isn't pinned (the same images, packed or encoded perhaps otherwise) |
 | `relax_actool_xcbuild` | `RULES_APPLECROSS_RELAX_ACTOOL_XCBUILD` | asset catalogs this actool can't reproduce, compiled by xcbuild's actool |

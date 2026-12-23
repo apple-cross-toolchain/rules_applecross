@@ -1,4 +1,4 @@
-//! An SVG of opaque fills and strokes as paths in pixels, read in double
+//! An SVG of fills and strokes as paths in pixels, read in double
 //! precision as CoreSVG reads it (crate::vector draws them with
 //! crate::cgraster): usvg keeps paths in float32, which CoreGraphics' 1/4096
 //! grid shows at 2x and 3x (a probe of a circle, byte-identical to Xcode's at
@@ -6,18 +6,19 @@
 //!
 //! What it reads: the root's size and view box (fitted to it centred, the
 //! default `xMidYMid meet`); groups, and a clip over the whole view box;
-//! paths of lines, cubics and arcs (quadratics aren't established);
+//! paths of lines, cubics, quadratics and arcs;
 //! rectangles, rounded ones too; circles and ellipses as four cubics
 //! (`κ = 0.5522847498`, a probe of every start and direction, all the same);
-//! lines, polylines and polygons; transforms; `fill` and `fill-rule`; and
+//! lines, polylines and polygons; transforms; `fill` and `fill-rule`, with a
+//! colour or a gradient (crate::gradient); opacity; and
 //! `stroke` with its width, caps, joins and miter limit, for widths over a
 //! pixel, as the fill of its outline (crate::cgstroke). Those are read from
 //! attributes, `style` and style sheets of classes. Anything else (dashes,
-//! opacity, other clips, masks, other elements) is None, for the other
-//! drawing.
+//! other clips, masks, other elements) is None, for the other drawing.
 
 use crate::cgraster::{Element, Point};
 use crate::cgstroke::{Cap, Join, Style};
+use crate::gradient::{Gradient, Stop};
 use crate::pdf::Fill;
 
 const KAPPA: f64 = 0.5522847498307936;
@@ -72,33 +73,59 @@ pub fn fills(data: &[u8], scale: f64, height: f64) -> Option<(Vec<Fill>, bool)> 
     Some(out)
 }
 
+/// What a shape is painted with.
+#[derive(Clone)]
+enum Source {
+    /// sRGB, and its opacity.
+    Colour([u8; 3], f64),
+    /// The element of this identifier.
+    Url(String),
+}
+
 /// The painting properties an element inherits.
 #[derive(Clone)]
 struct Paint {
-    fill: Option<[u8; 3]>,
+    fill: Option<Source>,
     even_odd: bool,
-    stroke: Option<[u8; 3]>,
+    stroke: Option<Source>,
     width: f64,
     style: Style,
+    fill_opacity: f64,
+    stroke_opacity: f64,
+    /// The element's own, not inherited.
+    opacity: f64,
+    /// The groups' around it, multiplied.
+    around: f64,
 }
 
 impl Default for Paint {
     fn default() -> Paint {
-        Paint { fill: Some([0, 0, 0]), even_odd: false, stroke: None, width: 1.0, style: Style { join: Join::Miter, cap: Cap::Butt, miter_limit: 4.0 } }
+        Paint { fill: Some(Source::Colour([0, 0, 0], 1.0)), even_odd: false, stroke: None, width: 1.0, style: Style { join: Join::Miter, cap: Cap::Butt, miter_limit: 4.0 }, fill_opacity: 1.0, stroke_opacity: 1.0, opacity: 1.0, around: 1.0 }
     }
 }
 
-const PROPERTIES: [&str; 10] = ["fill", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "display", "visibility"];
+const PROPERTIES: [&str; 13] = ["fill-opacity", "stroke-opacity", "opacity", "fill", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "display", "visibility"];
 
 impl Paint {
     /// Sets one property; None for a value this can't draw.
     fn set(&mut self, name: &str, value: &str) -> Option<()> {
-        let colour = |v: &str| -> Option<Option<[u8; 3]>> {
+        let colour = |v: &str| -> Option<Option<Source>> {
             if v == "none" {
                 return Some(None);
             }
-            let c: svgtypes::Color = v.parse().ok()?;
-            (c.alpha == 255).then_some(Some([c.red, c.green, c.blue]))
+            if let Some(id) = v.strip_prefix("url(#").and_then(|v| v.strip_suffix(')')) {
+                return Some(Some(Source::Url(id.to_string())));
+            }
+            // `#rgba` and `#rrggbbaa` paint nothing.
+            if v.starts_with('#') && [5, 9].contains(&v.len()) {
+                return Some(None);
+            }
+            let c = plain(v)?;
+            let opacity = match v.strip_prefix("rgba(").and_then(|v| v.strip_suffix(')')) {
+                Some(v) => v.rsplit(',').next().and_then(opacity)?,
+                None => 1.0,
+            };
+            Some(Some(Source::Colour([c.red, c.green, c.blue], opacity)))
         };
         match (name, value) {
             ("fill", v) => self.fill = colour(v)?,
@@ -114,6 +141,9 @@ impl Paint {
             ("stroke-linejoin", "bevel") => self.style.join = Join::Bevel,
             ("stroke-miterlimit", v) => self.style.miter_limit = v.parse().ok().filter(|m| *m >= 1.0)?,
             ("stroke-dasharray", "none") => {}
+            ("fill-opacity", v) => self.fill_opacity = opacity(v)?,
+            ("stroke-opacity", v) => self.stroke_opacity = opacity(v)?,
+            ("opacity", v) => self.opacity = opacity(v)?,
             // CoreSVG draws hidden elements like others (nine probes).
             ("display" | "visibility", _) => {}
             // About the whole document's backdrop, which filters alone use.
@@ -122,6 +152,28 @@ impl Paint {
         }
         Some(())
     }
+}
+
+/// A number, or a percentage as its share of one.
+fn share(v: &str) -> Option<f64> {
+    match v.trim().strip_suffix('%') {
+        Some(v) => v.parse::<f64>().ok().map(|v| v / 100.0),
+        None => v.trim().parse::<f64>().ok(),
+    }
+}
+
+/// An opacity as a number (CoreSVG ignores percentages).
+fn opacity(v: &str) -> Option<f64> {
+    v.trim().parse::<f64>().ok().filter(|o| (0.0..=1.0).contains(o))
+}
+
+/// A colour by name, `#rgb`, `#rrggbb`, or `rgb()` or `rgba()` of numbers
+/// with commas; CoreSVG doesn't read others as CSS does.
+fn plain(v: &str) -> Option<svgtypes::Color> {
+    let named = v.chars().all(|c| c.is_ascii_alphabetic());
+    let hex = v.starts_with('#') && [4, 7].contains(&v.len());
+    let call = |name: &str, commas: usize| v.starts_with(name) && !v.contains(['%', '/']) && v.matches(',').count() == commas;
+    v.parse().ok().filter(|_| named || hex || call("rgb(", 2) || call("rgba(", 3))
 }
 
 type Declarations = Vec<(String, String)>;
@@ -194,7 +246,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     };
     // The style sheets' classes, the last of its `class` winning; then its
     // attributes, over them; then `style` (eleven probes).
-    let mut paint = paint.clone();
+    let mut paint = Paint { opacity: 1.0, ..paint.clone() };
     for class in n.attribute("class").unwrap_or("").split_whitespace() {
         for rule in sheet.iter().filter(|r| r.class == class && r.at < n.range().start) {
             for (name, value) in &rule.body {
@@ -217,6 +269,17 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     let p = |x: f64, y: f64| to_pixels(&ctm, (x, y));
     let mut path = Vec::new();
     match tag {
+        "svg" | "g" if paint.opacity != 1.0 => {
+            // A group within one takes that one's opacity as well as its own.
+            paint.around *= paint.opacity;
+            let mut layer = (Vec::new(), true);
+            for c in n.children().filter(|c| c.is_element()) {
+                walk(c, &ctm, &paint, sheet, scale, to_pixels, &mut layer)?;
+            }
+            out.1 &= layer.1;
+            out.0.push(apart(layer.0, paint.around));
+            return Some(());
+        }
         "svg" | "g" => {
             for c in n.children().filter(|c| c.is_element()) {
                 walk(c, &ctm, &paint, sheet, scale, to_pixels, out)?;
@@ -225,6 +288,8 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
         }
         "path" => {
             let (mut cur, mut start, mut last_ctrl) = ((0.0, 0.0), (0.0, 0.0), None::<(f64, f64)>);
+            let mut last_quad = None::<(f64, f64)>;
+            let quadratic = |c: (f64, f64), b: (f64, f64)| Element::Quadratic(p(c.0, c.1), p(b.0, b.1));
             for seg in svgtypes::PathParser::from(n.attribute("d")?) {
                 use svgtypes::PathSegment as S;
                 let seg = seg.ok()?;
@@ -262,6 +327,19 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                         path.push(Element::Cubic(p(a.0, a.1), p(b.0, b.1), p(e.0, e.1)));
                         (cur, last_ctrl) = (e, Some(b));
                     }
+                    S::Quadratic { abs, x1, y1, x, y } => {
+                        let (c, e) = (rel(abs, x1, y1, cur), rel(abs, x, y, cur));
+                        path.push(quadratic(c, e));
+                        (cur, last_ctrl, last_quad) = (e, None, Some(c));
+                        continue;
+                    }
+                    S::SmoothQuadratic { abs, x, y } => {
+                        let c = last_quad.map_or(cur, |c| (2.0 * cur.0 - c.0, 2.0 * cur.1 - c.1));
+                        let e = rel(abs, x, y, cur);
+                        path.push(quadratic(c, e));
+                        (cur, last_ctrl, last_quad) = (e, None, Some(c));
+                        continue;
+                    }
                     S::EllipticalArc { abs, rx, ry, x_axis_rotation, large_arc, sweep, x, y } => {
                         let e = rel(abs, x, y, cur);
                         // CoreSVG's own path has this line of no length.
@@ -276,8 +354,8 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                         cur = start;
                         last_ctrl = None;
                     }
-                    _ => return None,
                 }
+                last_quad = None;
             }
         }
         "rect" => {
@@ -338,8 +416,25 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
         }
         _ => unreachable!(),
     }
-    let stroke = match paint.stroke {
-        Some(colour) if paint.width > 0.0 => {
+    // One paint takes the element's opacity as its own; two are drawn apart.
+    let layered = paint.opacity != 1.0 && paint.fill.is_some() && paint.stroke.is_some();
+    let painted = |source: &Source, path: Vec<Element>, even_odd: bool, opacity: f64| -> Option<Fill> {
+        let alone = if layered { 1.0 } else { paint.opacity };
+        Some(match source {
+            Source::Colour([r, g, b], own) => {
+                let opacity = opacity * own * alone;
+                let colour = [*r, *g, *b, 255].map(|c| (c as f64 * opacity).round() as u8);
+                Fill { path, even_odd, colour, gradient: None, layer: None }
+            }
+            Source::Url(id) => {
+                let mut gradient = gradient(n, id, &path, opacity, &ctm, scale, to_pixels)?;
+                gradient.opacity = (alone * 255.0).round() as u8;
+                Fill { path, even_odd, colour: [0; 4], gradient: Some(gradient), layer: None }
+            }
+        })
+    };
+    let stroke = match &paint.stroke {
+        Some(source) if paint.width > 0.0 => {
             // A similarity, so the stroke keeps one width, over a pixel.
             let [a, b, c, d, ..] = ctm;
             if (a * a + b * b - c * c - d * d).abs() > 1e-12 || (a * c + b * d).abs() > 1e-12 {
@@ -352,17 +447,145 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             // Outlined as the SVG is, y down, which isn't the outline's mirror
             // image drawn y up.
             let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path), width, &paint.style);
-            out.1 &= sure;
-            Some(Fill { path: mirrored(&outline), even_odd: false, colour })
+            // CoreGraphics strokes a quadratic otherwise (three of four probes).
+            out.1 &= sure && !path.iter().any(|e| matches!(e, Element::Quadratic(..)));
+            Some(painted(source, mirrored(&outline), false, paint.stroke_opacity)?)
         }
         _ => None,
     };
     // A line has no inside.
-    if let Some(colour) = paint.fill.filter(|_| tag != "line") {
-        out.0.push(Fill { path, even_odd: paint.even_odd, colour });
+    let mut fills = Vec::new();
+    if let Some(source) = paint.fill.as_ref().filter(|_| tag != "line") {
+        fills.push(painted(source, path, paint.even_odd, paint.fill_opacity)?);
     }
-    out.0.extend(stroke);
+    fills.extend(stroke);
+    if layered {
+        fills = vec![apart(fills, paint.opacity)];
+    }
+    out.0.extend(fills);
     Some(())
+}
+
+/// `fills` drawn apart, then with this opacity.
+fn apart(fills: Vec<Fill>, opacity: f64) -> Fill {
+    Fill { path: Vec::new(), even_odd: false, colour: [0; 4], gradient: None, layer: Some((fills, (opacity * 255.0).round() as u8)) }
+}
+
+/// The gradient `id` for the shape `path` (in pixels; a stroke's
+/// outline) of the element
+/// `n`, whose user space `ctm` is from; None for one this can't draw.
+fn gradient(n: roxmltree::Node, id: &str, path: &[Element], opacity: f64, ctm: &Matrix, scale: f64, to_pixels: &dyn Fn(&Matrix, (f64, f64)) -> Point) -> Option<Gradient> {
+    let root = n.document().root_element();
+    // CoreSVG ignores `spreadMethod` (a probe of each).
+    let g = root.descendants().find(|c| c.attribute("id") == Some(id)).filter(|c| ["linearGradient", "radialGradient"].contains(&c.tag_name().name()))?;
+    let radial = g.tag_name().name() == "radialGradient";
+    let ends: &[&str] = if radial { &["cx", "cy", "r", "fx", "fy"] } else { &["x1", "y1", "x2", "y2"] };
+    if !g.attributes().all(|a| ends.contains(&a.name()) || ["id", "gradientUnits", "gradientTransform", "spreadMethod"].contains(&a.name())) {
+        return None;
+    }
+    let mut stops = Vec::new();
+    for s in g.children().filter(|c| c.is_element()) {
+        if s.tag_name().name() != "stop" || !s.attributes().all(|a| ["offset", "stop-color", "stop-opacity", "style"].contains(&a.name())) {
+            return None;
+        }
+        let (mut colour, mut alpha) = (svgtypes::Color::black(), 1.0);
+        let mut set = |name: &str, v: &str| -> Option<()> {
+            match name {
+                "stop-color" => colour = plain(v.trim()).filter(|c| c.alpha == 255)?,
+                "stop-opacity" => alpha = self::opacity(v)?,
+                _ => return None,
+            }
+            Some(())
+        };
+        for name in ["stop-color", "stop-opacity"] {
+            if let Some(v) = s.attribute(name) {
+                set(name, v)?;
+            }
+        }
+        for (name, v) in declarations(s.attribute("style").unwrap_or(""))? {
+            set(&name, &v)?;
+        }
+        let at = share(s.attribute("offset").unwrap_or("0")).filter(|o| (0.0..=1.0).contains(o))?;
+        let c = |v: u8| v as f64 / 255.0;
+        stops.push(Stop { colour: [c(colour.red), c(colour.green), c(colour.blue), alpha * opacity], at });
+    }
+    if stops.len() < 2 {
+        return None;
+    }
+    let user = match g.attribute("gradientUnits") {
+        Some("userSpaceOnUse") => true,
+        None | Some("objectBoundingBox") => false,
+        Some(_) => return None,
+    };
+    // A percentage is its share of one in the user space too, as `x2`'s
+    // default of 100% is; and an axis of no length runs one along x (eight
+    // probes).
+    let place = |name: &str, none: f64| g.attribute(name).map_or(Some(none), share);
+    let (from, mut to) = ((place("x1", 0.0)?, place("y1", 0.0)?), (place("x2", 1.0)?, place("y2", 0.0)?));
+    if from == to {
+        to.0 += 1.0;
+    }
+    // From the gradient's space to the shape's.
+    let mut space: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    if let Some(t) = g.attribute("gradientTransform") {
+        let t: svgtypes::Transform = t.parse().ok()?;
+        space = [t.a, t.b, t.c, t.d, t.e, t.f];
+    }
+    if !user {
+        // The box around the shape in its own space.
+        let origin = to_pixels(ctm, (0.0, 0.0));
+        let (i, j) = (to_pixels(ctm, (1.0, 0.0)), to_pixels(ctm, (0.0, 1.0)));
+        let (a, b, c, d) = (i.x - origin.x, i.y - origin.y, j.x - origin.x, j.y - origin.y);
+        let det = a * d - b * c;
+        if det == 0.0 {
+            return None;
+        }
+        let back = |p: Point| (((p.x - origin.x) * d - (p.y - origin.y) * c) / det, ((p.y - origin.y) * a - (p.x - origin.x) * b) / det);
+        let [x0, y0, x1, y1] = bounds(path, &back)?;
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        space = multiply(&space, &[x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]);
+    }
+    let space = multiply(&space, ctm);
+    if radial {
+        let (centre, r) = ((place("cx", 0.5)?, place("cy", 0.5)?), place("r", 0.5)?);
+        let focus = (place("fx", centre.0)?, place("fy", centre.1)?);
+        let [a, b, c, d, ..] = space;
+        // Pixels to the gradient's space.
+        let at = to_pixels(&space, (0.0, 0.0));
+        let (a, b, c, d) = (a * scale, -b * scale, c * scale, -d * scale);
+        let det = a * d - b * c;
+        // From a focus outside the circle CoreGraphics draws a cone.
+        if det == 0.0 || r <= 0.0 || (centre.0 - focus.0).hypot(centre.1 - focus.1) >= r {
+            return None;
+        }
+        let back = [d / det, -c / det, (c * at.y - d * at.x) / det, -b / det, a / det, (b * at.x - a * at.y) / det];
+        return Some(Gradient::radial(&stops, (r + (centre.0 - focus.0).hypot(centre.1 - focus.1)) * a.hypot(b), back, focus, centre, r));
+    }
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let (start, end) = (to_pixels(&space, from), to_pixels(&space, to));
+    // Unit steps of the gradient's space in pixels, and back.
+    let (a, b, c, d) = (space[0] * scale, -space[1] * scale, space[2] * scale, -space[3] * scale);
+    let (det, size) = (a * d - b * c, dx * dx + dy * dy);
+    if det == 0.0 || size == 0.0 {
+        return None;
+    }
+    let (tx, ty) = ((dx * d - dy * b) / det / size, (dy * a - dx * c) / det / size);
+    let length = (end.x - start.x).hypot(end.y - start.y);
+    Some(Gradient::new(&stops, length, [tx, ty, -(tx * start.x + ty * start.y)]))
+}
+
+/// The box around a path's points, its curves' control points too, taken
+/// through `back`.
+fn bounds(path: &[Element], back: &dyn Fn(Point) -> (f64, f64)) -> Option<[f64; 4]> {
+    let points = path.iter().flat_map(|e| match *e {
+        Element::Move(p) | Element::Line(p) => vec![p],
+        Element::Cubic(a, b, c) => vec![a, b, c],
+        Element::Quadratic(a, b) => vec![a, b],
+        Element::Close => vec![],
+    });
+    points.map(back).map(|p| [p.0, p.1, p.0, p.1]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
 }
 
 /// Whether the `clip-path` of `n` is a rectangle over the whole view box,
@@ -444,13 +667,23 @@ pub fn arc(from: (f64, f64), radii: (f64, f64), rotation: f64, large: bool, swee
 
 /// A path upside down.
 fn mirrored(path: &[Element]) -> Vec<Element> {
+    let mut at = Point { x: 0.0, y: 0.0 };
     let m = |p: Point| Point { x: p.x, y: -p.y };
-    path.iter()
-        .map(|e| match *e {
-            Element::Move(p) => Element::Move(m(p)),
-            Element::Line(p) => Element::Line(m(p)),
-            Element::Cubic(a, b, c) => Element::Cubic(m(a), m(b), m(c)),
-            Element::Close => Element::Close,
-        })
-        .collect()
+    let mut out = Vec::new();
+    for e in path {
+        let e = match *e {
+            Element::Move(p) => (Element::Move(m(p)), p),
+            Element::Line(p) => (Element::Line(m(p)), p),
+            Element::Cubic(a, b, c) => (Element::Cubic(m(a), m(b), m(c)), c),
+            // As the cubic it is, for its stroke.
+            Element::Quadratic(c, p) => {
+                let third = |e: Point| Point { x: (e.x + 2.0 * c.x) / 3.0, y: (e.y + 2.0 * c.y) / 3.0 };
+                (Element::Cubic(m(third(at)), m(third(p)), m(p)), p)
+            }
+            Element::Close => (Element::Close, at),
+        };
+        out.push(e.0);
+        at = e.1;
+    }
+    out
 }

@@ -18,9 +18,8 @@ import tempfile
 
 from common import HERE, cases, compile_catalog, digests, exact, HAS_PROFILE, platforms
 
-# The cases with something in them this actool doesn't write exactly:
-# quadratic curves and textures.
-REFUSED = {"symbol", "texture", "texture-kinds"}
+# The cases with something in them this actool doesn't write exactly.
+REFUSED = {"texture", "texture-kinds"}
 
 
 def main(argv):

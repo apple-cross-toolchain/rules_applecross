@@ -1275,7 +1275,8 @@ of packing, appearances and rendering intents beside PNG images:
     reproduced (fourteen probes, 0.6 to 170.05 points).
 - **The bitmaps are a PNG's in all but their flags.** They are packed
   into atlases by the same rules, stored as GA8 for a grey drawing, and
-  stored opaque when every pixel is. Their flags are the rendering
+  stored opaque when every pixel is, but only alone: they pack with the
+  translucent images, opaque or not (15 probes). Their flags are the rendering
   intent's plus 4, and plus 256 when the set preserves the vector
   representation.
 - **The Vector rendition's key:** part 181 without a scale; with
@@ -1343,6 +1344,7 @@ and an image holding one compiles strictly all the same. The rates measured:
 | random polygons | 1 to 4 of 430,000 to 510,000 edge pixels |
 | pentagons on a 1/8 px grid | 13 of 380,742 |
 | random cubics | 8, in 4,500 shapes |
+| quadratic curves | 3, in 15 SVGs at 1x and 2x |
 | strokes | 36 of 100,000 shapes have one |
 | symbols' glyphs, unclipped | 5 of 1,257,451 |
 
@@ -1355,7 +1357,11 @@ Everything else is refused, and `--config=relax_actool_vector` accepts this
 actool's own drawing of it, by resvg (SVGs) and hayro (PDFs) where it isn't
 the scan converter's:
 
-- quadratic curves, gradients, opacity, dashes, masks, text and images;
+- gradients with a pixel too close to call ("Gradients" below), which is
+  most of those between colours;
+- dashes, masks, text and images, and opacity and gradients in PDFs;
+- strokes along quadratic curves (CoreGraphics' outline of three of four
+  probes was another);
 - clips other than a rectangle over the whole view;
 - strokes a pixel wide or less, strokes in PDFs, and strokes along curves
   outside the domain below;
@@ -1395,6 +1401,63 @@ How they are drawn:
   corner, so where a side's pixels are rounded up, the slack is at the top
   (pages of 200.5 x 150.75 and 200.25 x 150.5 points, PDFs and SVGs, 1x to
   3x).
+
+#### Opacity
+
+Sixteen of our own SVGs, all exact, and seven more with gradients in them:
+
+- **`fill-opacity`, `stroke-opacity`, `opacity` on a shape with one paint, and
+  `rgba()`'s alpha** multiply into one number, and the premultiplied colour's
+  bytes are each channel times it, rounded.
+- **`opacity` on a group, or on a shape with a fill and a stroke,** draws it
+  apart, and scales each byte of that by the opacity as a byte. A group within
+  such a group takes the outer one's opacity as well as its own, and then the
+  outer one's again.
+- **Not as CSS has it:** `#rgba` and `#rrggbbaa` paint nothing, and a
+  percentage for an opacity is ignored (refused here, as `hsl()` and colours
+  without commas are, which are drawn otherwise too).
+
+#### Gradients
+
+`crates/actool/src/gradient.rs`. Found by drawing our own gradients through
+CoreGraphics' public API, then from some 230 of our own SVGs compiled by
+Xcode's actool.
+
+- **Colours:** CoreSVG names no colour space, so stops are converted from sRGB
+  to Generic RGB (clipped to it), interpolated there unmultiplied, and
+  converted back. Both spaces are computed from the colorants and curves in
+  their public ICC profiles.
+- **A table of colours:** the axis' length in pixels and two more, rounded up
+  to a multiple of 16, at most 4,096. The first and last entries are the
+  colours beyond the ends; the `N` between hold the colours at `(i + ½) / N`.
+  A pixel whose centre is at `t` takes entry `(t·N + 1) / S · (S − 1/256)`,
+  rounded down, `S` the table's size.
+- **`t`** is stepped along a row in single precision for a linear gradient. A
+  radial one's is the circle through the pixel, from the focus (0) to the
+  outer circle (1); its axis is the radius and the way from the focus to the
+  centre, measured along the gradient's own x.
+- **Dither:** each premultiplied channel becomes a byte by an ordered pattern
+  of 16 by 16 thresholds, 256 different ones, from the top left pixel of the
+  shape's box. A row takes the pattern's columns one by one; in fours (0, 1,
+  1, 2, then 1, 2, 2, 3) where the whole row is one colour, a linear
+  gradient's down the page or beyond the circle; and in pairs (0, 1, 1, 2, 2)
+  for circles around one centre that aren't rotated.
+- **Painting:** the shape's opacity scales the pixel's bytes, then its
+  coverage does.
+- **The SVG's side:** the box of `objectBoundingBox` is that of the control
+  points, and of a stroke's outline when it paints a stroke. Stops are sorted
+  by offset (SVG clamps them), `spreadMethod` is ignored, a percentage in the
+  user space is its share of one, and an axis of no length runs one unit
+  along x. A focus outside the circle is refused.
+
+What isn't known is the last bits: ColorSync's powers are approximate, so a
+channel may be 0.00024 of a level from ours, and `t` by a few units in its
+last place. A gradient is accepted without the config only when no pixel is
+that close to a threshold or to the next entry. Black and white convert
+exactly, so of 52 linear fades of one of them 45 are accepted, all of them
+Xcode's bytes; of gradients between colours nearly none are, though with the
+config 46 of 55 catalogs are Xcode's bytes all the same, and the others a
+pixel or so off.
 
 #### Strokes
 

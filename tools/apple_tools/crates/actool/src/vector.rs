@@ -188,7 +188,7 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
                         PathSegment::QuadTo(..) => return None,
                     });
                 }
-                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, colour: [c.red, c.green, c.blue] });
+                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, colour: [c.red, c.green, c.blue, 255], gradient: None, layer: None });
             }
             _ => return None,
         }
@@ -199,7 +199,8 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
 /// A page's fills drawn as CoreGraphics draws them into an 8-bit
 /// premultiplied sRGB bitmap at `scale`: each one's coverage
 /// (crate::cgraster), each channel composited as `c · a / 255` plus
-/// `d · (255 − a) / 255`, each rounded to the nearest, over what is there
+/// `d · (255 − a) / 255`, `a` the source's own alpha by then, each rounded to
+/// the nearest, over what is there
 /// (24,576 channels of an SVG's and a PDF's bitmaps, over clear and
 /// translucent pixels; opaque ones by whole catalogs). Rows top first; and
 /// whether every fill's coverage is of a kind measured exact. A `clip` is a
@@ -208,7 +209,23 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, 
     use crate::cgraster::{coverage, coverage_in, polygons, Element, Point, Rule};
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
     let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
+    // Premultiplied `c`, scaled by `a`, over `d`.
+    let over = |c: [u8; 4], a: u8, d: &mut [u8]| {
+        let c = c.map(|c| (c as u32 * a as u32 + 127) / 255);
+        let alpha = c[3];
+        for (c, d) in c.iter().zip(d) {
+            *d = (c + (*d as u32 * (255 - alpha) + 127) / 255) as u8;
+        }
+    };
     for f in fills {
+        if let Some((fills, opacity)) = &f.layer {
+            let (layer, known) = draw_fills(fills, scale, clip, width, height);
+            sure &= known;
+            for (c, d) in layer.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+                over([c[0], c[1], c[2], c[3]], *opacity, d);
+            }
+            continue;
+        }
         let path: Vec<Element> = f
             .path
             .iter()
@@ -216,23 +233,30 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, 
                 Element::Move(p) => Element::Move(px(p)),
                 Element::Line(p) => Element::Line(px(p)),
                 Element::Cubic(a, b, c) => Element::Cubic(px(a), px(b), px(c)),
+                Element::Quadratic(a, b) => Element::Quadratic(px(a), px(b)),
                 Element::Close => Element::Close,
             })
             .collect();
         let rule = if f.even_odd { Rule::EvenOdd } else { Rule::NonZero };
-        let colour = [f.colour[0], f.colour[1], f.colour[2], 255];
+        let polys = polygons(&path);
         let (rows, exact) = match clip {
-            Some(clip) => coverage_in(&polygons(&path), width, height, rule, clip),
-            None => coverage(&polygons(&path), width, height, rule),
+            Some(clip) => coverage_in(&polys, width, height, rule, clip),
+            None => coverage(&polys, width, height, rule),
         };
+        // The pixel at the top left of the shape's box, in the bitmap.
+        let (left, right, top) = polys.iter().flatten().fold((f64::MAX, f64::MIN, f64::MIN), |b, p| (b.0.min(p.x), b.1.max(p.x), b.2.max(p.y)));
+        let corner = (left.max(0.0) as usize, height - (top.max(0.0).ceil() as usize).min(height));
+        let across = (right.max(0.0).ceil() as usize).min(width).saturating_sub(corner.0);
         sure &= exact;
         for (y, row) in rows.iter().enumerate() {
             let at = (height - 1 - y) * width * 4;
+            let source = f.gradient.as_ref().map(|g| g.row(height - 1 - y, height, corner, across));
             for (x, &a) in row.iter().enumerate().filter(|(_, a)| **a != 0) {
-                let a = a as u32;
-                for (c, d) in colour.iter().zip(&mut out[at + x * 4..at + x * 4 + 4]) {
-                    *d = ((*c as u32 * a + 127) / 255 + (*d as u32 * (255 - a) + 127) / 255) as u8;
-                }
+                // A gradient's own pixel, then the coverage.
+                let (colour, known) = source.as_ref().map_or((f.colour, true), |s| s[x - corner.0]);
+                sure &= known;
+                let colour = f.gradient.as_ref().map_or(colour, |g| colour.map(|c| ((c as u32 * g.opacity as u32 + 127) / 255) as u8));
+                over(colour, a, &mut out[at + x * 4..at + x * 4 + 4]);
             }
         }
     }
