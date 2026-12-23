@@ -256,14 +256,11 @@ impl Polygon {
         inside(&self.rings, x, y, self.even_odd) && self.clips.iter().all(|(r, eo)| inside(r, x, y, *eo))
     }
 
-    /// The paint at a point: its colour and opacity.
+    /// The paint at a point: its colour, a gradient's times its opacity, and its opacity.
     pub fn paint_at(&self, x: f64, y: f64) -> ([f64; 3], f64) {
         match &self.gradient {
             None => (self.colour, self.opacity),
-            Some(g) => {
-                let (c, a) = g.at(x, y);
-                (c, a * self.opacity)
-            }
+            Some(g) => g.at(x, y, self.opacity),
         }
     }
 }
@@ -319,32 +316,29 @@ impl Linear {
         }
     }
 
-    /// The colour and opacity at canvas point (x, y): interpolated in the stops' encoded sRGB components, as Xcode's layer pass does
-    /// (Storybook's cover, `docs/clean-room/icon-renderer.md`).
-    pub fn at(&self, x: f64, y: f64) -> ([f64; 3], f64) {
+    /// The colour, times its opacity, and the opacity at canvas point (x, y), the whole of an opacity: interpolated between the
+    /// stops' encoded sRGB components times their opacities, as Xcode's layer pass does (Storybook's cover and our translucent
+    /// gradients, `docs/clean-room/icon-renderer.md`).
+    pub fn at(&self, x: f64, y: f64, opacity: f64) -> ([f64; 3], f64) {
         let m = self.inverse;
         let (u, v) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         let (dx, dy) = (self.p2.0 - self.p1.0, self.p2.1 - self.p1.1);
         let len2 = dx * dx + dy * dy;
         let t = if let Some(r) = self.radius { ((u - self.p1.0).hypot(v - self.p1.1) / r).min(1.0) } else if len2 > 0.0 { (((u - self.p1.0) * dx + (v - self.p1.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
         let t = if self.smooth { t * t * (3.0 - 2.0 * t) } else { t };
-        let first = &self.stops[0];
-        if t <= first.0 {
-            return (first.1, self.alphas[0]);
+        let stop = |i: usize| {
+            let a = h(self.alphas[i] * opacity);
+            (self.stops[i].1.map(|c| h(h(c) * a)), a)
+        };
+        let last = self.stops.len() - 1;
+        let i = self.stops.iter().position(|s| t <= s.0).unwrap_or(last);
+        if i == 0 || t > self.stops[last].0 {
+            return stop(i);
         }
-        for (w, a) in self.stops.windows(2).zip(self.alphas.windows(2)) {
-            let ((o0, c0), (o1, c1)) = (&w[0], &w[1]);
-            if t <= *o1 {
-                let l = if o1 > o0 { (t - o0) / (o1 - o0) } else { 1.0 };
-                let alpha = a[0] + l * (a[1] - a[0]);
-                // translucent stops interpolate premultiplied (Playground: 93.6% exact against 92.1%)
-                if a[0] != a[1] && alpha > 0.0 {
-                    return ([0, 1, 2].map(|j| (c0[j] * a[0] + l * (c1[j] * a[1] - c0[j] * a[0])) / alpha), alpha);
-                }
-                return ([0, 1, 2].map(|j| crate::glass::mix(c0[j], c1[j], h(l))), alpha);
-            }
-        }
-        (self.stops.last().unwrap().1, *self.alphas.last().unwrap())
+        let ((c0, a0), (c1, a1), (o0, o1)) = (stop(i - 1), stop(i), (self.stops[i - 1].0, self.stops[i].0));
+        // the way between the two stops: the position times a scale, less an offset, all halves
+        let l = if o1 > o0 { h(h(t) * h(1.0 / (o1 - o0)) - h(o0 / (o1 - o0))) } else { 1.0 };
+        ([0, 1, 2].map(|j| crate::glass::mix(c0[j], c1[j], l)), crate::glass::mix(a0, a1, l))
     }
 }
 
@@ -535,17 +529,18 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                 if a <= 0.0 {
                     continue;
                 }
-                let (gc, opacity) = p.paint_at(px + 0.5, py + 0.5);
-                let a = h(h(a) * h(opacity));
-                // a gradient's colour is dithered with the fill's noise at the texel, before coverage
-                let c = match &p.gradient {
-                    None => c,
+                let (paint, opacity) = p.paint_at(px + 0.5, py + 0.5);
+                let cover = h(a);
+                let a = h(cover * h(opacity));
+                let [r, g, b] = match &p.gradient {
+                    None => c.map(|c| h(c * a)),
+                    // a gradient's colour is dithered with the fill's noise at the texel, times its opacity, before coverage
                     Some(_) => {
                         let n = crate::glass::noise(x + dither.0, y + dither.1);
-                        [0, 1, 2].map(|j| crate::glass::dith(h(gc[j]), n[j]))
+                        [0, 1, 2].map(|j| h(crate::glass::dith(paint[j], n[j], opacity) * cover))
                     }
                 };
-                let src = [h(c[0] * a), h(c[1] * a), h(c[2] * a), a];
+                let src = [r, g, b, a];
                 let o = (y * w + x) * 4;
                 let under = h(1.0 - a);
                 for k in 0..4 {
@@ -1051,11 +1046,27 @@ mod tests {
         assert!(polys[0].holds(3.0, 1.0) && !polys[0].holds(1.0, 1.0));
         // half way out: half the opacity, and the premultiplied mix keeps the opaque stop's white
         let (c, a) = polys[0].paint_at(4.0, 2.0);
-        assert!((a - 0.5).abs() < 1e-6 && c.iter().all(|v| (v - 1.0).abs() < 1e-6), "{c:?} {a}");
+        assert!((a - 0.5).abs() < 1e-3 && c.iter().all(|v| (v - a).abs() < 1e-3), "{c:?} {a}");
         // the clip's edge covers half of column 2
         let r = raster(&polys, (0, 0, 8, 8), (0, 0));
         let alpha = |x: usize| crate::colour::half_to_f64(u16::from_le_bytes([r[(4 * 8 + x) * 8 + 6], r[(4 * 8 + x) * 8 + 7]]));
         assert!(alpha(1) == 0.0 && (alpha(2) / polys[0].paint_at(2.5, 4.5).1 - 0.5).abs() < 0.01);
+    }
+
+    /// A translucent gradient mixes its stops times their opacities and takes the dither times the alpha: a gradient of one colour is
+    /// that colour times the alpha, half the noise about it at half the opacity.
+    #[test]
+    fn translucent_gradients() {
+        let texel = |opacity: f64, x: usize| {
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="32" y2="0"><stop stop-color="#808080"/><stop offset=".5" stop-color="#808080"/><stop offset="1" stop-color="#808080"/></linearGradient></defs><path d="M0 0H32V32H0Z" fill="url(#g)" fill-opacity="{opacity}"/></svg>"##);
+            let r = raster(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 32, 32), (0, 0));
+            [0, 3].map(|k| crate::colour::half_to_f64(u16::from_le_bytes([r[(8 * 32 + x) * 8 + k * 2], r[(8 * 32 + x) * 8 + k * 2 + 1]])))
+        };
+        for x in 0..32 {
+            let ([whole, _], [half, a]) = (texel(1.0, x), texel(0.5, x));
+            assert_eq!(a, 0.5);
+            assert!((half - whole / 2.0).abs() < 0.0003, "{x}: {whole} {half}");
+        }
     }
 
     /// A hole takes its area from the outline's edge pixels, whichever way it is drawn under the even-odd rule; a ring inside

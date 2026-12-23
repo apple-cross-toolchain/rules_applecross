@@ -1020,3 +1020,45 @@ Not established:
 - a round-ended stroke with mitred or bevelled corners, drawn with fine chords;
 - where a dash crosses the seam of a closed path, and the light about the dashes
   of Issues' ring.
+
+## Gradients: translucent ones and stops between the ends (2026-12-23)
+
+From the same probes (forty gradients of greys at an opacity of .9, forty of
+colours at .7, forty of colours opaque), and Storybook's and Playground's
+gradients, which have stops at .45 and .8.
+
+- **A translucent gradient mixes its stops times their opacities**, each product
+  a half, and the dither is added times the alpha there:
+  `h(h(mix) + h(noise) alpha)`, then times the coverage. The colour was mixed,
+  dithered whole and multiplied after.
+- **The way between two stops** at `o0` and `o1` is a position times a scale less
+  an offset, all halves: `h(h(t) h(1 / (o1 - o0)) - h(o0 / (o1 - o0)))`. Taking
+  the offset as `h(h(o0) h(1 / (o1 - o0)))` gives the same images; the position
+  not rounded, or the colours as a slope and an offset each, don't.
+
+| Percent exact, and pixels more than one level off | Before | After |
+|---|---|---|
+| greys at .9, Any | 93.85, 4124 | 100.00, 0 |
+| greys at .9, Tintable | 97.68, 3558 | 99.67, 318 |
+| colours at .7, Any | 94.33, 3676 | 99.81, 19 |
+| colours at .7, Tintable | 97.24, 2690 | 99.24, 654 |
+| Storybook, Any | 93.12, 557 | 93.83, 34 |
+| Storybook, Dark | 98.59, 538 | 99.30, 15 |
+| Storybook, Tintable | 98.96, 481 | 99.21, 119 |
+| Playground, Any | 98.12, 1223 | 99.04, 527 |
+| Playground, Dark | 97.70, 1223 | 98.62, 530 |
+| Playground, Tintable | 99.16, 830 | 99.64, 327 |
+
+No other document of the corpus changes.
+
+Not established:
+
+- the luma of Tintable's pass where a texel's channels differ, as the dither
+  makes them: about ninety colours in ours come out a level off, whole, always
+  where the luma is at the edge of a step of the filter's table and in both
+  directions. No linear weights fit them all, nor do any of the orders of
+  rounding tried with the published weights;
+- four of the eighty stops, saturated colours that Xcode clips to a smaller
+  gamut, one channel of each off by about a tenth of a level;
+- the red of Storybook's dark automatic background, a level under in 6% of its
+  pixels.

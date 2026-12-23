@@ -30,10 +30,10 @@ pub fn noise(x: usize, y: usize) -> [u8; 3] {
     [d::NOISE[i + 2], d::NOISE[i + 1], d::NOISE[i]]
 }
 
-/// A channel dithered as the fill draw does: c + H(f32(H(n/255) - 0.5) * H(2/255)).
-pub fn dith(c: f64, n: u8) -> f64 {
+/// A channel dithered as the fill draw does: c + H(f32(H(n/255) - 0.5) * H(2/255)), of a translucent paint times its opacity as `c` is.
+pub fn dith(c: f64, n: u8, opacity: f64) -> f64 {
     let k = h(2.0 / 255.0);
-    h(c + h(f(h(n as f64 / 255.0) - 0.5) * k))
+    h(c + h(f(h(n as f64 / 255.0) - 0.5) * k) * opacity)
 }
 
 /// The shaders' mix(a, b, t) in half: two fused steps, b t + (a - a t).
@@ -663,14 +663,14 @@ impl Glass<'_> {
         let n = noise(x, y);
         match self.appearance {
             Appearance::Any => match self.gradient {
-                None => [0, 1, 2].map(|j| dith(self.stops[j], n[j])),
+                None => [0, 1, 2].map(|j| dith(self.stops[j], n[j], 1.0)),
                 // the uniforms map the band (102.4 over 819.3 units, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
                 // light colour: the top stop to 70% down, or from 30% down to the bottom. With u and t halves and the
                 // shaders' mix, the fill beside the glyph is Xcode's at every pixel of eleven of our twelve documents
                 Some((bottom, light)) => {
                     let u = h(((y as f64 + 0.5) * scale - 102.4) / 819.3);
                     let t = clamp01(h(h(1.4287109375) * u - if light { h(0.428466796875) } else { 0.0 }));
-                    [0, 1, 2].map(|j| dith(mix(h(self.stops[j]), h(bottom[j]), t), n[j]))
+                    [0, 1, 2].map(|j| dith(mix(h(self.stops[j]), h(bottom[j]), t), n[j], 1.0))
                 }
             },
             // Dark: a vertical grey gradient 0.1921 -> 0.078 from 102.4 over 819.3 units of the canvas, then the dither (the
@@ -678,9 +678,9 @@ impl Glass<'_> {
             Appearance::Dark => {
                 let t = clamp01(h(((y as f64 + 0.5) * scale - 102.4) / 819.3));
                 let g = mix(h(0.1921), h(0.078), t);
-                [0, 1, 2].map(|j| dith(g, n[j]))
+                [0, 1, 2].map(|j| dith(g, n[j], 1.0))
             }
-            Appearance::Tintable => [0, 1, 2].map(|j| dith(0.0, n[j])),
+            Appearance::Tintable => [0, 1, 2].map(|j| dith(0.0, n[j], 1.0)),
         }
     }
 
@@ -998,7 +998,7 @@ mod tests {
     fn dither_and_filter_are_the_measured_ones() {
         let s = stop(["0.20000", "0.40000", "0.60000"]);
         let n = noise(0, 0);
-        let c = [0, 1, 2].map(|j| dith(s[j], n[j]));
+        let c = [0, 1, 2].map(|j| dith(s[j], n[j], 1.0));
         let out = filter_any(c);
         assert!(out.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
     }
