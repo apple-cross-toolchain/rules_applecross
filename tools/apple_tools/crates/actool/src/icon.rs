@@ -1678,7 +1678,7 @@ impl Document {
             height: h,
             raster: if appearance == Appearance::Tinted { crate::pathraster::greys(raster) } else { raster },
             // combined lighting lights the layers as one shape
-            field: if look.lighting == 2 { crate::derived::group_field(&layers, &shapes, size) } else { crate::derived::field(&shapes.concat(), size) },
+            field: if look.lighting == 2 { crate::derived::group_field(&shapes, size) } else { crate::derived::field(&shapes.concat(), size) },
             shadow: crate::derived::shadow(&layers, size),
             // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
             colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&layers, size)),

@@ -670,13 +670,11 @@ impl Glass<'_> {
                         let tt = h(t + h(edge * (s_edge - t)));
                         let x = f(vp * tt);
                         let (a, b) = (h(1.0 - x), h(1.0 + 2.0 * x));
-                        // the centre-outside anti-aliased pixels (d < 0, partial coverage) carry more than their coverage:
-                        // cov (1 + |d| (0.3065 + 0.1686 ny + 0.0316 ny^2)), ny the field's outward normal (down positive),
-                        // fitted on the disc's body-draw replay (ratio residual sd 0.0007) and checked on the rectangle
-                        // (top 1.0334 vs 1.034, right 1.0945 vs 1.092). Why the body does this is not established.
-                        let ny = 1.0 - 2.0 * bf;
-                        let cov = if dd < 0.0 { cov * (1.0 - dd * (0.3065 + 0.1686 * ny + 0.0316 * ny * ny)) } else { cov };
-                        h(h(h(a * a) * b) * cov)
+                        // outside the edge the body turns opaque again over one pixel: k + (1 - k) |d|. The factor once fitted
+                        // on a disc (1.17, 1.31 and 1.51 at its top, middle and bottom, a pixel out) is 1/k there, and a dark
+                        // dot over a white card, where the factor fails by 12 levels, is exact on nearly every pixel with this
+                        let k = h(h(a * a) * b);
+                        h((k + (1.0 - k) * (-dd).clamp(0.0, 1.0)) * cov)
                     }
                 };
                 // the body takes the layer raster's colour (white gives k itself); in Dark a light layer takes the fill colour
