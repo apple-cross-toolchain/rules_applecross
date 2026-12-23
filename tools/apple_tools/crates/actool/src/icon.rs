@@ -222,7 +222,28 @@ enum Fill {
     SystemDark,
 }
 
+/// A fill as the glass composite takes it: the stop colour, and an automatic gradient's bottom stop and whether its colour is
+/// light.
+type GlassStops = ([f64; 3], Option<([f64; 3], bool)>);
+
 impl Fill {
+    /// None for a fill the composite's model does not cover (two colours, a turned gradient, Display P3, translucent).
+    fn glass_stops(&self) -> Option<GlassStops> {
+        let srgb = |c: &Color| c.rgb().1.map(|v| format!("{v:.5}"));
+        match self {
+            Fill::Solid(c) if c.space != 3 && c.alpha() == 1.0 => {
+                let s = srgb(c);
+                Some((crate::glass::stop([s[0].as_str(), s[1].as_str(), s[2].as_str()]), None))
+            }
+            Fill::Automatic(c, o) if c.space != 3 && c.alpha() == 1.0 && *o == Orientation::default() => {
+                let s = srgb(c);
+                let (top, bottom, light) = crate::glass::automatic_stops([s[0].as_str(), s[1].as_str(), s[2].as_str()]);
+                Some((top, Some((bottom, light))))
+            }
+            _ => None,
+        }
+    }
+
     fn stops(&self) -> Vec<Color> {
         match self {
             Fill::Solid(c) | Fill::Automatic(c, _) => vec![c.clone()],
@@ -555,9 +576,11 @@ struct GlassGroup {
     raster: Vec<u8>,
     field: Vec<u8>,
     shadow: Vec<u8>,
+    colour_shadow: Option<Vec<[u8; 4]>>,
     translucency: f64,
     shadow_opacity: f64,
     flat: bool,
+    specular: bool,
 }
 
 struct Group {
@@ -1560,10 +1583,10 @@ impl Document {
     }
 
     /// One group's inputs of the glass composite; None where the model doesn't cover the group.
-    fn glass_group(&self, g: &Group, appearance: Appearance, fill: Option<([f64; 3], Option<([f64; 3], bool)>)>) -> Result<Option<GlassGroup>, String> {
+    fn glass_group(&self, g: &Group, appearance: Appearance, fill: Option<GlassStops>) -> Result<Option<GlassGroup>, String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let look = &g.looks[k];
-        if look.hidden || look.opacity != 1.0 || look.blur != 0.0 || look.lighting != 2 || !look.specular || g.blend != 0 || !matches!(look.shadow_kind, 0 | 3) {
+        if look.hidden || look.opacity != 1.0 || look.blur != 0.0 || g.blend != 0 {
             return Ok(None);
         }
         let swaps = self.swaps_light_layers()?;
@@ -1574,7 +1597,7 @@ impl Document {
         for l in g.layers.iter().rev() {
             let ll = &l.looks[k];
             let image = self.images.iter().find(|i| i.file == l.image).unwrap();
-            if ll.hidden || ll.opacity != 1.0 || ll.fill.is_some() || l.blend != 0 || !image.svg {
+            if ll.hidden || ll.opacity != 1.0 || l.blend != 0 || !image.svg {
                 return Ok(None);
             }
             // every layer of the group glass, or every one flat (drawn as an image)
@@ -1588,10 +1611,19 @@ impl Document {
             let (tw, th) = (tree.size().width() as f64, tree.size().height() as f64);
             let at = |x: f64, y: f64| (r.0 as f64 + x * r.2 as f64 / tw, r.1 as f64 + y * r.3 as f64 / th);
             let Ok(mut layer) = crate::pathraster::svg_polygons(&image.data, &at) else { return Ok(None) };
-            // in dark, a light layer takes the fill's colour (`layered`), an automatic gradient's eased over the layer's own rows,
-            // its shapes opaque; tintable draws the layer's greys
-            if appearance == Appearance::Dark && image.light && swaps && !ll.opacity_for_appearance {
-                let Some((top, gradient)) = fill else { return Ok(None) };
+            // a layer's own fill, or in dark for a light layer the icon's (`layered`), colours its shapes, opaque, an automatic
+            // gradient eased over the layer's own rows; tintable draws the greys of what results
+            let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
+            let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
+            let takes = if light { Some(fill) } else { ll.fill.as_ref().map(Fill::glass_stops) };
+            if let Some(fill) = takes {
+                let Some((mut top, mut gradient)) = fill else { return Ok(None) };
+                if appearance == Appearance::Tinted {
+                    // a solid fill's grey is a whole number of 255ths, an automatic gradient's stops are not
+                    let grey = crate::glass::fill_grey(top);
+                    top = [if gradient.is_some() { grey } else { (grey * 255.0).round() / 255.0 }; 3];
+                    gradient = gradient.map(|(bottom, light)| ([crate::glass::fill_grey(bottom); 3], light));
+                }
                 let ys = layer.iter().flat_map(|p| p.rings.iter().flatten()).map(|q| q.1);
                 let (y0, y1) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), y| (a.min(y), b.max(y)));
                 for p in &mut layer {
@@ -1600,14 +1632,17 @@ impl Document {
                     p.gradient = gradient.map(|(bottom, light)| {
                         let h = y1 - y0;
                         let rows = if light { (y0 + 0.3 * h, y1) } else { (y0, y0 + 0.7 * h) };
-                        crate::pathraster::eased(rows, top, bottom)
+                        crate::pathraster::Linear { grey: appearance == Appearance::Tinted, ..crate::pathraster::eased(rows, top, bottom) }
                     });
                 }
             } else if appearance == Appearance::Tinted {
                 for p in &mut layer {
                     p.colour = [crate::glass::grey(p.colour); 3];
-                    for (_, c) in p.gradient.iter_mut().flat_map(|g| &mut g.stops) {
-                        *c = [crate::glass::grey_stop(*c); 3];
+                    if let Some(g) = &mut p.gradient {
+                        g.grey = true;
+                        for (_, c) in &mut g.stops {
+                            *c = [crate::glass::grey_stop(*c); 3];
+                        }
                     }
                 }
             }
@@ -1647,11 +1682,15 @@ impl Document {
             height: h,
             // a scaled raster's dither starts a texel earlier on each axis (Printer in Dark: 90.6% exact against 68.5%)
             raster: crate::pathraster::raster(&polys, (x0, y0, w, h), if scaled { (31, 31) } else { (0, 0) }),
-            field: crate::derived::group_field(&layers, &shapes, size),
+            // combined lighting lights the layers as one shape
+            field: if look.lighting == 2 { crate::derived::group_field(&layers, &shapes, size) } else { crate::derived::field(&shapes.concat(), size) },
             shadow: crate::derived::shadow(&layers, size),
+            // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
+            colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&layers, size)),
             translucency: look.translucency as f64,
             shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
             flat,
+            specular: look.specular,
         }))
     }
 
@@ -1661,32 +1700,16 @@ impl Document {
     /// alone (`pathraster`, `derived`), its half values made 8-bit as
     /// Xcode's chain after the GPU does (`output`). None for a document
     /// outside what the model covers (PNG layers, hidden or translucent
-    /// layers, layer fills, a light fill that is a gradient of its own or
-    /// Display P3, a dark fill other than the system's, a group part glass
-    /// and part flat, blur, blend modes, combined lighting, no specular, a
-    /// layer-colour shadow, SVG clips and radial gradients, layers beyond
-    /// the canvas), which keeps the flat rendering.
+    /// layers, a fill that is a gradient of its own, Display P3 or translucent,
+    /// a dark fill other than the system's, a group part glass and part
+    /// flat, blur, blend modes, SVG clips and radial gradients, layers
+    /// beyond the canvas), which keeps the flat rendering.
     pub fn render_glass(&self, appearance: Appearance) -> Result<Option<Rgba>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black
-        let doc_srgb = |c: &Color| c.rgb().1.map(|v| format!("{v:.5}"));
-        let mut gradient = None;
-        let light_stops = match &self.fill {
-            Fill::Solid(c) if c.space != 3 => {
-                let srgb = doc_srgb(c);
-                Some(glass::stop([srgb[0].as_str(), srgb[1].as_str(), srgb[2].as_str()]))
-            }
-            // an automatic gradient in its default orientation
-            Fill::Automatic(c, o) if c.space != 3 && *o == Orientation::default() => {
-                let srgb = doc_srgb(c);
-                let (top, bottom, light) = glass::automatic_stops([srgb[0].as_str(), srgb[1].as_str(), srgb[2].as_str()]);
-                gradient = Some((bottom, light));
-                Some(top)
-            }
-            _ => None,
-        };
-        let takes = light_stops.map(|top| (top, gradient));
+        let takes = self.fill.glass_stops();
+        let (light_stops, gradient) = (takes.map(|t| t.0), takes.and_then(|t| t.1));
         // the lowest group first, each drawn over the one before
         let mut groups = Vec::new();
         for g in self.groups.iter().rev() {
@@ -1731,9 +1754,11 @@ impl Document {
                 layer_origin: g.origin,
                 field: Field::Half(HalfImage { width: size + 2, height: size + 2, data: &g.field }),
                 shadow: &g.shadow,
+                colour_shadow: g.colour_shadow.as_deref(),
                 stops,
                 gradient: gradient.filter(|_| appearance == Appearance::Light),
                 flat: g.flat,
+                specular: g.specular,
                 below: glass.take().map(Box::new),
                 rim: RimParams::standard(size),
                 canvas_rims: CanvasRims::Fields(&fields),

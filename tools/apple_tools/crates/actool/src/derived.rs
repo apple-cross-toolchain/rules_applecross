@@ -152,11 +152,25 @@ const SHADOW_TAPS: i64 = 11;
 /// The drop shadow of the layers (each its polygons, drawn in order) on a `size` canvas, as R8 texels. A layer's mask is its
 /// alpha: a translucent fill casts a lighter shadow.
 pub fn shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<u8> {
+    blurred(layers, size, |p, _, _| [p.opacity]).into_iter().flatten().collect()
+}
+
+/// The layer-colour shadow: the same blur of the layers' own colours, as premultiplied RGBA8 texels.
+pub fn colour_shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<[u8; 4]> {
+    blurred(layers, size, |p, x, y| {
+        let c = p.gradient.as_ref().map_or(p.colour, |g| g.at(x, y));
+        [c[0] * p.opacity, c[1] * p.opacity, c[2] * p.opacity, p.opacity]
+    })
+}
+
+/// The shadow's downsample and blur of what `paint` gives each polygon at a point: premultiplied components, the last of
+/// them alpha.
+fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, paint: impl Fn(&Polygon, f64, f64) -> [f64; N]) -> Vec<[u8; N]> {
     let (s, x0, off) = (SHADOW_SCALE, SHADOW_TILE_ORIGIN, SHADOW_OFFSET);
     let weights: Vec<f64> = (-SHADOW_TAPS..=SHADOW_TAPS).map(|i| (-(i * i) as f64 / (2.0 * SHADOW_SIGMA * SHADOW_SIGMA)).exp()).collect();
     let total: f64 = weights.iter().sum();
     let k: Vec<f64> = weights.iter().map(|w| w / total).collect();
-    let mut acc = vec![0.0f64; size * size];
+    let mut acc = vec![[0.0f64; N]; size * size];
     for layer in layers {
         let pts: Vec<(f64, f64)> = layer.iter().flat_map(|p| p.rings.iter().flatten()).copied().collect();
         let (minx, miny) = (pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min).floor(), pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min).floor());
@@ -164,41 +178,52 @@ pub fn shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<u8> {
         let (tw, th) = (((maxx - minx) * s).ceil() as usize + 38, ((maxy - miny) * s).ceil() as usize + 38);
         // the mask box-downsampled by 6x6 supersampling, 8-bit
         let n = 6;
-        let mut tile = vec![0u8; tw * th];
+        let mut tile = vec![[0u8; N]; tw * th];
         for ty in 0..th {
             for tx in 0..tw {
-                let mut sum = 0.0;
+                let mut sum = [0.0; N];
                 for j in 0..n {
                     for i in 0..n {
                         let cx = minx + (tx as f64 + (i as f64 + 0.5) / n as f64 - x0) / s;
                         let cy = miny + (ty as f64 + (j as f64 + 0.5) / n as f64 - x0) / s;
-                        sum += layer.iter().filter(|p| inside(&p.rings, cx, cy, p.even_odd)).fold(0.0, |a, p| p.opacity + a * (1.0 - p.opacity));
+                        let mut v = [0.0; N];
+                        for p in layer.iter().filter(|p| inside(&p.rings, cx, cy, p.even_odd)) {
+                            v = over(paint(p, cx, cy), v);
+                        }
+                        sum = std::array::from_fn(|c| sum[c] + v[c]);
                     }
                 }
-                tile[ty * tw + tx] = (255.0 * sum / (n * n) as f64).round_ties_even() as u8;
+                tile[ty * tw + tx] = sum.map(|s| (255.0 * s / (n * n) as f64).round_ties_even() as u8);
             }
         }
-        let at = |t: &[u8], x: i64, y: i64| t[(y.clamp(0, th as i64 - 1) as usize) * tw + x.clamp(0, tw as i64 - 1) as usize] as f64;
-        let mut hb = vec![0u8; tw * th];
+        let at = |t: &[[u8; N]], x: i64, y: i64| t[(y.clamp(0, th as i64 - 1) as usize) * tw + x.clamp(0, tw as i64 - 1) as usize];
+        let taps = |tap: &dyn Fn(i64) -> [u8; N]| -> [u8; N] {
+            let mut v = [0.0; N];
+            for i in -SHADOW_TAPS..=SHADOW_TAPS {
+                let t = tap(i);
+                v = std::array::from_fn(|c| v[c] + k[(i + SHADOW_TAPS) as usize] * t[c] as f64);
+            }
+            v.map(|v| v.round_ties_even() as u8)
+        };
+        let mut hb = vec![[0u8; N]; tw * th];
         for y in 0..th as i64 {
             for x in 0..tw as i64 {
-                let v: f64 = (-SHADOW_TAPS..=SHADOW_TAPS).map(|i| k[(i + SHADOW_TAPS) as usize] * at(&tile, x + i, y)).sum();
-                hb[y as usize * tw + x as usize] = v.round_ties_even() as u8;
+                hb[y as usize * tw + x as usize] = taps(&|i| at(&tile, x + i, y));
             }
         }
-        let mut vb = vec![0u8; tw * th];
+        let mut vb = vec![[0u8; N]; tw * th];
         for y in 0..th as i64 {
             for x in 0..tw as i64 {
-                let v: f64 = (-SHADOW_TAPS..=SHADOW_TAPS).map(|i| k[(i + SHADOW_TAPS) as usize] * at(&hb, x, y + i)).sum();
-                vb[y as usize * tw + x as usize] = v.round_ties_even() as u8;
+                vb[y as usize * tw + x as usize] = taps(&|i| at(&hb, x, y + i));
             }
         }
         let sample = |u: f64, v: f64| {
             let (x, y) = (u - 0.5, v - 0.5);
             let (xi, yi) = (x.floor(), y.floor());
             let (fx, fy) = (x - xi, y - yi);
-            let g = |a: f64, b: f64| at(&vb, a as i64, b as i64) / 255.0;
-            g(xi, yi) * (1.0 - fx) * (1.0 - fy) + g(xi + 1.0, yi) * fx * (1.0 - fy) + g(xi, yi + 1.0) * (1.0 - fx) * fy + g(xi + 1.0, yi + 1.0) * fx * fy
+            let g = |a: f64, b: f64| at(&vb, a as i64, b as i64).map(|v| v as f64 / 255.0);
+            let (g00, g10, g01, g11) = (g(xi, yi), g(xi + 1.0, yi), g(xi, yi + 1.0), g(xi + 1.0, yi + 1.0));
+            std::array::from_fn(|c| g00[c] * (1.0 - fx) * (1.0 - fy) + g10[c] * fx * (1.0 - fy) + g01[c] * (1.0 - fx) * fy + g11[c] * fx * fy)
         };
         for y in 0..size {
             let v = x0 + (y as f64 + 0.5 - off - miny) * s;
@@ -210,15 +235,20 @@ pub fn shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<u8> {
                 if u < -1.0 || u > tw as f64 + 1.0 {
                     continue;
                 }
-                let a = sample(u, v);
-                if a > 0.0 {
+                let t: [f64; N] = sample(u, v);
+                if t[N - 1] > 0.0 {
                     let o = y * size + x;
-                    acc[o] = a + acc[o] * (1.0 - a);
+                    acc[o] = over(t, acc[o]);
                 }
             }
         }
     }
-    acc.iter().map(|v| (v * 255.0).round_ties_even().clamp(0.0, 255.0) as u8).collect()
+    acc.iter().map(|t| t.map(|v| (v * 255.0).round_ties_even().clamp(0.0, 255.0) as u8)).collect()
+}
+
+/// Premultiplied source-over, alpha last.
+fn over<const N: usize>(top: [f64; N], under: [f64; N]) -> [f64; N] {
+    std::array::from_fn(|c| top[c] + under[c] * (1.0 - top[N - 1]))
 }
 
 #[cfg(test)]
