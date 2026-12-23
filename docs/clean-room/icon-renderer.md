@@ -402,6 +402,7 @@ offset 31, 31). Printer's Dark: 68.5% to 90.6% exact.
 value, rounded to a whole 255th: 25 of 26 unambiguous swatches, with
 (254, 218, 160) one level off. A gradient's stop becomes its linear-light
 luminance, encoded back to sRGB; Storybook's cover is within 0.3 of a level.
+(Since replaced by one pass over the raster: see the last section.)
 
 Corpus effect (Logan's documents, iOS, every 7th pixel, exact / within one
 level, percent). Main drew those marked * with the flat fallback, at 0 to 8%
@@ -431,8 +432,9 @@ Not established:
   swatches need the rounding.
 - The rims at sharp corners, where Xcode's normals are smoother than ours,
   and the anti-aliasing of analytic circles.
-- Curve flattening: 64 segments a curve instead of 16 helps some documents,
-  hurts others and costs four times as much, so 16 stays.
+- Curve flattening: 64 segments a curve instead of 16 helps some documents
+  and hurts others. (Since established, like the analytic circles: see the
+  last section.)
 
 ## Layer shadows, layer fills, lighting (2026-12-22)
 
@@ -499,3 +501,75 @@ glass-off layers).
 Playground, drawn flat before (3.0% exact in Any and Dark, 54.2% in Tintable):
 93.6 / 99.6 in Any, 93.5 / 99.6 in Dark, 92.0 / 99.1 in Tintable. All 18 of
 Logan's documents now go through the composite in every appearance.
+
+## Tintable's grey pass, curves and analytic shapes (2026-12-23)
+
+Read from Xcode's flattened images of Logan's documents and of our own
+swatches (49 solid colours and 49 constant gradients in Tintable, and a
+gradient from black to white).
+
+**Tintable's greys.** The greys are made by one pass over a layer's raster,
+not colour by colour as described above. Each premultiplied texel, a
+gradient's dither already in it, is
+
+1. rounded to 8 bits a channel;
+2. taken to encoded Display P3 and back through the filter's tables, and
+   rounded again;
+3. replaced by the Rec. 709 luma of that, rounded to a whole 255th.
+
+What shows it: in a dark swatch the output follows the green noise alone, with
+a weight of one, because one level of green moves the luma by 0.72 and one of
+red or blue by too little to change the rounded grey. All 27 solid colours
+measured, among them the two the earlier rule missed, and 234 of the 238 greys
+of the black to white gradient come out at Xcode's level. A gradient's stops
+and a layer's own fill are made grey before the pass, by their own rules above.
+
+**Curves** are flattened into n segments of equal parameter: ceil(sqrt(3 m))
+for a cubic, ceil(sqrt(2 m)) for a quadratic, where m = |(X, Y)| and X and Y
+are the largest second differences of the control points on each axis (Wang's
+bound with a tolerance of a quarter of a pixel). One n brings each large curve
+of Playground and Storybook from thousands of levels of error along it to
+about one a pixel, and the rule gives it for all of them. It depends on the
+curve's direction: a 60 degree arc takes 7 segments lying flat and 8 at 60
+degrees, a card's corner 11 turned by 12 degrees and 12 by 4. The layer's
+bounds are the curve's own. The quadratic's constant rests on two corners.
+
+**Analytic shapes.** `<circle>`, `<ellipse>`, `<rect>` with its axes along the
+canvas's, and the stroke of one straight segment with round ends are drawn as
+distances: coverage is smoothstep(d / fwidth(d) + 0.5), the derivatives taken
+over the 2x2 texels of a quad counted from the raster's corner. A rectangle
+turned off the axes is an ordinary path, and so is a stroke of several
+segments.
+
+Corpus effect (iOS, every pixel, percent within one level, and the pixels more
+than 16 levels off), before and after:
+
+| Document | Any | Dark | Tintable |
+|---|---|---|---|
+| AgentUI | 99.35, 317 / 99.51, 142 | 99.33, 424 / 99.48, 170 | 99.17, 406 / 99.57, 140 |
+| Applications | 98.94, 725 / 99.36, 414 | 98.97, 1009 / 99.40, 426 | 97.98, 822 / 99.11, 405 |
+| GitHubDrive | 98.98, 85 / 99.18, 78 | 99.45, 325 / 99.66, 182 | 99.56, 92 / 99.75, 79 |
+| Images | 99.07, 305 / 99.26, 251 | 99.05, 740 / 99.22, 227 | 98.27, 556 / 97.83, 220 |
+| Issues | 99.11, 993 / 99.33, 587 | 99.24, 836 / 99.46, 462 | 99.07, 527 / 99.30, 415 |
+| Monitor | 99.40, 294 / 99.64, 112 | 99.41, 393 / 99.67, 139 | 97.47, 388 / 99.41, 112 |
+| Overcast | 99.26, 294 / 99.47, 14 | 99.15, 662 / 99.57, 107 | 99.41, 911 / 99.67, 59 |
+| Playground | 99.56, 529 / 99.66, 0 | 99.56, 552 / 99.67, 0 | 99.09, 348 / 99.52, 0 |
+| Printer | 98.67, 714 / 98.91, 58 | 99.07, 208 / 99.32, 85 | 98.75, 803 / 98.98, 64 |
+| Shireworks | 98.57, 951 / 98.89, 478 | 98.57, 961 / 98.89, 480 | 98.79, 757 / 99.07, 395 |
+| Storybook | 99.05, 379 / 99.46, 0 | 99.05, 529 / 99.46, 0 | 92.94, 261 / 99.30, 0 |
+| USBImageImporter | 98.55, 323 / 98.92, 225 | 98.71, 788 / 99.03, 217 | 98.45, 420 / 98.66, 211 |
+| Visor | 99.42, 113 / 99.42, 113 | 99.43, 114 / 99.43, 114 | 99.59, 107 / 99.59, 107 |
+
+Storybook, flat throughout, is within two levels of Xcode at every pixel in Any
+and Dark (87.0 and 92.4% exact). Images' Tintable has fewer pixels within one
+level than before, though more exact (86.6% against 84.3%) and fewer far off:
+it stays about a third of a level dark, which its rounding no longer hides.
+
+Not established:
+
+- the rims along slanted edges and at corners, which follow the distance field:
+  most of what is more than two levels off in the glass documents;
+- translucent shapes over one another in Tintable, up to a level off
+  (Applications' cards), and Images' third of a level;
+- dashed and curved strokes, and those of several segments (Issues, GitHubDrive,
+  Applications), drawn as tiny-skia's outlines.

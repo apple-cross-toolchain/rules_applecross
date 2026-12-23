@@ -64,33 +64,46 @@ pub struct Polygon {
     pub primitive: Option<Primitive>,
 }
 
-/// An SVG circle, ellipse or rectangle, drawn analytically.
+/// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Primitive {
     /// The canvas to its own space, as (a, b, c, d, e, f): u = a x + c y + e, v = b x + d y + f.
     pub inverse: [f64; 6],
-    pub centre: (f64, f64),
-    /// Half its width and height.
-    pub half: (f64, f64),
-    /// A rectangle's corner radii; None for an ellipse.
-    pub corner: Option<(f64, f64)>,
+    pub shape: Shape,
     /// The width of the pen where it is a stroke.
     pub pen: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    /// An ellipse, or with corner radii a rectangle, by its centre and half its width and height.
+    Box { centre: (f64, f64), half: (f64, f64), corner: Option<(f64, f64)> },
+    /// The straight line between two points, round at its ends.
+    Line((f64, f64), (f64, f64)),
 }
 
 impl Primitive {
     /// The signed distance inside the outline of a point of the canvas, in the shape's own units.
     fn distance(&self, x: f64, y: f64) -> f64 {
         let m = &self.inverse;
-        let (px, py) = ((m[0] * x + m[2] * y + m[4] - self.centre.0).abs(), (m[1] * x + m[3] * y + m[5] - self.centre.1).abs());
+        let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        let (centre, half, corner) = match &self.shape {
+            Shape::Box { centre, half, corner } => (centre, half, corner),
+            Shape::Line(a, b) => {
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                return self.pen.unwrap_or(0.0) / 2.0 - (x - a.0 - t * dx).hypot(y - a.1 - t * dy);
+            }
+        };
+        let (px, py) = ((x - centre.0).abs(), (y - centre.1).abs());
         // about an ellipse's centre, or that of a rectangle's corner; unequal radii are not measured
         let round = |x: f64, y: f64, r: (f64, f64)| if r.0 == r.1 { r.0 - x.hypot(y) } else { (1.0 - (x / r.0).hypot(y / r.1)) * r.0.min(r.1) };
-        let d = match self.corner {
-            None => round(px, py, self.half),
+        let d = match corner {
+            None => round(px, py, *half),
             Some(r) => {
-                let (qx, qy) = (px - (self.half.0 - r.0), py - (self.half.1 - r.1));
+                let (qx, qy) = (px - (half.0 - r.0), py - (half.1 - r.1));
                 if qx > 0.0 && qy > 0.0 && r.0 > 0.0 && r.1 > 0.0 {
-                    round(qx, qy, r)
+                    round(qx, qy, *r)
                 } else {
                     (r.0 - qx).min(r.1 - qy)
                 }
@@ -375,7 +388,7 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
                 // a gradient's colour is dithered with the fill's noise at the texel, before coverage
                 let c = match &p.gradient {
                     None => c,
-                    Some(g) => {
+                    Some(_) => {
                         let n = crate::glass::noise(x + dither.0, y + dither.1);
                         [0, 1, 2].map(|j| crate::glass::dith(h(gc[j]), n[j]))
                     }
@@ -510,7 +523,23 @@ fn primitive(path: &usvg::tiny_skia_path::Path, rect: bool, map: &Map) -> Option
         _ => Some((0.0, 0.0)),
     };
     let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
-    Some(Primitive { inverse, centre: (left + w / 2.0, top + h / 2.0), half: (w / 2.0, h / 2.0), corner, pen: None })
+    // a rectangle turned off the axes is drawn as a path (Applications' cards: its edges are the paths' above)
+    let turned = inverse[1].hypot(inverse[2]) > 1e-6 && inverse[0].hypot(inverse[3]) > 1e-6;
+    (!rect || !turned).then_some(Primitive { inverse, shape: Shape::Box { centre: (left + w / 2.0, top + h / 2.0), half: (w / 2.0, h / 2.0), corner }, pen: None })
+}
+
+/// The primitive a path's stroke is: a single straight segment with round ends (Storybook's lines of code). One of several
+/// segments is an outline (Applications' arrow head fits worse as the distance to its line).
+fn line(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive> {
+    use usvg::tiny_skia_path::PathSegment::*;
+    let mut segments = path.segments();
+    let (Some(MoveTo(a)), Some(LineTo(b)), None) = (segments.next(), segments.next(), segments.next()) else { return None };
+    if stroke.linecap() != usvg::LineCap::Round || a == b {
+        return None;
+    }
+    let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
+    let at = |p: usvg::tiny_skia_path::Point| (p.x as f64, p.y as f64);
+    Some(Primitive { inverse, shape: Shape::Line(at(a), at(b)), pen: Some(stroke.width().get() as f64) })
 }
 
 /// The inverse of an affine map, read off three points.
@@ -555,7 +584,8 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
                 let stroke = |s: &usvg::Stroke| -> Result<Polygon, String> {
-                    let ring = shape.clone().filter(|_| s.dasharray().is_none()).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
+                    let own = shape.clone().map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
+                    let ring = own.or_else(|| line(p.data(), s, &map)).filter(|_| s.dasharray().is_none());
                     Ok(polygon(&stroke_outline(p, s)?, false, ring))
                 };
                 if reading.shapes {
@@ -782,6 +812,43 @@ mod tests {
         let dashed = doc(r#" stroke-dasharray="16 14" stroke-dashoffset="-10""#);
         let shapes = svg_shapes(dashed.as_bytes(), &id).unwrap();
         assert!(holds(&shapes, 599.0) && !holds(&shapes, 605.0));
+    }
+
+    /// The segments Xcode's images show for curves of Playground's and Storybook's documents and Applications' cards.
+    #[test]
+    fn curves_take_the_measured_segments() {
+        let arc = |turn: f64| {
+            let (s, c) = turn.to_radians().sin_cos();
+            [(263.0, 177.45), (287.1333, 163.5166), (316.8667, 163.5166), (341.0, 177.45)].map(|(x, y): (f64, f64)| (c * x - s * y, s * x + c * y))
+        };
+        assert_eq!([0.0, 60.0, 120.0].map(|t| segments(&arc(t))), [7, 8, 8]);
+        assert_eq!(segments(&[(512.0, 316.0), (420.0, 266.0), (278.0, 256.0), (140.0, 288.0)]), 14);
+        assert_eq!(segments(&[(842.4576, 512.0), (842.4576, 565.0), (740.4576, 588.2102), (608.4576, 512.0)]), 21);
+        assert_eq!(segments(&[(380.0, 380.1), (380.0, 227.6795), (308.8993, 150.95), (263.0, 177.45)]), 20);
+        assert_eq!(segments(&[(140.0, 288.0), (124.0, 292.0), (124.0, 308.0)]), 7);
+        assert_eq!(segments(&[(124.0, 746.0), (124.0, 764.0), (142.0, 760.0)]), 8);
+    }
+
+    /// Which elements are drawn analytically, and the coverage of a circle's edge (the left end of one of Storybook's lines, of
+    /// radius 11 about (318, 350); Xcode's image rounded to hundredths).
+    #[test]
+    fn primitives() {
+        let read = |body: &str| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">{body}</svg>"#);
+            svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap()
+        };
+        let line = r##"<path d="M318 350H440" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/>"##;
+        let analytic = |body: &str| read(body).iter().map(|p| p.primitive.is_some()).collect::<Vec<_>>();
+        assert_eq!(analytic(r##"<circle r="9" cx="50" cy="50" stroke="#fff"/><rect id="a" width="20" height="9" rx="3"/><path d="M0 0H9V9Z"/>"##), [true, true, true, false]);
+        assert_eq!(analytic(r#"<rect width="20" height="9" transform="rotate(5)"/><rect width="20" height="9" transform="rotate(90)"/>"#), [false, true]);
+        assert_eq!(analytic(&line.replace("H440", "H440V400")), [false]);
+        let cap = read(line)[0].primitive.clone().unwrap();
+        // the group's raster starts on an odd row
+        let at = |x: usize, y: usize| cap.coverage(x - 220, y - 339, (220, 339));
+        for (x, y, want) in [(313, 339, 0.09), (315, 339, 0.74), (311, 340, 0.06), (312, 340, 0.53), (310, 341, 0.16), (308, 344, 0.52), (307, 347, 0.75), (307, 350, 1.0)] {
+            assert!((at(x, y) - want).abs() < 0.012, "{x},{y}: {}", at(x, y));
+        }
+        assert_eq!((at(306, 350), at(400, 350)), (0.0, 1.0));
     }
 
     /// Visor's union raster against Xcode's when `GLASS_DUMPS_VISOR` names the capture folder (pass001, 616x624).
