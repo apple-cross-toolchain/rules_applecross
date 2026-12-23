@@ -5,7 +5,7 @@
 //! (docs/clean-room/icon-renderer.md).
 //!
 //! Field (S + 2 texels, texel (tx, ty) at canvas (tx - 0.5, ty - 0.5)):
-//! R = H(clamp(0.5 + d/410)) with d the signed distance to the layer's
+//! R = H(clamp(0.5 + d/409.6)) with d the signed distance to the layer's
 //! outline (+ inside), G = H(0.5 - nx/2), B = H(0.5 - ny/2) with n the
 //! outward normal, A = 1. Inside, d is a jump flood's, from seeds the
 //! raster's alphas give; outside, the exact distance scores better. The
@@ -24,7 +24,7 @@
 #![allow(dead_code)]
 
 use crate::colour::{half_to_f64, to_half};
-use crate::glass::{from_p3, h, to_p3};
+use crate::glass::{from_p3, h, to_p3, FIELD_SCALE};
 use crate::pathraster::{inside, raster, Polygon};
 
 fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
@@ -87,35 +87,34 @@ fn outline(polys: &[Polygon]) -> Vec<Segment> {
     out
 }
 
-/// The part of the unit square about the origin with `n . p <= d`, n a unit vector.
-fn half_plane_area(n: (f64, f64), d: f64) -> f64 {
-    let (a, b) = (n.0.abs().max(n.1.abs()), n.0.abs().min(n.1.abs()));
-    if b < 1e-9 {
-        return (0.5 + d / a).clamp(0.0, 1.0);
-    }
-    let ramp = |v: f64| v.max(0.0).powi(2) / 2.0;
-    let e = d + (a + b) / 2.0;
-    ((ramp(e) - ramp(e - a) - ramp(e - b) + ramp(e - a - b)) / (a * b)).clamp(0.0, 1.0)
+/// How far inside a straight edge a texel's centre is when the edge leaves `alpha` of the texel covered. `slope` is the
+/// smaller component of the edge's normal over the larger.
+fn edge_distance(slope: f64, alpha: f64) -> f64 {
+    let u = 1.0 / (1.0 + slope * slope).sqrt();
+    let v = slope * u;
+    let c = alpha.min(1.0 - alpha);
+    let d = if 0.5 - c <= (1.0 - slope) / 2.0 { (0.5 - c) * u } else { (u + v) / 2.0 - (2.0 * u * v * c).sqrt() };
+    if alpha < 0.5 { -d } else { d }
 }
 
-/// How far inside a straight edge of normal `n` a texel's centre is when the edge leaves `alpha` of the texel covered.
-fn edge_distance(n: (f64, f64), alpha: f64) -> f64 {
-    let (mut lo, mut hi) = (-0.75, 0.75);
-    for _ in 0..40 {
-        let mid = (lo + hi) / 2.0;
-        if half_plane_area(n, mid) < alpha {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    (lo + hi) / 2.0
+/// `edge_distance` as the seeds read it: from a table of 16 x 16 halves over the slope and the alpha, bilinearly, its outer
+/// texels' centres (1/32 and 31/32) the least and the most of either.
+fn seed_distance(slope: f64, alpha: f64) -> f64 {
+    static TABLE: std::sync::LazyLock<[[f64; 16]; 16]> =
+        std::sync::LazyLock::new(|| std::array::from_fn(|j| std::array::from_fn(|i| h(edge_distance((j as f64 + 0.5) / 16.0, (i as f64 + 0.5) / 16.0)))));
+    let place = |t: f64| {
+        let p = (t * 16.0 - 0.5).clamp(0.0, 15.0);
+        (p as usize, (p as usize + 1).min(15), p.fract())
+    };
+    let ((j, k, y), (i, l, x)) = (place(slope), place(alpha));
+    let row = |r: &[f64; 16]| r[i] * (1.0 - x) + r[l] * x;
+    h(row(&TABLE[j]) * (1.0 - y) + row(&TABLE[k]) * y)
 }
 
 /// The jump flood's distance to the edge at each texel of a w x w mask of alphas, None where it found no seed. A partly
-/// covered texel's seed is the point of a straight edge that would leave its alpha (between 1/32 and 31/32), along the
-/// Sobel gradient of the alphas; a full or an empty texel has one where the alpha steps by more than 31/32 across it along
-/// an axis. `exact` gives the vector to the outline for a texel whose gradient is zero.
+/// covered texel's seed is the point of a straight edge that would leave its alpha, along the Sobel gradient of the
+/// alphas; a full or an empty texel has one where the alpha steps by more than 31/32 across it along an axis. The vectors
+/// are halves at every step. `exact` gives the vector to the outline for a texel whose gradient is zero.
 fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
     let n = w as i64;
     let within = |x: i64, y: i64| (0..n).contains(&x) && (0..n).contains(&y);
@@ -134,9 +133,10 @@ fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
             let (gx, gy) = (column(x + 1) - column(x - 1), row(y + 1) - row(y - 1));
             let g = gx.hypot(gy);
             seeds[i] = Some(if g > 0.0 {
-                let normal = (gx / g, gy / g);
-                let d = edge_distance(normal, a.clamp(1.0 / 32.0, 31.0 / 32.0));
-                (-d * normal.0, -d * normal.1)
+                let normal = (h(gx / g), h(gy / g));
+                let (u, v) = (normal.0.abs().max(normal.1.abs()), normal.0.abs().min(normal.1.abs()));
+                let d = seed_distance(v / u, a);
+                (h(-d * normal.0), h(-d * normal.1))
             } else {
                 exact[i]
             });
@@ -158,7 +158,7 @@ fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
                         best = Some((l, c));
                     }
                 }
-                seeds[(y * n + x) as usize] = best.map(|b| b.1);
+                seeds[(y * n + x) as usize] = best.map(|(_, v)| (h(v.0), h(v.1)));
             }
         }
     }
@@ -217,7 +217,7 @@ pub fn field(polys: &[Polygon], size: usize) -> Vec<u8> {
             let (gx, gy) = (at(tx + 1, ty) - at(tx.saturating_sub(1), ty), at(tx, ty + 1) - at(tx, ty.saturating_sub(1)));
             let g = gx.hypot(gy);
             let (nx, ny) = if g > 1e-9 { (-gx / g, -gy / g) } else { (0.0, 0.0) };
-            for c in [h((0.5 + distance[ty * w + tx] / 410.0).clamp(0.0, 1.0)), h(0.5 - nx / 2.0), h(0.5 - ny / 2.0), 1.0] {
+            for c in [h((0.5 + distance[ty * w + tx] / FIELD_SCALE).clamp(0.0, 1.0)), h(0.5 - nx / 2.0), h(0.5 - ny / 2.0), 1.0] {
                 out.extend_from_slice(&to_half(c).to_le_bytes());
             }
         }
@@ -233,7 +233,7 @@ pub fn group_field(shapes: &[Vec<Polygon>], size: usize) -> Vec<u8> {
     let mut fields = shapes.iter().map(|s| field(s, size));
     let mut out = fields.next().expect("a group has layers");
     for own in fields {
-        for (t, o) in out.chunks_exact_mut(8).zip(own.chunks_exact(8)).filter(|(_, o)| distance(o) > 0.5 - 1.0 / 410.0) {
+        for (t, o) in out.chunks_exact_mut(8).zip(own.chunks_exact(8)).filter(|(_, o)| distance(o) > 0.5 - 1.0 / FIELD_SCALE) {
             t.copy_from_slice(o);
         }
     }
@@ -357,11 +357,19 @@ mod tests {
     /// A straight edge's distance from the share of a texel it covers, and back.
     #[test]
     fn edge_distances() {
-        assert!((edge_distance((1.0, 0.0), 0.8) - 0.3).abs() < 1e-9);
-        assert!(edge_distance((0.6, 0.8), 0.5).abs() < 1e-9);
+        assert!((edge_distance(0.0, 0.8) - 0.3).abs() < 1e-9);
+        assert!(edge_distance(0.75, 0.5).abs() < 1e-9);
         // a corner of the texel: 1/32 of it, cut at 45 degrees, is 1/4 along each side
         let r = std::f64::consts::FRAC_1_SQRT_2;
-        assert!((edge_distance((r, r), 1.0 / 32.0) - (0.25 * r - r)).abs() < 1e-9);
+        assert!((edge_distance(1.0, 1.0 / 32.0) - (0.25 * r - r)).abs() < 1e-9);
+    }
+
+    /// Seeds' lengths beside sides along an axis, as Xcode's of our squares: a half's last place short of 0.5 - a.
+    #[test]
+    fn seed_distances() {
+        for (alpha, length) in [(0.34961, -0.15027), (0.64990, 0.14978), (0.78320, 0.28296), (0.21692, -0.28271), (1.0, 0.468506), (0.0, -0.468506)] {
+            assert!((seed_distance(0.0, alpha) - length).abs() < 1e-5, "{alpha}: {}", seed_distance(0.0, alpha));
+        }
     }
 
     /// A square's field: distances inside from the coverage, normals straight at a side's middle and rounded near a corner; and
@@ -373,7 +381,7 @@ mod tests {
             let o = ((y + 1) * 98 + x + 1) * 8;
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))
         };
-        let distance = |t: [f64; 3]| (t[0] - 0.5) * 410.0;
+        let distance = |t: [f64; 3]| (t[0] - 0.5) * FIELD_SCALE;
         let one = field(&sq(16.0, 64.0), 96);
         let side = at(&one, 48, 20);
         assert!((distance(side) - 4.5).abs() < 0.15, "{side:?}");
@@ -408,11 +416,11 @@ mod tests {
         let (field_cap, shadow_cap) = (read(&dir, "pass034-"), read(&dir, "pass038-"));
         let f = field(&polys, 1024);
         assert_eq!(f.len(), field_cap.len());
-        // R inside the shape (captured R >= 0.5 - 3/410): exact or one half ulp
+        // R inside the shape (captured R >= 0.5 - 3/409.6): exact or one half ulp
         let (mut inside_n, mut exact, mut within1) = (0, 0, 0);
         for i in (0..f.len()).step_by(8) {
             let cap = crate::colour::half_to_f64(u16::from_le_bytes([field_cap[i], field_cap[i + 1]]));
-            if cap < 0.5 - 3.0 / 410.0 {
+            if cap < 0.5 - 3.0 / FIELD_SCALE {
                 continue;
             }
             let got = crate::colour::half_to_f64(u16::from_le_bytes([f[i], f[i + 1]]));

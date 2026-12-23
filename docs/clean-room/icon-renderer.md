@@ -596,8 +596,8 @@ no better. This is what rounds the rims at corners: Shireworks goes from
 empty texel has a seed only where the alpha steps by more than 31/32 along one
 axis; taking the length of the gradient instead gives empty texels beside a
 slanted edge a seed on the wrong side of it. Outside, the exact distance
-scores better. Shireworks, Printer and USBImageImporter prefer the exact distance
-inside too, by up to 0.03%.
+scores better. (The seeds' lengths and the field's scale are in the last
+section.)
 
 **A group's field** starts as the lowest layer's own, everywhere. Each other
 layer's replaces it where that is less than a pixel outside the layer's shape.
@@ -729,9 +729,82 @@ from 4306 to 4342; GitHubDrive's Tintable stays at 1446.
 
 Not established:
 
-- a coloured layer's shadow: GitHubDrive's still has a quarter of its pixels
-  not exact, evenly up and down and in each channel by itself, so not by its
-  shape;
 - Storybook's red stop, one table step low;
-- the body near its edge (5 to 14% of its pixels not exact), and the rims;
-- single pixels where a rim starts, and the strokes, as in the sections above.
+- the strokes, as in the sections above;
+- a coloured layer's shadow, the body near its edge and the rims: see the next
+  section.
+
+## The distance field's seeds, and the body and rims on it (2026-12-23)
+
+Read from the seed vectors of our own probe documents recorded on 2026-12-07
+(squares along the axes and turned by 2 to 60 degrees; 10,836 seeds away from
+corners) and from Xcode's flattened images.
+
+**The seed's length is read from a table.** At one angle the captured length
+is that of a straight edge leaving the texel's alpha exactly where the alpha is
+an odd multiple of 1/32, and a little longer between, as a straight line lies
+above a convex curve. So the length comes from a table 16 texels wide in alpha,
+read bilinearly. Trying axes and sizes for the other coordinate, 16 texels over
+the smaller component of the Sobel gradient over the larger fits best: the
+median error is 0.00004 of a pixel, where the edge's own length was 0.0012 off
+near the corners of a texel. The outer texels' centres explain what were
+separate rules: an alpha is held between 1/32 and 31/32, and a side along an
+axis seeds one half ulp short of 0.5 - a, being read at a slope of 1/32, whose
+cosine is 0.9995.
+
+**The flood's vectors are halves** at every step.
+
+**The field is in units of 409.6** (0.4 of the canvas), and the body, the
+glow and the rims all read it so. The 410 used before for the first two, and to
+encode the field, stood in for the seeds' error. The glow's Gaussian is then
+59.935 units wide (59.93 to 59.95 fit alike).
+
+With that, the single pixels up to 30 levels off where a rim starts are gone:
+at that depth a step of the field is a fifth of the rim's ramp, and a seed a
+hundredth of a pixel long moved it.
+
+**The rims' decay** starts where the band does: 1 - 0.8 clamp((d - start) /
+width), in half. The anti-aliased foot before the start was drawn brighter.
+
+**The body's weight** is k = smoothstep(y) as H(H(y y) H(3 - 2y)), with
+
+    y = H(inside + clamp(1 - d H(1/25.8)) H(rim - inside))
+    inside = mix(1, H(1 - v), t)
+    rim = mix(H(1 - 0.8 v), H(0.61), t)
+
+for a translucency v, a depth d and a row t down the layer. Of the interior
+rows whose weight the images pin, every one is exact in six documents
+(Printer 559, Shireworks 348, AgentUI, Applications, Issues, Overcast), Visor
+has 367 of 368, GitHubDrive 449 of 456, USBImageImporter 437 of 453 and Images
+470 of 511.
+
+**A layer-colour shadow's tile** holds 8-bit premultiplied Display P3, turned
+back to sRGB as it is read. Seen in probes of one shape in 16 colours: greys
+were 99% exact without it, purple 96.5% and red 94.7%; now 98.7% and 98.5%.
+
+Corpus effect (iOS, every pixel, percent exact and within one level), before
+and after:
+
+| Document | Any | Dark | Tintable |
+|---|---|---|---|
+| AgentUI | 99.2, 99.88 / 99.7, 99.95 | 97.6, 99.83 / 98.2, 99.91 | 98.8, 99.83 / 99.5, 99.94 |
+| Applications | 98.7, 99.77 / 99.3, 99.88 | 98.0, 99.76 / 98.6, 99.88 | 96.4, 99.36 / 96.9, 99.47 |
+| GitHubDrive | 96.3, 99.61 / 97.9, 99.75 | 95.5, 99.80 / 97.4, 99.86 | 99.2, 99.86 / 99.4, 99.90 |
+| Images | 98.2, 99.86 / 98.6, 99.92 | 97.1, 99.85 / 97.8, 99.92 | 89.0, 98.68 / 89.6, 98.77 |
+| Issues | 98.3, 99.70 / 98.7, 99.76 | 97.8, 99.74 / 98.2, 99.79 | 97.4, 99.53 / 97.8, 99.60 |
+| Monitor | 98.9, 99.88 / 99.4, 99.91 | 97.5, 99.87 / 97.9, 99.91 | 96.7, 99.59 / 97.1, 99.65 |
+| Overcast | 98.5, 99.87 / 99.1, 99.93 | 95.1, 99.79 / 96.6, 99.88 | 98.8, 99.85 / 99.3, 99.92 |
+| Printer | 97.4, 99.70 / 98.5, 99.86 | 95.9, 99.83 / 96.6, 99.92 | 97.8, 99.74 / 98.8, 99.88 |
+| Shireworks | 98.4, 99.72 / 99.1, 99.90 | 97.9, 99.72 / 98.6, 99.90 | 98.8, 99.77 / 99.3, 99.91 |
+| USBImageImporter | 97.4, 99.71 / 98.2, 99.85 | 96.4, 99.76 / 97.3, 99.89 | 91.8, 99.22 / 92.5, 99.31 |
+| Visor | 98.5, 99.83 / 99.3, 99.94 | 98.3, 99.83 / 98.9, 99.94 | 99.0, 99.88 / 99.5, 99.96 |
+
+Every one gains in every appearance. Storybook and Playground have no glass and
+are unchanged.
+
+Not established:
+
+- the first two pixels inside a slanted or curved edge, by single levels;
+- which layer's field an outside pixel reads about an upper layer's corners;
+- Tintable where translucent layers overlap (Images, USBImageImporter);
+- the dashed ring of Issues, GitHubDrive's stroke and Applications' arrow.
