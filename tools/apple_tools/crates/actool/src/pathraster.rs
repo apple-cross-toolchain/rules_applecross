@@ -78,16 +78,34 @@ pub struct Primitive {
     pub pen: Option<f64>,
 }
 
-/// A line through points and its bounds (x0, y0, x1, y1).
-type Line = (Vec<(f64, f64)>, (f64, f64, f64, f64));
+/// A line through points, its bounds (x0, y0, x1, y1), and the directions its ends are cut square to where they aren't its first and
+/// last segments'.
+type Line = (Vec<(f64, f64)>, (f64, f64, f64, f64), Option<[(f64, f64); 2]>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     /// An ellipse, or with corner radii a rectangle, by its centre and half its width and height.
     Box { centre: (f64, f64), half: (f64, f64), corner: Option<(f64, f64)> },
-    /// Lines through points, each with its bounds, round at their joints and, unless `flat`, their ends. `ramp`: the edge's ramp is a pixel wide
-    /// whatever its direction, that of a stroke of several segments, curves or dashes.
-    Lines { lines: Vec<Line>, flat: bool, ramp: bool },
+    /// Lines through points, each with its bounds. `ramp`: the edge's ramp is a pixel wide whatever its direction, that of a stroke of several
+    /// segments, curves or dashes.
+    Lines { lines: Vec<Line>, end: End, joint: Joint, ramp: bool },
+}
+
+/// How a stroke's lines end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum End {
+    Round,
+    /// Cut square to the line, this many pens past its end.
+    Flat(f64),
+}
+
+/// How a stroke's segments join, but where they turn too little to tell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Joint {
+    Round,
+    /// Pointed, unless the point is longer than this many pens: then as `Bevel`.
+    Miter(f64),
+    Bevel,
 }
 
 impl Primitive {
@@ -97,21 +115,38 @@ impl Primitive {
         Primitive { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], shape, pen: None }
     }
 
+    /// The corners of a stroke's square ends, in its own space: on a curve they lie along its last chord, off its outline's.
+    fn square_corners(&self) -> Vec<(f64, f64)> {
+        let (Shape::Lines { lines, end: End::Flat(past), .. }, Some(pen)) = (&self.shape, self.pen) else { return Vec::new() };
+        let open = lines.iter().map(|l| &l.0).filter(|l| *past > 0.0 && l.len() > 1 && l.first() != l.last());
+        let ends = open.flat_map(|l| [(l[1], l[0]), (l[l.len() - 2], l[l.len() - 1])]);
+        ends.filter_map(|(a, b)| {
+            let (u, r) = (unit(a, b)?, pen / 2.0);
+            let (x, y) = (b.0 + u.0 * past * pen, b.1 + u.1 * past * pen);
+            Some([(x - u.1 * r, y + u.0 * r), (x + u.1 * r, y - u.0 * r)])
+        }).flatten().collect()
+    }
+
     /// The signed distance inside the outline of a point of the canvas, in the shape's own units.
     fn distance(&self, x: f64, y: f64) -> f64 {
         let m = &self.inverse;
         let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         let (centre, half, corner) = match &self.shape {
             Shape::Box { centre, half, corner } => (centre, half, corner),
-            Shape::Lines { lines, flat, ramp } => {
+            Shape::Lines { lines, end, joint, ramp } => {
                 let pen = self.pen.unwrap_or(0.0) / 2.0;
                 // a line whose bounds are further than its edge's ramp reaches covers nothing here
                 let pixel = m[0].hypot(m[1]);
-                let reach = pen + if *ramp { 2.0 * pixel } else { f64::INFINITY };
-                let near = |(_, b): &&Line| x > b.0 - reach && y > b.1 - reach && x < b.2 + reach && y < b.3 + reach;
+                let tip = pen * if let Joint::Miter(limit) = joint { limit.max(std::f64::consts::SQRT_2) } else { std::f64::consts::SQRT_2 };
+                let reach = tip + if *ramp { 2.0 * pixel } else { f64::INFINITY };
+                let (flat, past) = match end {
+                    End::Round => (false, 0.0),
+                    End::Flat(p) => (true, p * 2.0 * pen),
+                };
+                let near = |(_, b, _): &&Line| x > b.0 - reach && y > b.1 - reach && x < b.2 + reach && y < b.3 + reach;
                 // the distance to one segment, and the room to a flat end: a line's end segments go on past it, so that the nearest
                 // segment tells which
-                let to = |a: (f64, f64), b: (f64, f64), first: bool, last: bool| {
+                let to = |a: (f64, f64), b: (f64, f64), first: bool, last: bool, cut: &Option<[(f64, f64); 2]>| {
                     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                     // a line of no length is a dot
                     let l = dx.hypot(dy);
@@ -119,13 +154,50 @@ impl Primitive {
                     let along = (x - a.0) * ux + (y - a.1) * uy;
                     let t = along.clamp(if first { f64::NEG_INFINITY } else { 0.0 }, if last { f64::INFINITY } else { l });
                     // an end piece shorter than a pixel is cut a pixel further out
-                    let out = if l < pixel { pixel } else { 0.0 };
-                    let room = (if first { along } else { f64::INFINITY }).min(if last { l - along } else { f64::INFINITY }) + out;
+                    let out = past + if l < pixel { pixel } else { 0.0 };
+                    let [s, e] = cut.unwrap_or([(ux, uy); 2]);
+                    let (from, left) = ((x - a.0) * s.0 + (y - a.1) * s.1, (b.0 - x) * e.0 + (b.1 - y) * e.1);
+                    let room = (if first { from } else { f64::INFINITY }).min(if last { left } else { f64::INFINITY }) + out;
                     ((x - a.0 - t * ux).hypot(y - a.1 - t * uy), room)
                 };
-                let depth = |(l, _): &Line| {
-                    let near = (1..l.len()).map(|i| to(l[i - 1], l[i], *flat && i == 1, *flat && i + 1 == l.len())).fold((f64::INFINITY, 0.0), |a, b| if b.0 < a.0 { b } else { a });
-                    (pen - near.0).min(near.1)
+                // the room to the edge about a joint past both of its segments' ends
+                let corner = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+                    let (u, v) = (unit(a, b)?, unit(b, c)?);
+                    let (px, py) = (x - b.0, y - b.1);
+                    let dot = u.0 * v.0 + u.1 * v.1;
+                    if *joint == Joint::Round || turn(a, b, c)? < TURN || px * u.0 + py * u.1 <= 0.0 || px * v.0 + py * v.1 >= 0.0 {
+                        return None;
+                    }
+                    let miter = pen - (px * u.1 - py * u.0).abs().max((px * v.1 - py * v.0).abs());
+                    // half the angle turned by: the point is 1 / cos of it pens long, the bevel's middle cos of it out
+                    let half = ((1.0 + dot) / 2.0).sqrt();
+                    let away = ((u.0 - v.0) * px + (u.1 - v.1) * py) / (u.0 - v.0).hypot(u.1 - v.1);
+                    Some(match joint {
+                        Joint::Miter(limit) if half * limit >= 1.0 => miter,
+                        _ => miter.min(pen * half - away),
+                    })
+                };
+                let depth = |(l, _, cut): &Line| {
+                    let closed = l.len() > 2 && l.first() == l.last();
+                    let flat = flat && !closed;
+                    let n = l.len() - 1;
+                    // the points past a segment's end at a sharp joint are the next segment's or the corner's
+                    let past = |i: usize| {
+                        let sharp = |k: usize| {
+                            let (a, c) = if k == 0 || k == n { (l[n - 1], l[1]) } else { (l[k - 1], l[k + 1]) };
+                            (closed || (k > 0 && k < n)) && turn(a, l[k], c).is_some_and(|t| t >= TURN)
+                        };
+                        *joint != Joint::Round && unit(l[i - 1], l[i]).is_some_and(|u| {
+                            ((x - l[i - 1].0) * u.0 + (y - l[i - 1].1) * u.1 < 0.0 && sharp(i - 1)) || ((x - l[i].0) * u.0 + (y - l[i].1) * u.1 > 0.0 && sharp(i))
+                        })
+                    };
+                    let near = (1..=n).filter(|i| !past(*i)).map(|i| to(l[i - 1], l[i], flat && i == 1, flat && i == n, cut)).fold((f64::INFINITY, f64::INFINITY), |a, b| if b.0 < a.0 { b } else { a });
+                    let d = (pen - near.0).min(near.1);
+                    if *joint == Joint::Round {
+                        return d;
+                    }
+                    let seam = closed.then(|| (l[l.len() - 2], l[0], l[1]));
+                    l.windows(3).map(|w| (w[0], w[1], w[2])).chain(seam).filter_map(|(a, b, c)| corner(a, b, c)).fold(d, f64::max)
                 };
                 return lines.iter().filter(near).map(depth).fold(f64::NEG_INFINITY, f64::max);
             }
@@ -157,7 +229,7 @@ impl Primitive {
         let at = |x: usize, y: usize| self.distance(origin.0 as f64 + x as f64 + 0.5, origin.1 as f64 + y as f64 + 0.5);
         let d = at(x, y);
         let width = match &self.shape {
-            Shape::Lines { ramp: true, .. } => self.inverse[0].hypot(self.inverse[1]),
+            Shape::Lines { ramp: true, .. } => 1.0 / scale(&self.inverse),
             _ => (at(x | 1, y) - at(x & !1, y)).abs() + (at(x, y | 1) - at(x, y & !1)).abs(),
         };
         let t = if width > 0.0 { (d / width + 0.5).clamp(0.0, 1.0) } else { (d > 0.0) as u8 as f64 };
@@ -195,6 +267,21 @@ impl Polygon {
         }
     }
 }
+
+/// The direction from one point to another.
+fn unit(a: (f64, f64), b: (f64, f64)) -> Option<(f64, f64)> {
+    let l = (b.0 - a.0).hypot(b.1 - a.1);
+    (l > 0.0).then(|| ((b.0 - a.0) / l, (b.1 - a.1) / l))
+}
+
+/// The angle turned by at the middle one of three points.
+fn turn(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> Option<f64> {
+    let (u, v) = (unit(a, b)?, unit(b, c)?);
+    Some((u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1).abs())
+}
+
+/// The turn, in radians, that a joint of any kind is round below.
+const TURN: f64 = 0.5;
 
 fn extent_of(rings: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
     rings.iter().flatten().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)))
@@ -614,17 +701,22 @@ fn rectangle(path: &usvg::tiny_skia_path::Path) -> bool {
     (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) || (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
 }
 
-/// The primitive a path's stroke is: the distance to its centre line, curves as fine chords, or to each of its dashes, cut from
-/// the line as the canvas's curves are flattened. Flat ends are measured on dashes alone, and only round or smooth joints.
+/// The primitive a path's stroke is: the distance to its centre line, or to each of its dashes. The curves of one with round ends
+/// and no dashes are fine chords; the others' are flattened as Xcode does, a flat end cut square to the curve and a square one,
+/// like a dash's, to its last chord.
 fn line(path: &usvg::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive> {
     let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
+    // the path in its own space, its curves flattened at the canvas's scale but not turned
+    let flat = || -> Vec<Vec<(f64, f64)>> {
+        let k = scale(&inverse);
+        let own = |(x, y)| (x / k, y / k);
+        chords(path.data(), &|p| (p.x as f64 * k, p.y as f64 * k), Split::Stroke).into_iter().map(|l| l.into_iter().map(own).collect()).collect()
+    };
     let dashes = match &stroke.to_tiny_skia().dash {
         Some(d) => {
-            let m = &inverse;
             let mut flattened = usvg::tiny_skia_path::PathBuilder::new();
-            for line in chords(path.data(), map, false) {
-                for (i, (x, y)) in line.iter().enumerate() {
-                    let (x, y) = ((m[0] * x + m[2] * y + m[4]) as f32, (m[1] * x + m[3] * y + m[5]) as f32);
+            for line in flat() {
+                for (i, (x, y)) in line.iter().map(|p| (p.0 as f32, p.1 as f32)).enumerate() {
                     if i == 0 { flattened.move_to(x, y) } else { flattened.line_to(x, y) }
                 }
             }
@@ -632,29 +724,61 @@ fn line(path: &usvg::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive
         }
         None => None,
     };
-    let flat = match stroke.linecap() {
-        usvg::LineCap::Round => false,
-        usvg::LineCap::Butt if dashes.is_some() => true,
-        _ => return None,
+    let end = match stroke.linecap() {
+        usvg::LineCap::Round => End::Round,
+        usvg::LineCap::Butt => End::Flat(0.0),
+        usvg::LineCap::Square => End::Flat(0.5),
     };
-    let of = |p: &usvg::tiny_skia_path::Path| chords(p, &|p| (p.x as f64, p.y as f64), true);
-    let centre = of(path.data());
-    if stroke.linejoin() != usvg::LineJoin::Round && !centre.iter().all(|l| smooth(l)) {
-        return None;
-    }
-    let ramp = dashes.is_some() || centre.len() != 1 || centre[0].len() != 2;
-    let lines = dashes.as_ref().map_or(centre, of).into_iter().map(|l| {
+    let joint = match stroke.linejoin() {
+        usvg::LineJoin::Round => Joint::Round,
+        usvg::LineJoin::Bevel => Joint::Bevel,
+        _ => Joint::Miter(stroke.miterlimit().get() as f64),
+    };
+    let of = |p: &usvg::tiny_skia_path::Path| chords(p, &|p| (p.x as f64, p.y as f64), Split::Fine);
+    let centre = if end == End::Round { of(path.data()) } else { flat() };
+    let cuts = if dashes.is_some() || end != End::Flat(0.0) { Vec::new() } else { tangents(path.data()) }.into_iter().map(Some).chain(std::iter::repeat(None));
+    let ramp = dashes.is_some() || centre.len() != 1 || centre[0].len() != 2 || inverse[1].hypot(inverse[2]) > 1e-6;
+    let lines = dashes.as_ref().map_or(centre, of).into_iter().zip(cuts).map(|(l, cut)| {
         let bounds = extent_of(std::slice::from_ref(&l));
-        (l, bounds)
+        (l, bounds, cut)
     }).collect();
-    let shape = Shape::Lines { lines, flat, ramp };
+    let shape = Shape::Lines { lines, end, joint, ramp };
     Some(Primitive { inverse, shape, pen: Some(stroke.width().get() as f64) })
 }
 
-/// Whether a line turns by less than 0.2 radians at every point.
-fn smooth(line: &[(f64, f64)]) -> bool {
-    let steps: Vec<(f64, f64)> = line.windows(2).map(|w| (w[1].0 - w[0].0, w[1].1 - w[0].1)).filter(|d| *d != (0.0, 0.0)).collect();
-    steps.windows(2).all(|w| (w[0].0 * w[1].1 - w[0].1 * w[1].0).atan2(w[0].0 * w[1].0 + w[0].1 * w[1].1).abs() < 0.2)
+/// The directions each of a path's lines starts and ends in.
+fn tangents(path: &usvg::tiny_skia_path::Path) -> Vec<[(f64, f64); 2]> {
+    use usvg::tiny_skia_path::PathSegment::*;
+    let (mut lines, mut cur) = (Vec::new(), Vec::new());
+    for s in path.segments() {
+        match s {
+            MoveTo(a) => {
+                lines.push(std::mem::take(&mut cur));
+                cur.push(a);
+            }
+            LineTo(a) => cur.push(a),
+            QuadTo(b, a) => cur.extend([b, a]),
+            CubicTo(b, c, a) => cur.extend([b, c, a]),
+            Close => {
+                cur.extend(cur.first().copied());
+                lines.push(std::mem::take(&mut cur));
+            }
+        }
+    }
+    lines.push(cur);
+    let of = |l: Vec<usvg::tiny_skia_path::Point>| {
+        let p: Vec<(f64, f64)> = l.iter().map(|q| (q.x as f64, q.y as f64)).collect();
+        let first = p[1..].iter().find_map(|q| unit(p[0], *q)).unwrap_or_default();
+        let last = p.iter().rev().find_map(|q| unit(*q, p[p.len() - 1])).unwrap_or_default();
+        [first, last]
+    };
+    lines.into_iter().filter(|l| l.len() >= 2).map(of).collect()
+}
+
+/// What Xcode takes a stroke's map to scale by, given its inverse: its x term, so that turned 17 degrees it is cos 17 of the scale (not
+/// measured turned further).
+fn scale(m: &[f64; 6]) -> f64 {
+    m[3].abs().max(m[1].abs()) / (m[0] * m[3] - m[1] * m[2]).abs()
 }
 
 /// The inverse of an affine map, read off three points.
@@ -702,7 +826,12 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                     let own = shape.clone().filter(|_| s.dasharray().is_none()).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
                     let ring = own.or_else(|| line(p, s, &map));
                     let outline = stroke_outline(p, s)?;
-                    let drawn = polygon(&outline, false, ring);
+                    let corners = ring.iter().flat_map(Primitive::square_corners).map(|(x, y)| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32))).collect::<Vec<_>>();
+                    let mut drawn = polygon(&outline, false, ring);
+                    if let (Some(r), false) = (&mut drawn.reach, corners.is_empty()) {
+                        let c = extent_of(&[corners]);
+                        *r = (r.0.min(c.0), r.1.min(c.1), r.2.max(c.2), r.3.max(c.3));
+                    }
                     // dashes have too many points to measure a field from their fine outlines
                     Ok(if s.dasharray().is_some() { Polygon { rings: rings(&outline, &map, false), ..drawn } } else { drawn })
                 };
@@ -782,7 +911,7 @@ fn segments(p: &[(f64, f64)]) -> usize {
 
 /// A path's rings on the canvas, curves flattened as Xcode does, or (`fine`) into chords that keep to them.
 fn rings(path: &usvg::tiny_skia_path::Path, map: &Map, fine: bool) -> Vec<Vec<(f64, f64)>> {
-    let mut rings = chords(path, map, fine);
+    let mut rings = chords(path, map, if fine { Split::Fine } else { Split::Fill });
     for r in &mut rings {
         if r.len() > 3 && r.first() == r.last() {
             r.pop();
@@ -792,8 +921,19 @@ fn rings(path: &usvg::tiny_skia_path::Path, map: &Map, fine: bool) -> Vec<Vec<(f
     rings
 }
 
+/// How curves are made chords.
+#[derive(Clone, Copy, PartialEq)]
+enum Split {
+    /// Keeping to the curve.
+    Fine,
+    /// As Xcode flattens those of a fill.
+    Fill,
+    /// As it does those of a stroke: a quadratic is made a cubic first.
+    Stroke,
+}
+
 /// A path's lines, one through its points for each of its parts; a closed one's last point is its first.
-fn chords(path: &usvg::tiny_skia_path::Path, map: &Map, fine: bool) -> Vec<Vec<(f64, f64)>> {
+fn chords(path: &usvg::tiny_skia_path::Path, map: &Map, split: Split) -> Vec<Vec<(f64, f64)>> {
     let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
     let mut cur: Vec<(f64, f64)> = Vec::new();
     let mut last = (0.0, 0.0);
@@ -818,7 +958,12 @@ fn chords(path: &usvg::tiny_skia_path::Path, map: &Map, fine: bool) -> Vec<Vec<(
             }
             PathSegment::QuadTo(b, a) => {
                 let (b, a) = (map(b), map(a));
-                let n = if fine { FINE } else { segments(&[last, b, a]) };
+                let third = |p: (f64, f64)| (p.0 + 2.0 / 3.0 * (b.0 - p.0), p.1 + 2.0 / 3.0 * (b.1 - p.1));
+                let n = match split {
+                    Split::Fine => FINE,
+                    Split::Fill => segments(&[last, b, a]),
+                    Split::Stroke => segments(&[last, third(last), third(a), a]),
+                };
                 for i in 1..=n {
                     let t = i as f64 / n as f64;
                     let m = 1.0 - t;
@@ -828,7 +973,7 @@ fn chords(path: &usvg::tiny_skia_path::Path, map: &Map, fine: bool) -> Vec<Vec<(
             }
             PathSegment::CubicTo(b, c2, a) => {
                 let (b, c2, a) = (map(b), map(c2), map(a));
-                let n = if fine { FINE } else { segments(&[last, b, c2, a]) };
+                let n = if split == Split::Fine { FINE } else { segments(&[last, b, c2, a]) };
                 for i in 1..=n {
                     let t = i as f64 / n as f64;
                     let m = 1.0 - t;
@@ -975,7 +1120,7 @@ mod tests {
         let analytic = |body: &str| read(body).iter().map(|p| p.primitive.is_some()).collect::<Vec<_>>();
         assert_eq!(analytic(r##"<circle r="9" cx="50" cy="50" stroke="#fff"/><rect id="a" width="20" height="9" rx="3"/><path d="M0 0H9V9Z"/>"##), [true, true, true, false]);
         assert_eq!(analytic(r#"<rect width="20" height="9" transform="rotate(5)"/><rect width="20" height="9" transform="rotate(90)"/>"#), [false, true]);
-        assert_eq!(analytic(&line.replace("H440", "H440V400")), [false]);
+        assert_eq!(analytic(&line.replace("H440", "H440V400")), [true]);
         assert_eq!(analytic(r#"<path d="M0 0H9V9H0Z"/><path d="M0 0H2V9H0Z"/><path d="M0 0H9V9H1Z"/><rect width="2" height="9"/>"#), [true, false, false, false]);
         let cap = read(line)[0].primitive.clone().unwrap();
         // the group's raster starts on an odd row
@@ -1037,7 +1182,7 @@ mod tests {
     #[test]
     fn degenerate_shapes() {
         let inverse = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        let dot = Primitive { inverse, shape: Shape::Lines { lines: vec![(vec![(8.0, 8.0), (8.0, 8.0)], (8.0, 8.0, 8.0, 8.0))], flat: false, ramp: false }, pen: Some(6.0) };
+        let dot = Primitive { inverse, shape: Shape::Lines { lines: vec![(vec![(8.0, 8.0), (8.0, 8.0)], (8.0, 8.0, 8.0, 8.0), None)], end: End::Round, joint: Joint::Round, ramp: false }, pen: Some(6.0) };
         assert_eq!((dot.distance(8.0, 8.0), dot.distance(8.0, 12.0)), (3.0, -1.0));
         assert_eq!((dot.coverage(8, 8, (0, 0)), dot.coverage(14, 8, (0, 0))), (1.0, 0.0));
         let flat = Primitive { inverse, shape: Shape::Box { centre: (8.0, 8.0), half: (4.0, 0.0), corner: None }, pen: None };
@@ -1057,6 +1202,25 @@ mod tests {
         assert_eq!((alpha(&plain, 1), alpha(&plain, 4)), (0.75, 1.0));
         assert!((alpha(&filled, 1) - 0.75 * 0.84375).abs() < 1e-3);
         assert_eq!(alpha(&filled, 4), 1.0);
+    }
+
+    /// Flat and square ends, mitres and bevels: coverages that give Xcode's image of a stroke of our own within a level, and which
+    /// corners are cut.
+    #[test]
+    fn undashed_ends_and_corners() {
+        let alpha = |attributes: &str, d: &str, x: usize, y: usize| {
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><path d="{d}" fill="none" stroke="#000" {attributes}/></svg>"##);
+            let t = &raster(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 100, 100), (0, 0))[(y * 100 + x) * 8 + 6..];
+            crate::colour::half_to_f64(u16::from_le_bytes([t[0], t[1]]))
+        };
+        let slanted = |x, y| alpha(r#"stroke-width="6""#, "M10 50L70 85", x, y);
+        for ((x, y), want) in [((11, 47), 0.53), ((12, 47), 0.10), ((10, 48), 0.17), ((12, 48), 0.92)] {
+            assert!((slanted(x, y) - want).abs() < 0.01, "{x} {y}: {}", slanted(x, y));
+        }
+        let corner = |join: &str| alpha(&format!(r#"stroke-width="16" stroke-linejoin="{join}""#), "M10 40H60V80", 66, 33);
+        assert_eq!([corner("miter"), corner("bevel"), corner("round")], [1.0, 0.0, 0.0]);
+        let end = |cap: &str| alpha(&format!(r#"stroke-width="16" stroke-linecap="{cap}""#), "M10 40H60", 66, 40);
+        assert_eq!([end("butt"), end("square")], [0.0, 1.0]);
     }
 
     /// Dashes are distances: a flat end at 0.9 of a pixel covers smoothstep(0.9) of it, and one whose last piece is shorter than a

@@ -85,26 +85,24 @@ pub fn from_p3(c: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], l)))
 }
 
-/// Tintable's pass over a layer's image, a texel in 255ths (premultiplied) to its grey: an opaque texel takes the luma of its
-/// colour in linear light, encoded again, through the filter's tables; a translucent one's is taken of its colour divided by its
-/// alpha, in whole numbers, a reciprocal of 16 bits. All 256 opaque greys and 2418 of 2450 translucent whites over whites
-/// (docs/clean-room/icon-renderer.md).
+/// Tintable's pass over a layer's image, a texel in 255ths (premultiplied) to its grey: the luma of its colour, divided by its
+/// alpha, in linear light and encoded again, through the filter's tables, times its alpha, in 255ths. That image is then divided
+/// by its alpha and multiplied again in whole numbers, a reciprocal of 16 bits, which costs some translucent texels a level. All
+/// 256 opaque greys, all 127 whites and 5294 of 5317 translucent greys (docs/clean-room/icon-renderer.md).
 pub fn grey(c: [u8; 4]) -> u8 {
     const W: [f64; 3] = [0.213, 0.715, 0.072];
-    if c[3] == 255 {
-        let l = [c[0], c[1], c[2]].map(|v| look(&d::FILTER_B, h(v as f64 / 255.0)));
-        let luma = h(h(h(h(W[0]) * l[0]) + h(h(W[2]) * l[2])) + h(h(W[1]) * l[1]));
-        return (look(&d::FILTER_A, luma) * 255.0).round() as u8;
-    }
-    let a = c[3].max(1) as u32;
-    let whole = [c[0], c[1], c[2]].map(|v| ((v as u32 * 255 * (65536 / a) + 32768) >> 16).min(255) as f64);
-    let g = (W[0] * whole[0] + W[1] * whole[1] + W[2] * whole[2]).round() as u32;
-    ((g * a + 127) / 255) as u8
+    let whole = c[3].max(1) as u32;
+    let a = h(whole as f64 / 255.0);
+    let l = [c[0], c[1], c[2]].map(|v| look(&d::FILTER_B, h(h(v as f64 / 255.0) / a).min(1.0)));
+    let luma = h(h(h(h(W[0]) * l[0]) + h(h(W[2]) * l[2])) + h(h(W[1]) * l[1]));
+    let grey = (h(look(&d::FILTER_A, luma) * a) * 255.0).round() as u32;
+    let divided = ((grey * 255 * (65536 / whole) + 32768) >> 16).min(255);
+    ((divided * whole + 127) / 255) as u8
 }
 
-/// The grey Tintable draws a shape of a plain colour in: its Rec. 709 luma, the weights halves, a whole number of 255ths.
+/// The grey Tintable draws a shape of a plain colour in: its Rec. 709 luma, summed in halves.
 pub fn solid_grey(c: [f64; 3]) -> f64 {
-    ((h(0.2126) * c[0] + h(0.7152) * c[1] + h(0.0722) * c[2]) * 255.0).round() / 255.0
+    h(h(h(h(0.2126) * h(c[0])) + h(0.7152) * h(c[1])) + h(0.0722) * h(c[2]))
 }
 
 /// A linear-light component as the gradients' stops are encoded: rounded to a half, then the filter's own table.
@@ -952,6 +950,10 @@ mod tests {
         let under = [145, 150, 166, 169, 173, 189, 190, 194, 197, 198, 200, 203, 205, 213, 215, 218, 220, 223, 226, 227, 230, 231, 235, 236, 241, 242, 243, 244];
         for a in 128..=254u8 {
             assert_eq!(grey([a; 4]), a - under.contains(&a) as u8, "{a}");
+        }
+        // greys of an alpha, by what they come out as
+        for (g, a, want) in [(169, 253, 170), (163, 253, 162), (172, 253, 173), (171, 253, 171), (210, 250, 211), (177, 222, 178), (179, 224, 178), (69, 128, 69)] {
+            assert_eq!(grey([g, g, g, a]), want, "{g} {a}");
         }
         for (g, want) in [(212, 212), (225, 225), (226, 225)] {
             assert_eq!(grey([g, g, g, 255]), want);
