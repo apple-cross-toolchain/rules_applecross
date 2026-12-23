@@ -939,3 +939,84 @@ Not established:
 - where a dash crosses the seam of a closed path;
 - flat ends without dashes, and mitred corners, drawn as tiny-skia's outlines;
 - the light about the dashes of Issues' ring.
+
+## Undashed ends, corners and translucent greys (2026-12-23)
+
+Read from Xcode's flattened images of eight more documents of our own, glass
+off, on a plain fill: every grey at 27 alphas (6912 cells), gradients at two
+alphas and opaque, and seven strokes at four widths with butt ends and mitres,
+square ends and bevels, and butt ends and round joints, upright and then turned
+17 degrees and scaled by 0.88. This replaces "A translucent texel" above, and
+what is said there of flat ends and corners.
+
+**Flat ends, square ends, mitres and bevels are distances too**, with the same
+ramps, not outlines filled by area.
+
+- Past a segment's end at a corner, a mitre's distance is the greater of those
+  to the two segments' lines; a bevel's is that or the one to the line across
+  the corner, whichever cuts more. Joints that turn by less than half a radian
+  are drawn round (curves' chords turn by less; nothing between was tried).
+- The curves of a stroke with flat or square ends are flattened by the rule for
+  curves, a quadratic being made a cubic first. The number of pieces is that of
+  the curve at the canvas's scale but not turned. Those of a stroke with round
+  ends still fit best as fine chords (GitHubDrive: 1749 pixels more than one
+  level off against 2410).
+- A butt end is cut square to the curve itself. A square end is square to the
+  last chord and goes on along it.
+- One straight line keeps the ramp of an analytic shape where it isn't turned;
+  turned, it has the one-pixel ramp.
+- That ramp is a pixel by the x term of the stroke's map: turned 17 degrees it is
+  1 / cos 17 of a pixel wide (tried from 0.88 to 1.09, the best at 1.045). The
+  same term may be the scale curves are flattened at; 0.88 gives the same count
+  here. Neither is measured for other angles.
+
+| Pixels more than one level off, Any | Before | After |
+|---|---|---|
+| strokes, upright | 14,238 | 145 |
+| strokes, turned and scaled | 16,584 | 166 |
+
+**A plain colour's grey stays a half in Tintable**: the sum of its Rec. 709
+products in halves, red, green, blue, not a whole number of 255ths. Which way
+ties go at an alpha of a half shows it.
+
+**A translucent texel is treated as an opaque one is.** Of colour c and alpha a,
+in halves:
+
+    x = h(c / a), through the table to linear light
+    y = the luma above, through the table back
+    grey = round(255 h(y a))
+
+and the 8-bit image that makes is then divided by its alpha and multiplied by it
+once more, in whole numbers:
+
+    u = min(255, (255 grey floor(65536 / a) + 32768) >> 16)
+    grey = (u a + 127) / 255
+
+The tables show as steps: at an alpha of 253, 170.34 comes out as 171 and 171.34
+as 171. The second trip is what takes whites a level under their alpha. It gives
+all 127 whites from 128 on, and 5294 of the 5317 different pairs of grey and
+alpha measured, where the rule above gave 5124.
+
+| Our probe, Tintable, percent exact | Before | After |
+|---|---|---|
+| greys at nine alphas, .77 to .99 | 97.10 | 99.63 |
+| greys at nine alphas, .2 to .73 | 98.90 | 99.95 |
+| greys at nine alphas, .85 to .98 | 96.17 | 99.76 |
+| grey over grey | 98.94 | 99.96 |
+| gradients of greys at .9 | 93.05 | 97.68 |
+| gradients of colours at .7 | 94.64 | 97.24 |
+
+Corpus effect (iOS, Tintable, pixels more than one level off; the other two
+appearances don't change, none of the documents having such strokes): Shireworks
+996 to 839, Issues 1355 to 1290, Storybook 524 to 481, Applications 835 to 808,
+Visor 466 to 441, Playground 849 to 830; the others move by six or fewer.
+
+Not established:
+
+- gradients in Tintable, still up to three levels off in the dither of the
+  coloured ones and the translucent ones;
+- the outermost pixels of a straight line's four corners at some widths, up to 16
+  percent of the coverage off;
+- a round-ended stroke with mitred or bevelled corners, drawn with fine chords;
+- where a dash crosses the seam of a closed path, and the light about the dashes
+  of Issues' ring.
