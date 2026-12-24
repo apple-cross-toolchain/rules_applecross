@@ -25,7 +25,7 @@
 #![allow(dead_code)]
 
 use crate::colour::{half_to_f64, to_half};
-use crate::glass::{from_p3, h, partner, to_p3, FIELD_SCALE};
+use crate::glass::{f, from_p3, h, partner, to_p3, FIELD_SCALE};
 use crate::pathraster::{inside, mask, raster, Polygon};
 
 fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
@@ -98,18 +98,26 @@ fn edge_distance(slope: f64, alpha: f64) -> f64 {
     if alpha < 0.5 { -d } else { d }
 }
 
+/// What a read between texels of halves gives: the nearest half, but of two as near the one further from zero, where a store
+/// takes the even one.
+fn fetch(v: f64) -> f64 {
+    let near = h(v);
+    let twin = 2.0 * v - near;
+    if twin.abs() > near.abs() && h(twin) == twin { twin } else { near }
+}
+
 /// `edge_distance` as the seeds read it: from a table of 16 x 16 halves over the slope and the alpha, bilinearly, its outer
-/// texels' centres (1/32 and 31/32) the least and the most of either.
+/// texels' centres (1/32 and 31/32) the least and the most of either. The table is read by 256ths of a texel.
 fn seed_distance(slope: f64, alpha: f64) -> f64 {
     static TABLE: std::sync::LazyLock<[[f64; 16]; 16]> =
         std::sync::LazyLock::new(|| std::array::from_fn(|j| std::array::from_fn(|i| h(edge_distance((j as f64 + 0.5) / 16.0, (i as f64 + 0.5) / 16.0)))));
     let place = |t: f64| {
         let p = (t * 16.0 - 0.5).clamp(0.0, 15.0);
-        (p as usize, (p as usize + 1).min(15), p.fract())
+        (p as usize, (p as usize + 1).min(15), (p.fract() * 256.0).round() / 256.0)
     };
     let ((j, k, y), (i, l, x)) = (place(slope), place(alpha));
     let row = |r: &[f64; 16]| r[i] * (1.0 - x) + r[l] * x;
-    h(row(&TABLE[j]) * (1.0 - y) + row(&TABLE[k]) * y)
+    fetch(row(&TABLE[j]) * (1.0 - y) + row(&TABLE[k]) * y)
 }
 
 /// The length under which a texel's distance is to its seed's edge, not to its seed.
@@ -213,12 +221,15 @@ fn taps(sigma: f64) -> Vec<(usize, f64, f64)> {
             (2 * p, (256.0 * far / (near + far)).round() / 256.0, near + far)
         })
         .collect();
-    out[0].2 = 0.5 - out[1..].iter().map(|t| t.2).sum::<f64>();
+    out.iter_mut().for_each(|t| t.2 = f(t.2));
+    out[0].2 = out[1..].iter().fold(0.5, |left, t| f(left - t.2));
     out
 }
 
 /// The distance the normals are taken from: a w x w plane of halves blurred across, then down, by each of the passes, its border
-/// repeated. A tap is read into a half, and so is their sum.
+/// repeated. A tap is read into a half, and the sum stored in one; between, it is added up in 32 bits, a pair of taps at a time
+/// from the middle out, each pair multiplied and added in one step. The order decides where an even slope puts the sum half-way
+/// between two halves.
 fn relax(mut plane: Vec<f64>, w: usize, sigma: f64) -> Vec<f64> {
     for (taps, step) in passes(sigma).into_iter().map(taps).flat_map(|t| [(t.clone(), 1), (t, w)]) {
         plane = (0..w * w)
@@ -226,8 +237,8 @@ fn relax(mut plane: Vec<f64>, w: usize, sigma: f64) -> Vec<f64> {
                 let i = if step == 1 { o % w } else { o / w };
                 let back = |k: usize| plane[o - k.min(i) * step];
                 let on = |k: usize| plane[o + k.min(w - 1 - i) * step];
-                let tap = |a: f64, b: f64, f: f64| h(a + (b - a) * f);
-                h(taps.iter().map(|&(k, f, weight)| weight * (tap(back(k), back(k + 1), f) + tap(on(k), on(k + 1), f))).sum())
+                let tap = |a: f64, b: f64, t: f64| fetch(a + (b - a) * t);
+                h(taps.iter().fold(0.0, |sum, &(k, t, weight)| f(sum + weight * f(tap(back(k), back(k + 1), t) + tap(on(k), on(k + 1), t)))))
             })
             .collect();
     }
@@ -432,6 +443,15 @@ mod tests {
         assert!((edge_distance(1.0, 1.0 / 32.0) - (0.25 * r - r)).abs() < 1e-9);
     }
 
+    /// Half-way between two halves a read takes the one further from zero, whichever is even; elsewhere it is a store's.
+    #[test]
+    fn reads_between_texels() {
+        let place = 2f64.powi(-10);
+        assert_eq!([0.5, 1.5, -0.5, -1.5].map(|n: f64| fetch(n.signum() + n * place)), [1.0 + place, 1.0 + 2.0 * place, -1.0 - place, -1.0 - 2.0 * place]);
+        assert_eq!([0.5, 1.5].map(|n| h(1.0 + n * place)), [1.0, 1.0 + 2.0 * place]);
+        assert_eq!([0.4, 0.6, 1.0].map(|n| fetch(1.0 + n * place)), [1.0, 1.0 + place, 1.0 + place]);
+    }
+
     /// Seeds' lengths beside sides along an axis, as Xcode's of our squares: a half's last place short of 0.5 - a.
     #[test]
     fn seed_distances() {
@@ -473,7 +493,7 @@ mod tests {
         assert!((passes(0.005 * 824.0)[1] - 2.173).abs() < 1e-3);
         assert_eq!(passes(0.005 * 1024.0), [3.5, 3.5]);
         // what the reach cuts off goes to the first tap
-        assert!((taps(3.5).iter().map(|t| t.2).sum::<f64>() - 0.5).abs() < 1e-12 && taps(3.5)[0].2 > 0.18);
+        assert!((taps(3.5).iter().map(|t| t.2).sum::<f64>() - 0.5).abs() < 1e-7 && taps(3.5)[0].2 > 0.18);
     }
 
     /// A square's field: distances inside from the coverage, normals straight at a side's middle and rounded near a corner; and

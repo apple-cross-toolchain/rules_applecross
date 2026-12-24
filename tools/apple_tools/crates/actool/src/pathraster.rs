@@ -535,8 +535,8 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
     draw(polys, rect, dither, Store::Halves).iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
 }
 
-/// The coverage alone of the polygons, as their distance field reads it: that of an analytic shape is blended in 8 bits, a path's in
-/// halves, and all of it is drawn as a rectangle of their bounds, which covers the pixels under its own sides in part once more.
+/// The coverage alone of the polygons, as their distance field reads it: that of an analytic shape or a small path is blended in
+/// 8 bits, a large path's in halves, and all of it is drawn as a rectangle of their bounds, which covers the pixels under its own sides in part once more.
 pub fn mask(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<f64> {
     let solid: Vec<Polygon> = polys.iter().map(|p| Polygon { opacity: 1.0, gradient: None, ..p.clone() }).collect();
     let sides = extent(polys.iter()).map(Primitive::upright);
@@ -569,6 +569,8 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                 (rings, eo, edge, ring_signs(rings, eo))
             })
             .collect();
+        // the mask keeps analytic shapes and small paths in 8 bits
+        let bytes = p.primitive.is_some() || small(p.points.unwrap_or_else(|| extent_of(&p.rings)));
         let c = p.colour.map(h);
         let (bx, by, bw, bh) = bounds(std::slice::from_ref(p));
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
@@ -610,7 +612,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                 for k in 0..4 {
                     // over a half a clipped shape rounds what it leaves of the image before adding to it (Playground's light and creases)
                     let below = out[o + k] * under;
-                    out[o + k] = if store == Store::Bytes || store == Store::Mask && p.primitive.is_some() {
+                    out[o + k] = if store == Store::Bytes || store == Store::Mask && bytes {
                         h((h(src[k] + below) * 255.0).round() / 255.0)
                     } else {
                         h(src[k] + if p.clips.is_empty() { below } else { h(below) })
@@ -1539,17 +1541,18 @@ mod tests {
         assert!((turned - 9.3).abs() < 0.1, "{turned}");
     }
 
-    /// A mask holds an analytic shape's coverage in 255ths, as halves, and a path's as it is.
+    /// A mask holds an analytic shape's coverage and a small path's in 255ths, as halves, and a large path's as it is.
     #[test]
     fn masks() {
         let of = |body: &str| {
-            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"#);
-            mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 40, 40)).into_iter().filter(|a| *a > 0.0 && *a < 1.0).collect::<Vec<_>>()
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">{body}</svg>"#);
+            mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 200, 200)).into_iter().filter(|a| *a > 0.0 && *a < 1.0).collect::<Vec<_>>()
         };
         let whole = |a: &f64| *a == h((a * 255.0).round() / 255.0);
-        let (disc, path) = (of(r#"<circle cx="20" cy="20" r="12"/>"#), of(r#"<path d="M5 5L30 8L20 33Z"/>"#));
+        let (disc, small, large) = (of(r#"<circle cx="20" cy="20" r="12"/>"#), of(r#"<path d="M12 5L30 14L16 33L5 20Z"/>"#), of(r#"<path d="M5 5L190 28L20 193Z"/>"#));
         assert!(disc.len() > 40 && disc.iter().all(whole), "{disc:?}");
-        assert!(path.iter().filter(|a| !whole(a)).count() > 40);
+        assert!(small.len() > 40 && small.iter().all(whole), "{small:?}");
+        assert!(large.iter().filter(|a| !whole(a)).count() > 100);
     }
 
     /// A path's sides between pixels are masked twice where they are its bounds, and once where another path reaches further.
@@ -1560,8 +1563,9 @@ mod tests {
             mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 40, 40))[20 * 40 + 19..20 * 40 + 21].to_vec()
         };
         let card = r#"<path d="M2 2H14L20.25 8V38H2Z"/>"#;
-        assert_eq!(row(card), [1.0, h(0.25 * 0.15625)]);
-        assert_eq!(row(&format!(r#"{card}<path d="M30 2L38 2L34 9Z"/>"#)), [1.0, 0.25]);
+        // a quarter is 64 of the 255ths, 0.15625 of that 10
+        assert_eq!(row(card), [1.0, h(10.0 / 255.0)]);
+        assert_eq!(row(&format!(r#"{card}<path d="M30 2L38 2L34 9Z"/>"#)), [1.0, h(64.0 / 255.0)]);
     }
 
     /// A pixel an edge only clips is measured in a path of fewer than 16384 pixels, and full in one that has them.

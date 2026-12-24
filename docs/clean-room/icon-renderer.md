@@ -1268,7 +1268,8 @@ width, drawn across and then down:
   third, and so on to ceil(1.5 sigma) taps on each side, four at most;
 - weights are the Gaussian's own, 1 / (sigma sqrt(2 pi)) and not divided by
   their sum. The first tap has what the others leave of 0.5;
-- the sum is a float, rounded once to a half.
+- the sum is a float, rounded once to a half. How ties go is under [Ties in the
+  normals' blur](#ties-in-the-normals-blur-2026-12-24).
 
 | Body | Passes | Texels exact, across / down |
 |---|---|---|
@@ -1397,7 +1398,7 @@ leaves the pixels exact.
   one texel outside the layer's raster on each side. The two by two quads an
   analytic edge's ramp is measured over are so the other ones of the raster's:
   with a layer that starts on an even pixel they start on odd ones.
-- **It keeps analytic shapes in 8 bits** and paths in halves.
+- **It keeps analytic shapes and small paths in 8 bits**, and large paths in halves.
 - **It is drawn as a rectangle of the layer's bounds**, itself an analytic shape.
   Where the outermost side of a layer lies between pixels, that column's or row's
   coverage is taken twice: a side at 0.3 of a pixel leaves 0.3 times
@@ -1478,3 +1479,39 @@ Not established:
   pixel earlier (0.5 as the short ends above, 2.9 as it is);
 - the pen's width under a transform inside the SVG;
 - which layer has the texels just outside an upper one.
+
+## Ties in the normals' blur (2026-12-24)
+
+From the same recorded images of our probe document as the field's distances: the
+blur's input and output of each pass at 824, compared texel by texel. All but a
+few of the texels the rules above got wrong lay within 0.02 of a last place of
+half-way between two halves. They are common: beside a straight side the distance
+is an even slope, each pair of taps has the same sum, and an odd sum halved is a tie.
+
+- **A read between two texels rounds a tie away from zero.** A store takes the even
+  one. Of 1,280 texels of the first pass with one tap on a tie, rounding to even
+  misses 152, towards zero 304 and away from zero none; of 3,046 in the second,
+  136, 288 and none.
+- **The sum is added up in 32 bits, a pair of taps at a time from the middle out**,
+  each pair's sum multiplied and added in one step. With the weights a last place
+  or so from ours, all of the 12,364 near ties of the passes of 2.173 come out as
+  recorded. Added from the outside in, the best weights found leave 152 in 1,200
+  wrong; multiplied and added in two steps, 58.
+- **The table of seeds' lengths is read at 256ths of a texel** too.
+
+| Pass at 824 | Texels | Wrong before | After | With weights fitted to the pass |
+|---|---|---|---|---|
+| 3.5, across | 44,634 | 876 | 512 | 228 |
+| 3.5, down | 70,108 | 716 | 512 | 268 |
+| 2.173, across | 35,004 | 618 | 422 | 4 |
+| 2.173, down | 57,572 | 2,190 | 1,156 | 0 |
+
+The corpus's pixels more than a level off go from 7,190 to 6,623. Every document
+has fewer or as many in each appearance except AgentUI's Dark (64 to 68).
+
+Not established:
+
+- the weights' last places. Ours are the Gaussian's in doubles, rounded to 32 bits,
+  and for 2.173 the recorded ones are one, one, one and two or three away;
+- why 51 of the 475 odd sums in the passes of 3.5 go to the odd half. No weights
+  within the last places searched explain them in any order of adding four pairs.
