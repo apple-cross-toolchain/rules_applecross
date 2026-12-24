@@ -230,136 +230,196 @@ fn cap(v: P, u: P, d: f64, ct: Cap) -> Vec<El> {
     }
 }
 
-/// One offset piece of a cubic: the zero-width refit through the start,
-/// midpoint and end tangent lines, with handle lengths linear in d.
-fn piece_one(q: &[P; 4], d: f64) -> El {
+/// How far a handle must be from parallel to the curve's middle tangent, as
+/// the cross product of the two in square pixels.
+const PARALLEL: f64 = 1e-4;
+/// How close a piece must be to the true offset, in pixels.
+const TOLERANCE: f64 = 0.1;
+/// The parameters a piece is compared with the true offset at.
+const SAMPLES: [f64; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
+
+fn cross(a: P, b: P) -> f64 {
+    a.0 * b.1 - a.1 * b.0
+}
+fn minus(a: P, b: P) -> P {
+    (a.0 - b.0, a.1 - b.1)
+}
+fn legs(q: &[P; 4]) -> [P; 3] {
+    [minus(q[1], q[0]), minus(q[2], q[1]), minus(q[3], q[2])]
+}
+
+/// One offset piece of a cubic, from its start point: the zero-width refit
+/// through the start, middle and end tangent lines, with handle lengths
+/// linear in d. A handle all but parallel to the middle tangent has no such
+/// refit and ends at the point X with which a cubic C1 = C2 = X passes
+/// through the offset middle. Also whether neither handle is near that limit.
+fn piece(q: &[P; 4], d: f64) -> ([P; 4], bool) {
     let (u0, u3) = seg_dirs(&Seg::Cubic(*q));
     let p0 = (q[0].0 - u0.1 * d, q[0].1 + u0.0 * d);
     let p3 = (q[3].0 - u3.1 * d, q[3].1 + u3.0 * d);
-    let mut t = d1(q, 0.5);
-    if t.0.hypot(t.1) == 0.0 {
-        t = (q[3].0 - q[0].0, q[3].1 - q[0].1);
+    let mut v = d1(q, 0.5);
+    if v == (0.0, 0.0) {
+        v = minus(q[3], q[0]);
     }
-    let um = norm(t);
+    let um = norm(v);
     let m = bez(q, 0.5);
-    let ang = |a: P, b: P| (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1);
-    let t1 = (ang(u0, um) / 2.0).tan();
-    let t2 = (ang(um, u3) / 2.0).tan();
-    if t1.abs() < 1e-12 || t2.abs() < 1e-12 {
-        let mid = ((q[1].0 + q[2].0) / 2.0, (q[1].1 + q[2].1) / 2.0);
-        let c = (mid.0 - um.1 * d, mid.1 + um.0 * d);
-        return El::C(c, c, p3);
-    }
-    let (Some(x1), Some(x2)) = (inter(q[0], u0, m, um), inter(q[3], u3, m, um)) else {
-        return fallback(q, d);
-    };
-    let h1 = (q[1].0 - q[0].0, q[1].1 - q[0].1);
-    let h2 = (q[2].0 - q[3].0, q[2].1 - q[3].1);
-    let mut l1 = (2.0 * (x1.0 - q[0].0) - h1.0 / 2.0) * u0.0 + (2.0 * (x1.1 - q[0].1) - h1.1 / 2.0) * u0.1;
-    let mut l2 = -((2.0 * (x2.0 - q[3].0) - h2.0 / 2.0) * u3.0 + (2.0 * (x2.1 - q[3].1) - h2.1 / 2.0) * u3.1);
+    let middle = (m.0 - um.1 * d, m.1 + um.0 * d);
+    let x = ((8.0 * middle.0 - p0.0 - p3.0) / 6.0, (8.0 * middle.1 - p0.1 - p3.1) / 6.0);
+    let half = |a: P, b: P| (cross(a, b).atan2(a.0 * b.0 + a.1 * b.1) / 2.0).tan();
+    let (t1, t2) = (half(u0, um), half(um, u3));
     let g = |a: f64, b: f64| 4.0 / 3.0 * a + (b * b - a * a) / (6.0 * a * (1.0 + b * b));
-    let (neg1, neg2) = (l1 < 0.0, l2 < 0.0);
-    l1 -= g(t1, t2) * d;
-    l2 -= g(t2, t1) * d;
-    let mut c1 = (p0.0 + u0.0 * l1, p0.1 + u0.1 * l1);
-    let mut c2 = (p3.0 - u3.0 * l2, p3.1 - u3.1 * l2);
-    if neg1 || neg2 {
-        let fb = fallback_point(d, p0, p3, m, um);
-        if neg1 { c1 = fb; }
-        if neg2 { c2 = fb; }
+    let mut clear = true;
+    // The handle from the end `p`, whose offset is `o`, along `u`.
+    let mut handle = |p: P, o: P, u: P, near: P, far: P, slope: f64| {
+        let h = minus(near, p);
+        let along = cross(if h == (0.0, 0.0) { minus(far, p) } else { h }, v).abs();
+        clear &= (along - PARALLEL).abs() > PARALLEL / 1e3;
+        if along <= PARALLEL {
+            return x;
+        }
+        let Some(at) = inter(p, u, m, um) else { return x };
+        let l = 2.0 * ((at.0 - p.0) * u.0 + (at.1 - p.1) * u.1) - (h.0 * u.0 + h.1 * u.1) / 2.0 - slope * d;
+        (o.0 + u.0 * l, o.1 + u.1 * l)
+    };
+    let c1 = handle(q[0], p0, u0, q[1], q[2], g(t1, t2));
+    let c2 = handle(q[3], p3, (-u3.0, -u3.1), q[2], q[1], g(t2, t1));
+    ([p0, c1, c2, p3], clear)
+}
+/// Whether the control polygon turns more than a right angle at a corner,
+/// and whether neither corner is all but a right angle.
+fn sharp(q: &[P; 4]) -> (bool, bool) {
+    let l = legs(q);
+    let dot = |a: P, b: P| a.0 * b.0 + a.1 * b.1;
+    let (a, b) = (dot(l[0], l[1]), dot(l[1], l[2]));
+    let least = 1e-7 * l.iter().map(|&v| dot(v, v)).fold(0.0, f64::max);
+    (a < 0.0 || b < 0.0, a.abs() > least && b.abs() > least)
+}
+/// Whether the piece `c` is close enough to the true offset of `q`, and
+/// whether that's beyond doubt. At each sample the search for the nearest
+/// point of the piece starts from the same parameter; an end of the piece
+/// that is nearer than that is taken as it is. From there CoreGraphics' search
+/// is a local one, so where the distance has several extrema that don't agree
+/// it isn't known which is found.
+fn fits(q: &[P; 4], d: f64, c: &[P; 4]) -> (bool, bool) {
+    let (mut fit, mut clear) = (true, true);
+    for t in SAMPLES {
+        let p = off(q, t, d);
+        let start = dist(bez(c, t), p);
+        let end = dist(c[0], p).min(dist(c[3], p));
+        clear &= (start - TOLERANCE).abs() > 1e-4 && (end - TOLERANCE).abs() > 1e-4;
+        if start <= TOLERANCE || end <= TOLERANCE {
+            continue;
+        }
+        clear &= (end - start).abs() > 2e-3;
+        if end < start {
+            fit = false;
+            continue;
+        }
+        let at: Vec<f64> = (0..=64).map(|i| dist(bez(c, i as f64 / 64.0), p)).collect();
+        let turns: Vec<f64> = at.windows(3).filter(|v| (v[1] - v[0]) * (v[2] - v[1]) <= 0.0).map(|v| v[1]).collect();
+        let least = nearest(|x| bez(c, x), p);
+        clear &= (least - TOLERANCE).abs() > 1e-4;
+        clear &= turns.len() < 2 || turns.iter().all(|&v| (v <= 0.9 * TOLERANCE) == (least <= TOLERANCE));
+        fit &= least <= TOLERANCE;
     }
-    El::C(c1, c2, p3)
+    (fit, clear)
 }
-/// Whether the zero-width refit gives either handle a negative length.
-fn negative_handle(q: &[P; 4]) -> bool {
-    let (u0, u3) = seg_dirs(&Seg::Cubic(*q));
-    let mut t = d1(q, 0.5);
-    if t.0.hypot(t.1) == 0.0 { t = (q[3].0 - q[0].0, q[3].1 - q[0].1); }
-    let um = norm(t);
-    let m = bez(q, 0.5);
-    let (Some(x1), Some(x2)) = (inter(q[0], u0, m, um), inter(q[3], u3, m, um)) else { return false };
-    let h1 = (q[1].0 - q[0].0, q[1].1 - q[0].1);
-    let h2 = (q[2].0 - q[3].0, q[2].1 - q[3].1);
-    let l1 = (2.0 * (x1.0 - q[0].0) - h1.0 / 2.0) * u0.0 + (2.0 * (x1.1 - q[0].1) - h1.1 / 2.0) * u0.1;
-    let l2 = -((2.0 * (x2.0 - q[3].0) - h2.0 / 2.0) * u3.0 + (2.0 * (x2.1 - q[3].1) - h2.1 / 2.0) * u3.1);
-    l1 < 0.0 || l2 < 0.0
+/// The curvature of `q` at 65 parameters, or none where a bend is tighter than
+/// 0.1 px. Around one CoreGraphics puts runs of short lines instead of curves.
+fn bends(q: &[P; 4]) -> Option<Vec<f64>> {
+    let l = legs(q);
+    let (a, b) = (minus(l[1], l[0]), minus(l[2], l[1]));
+    (0..=64)
+        .map(|i| {
+            let t = i as f64 / 64.0;
+            let v = d1(q, t);
+            let w = (6.0 * ((1.0 - t) * a.0 + t * b.0), 6.0 * ((1.0 - t) * a.1 + t * b.1));
+            let bend = cross(v, w) / v.0.hypot(v.1).powi(3);
+            (bend.abs() < 10.0).then_some(bend)
+        })
+        .collect()
 }
-/// The point X with which a cubic C1 = C2 = X passes through the offset
-/// midpoint.
-fn fallback_point(d: f64, p0: P, p3: P, m: P, um: P) -> P {
-    let mo = (m.0 - um.1 * d, m.1 + um.0 * d);
-    ((8.0 * mo.0 - p0.0 - p3.0) / 6.0, (8.0 * mo.1 - p0.1 - p3.1) / 6.0)
-}
-fn fallback(q: &[P; 4], d: f64) -> El {
-    let (u0, u3) = seg_dirs(&Seg::Cubic(*q));
-    let p0 = (q[0].0 - u0.1 * d, q[0].1 + u0.0 * d);
-    let p3 = (q[3].0 - u3.1 * d, q[3].1 + u3.0 * d);
-    let mut t = d1(q, 0.5);
-    if t.0.hypot(t.1) == 0.0 {
-        t = (q[3].0 - q[0].0, q[3].1 - q[0].1);
-    }
-    let fb = fallback_point(d, p0, p3, bez(q, 0.5), norm(t));
-    El::C(fb, fb, p3)
-}
-/// How far one side's piece is from close enough, over 1 when it isn't: the
-/// true offset at five parameters within 0.1 px of it, and its own points
-/// within 0.15 px of the true offset, which splits it down into a cusp.
-fn misfit(q: &[P; 4], d: f64, piece: El) -> f64 {
-    let El::C(c1, c2, c3) = piece else { return f64::MAX };
-    let (u0, _) = seg_dirs(&Seg::Cubic(*q));
-    let c = [(q[0].0 - u0.1 * d, q[0].1 + u0.0 * d), c1, c2, c3];
-    [0.1, 0.3, 0.5, 0.7, 0.9]
-        .iter()
-        .map(|&t| (nearest(|x| bez(&c, x), off(q, t, d)) / 0.1).max(nearest(|x| off(q, x.clamp(1e-9, 1.0 - 1e-9), d), bez(&c, t)) / 0.15))
-        .fold(0.0, f64::max)
-}
-/// Whether `piece`, `misfit` from the true offset, is of a kind that matched
-/// CoreGraphics' (see `stroke`): near enough a circle's arc, no handle
-/// shorter than 0.1 px, and of a radius over half the stroke's width unless
-/// it is all but exactly an arc. Of random ones with a misfit up to 0.06, 1
-/// in 175,000 didn't; from there to 0.08, 4 in 13,442; of the exact ones
-/// none in 20,320.
-fn near_arc(q: &[P; 4], d: f64, piece: El, misfit: f64) -> bool {
-    let El::C(c1, c2, c3) = piece else { return false };
-    let (u0, u3) = seg_dirs(&Seg::Cubic(*q));
-    let m = bez(q, 0.5);
-    let um = norm(d1(q, 0.5));
-    let (Some(x1), Some(x2)) = (inter(q[0], u0, m, um), inter(q[3], u3, m, um)) else { return false };
-    let c0 = (q[0].0 - u0.1 * d, q[0].1 + u0.0 * d);
-    let (a1, a2) = (dist(q[0], x1), dist(q[3], x2));
-    let (h1, h2) = (dist(q[0], q[1]), dist(q[2], q[3]));
-    // The offset's handles, along its own (less than 0 where the stroke is
-    // wider than the bend).
-    let (o1, o2) = ((c1.0 - c0.0) * u0.0 + (c1.1 - c0.1) * u0.1, (c3.0 - c2.0) * u3.0 + (c3.1 - c2.1) * u3.1);
-    // Both turns between the handles, so that a loop counts as the whole of
-    // it.
-    let across = norm((q[2].0 - q[1].0, q[2].1 - q[1].1));
-    let angle = |a: P, b: P| (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1).abs();
-    let turn = angle(u0, across) + angle(across, u3);
-    let alike = |a: f64, b: f64, least: f64| a.min(b) >= least * a.max(b);
-    let (short, long) = ((h1 / a1).min(h2 / a2), (h1 / a1).max(h2 / a2));
-    // An arc's handles are 4/3 of the way to its middle's tangent.
-    let like = |least: f64, off: f64| alike(a1, a2, least) && alike(h1, h2, least) && (short - 4.0 / 3.0).abs().max((long - 4.0 / 3.0).abs()) <= off;
-    turn <= 2.4 && misfit <= 0.08 && h1.min(h2) >= 0.1 && (like(0.995, 0.005) || like(0.85, 0.15) && o1.min(o2) >= 0.0)
-}
-/// The parameters where x'' or y'' changes sign, in order.
+/// The parameters where x'' or y'' changes sign, in order, to the bit: where
+/// three points are evenly spaced along an axis the sign is one of rounding,
+/// and CoreGraphics cuts there all the same. A cut all but at the curve's end
+/// is left out, and with one all but at its start none are made.
 fn coord_inflections(q: &[P; 4]) -> Vec<f64> {
+    let l = legs(q);
     let mut ts = Vec::new();
-    for i in 0..2 {
-        let c = |p: P| if i == 0 { p.0 } else { p.1 };
-        let a = c(q[0]) - 2.0 * c(q[1]) + c(q[2]);
-        let b = c(q[1]) - 2.0 * c(q[2]) + c(q[3]);
+    for c in [|p: P| p.0, |p: P| p.1] {
+        let a = c(l[1]) - c(l[0]);
+        let b = c(l[2]) - c(l[1]);
         if (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0) {
             ts.push(a / (a - b));
         }
     }
-    ts.retain(|&t| t > 0.0 && t < 1.0);
+    if ts.iter().any(|&t| t < 1e-9) {
+        return Vec::new();
+    }
+    ts.retain(|&t| t <= 1.0 - 1e-9);
     ts.sort_by(f64::total_cmp);
     ts.dedup();
     ts
 }
+/// Whether the rounding of its points decides where `s` is cut: three points
+/// in a row are all but in line, which decides whether it's cut at all, or all
+/// but evenly spaced along an axis on a curve not wholly bent one way. Points
+/// that coincide do so however they are rounded.
+fn rounding_decides(s: &Seg) -> bool {
+    let Seg::Cubic(q) = s else { return false };
+    let l = legs(q);
+    let (a, b) = (cross(l[0], l[1]), cross(l[1], l[2]));
+    let missing = |i: usize| l[i] == (0.0, 0.0);
+    let line = |c: f64, i: usize| c.abs() < 1e-9 && !missing(i) && !missing(i + 1);
+    let even = |a: f64, b: f64, c: f64| (b - a).abs() < 1e-9 || (c - b).abs() < 1e-9;
+    line(a, 0) || line(b, 1) || a * b <= 0.0 && (even(l[0].0, l[1].0, l[2].0) || even(l[0].1, l[1].1, l[2].1))
+}
+/// A cubic being offset by `d`, piece by piece.
+struct Offset<'a> {
+    q: &'a [P; 4],
+    d: f64,
+    inflected: bool,
+    sure: &'a mut bool,
+    out: Vec<El>,
+}
+impl Offset<'_> {
+    /// Halves [a, b] until no corner of its control polygon is sharp.
+    fn blunt(&mut self, a: f64, b: f64, depth: u32) {
+        let (sharp, clear) = sharp(&sub(self.q, a, b));
+        *self.sure &= clear;
+        if sharp && depth < 16 {
+            let m = (a + b) / 2.0;
+            self.blunt(a, m, depth + 1);
+            self.blunt(m, b, depth + 1);
+        } else {
+            self.fit(a, b, 0);
+        }
+    }
+    /// Halves [a, b] until each piece fits, four times at most. The halves'
+    /// own corners no longer matter.
+    fn fit(&mut self, a: f64, b: f64, depth: u32) {
+        let q = sub(self.q, a, b);
+        let (c, clear) = piece(&q, self.d);
+        let (fit, certain) = fits(&q, self.d, &c);
+        *self.sure &= clear && certain;
+        if fit || depth == 4 {
+            // One S-shaped curve with a cusp in its offset was divided
+            // otherwise, of 14,000 with a cusp.
+            *self.sure &= bends(&q).is_some_and(|k| {
+                let ahead = |k: &f64| self.d * k < 1.0;
+                !self.inflected || k.iter().all(ahead) || !k.iter().any(ahead)
+            });
+            self.out.push(El::C(c[1], c[2], c[3]));
+            return;
+        }
+        let m = (a + b) / 2.0;
+        self.fit(a, m, depth + 1);
+        self.fit(m, b, depth + 1);
+    }
+}
 /// The offset of one segment on the side at d, without its start point.
-fn seg_off(s: &Seg, d: f64, sure: &mut bool) -> Vec<El> {
+/// `reversed` says that it's drawn backwards: its cuts are its own way's.
+fn seg_off(s: &Seg, d: f64, reversed: bool, sure: &mut bool) -> Vec<El> {
     let q = match *s {
         Seg::Line(a, b) => {
             let u = unit(a, b);
@@ -367,50 +427,34 @@ fn seg_off(s: &Seg, d: f64, sure: &mut bool) -> Vec<El> {
         }
         Seg::Cubic(q) => q,
     };
-    let cr = |a: P, b: P| a.0 * b.1 - a.1 * b.0;
-    let l0 = (q[1].0 - q[0].0, q[1].1 - q[0].1);
-    let l1 = (q[2].0 - q[1].0, q[2].1 - q[1].1);
-    let l2 = (q[3].0 - q[2].0, q[3].1 - q[2].1);
-    let inflected = cr(l0, l1) * cr(l1, l2) <= 0.0;
-    *sure &= !inflected;
-    let pre = if inflected { coord_inflections(&q) } else { Vec::new() };
-    let mut out = Vec::new();
-    #[allow(clippy::too_many_arguments)]
-    fn rec(q: &[P; 4], d: f64, a: f64, b: f64, depth: u32, pre: &[f64], sure: &mut bool, out: &mut Vec<El>) {
-        if b - a < 1e-9 {
-            return;
-        }
-        let sq = sub(q, a, b);
-        let chord = dist(sq[0], sq[3]);
-        let degenerate = chord > 1.0 && (sq[1] == sq[0] || sq[2] == sq[3]);
-        // The piece between the two coordinate inflections.
-        let middle = pre.len() == 2 && (a - pre[0]).abs() < 1e-12 && (b - pre[1]).abs() < 1e-12;
-        let negative = !middle && chord >= 0.1 && negative_handle(&sq);
-        let piece = if (middle && chord < 0.5) || chord < 0.1 { fallback(&sq, d) } else { piece_one(&sq, d) };
-        let misfit = misfit(&sq, d, piece);
-        let fits = !degenerate && !negative && misfit <= 1.0;
-        *sure &= !degenerate && !negative && near_arc(&sq, d, piece, misfit);
-        if depth >= 8 || fits {
-            out.push(piece);
-            return;
-        }
-        let m = (a + b) / 2.0;
-        rec(q, d, a, m, depth + 1, pre, sure, out);
-        rec(q, d, m, b, depth + 1, pre, sure, out);
-    }
+    let l = legs(&q);
+    let (a, b) = (cross(l[0], l[1]), cross(l[1], l[2]));
     let mut cuts = vec![0.0];
-    cuts.extend(&pre);
-    cuts.push(1.0);
-    for w in cuts.windows(2) {
-        rec(&q, d, w[0], w[1], 0, &pre, sure, &mut out);
+    let inflected = a * b <= 0.0;
+    if inflected {
+        if reversed {
+            let own = coord_inflections(&[q[3], q[2], q[1], q[0]]);
+            cuts.extend(own.iter().rev().map(|t| 1.0 - t));
+        } else {
+            cuts.extend(coord_inflections(&q));
+        }
+        // All but straight ones aren't always cut, unless three points are
+        // exactly in line.
+        *sure &= a.abs().max(b.abs()) >= 0.02 && (a * b == 0.0 || a.abs().min(b.abs()) >= 0.02);
     }
-    out
+    cuts.push(1.0);
+    let mut offset = Offset { q: &q, d, inflected, sure, out: Vec::new() };
+    for w in cuts.windows(2) {
+        *offset.sure &= w[1] - w[0] >= 1e-2;
+        offset.blunt(w[0], w[1], 0);
+    }
+    offset.out
 }
 
 fn side(segs: &[Seg], d: f64, jt: &Style, rev_: bool, sure: &mut bool) -> (P, Vec<El>) {
     let mut out = Vec::new();
     for (i, s) in segs.iter().enumerate() {
-        out.extend(seg_off(s, d, sure));
+        out.extend(seg_off(s, d, rev_, sure));
         if i + 1 < segs.len() {
             let (_, u1) = seg_dirs(s);
             let (u2, _) = seg_dirs(&segs[i + 1]);
@@ -476,9 +520,11 @@ fn stroke_sub(segs: &[Seg], w: f64, jt: &Style, closed: bool, sure: &mut bool) -
 
 /// The outline of `path` stroked at `width` (over 1 px), a path in pixels,
 /// and whether every curve in it is of the kind that always matched
-/// CoreGraphics' (`near_arc`). Of others some are split where this doesn't
-/// split them, or the other way round.
-pub fn stroke(path: &[Element], width: f64, style: &Style) -> (Vec<Element>, bool) {
+/// CoreGraphics': none of its decisions near a limit, and no bend all but a
+/// corner. Where three points are evenly spaced along an axis, what's cut
+/// depends on their last bits, so those are accepted only if the points are
+/// CoreGraphics' own `to_the_bit`.
+pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> (Vec<Element>, bool) {
     let mut sure = true;
     let pt = |p: Point| (p.x, p.y);
     // Subpaths; one without segments is a point, where it is.
@@ -529,6 +575,9 @@ pub fn stroke(path: &[Element], width: f64, style: &Style) -> (Vec<Element>, boo
     if drawn {
         subs.push((segs, false, start));
     }
+    if !to_the_bit {
+        sure &= !subs.iter().flat_map(|s| &s.0).any(rounding_decides);
+    }
     let mut out = Vec::new();
     let p = |v: P| Point { x: v.0, y: v.1 };
     for (segs, closed, at) in subs {
@@ -542,4 +591,52 @@ pub fn stroke(path: &[Element], width: f64, style: &Style) -> (Vec<Element>, boo
         }
     }
     (out, sure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Curves of every kind accepted, stroked with butt caps, against the
+    /// outlines CoreGraphics' public `CGPath.copy(strokingWithWidth:)` returns
+    /// for them. Each line is a width, a cubic, and the outline's elements.
+    #[test]
+    fn curves_are_as_coregraphics() {
+        let (mut sure_ones, mut all) = (0, 0);
+        for line in include_str!("../data/stroke_outlines.txt").lines() {
+            let (curve, outline) = line.split_once(" | ").unwrap();
+            let v: Vec<f64> = curve.split(' ').map(|n| n.parse().unwrap()).collect();
+            let p = |i: usize| Point { x: v[i], y: v[i + 1] };
+            let path = [Element::Move(p(1)), Element::Cubic(p(3), p(5), p(7))];
+            let style = Style { join: Join::Round, cap: Cap::Butt, miter_limit: 10.0 };
+            let (ours, sure) = stroke(&path, v[0], &style, true);
+            all += 1;
+            if !sure {
+                continue;
+            }
+            sure_ones += 1;
+            let mut words = Vec::new();
+            for e in ours {
+                let (name, points) = match e {
+                    Element::Move(a) => ("m", vec![a]),
+                    Element::Line(a) => ("l", vec![a]),
+                    Element::Quadratic(a, b) => ("q", vec![a, b]),
+                    Element::Cubic(a, b, c) => ("c", vec![a, b, c]),
+                    Element::Close => ("h", vec![]),
+                };
+                words.push(Err(name));
+                words.extend(points.into_iter().flat_map(|p| [Ok(p.x), Ok(p.y)]));
+            }
+            let theirs: Vec<&str> = outline.split(' ').collect();
+            assert_eq!(theirs.len(), words.len(), "{line}");
+            for (a, b) in theirs.iter().zip(&words) {
+                match b {
+                    Err(name) => assert_eq!(a, name, "{line}"),
+                    Ok(x) => assert!((a.parse::<f64>().unwrap() - x).abs() < 1e-5, "{a} {x}: {line}"),
+                }
+            }
+        }
+        assert!(sure_ones * 10 >= all * 3, "{sure_ones} of {all}");
+        println!("{sure_ones} of {all}");
+    }
 }

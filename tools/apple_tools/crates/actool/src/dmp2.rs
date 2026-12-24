@@ -38,7 +38,7 @@ thread_local! {
 }
 
 /// Runs `f` with the encoder tolerant when `on`: where Xcode's choice
-/// between valid streams isn't established (tied modes, compressed or not,
+/// between valid streams isn't established (tied palettes, compressed or not,
 /// a palette in strips), it takes one rather than refusing. For bitmaps
 /// this actool draws itself (crate::vector), whose pixels aren't Xcode's
 /// anyway.
@@ -342,10 +342,13 @@ fn stream(width: usize, height: usize, bgra: &[u8]) -> Result<Vec<u8>, String> {
     }
     candidates.push(predictive);
     let min = candidates.iter().map(Vec::len).min().unwrap();
-    if candidates.iter().filter(|c| c.len() == min).count() > 1 && 12 + bgra.len() > min && !is_tolerant() {
-        return Err("this image's dmp2 modes tie, which is not established for this actool".into());
+    // Of modes as long the lowest: 2, then 3, then 4 (164 probes: 78 of
+    // random boxes, 86 of gradients). The two kinds of palette are
+    // both mode 4.
+    let chosen = candidates.iter().filter(|c| c.len() == min).min_by_key(|c| c[4]).unwrap().clone();
+    if chosen[4] == 4 && candidates.iter().any(|c| c.len() == min && *c != chosen) && 12 + bgra.len() > min && !is_tolerant() {
+        return Err("this image's dmp2 palettes tie, which is not established for this actool".into());
     }
-    let chosen = candidates.into_iter().find(|c| c.len() == min).unwrap();
     let lzvn_input = match chosen[4] {
         2 if strip_rows(7 * width + 1, height) == height => Some(transform(width, height, bgra)),
         3 if rows3 == height => Some(bgra.to_vec()),

@@ -65,7 +65,8 @@ pub fn fills(data: &[u8], scale: f64, height: f64) -> Option<(Vec<Fill>, bool)> 
     // From the SVG's user space to pixels, y up.
     let to_pixels = |m: &Matrix, (x, y): (f64, f64)| {
         let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
-        Point { x: x * scale, y: (height - y) * scale }
+        // In this order: the last bit decides where some strokes are divided.
+        Point { x: x * scale, y: height * scale - y * scale }
     };
     let sheet = sheet(root)?;
     let mut out = (Vec::new(), true);
@@ -444,11 +445,12 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             if width <= 1.0 {
                 return None;
             }
+            // Where the last bit matters, it's known without a transform only.
+            let plain = ctm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
             // Outlined as the SVG is, y down, which isn't the outline's mirror
             // image drawn y up.
-            let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path), width, &paint.style);
-            // CoreGraphics strokes a quadratic otherwise (three of four probes).
-            out.1 &= sure && !path.iter().any(|e| matches!(e, Element::Quadratic(..)));
+            let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path), width, &paint.style, plain);
+            out.1 &= sure;
             Some(painted(source, mirrored(&outline), false, paint.stroke_opacity)?)
         }
         _ => None,

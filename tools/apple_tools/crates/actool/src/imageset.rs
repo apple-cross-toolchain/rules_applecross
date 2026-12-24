@@ -155,9 +155,10 @@ pub fn compile_all(
                 return Err("an app icon packed with image sets but stored on its own is not supported by this actool".into());
             }
             for i in standalone {
-                // A bitmap drawn from a vector image (flag 4) isn't Xcode's:
-                // the encoder may choose where Xcode's choice isn't known.
-                out.renditions.push(if gamut == 0 { crate::dmp2::tolerant(drawn(i), || standalone_rendition(i))? } else { standalone16(i)? });
+                // A bitmap drawn from a vector image (flag 4) isn't Xcode's
+                // in relaxed mode: there the encoder may choose where Xcode's
+                // choice isn't known.
+                out.renditions.push(if gamut == 0 { crate::dmp2::tolerant(relax_vector && drawn(i), || standalone_rendition(i))? } else { standalone16(i)? });
             }
         }
         // A scale's atlases (per gamut) take their dimension1 in the order
@@ -171,7 +172,7 @@ pub fn compile_all(
             for (k, (_, opaque, gray, atlas)) in atlases.into_iter().enumerate() {
                 let index = names.iter().position(|n| *n == (before + k).to_string()).unwrap() as u16;
                 if gamut == 0 {
-                    crate::dmp2::tolerant(atlas.iter().any(|i| drawn(i)), || pack(scale, (appearance, idiom, deployment), *opaque, *gray, index, atlas, &mut out.renditions))?;
+                    crate::dmp2::tolerant(relax_vector && atlas.iter().any(|i| drawn(i)), || pack(scale, (appearance, idiom, deployment), *opaque, *gray, index, atlas, &mut out.renditions))?;
                 } else {
                     if deployment != 0 {
                         return Err("a symbol's 16-bit bitmap is not supported by this actool".into());
