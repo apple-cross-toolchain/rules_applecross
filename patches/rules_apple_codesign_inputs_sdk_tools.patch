@@ -33,7 +33,7 @@ toolchain's security, and to ImportedDynamicFrameworkProcessor, whose
 lipo.py runs `xcrun lipo` on an imported framework's binaries.
 
 diff --git a/apple/internal/apple_toolchains.bzl b/apple/internal/apple_toolchains.bzl
-index 35f1640c..ed3bccbb 100644
+index 3abf302..0392056 100644
 --- a/apple/internal/apple_toolchains.bzl
 +++ b/apple/internal/apple_toolchains.bzl
 @@ -32,6 +32,10 @@ A `File` referencing a plist template for dSYM bundles.
@@ -41,7 +41,7 @@ index 35f1640c..ed3bccbb 100644
          "process_and_sign_template": """\
  A `File` referencing a template for a shell script to process and sign.
 +""",
-+    "sdk_tool_files": """\
++        "sdk_tool_files": """\
 +Apple SDK/toolchain files that actions resolving SDK tools through PATH need as
 +declared inputs under sandboxed or remote execution.
  """,
@@ -85,10 +85,10 @@ index 8f76654..f129d0c 100644
  
  def _sign_binary_action(
 diff --git a/apple/internal/entitlements_support.bzl b/apple/internal/entitlements_support.bzl
-index b95f8133..d9ca3613 100644
+index 8f20096..1e01c48 100644
 --- a/apple/internal/entitlements_support.bzl
 +++ b/apple/internal/entitlements_support.bzl
-@@ -132,7 +132,8 @@ def _extract_signing_info(
+@@ -134,7 +134,8 @@ def _extract_signing_info(
          platform_prerequisites,
          provisioning_profile,
          provisioning_profile_tool,
@@ -98,7 +98,15 @@ index b95f8133..d9ca3613 100644
      """Inspects the current context and extracts the signing information.
  
      Args:
-@@ -193,7 +194,7 @@ def _extract_signing_info(
+@@ -146,6 +147,7 @@ def _extract_signing_info(
+       provisioning_profile_tool: A files_to_run for a tool used to extract info from a provisioning
+         profile.
+       rule_label: The label of the target being analyzed.
++      sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+ 
+     Returns:
+       A `struct` with two items: the entitlements file to use, a
+@@ -195,7 +197,7 @@ def _extract_signing_info(
              # Since the tools spawns openssl and/or security tool, it doesn't
              # support being sandboxed.
              execution_requirements = {"no-sandbox": "1"},
@@ -107,7 +115,7 @@ index b95f8133..d9ca3613 100644
              mnemonic = "ExtractFromProvisioningProfile",
              outputs = outputs,
              xcode_config = platform_prerequisites.xcode_version_config,
-@@ -268,6 +269,7 @@ def _process_entitlements(
+@@ -270,6 +272,7 @@ def _process_entitlements(
          platform_prerequisites = platform_prerequisites,
          provisioning_profile = provisioning_profile,
          provisioning_profile_tool = apple_mac_toolchain_info.provisioning_profile_tool,
@@ -116,10 +124,10 @@ index b95f8133..d9ca3613 100644
      )
      plists = []
 diff --git a/apple/internal/ios_rules.bzl b/apple/internal/ios_rules.bzl
-index 5be0fda4..29d8beb9 100644
+index 6a6cb44..c22d9d1 100644
 --- a/apple/internal/ios_rules.bzl
 +++ b/apple/internal/ios_rules.bzl
-@@ -2060,6 +2060,7 @@ def _ios_imessage_application_impl(ctx):
+@@ -2085,6 +2085,7 @@ def _ios_imessage_application_impl(ctx):
          actions = actions,
          platform_prerequisites = platform_prerequisites,
          rule_label = label,
@@ -127,7 +135,7 @@ index 5be0fda4..29d8beb9 100644
          xcode_stub_path = rule_descriptor.stub_binary_path,
      )
  
-@@ -2555,6 +2556,7 @@ def _ios_sticker_pack_extension_impl(ctx):
+@@ -2580,6 +2581,7 @@ def _ios_sticker_pack_extension_impl(ctx):
          actions = actions,
          platform_prerequisites = platform_prerequisites,
          rule_label = label,
@@ -136,7 +144,7 @@ index 5be0fda4..29d8beb9 100644
      )
  
 diff --git a/apple/internal/partials/support/resources_support.bzl b/apple/internal/partials/support/resources_support.bzl
-index 2be5e300..78b12d06 100644
+index 0382944..aa35598 100644
 --- a/apple/internal/partials/support/resources_support.bzl
 +++ b/apple/internal/partials/support/resources_support.bzl
 @@ -79,6 +79,7 @@ def _compile_datamodels(
@@ -175,7 +183,7 @@ index 2be5e300..78b12d06 100644
              )
              processed_origins[png_file.short_path] = f.short_path
              resource_actions.copy_png(
-+            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
++                sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
                  actions = actions,
                  input_file = f,
                  mac_exec_group = mac_exec_group,
@@ -183,7 +191,7 @@ index 2be5e300..78b12d06 100644
              asset_files.append(f)
  
      resource_actions.compile_asset_catalog(
-+            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
++        sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
          actions = actions,
          alternate_icons = alternate_icons,
          alticonstool = apple_mac_toolchain_info.alticonstool,
@@ -208,18 +216,26 @@ index 2be5e300..78b12d06 100644
          actions,
          mac_exec_group,
 +        apple_mac_toolchain_info,
+         output_discriminator,
          rule_label,
          parent_dir,
-         platform_prerequisites,
-@@ -495,6 +504,7 @@ def _metals(
+@@ -481,6 +490,7 @@ def _metals(
+         platform_prerequisites: Struct containing information on the platform being targeted.
+         files: The metal files to process.
+         output_filename: The output .metallib filename.
++        apple_mac_toolchain_info: An AppleMacToolsToolchainInfo provider.
+         **_kwargs: Ignored
+ 
+     Returns:
+@@ -497,6 +507,7 @@ def _metals(
      )
      processed_origins[metallib_file.short_path] = [f.short_path for f in input_files]
      resource_actions.compile_metals(
-+            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
++        sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
          actions = actions,
          input_files = input_files,
          mac_exec_group = mac_exec_group,
-@@ -547,6 +557,7 @@ def _mlmodels(
+@@ -549,6 +560,7 @@ def _mlmodels(
          processed_origins[output_plist.short_path] = [file.short_path]
  
          resource_actions.compile_mlmodel(
@@ -227,7 +243,7 @@ index 2be5e300..78b12d06 100644
              actions = actions,
              input_file = file,
              mac_exec_group = mac_exec_group,
-@@ -643,6 +654,7 @@ def _pngs(
+@@ -645,6 +657,7 @@ def _pngs(
          *,
          actions,
          mac_exec_group,
@@ -235,7 +251,15 @@ index 2be5e300..78b12d06 100644
          files,
          output_discriminator,
          parent_dir,
-@@ -679,6 +691,7 @@ def _pngs(
+@@ -664,6 +677,7 @@ def _pngs(
+         parent_dir: The path under which the images should be placed.
+         platform_prerequisites: Struct containing information on the platform being targeted.
+         rule_label: The label of the target being analyzed.
++        apple_mac_toolchain_info: An AppleMacToolsToolchainInfo provider.
+         **_kwargs: Extra parameters forwarded to this support macro.
+ 
+     Returns:
+@@ -681,6 +695,7 @@ def _pngs(
          )
          processed_origins[png_file.short_path] = [file.short_path]
          resource_actions.copy_png(
@@ -243,7 +267,7 @@ index 2be5e300..78b12d06 100644
              actions = actions,
              input_file = file,
              mac_exec_group = mac_exec_group,
-@@ -730,6 +743,7 @@ def _storyboards(
+@@ -732,6 +747,7 @@ def _storyboards(
          )
          origin_short_paths.append(storyboard.short_path)
          resource_actions.compile_storyboard(
@@ -251,15 +275,15 @@ index 2be5e300..78b12d06 100644
              actions = actions,
              input_file = storyboard,
              mac_exec_group = mac_exec_group,
-@@ -749,6 +763,7 @@ def _storyboards(
+@@ -751,6 +767,7 @@ def _storyboards(
          dir_name = paths.join("storyboards", parent_dir or "", swift_module or ""),
      )
      resource_actions.link_storyboards(
-+            sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
++        sdk_tool_files = apple_mac_toolchain_info.sdk_tool_files,
          actions = actions,
          mac_exec_group = mac_exec_group,
          output_dir = linked_storyboard_dir,
-@@ -769,6 +784,7 @@ def _texture_atlases(
+@@ -771,6 +788,7 @@ def _texture_atlases(
          *,
          actions,
          mac_exec_group,
@@ -267,7 +291,7 @@ index 2be5e300..78b12d06 100644
          files,
          output_discriminator,
          parent_dir,
-@@ -798,6 +814,7 @@ def _texture_atlases(
+@@ -800,6 +818,7 @@ def _texture_atlases(
          )
          processed_origins[atlasc_dir.short_path] = [f.short_path for f in input_files]
          resource_actions.compile_texture_atlas(
@@ -275,7 +299,7 @@ index 2be5e300..78b12d06 100644
              actions = actions,
              input_files = input_files,
              input_path = atlas_path,
-@@ -841,6 +858,7 @@ def _xibs(
+@@ -843,6 +862,7 @@ def _xibs(
          )
          processed_origins[out_dir.short_path] = [file.short_path]
          resource_actions.compile_xib(
@@ -283,7 +307,7 @@ index 2be5e300..78b12d06 100644
              actions = actions,
              input_file = file,
              mac_exec_group = mac_exec_group,
-@@ -881,6 +899,7 @@ def _xcstrings(
+@@ -883,6 +903,7 @@ def _xcstrings(
          )
          processed_origins[out_dir.short_path] = [file.short_path]
          resource_actions.compile_xcstrings(
@@ -292,7 +316,7 @@ index 2be5e300..78b12d06 100644
              input_file = file,
              mac_exec_group = mac_exec_group,
 diff --git a/apple/internal/partials/swift_dylibs.bzl b/apple/internal/partials/swift_dylibs.bzl
-index 05258764..cc205763 100644
+index 561e952..24962b3 100644
 --- a/apple/internal/partials/swift_dylibs.bzl
 +++ b/apple/internal/partials/swift_dylibs.bzl
 @@ -87,6 +87,7 @@ def _swift_dylib_action(
@@ -303,23 +327,16 @@ index 05258764..cc205763 100644
          strip_bitcode,
          swift_stdlib_tool):
      """Registers a swift-stlib-tool action to gather Swift dylibs to bundle."""
-@@ -111,14 +112,8 @@ def _swift_dylib_action(
-         arguments = [swift_stdlib_tool_args],
+@@ -112,7 +113,7 @@ def _swift_dylib_action(
          env = shared_environment.default_env,
          exec_group = mac_exec_group,
--        # The Linux cross toolchain's SDK tools are discovered through PATH.
--        # Run locally outside the sandbox so xcrun can reach them.
--        execution_requirements = {
--            "no-remote": "1",
--            "no-sandbox": "1",
--        },
          executable = swift_stdlib_tool,
 -        inputs = binary_files,
 +        inputs = binary_files + sdk_tool_files,
          mnemonic = "SwiftStdlibCopy",
          outputs = [output_dir],
          xcode_config = platform_prerequisites.xcode_version_config,
-@@ -191,6 +186,7 @@ def _swift_dylibs_partial_impl(
+@@ -185,6 +186,7 @@ def _swift_dylibs_partial_impl(
                  output_dir = output_dir,
                  platform_name = platform_name,
                  platform_prerequisites = platform_prerequisites,
@@ -327,7 +344,7 @@ index 05258764..cc205763 100644
                  strip_bitcode = True,
                  swift_stdlib_tool = apple_mac_toolchain_info.swift_stdlib_tool,
              )
-@@ -214,6 +210,7 @@ def _swift_dylibs_partial_impl(
+@@ -208,6 +210,7 @@ def _swift_dylibs_partial_impl(
                      output_dir = swift_support_output_dir,
                      platform_name = platform_name,
                      platform_prerequisites = platform_prerequisites,
@@ -336,10 +353,10 @@ index 05258764..cc205763 100644
                      swift_stdlib_tool = apple_mac_toolchain_info.swift_stdlib_tool,
                  )
 diff --git a/apple/internal/processor.bzl b/apple/internal/processor.bzl
-index 261fcf0..b3a0bb9 100644
+index 440f6a7..a183b1d 100644
 --- a/apple/internal/processor.bzl
 +++ b/apple/internal/processor.bzl
-@@ -848,7 +848,7 @@ def _process(
+@@ -836,7 +836,7 @@ def _process(
              xplat_exec_group = xplat_exec_group,
              bundle_extension = bundle_extension,
              bundle_name = bundle_name,
@@ -349,7 +366,7 @@ index 261fcf0..b3a0bb9 100644
              entitlements = entitlements,
              features = features,
 diff --git a/apple/internal/resource_actions/actool.bzl b/apple/internal/resource_actions/actool.bzl
-index 365819b6..8f6122da 100644
+index 365819b..a020a55 100644
 --- a/apple/internal/resource_actions/actool.bzl
 +++ b/apple/internal/resource_actions/actool.bzl
 @@ -521,7 +521,8 @@ def compile_asset_catalog(
@@ -362,7 +379,15 @@ index 365819b6..8f6122da 100644
      """Creates an action that compiles asset catalogs.
  
      This action populates a directory with compiled assets that must be merged
-@@ -636,7 +637,7 @@ def compile_asset_catalog(
+@@ -550,6 +551,7 @@ def compile_asset_catalog(
+       product_type: The product type identifier used to describe the current bundle type.
+       rule_label: The label of the target being analyzed.
+       xctoolrunner: A files_to_run for the wrapper around the "xcrun" tool.
++      sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+     platform = platform_prerequisites.platform
+     actool_platform = platform.name_in_plist.lower()
+@@ -636,7 +638,7 @@ def compile_asset_catalog(
          exec_group = mac_exec_group,
          executable = xctoolrunner,
          execution_requirements = {"no-sandbox": "1"},
@@ -372,7 +397,7 @@ index 365819b6..8f6122da 100644
          outputs = outputs,
          xcode_config = xcode_config,
 diff --git a/apple/internal/resource_actions/datamodel.bzl b/apple/internal/resource_actions/datamodel.bzl
-index bcb5a2c9..40e76ec6 100644
+index 88b4775..c412fc9 100644
 --- a/apple/internal/resource_actions/datamodel.bzl
 +++ b/apple/internal/resource_actions/datamodel.bzl
 @@ -36,7 +36,8 @@ def compile_datamodels(
@@ -385,7 +410,15 @@ index bcb5a2c9..40e76ec6 100644
      """Creates an action that compiles datamodels.
  
      Args:
-@@ -70,7 +71,7 @@ def compile_datamodels(
+@@ -48,6 +49,7 @@ def compile_datamodels(
+         output_file: The file reference to the compiled datamodel.
+         platform_prerequisites: Struct containing information on the platform being targeted.
+         xctoolrunner: A files_to_run for the wrapper around the "xcrun" tool.
++        sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+     platform = platform_prerequisites.platform
+     platform_name = platform.name_in_plist.lower()
+@@ -70,7 +72,7 @@ def compile_datamodels(
          env = shared_environment.default_env,
          exec_group = mac_exec_group,
          executable = xctoolrunner,
@@ -394,7 +427,7 @@ index bcb5a2c9..40e76ec6 100644
          mnemonic = "MomCompile",
          outputs = [output_file],
          xcode_config = platform_prerequisites.xcode_version_config,
-@@ -84,7 +85,8 @@ def compile_mappingmodel(
+@@ -84,7 +86,8 @@ def compile_mappingmodel(
          mappingmodel_path,
          output_file,
          platform_prerequisites,
@@ -404,7 +437,15 @@ index bcb5a2c9..40e76ec6 100644
      """Creates an action that compiles CoreData mapping models.
  
      Args:
-@@ -108,7 +110,7 @@ def compile_mappingmodel(
+@@ -95,6 +98,7 @@ def compile_mappingmodel(
+         output_file: The file reference to the compiled mapping model.
+         platform_prerequisites: Struct containing information on the platform being targeted.
+         xctoolrunner: A files_to_run for the wrapper around the "xcrun" tool.
++        sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+     args = actions.args()
+     args.add("mapc")
+@@ -108,7 +112,7 @@ def compile_mappingmodel(
          env = shared_environment.default_env,
          exec_group = mac_exec_group,
          executable = xctoolrunner,
@@ -414,7 +455,7 @@ index bcb5a2c9..40e76ec6 100644
          outputs = [output_file],
          xcode_config = platform_prerequisites.xcode_version_config,
 diff --git a/apple/internal/resource_actions/ibtool.bzl b/apple/internal/resource_actions/ibtool.bzl
-index bef0dac3..0eea04f7 100644
+index bef0dac..e76672b 100644
 --- a/apple/internal/resource_actions/ibtool.bzl
 +++ b/apple/internal/resource_actions/ibtool.bzl
 @@ -39,7 +39,8 @@ def compile_storyboard(
@@ -427,7 +468,15 @@ index bef0dac3..0eea04f7 100644
      """Creates an action that compiles a storyboard.
  
      Args:
-@@ -87,7 +88,7 @@ def compile_storyboard(
+@@ -51,6 +52,7 @@ def compile_storyboard(
+       swift_module: The name of the Swift module to use when compiling the
+         storyboard.
+       xctoolrunner: A files_to_run for the wrapper around the "xcrun" tool.
++      sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+ 
+     args = actions.args()
+@@ -87,7 +89,7 @@ def compile_storyboard(
          exec_group = mac_exec_group,
          executable = xctoolrunner,
          execution_requirements = {"no-sandbox": "1"},
@@ -436,7 +485,7 @@ index bef0dac3..0eea04f7 100644
          mnemonic = "StoryboardCompile",
          outputs = [output_dir],
          xcode_config = platform_prerequisites.xcode_version_config,
-@@ -100,7 +101,8 @@ def link_storyboards(
+@@ -100,7 +102,8 @@ def link_storyboards(
          output_dir,
          platform_prerequisites,
          storyboardc_dirs,
@@ -446,7 +495,15 @@ index bef0dac3..0eea04f7 100644
      """Creates an action that links multiple compiled storyboards.
  
      Storyboards that reference each other must be linked, and this operation also
-@@ -144,7 +146,7 @@ def link_storyboards(
+@@ -115,6 +118,7 @@ def link_storyboards(
+       storyboardc_dirs: A list of `File`s that represent directories containing
+         the compiled storyboards.
+       xctoolrunner: A files_to_run for the wrapper for the "xcrun" tools.
++      sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+ 
+     min_os = platform_prerequisites.minimum_os
+@@ -144,7 +148,7 @@ def link_storyboards(
          exec_group = mac_exec_group,
          executable = xctoolrunner,
          execution_requirements = {"no-sandbox": "1"},
@@ -455,7 +512,7 @@ index bef0dac3..0eea04f7 100644
          mnemonic = "StoryboardLink",
          outputs = [output_dir],
          xcode_config = platform_prerequisites.xcode_version_config,
-@@ -158,7 +160,8 @@ def compile_xib(
+@@ -158,7 +162,8 @@ def compile_xib(
          output_dir,
          platform_prerequisites,
          swift_module,
@@ -465,7 +522,15 @@ index bef0dac3..0eea04f7 100644
      """Creates an action that compiles a Xib file.
  
      Args:
-@@ -202,7 +205,7 @@ def compile_xib(
+@@ -170,6 +175,7 @@ def compile_xib(
+       swift_module: The name of the Swift module to use when compiling the
+         Xib file.
+       xctoolrunner: A files_to_run for the wrapper around the "xcrun" tool.
++      sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+ 
+     min_os = platform_prerequisites.minimum_os
+@@ -202,7 +208,7 @@ def compile_xib(
          exec_group = mac_exec_group,
          executable = xctoolrunner,
          execution_requirements = {"no-sandbox": "1"},
@@ -475,7 +540,7 @@ index bef0dac3..0eea04f7 100644
          outputs = [output_dir],
          xcode_config = platform_prerequisites.xcode_version_config,
 diff --git a/apple/internal/resource_actions/intent.bzl b/apple/internal/resource_actions/intent.bzl
-index 3cf1623c..305747ca 100644
+index 3cf1623..42e51f0 100644
 --- a/apple/internal/resource_actions/intent.bzl
 +++ b/apple/internal/resource_actions/intent.bzl
 @@ -41,7 +41,8 @@ def generate_intent_classes_sources(
@@ -488,7 +553,15 @@ index 3cf1623c..305747ca 100644
      """Creates an action that cgenerates intent classes from an intentdefinition file.
  
      Args:
-@@ -107,7 +108,7 @@ def generate_intent_classes_sources(
+@@ -58,6 +59,7 @@ def generate_intent_classes_sources(
+         class_visibility: Visibility attribute for the generated classes.
+         platform_prerequisites: Struct containing information on the platform being targeted.
+         xctoolrunner: A files_to_run for the wrapper around the "xcrun" tool.
++        sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+ 
+     is_swift = language == "Swift"
+@@ -107,7 +109,7 @@ def generate_intent_classes_sources(
          arguments = arguments,
          exec_group = mac_exec_group,
          executable = xctoolrunner,
@@ -498,7 +571,7 @@ index 3cf1623c..305747ca 100644
          outputs = outputs,
          xcode_config = platform_prerequisites.xcode_version_config,
 diff --git a/apple/internal/resource_actions/metals.bzl b/apple/internal/resource_actions/metals.bzl
-index 662697a6..f52b1c43 100644
+index 3769f27..5d38527 100644
 --- a/apple/internal/resource_actions/metals.bzl
 +++ b/apple/internal/resource_actions/metals.bzl
 @@ -46,7 +46,7 @@ def _metal_apple_target_triple(platform_prerequisites):
@@ -510,7 +583,15 @@ index 662697a6..f52b1c43 100644
      """Creates actions that compile .metal files into a single .metallib file.
  
      Args:
-@@ -92,7 +92,7 @@ def compile_metals(*, actions, mac_exec_group, input_files, output_file, platfor
+@@ -56,6 +56,7 @@ def compile_metals(*, actions, mac_exec_group, input_files, output_file, platfor
+         input_files: The input metal files.
+         output_file: The output metallib file.
+         **_kwargs: Ignored
++        sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+     air_files = []
+     target = _metal_apple_target_triple(platform_prerequisites)
+@@ -93,7 +94,7 @@ def compile_metals(*, actions, mac_exec_group, input_files, output_file, platfor
              actions = actions,
              exec_group = mac_exec_group,
              executable = "xcrun",
@@ -519,7 +600,7 @@ index 662697a6..f52b1c43 100644
              outputs = [air_file],
              arguments = [args],
              mnemonic = "MetalCompile",
-@@ -111,7 +111,7 @@ def compile_metals(*, actions, mac_exec_group, input_files, output_file, platfor
+@@ -112,7 +113,7 @@ def compile_metals(*, actions, mac_exec_group, input_files, output_file, platfor
          actions = actions,
          exec_group = mac_exec_group,
          executable = "xcrun",
@@ -529,7 +610,7 @@ index 662697a6..f52b1c43 100644
          arguments = [args],
          mnemonic = "MetallibCompile",
 diff --git a/apple/internal/resource_actions/mlmodel.bzl b/apple/internal/resource_actions/mlmodel.bzl
-index 7b5c0c63..1a59d8f3 100644
+index 7b5c0c6..b2a762b 100644
 --- a/apple/internal/resource_actions/mlmodel.bzl
 +++ b/apple/internal/resource_actions/mlmodel.bzl
 @@ -31,7 +31,8 @@ def compile_mlmodel(
@@ -542,7 +623,15 @@ index 7b5c0c63..1a59d8f3 100644
      """Creates an action that compiles an mlmodel file into an mlmodelc bundle.
  
      Args:
-@@ -60,7 +61,7 @@ def compile_mlmodel(
+@@ -42,6 +43,7 @@ def compile_mlmodel(
+       output_plist: The file reference for the output plist from coremlc that needs to be merged.
+       platform_prerequisites: Struct containing information on the platform being targeted.
+       xctoolrunner: A files_to_run for the wrapper around the "xcrun" tool.
++      sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+ 
+     args = actions.args()
+@@ -60,7 +62,7 @@ def compile_mlmodel(
          arguments = [args],
          exec_group = mac_exec_group,
          executable = xctoolrunner,
@@ -552,7 +641,7 @@ index 7b5c0c63..1a59d8f3 100644
          outputs = [output_bundle, output_plist],
          xcode_config = platform_prerequisites.xcode_version_config,
 diff --git a/apple/internal/resource_actions/png.bzl b/apple/internal/resource_actions/png.bzl
-index 2c4f6aca..d376d477 100644
+index 2c4f6ac..fd0b893 100644
 --- a/apple/internal/resource_actions/png.bzl
 +++ b/apple/internal/resource_actions/png.bzl
 @@ -23,7 +23,7 @@ load(
@@ -564,7 +653,15 @@ index 2c4f6aca..d376d477 100644
      """Creates an action that copies and compresses a png using copypng.
  
      Args:
-@@ -64,7 +64,7 @@ def copy_png(*, actions, mac_exec_group, input_file, output_file, platform_prere
+@@ -32,6 +32,7 @@ def copy_png(*, actions, mac_exec_group, input_file, output_file, platform_prere
+       mac_exec_group: The execution group for Mac tools.
+       output_file: The file reference for the output plist.
+       platform_prerequisites: Struct containing information on the platform being targeted.
++      sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+ 
+     # Xcode does not use `pngcrush` on macOS, but allow override using a feature.
+@@ -64,7 +65,7 @@ def copy_png(*, actions, mac_exec_group, input_file, output_file, platform_prere
              env = shared_environment.default_env,
              exec_group = mac_exec_group,
              executable = "xcrun",
@@ -574,7 +671,7 @@ index 2c4f6aca..d376d477 100644
              outputs = [output_file],
              xcode_config = platform_prerequisites.xcode_version_config,
 diff --git a/apple/internal/resource_actions/texture_atlas.bzl b/apple/internal/resource_actions/texture_atlas.bzl
-index 990a50a0..8cf00fb3 100644
+index 990a50a..5d61157 100644
 --- a/apple/internal/resource_actions/texture_atlas.bzl
 +++ b/apple/internal/resource_actions/texture_atlas.bzl
 @@ -30,7 +30,8 @@ def compile_texture_atlas(
@@ -587,7 +684,15 @@ index 990a50a0..8cf00fb3 100644
      """Creates an action that compiles texture atlas bundles (i.e. .atlas).
  
      Args:
-@@ -52,7 +53,7 @@ def compile_texture_atlas(
+@@ -40,6 +41,7 @@ def compile_texture_atlas(
+       mac_exec_group: The execution group for Mac tools.
+       output_dir: The file reference for the compiled output directory.
+       platform_prerequisites: Struct containing information on the platform being targeted.
++      sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+     """
+     apple_support.run(
+         actions = actions,
+@@ -52,7 +54,7 @@ def compile_texture_atlas(
          ],
          exec_group = mac_exec_group,
          executable = "xcrun",
@@ -597,7 +702,7 @@ index 990a50a0..8cf00fb3 100644
          outputs = [output_dir],
          xcode_config = platform_prerequisites.xcode_version_config,
 diff --git a/apple/internal/resource_actions/xcstrings.bzl b/apple/internal/resource_actions/xcstrings.bzl
-index 1d12e874..99e3c23b 100644
+index 1d12e87..99e3c23 100644
 --- a/apple/internal/resource_actions/xcstrings.bzl
 +++ b/apple/internal/resource_actions/xcstrings.bzl
 @@ -16,7 +16,8 @@ def compile_xcstrings(
@@ -620,7 +725,7 @@ index 1d12e874..99e3c23b 100644
          outputs = [output_dir],
          xcode_config = platform_prerequisites.xcode_version_config,
 diff --git a/apple/internal/resource_rules/apple_intent_library.bzl b/apple/internal/resource_rules/apple_intent_library.bzl
-index ea6f841a..f651506c 100644
+index e72bd6f..3172638 100644
 --- a/apple/internal/resource_rules/apple_intent_library.bzl
 +++ b/apple/internal/resource_rules/apple_intent_library.bzl
 @@ -94,6 +94,7 @@ def _apple_intent_library_impl(ctx):
@@ -632,10 +737,10 @@ index ea6f841a..f651506c 100644
  
      if is_swift:
 diff --git a/apple/internal/rule_attrs.bzl b/apple/internal/rule_attrs.bzl
-index cf632cbe..7494032b 100644
+index 38ffd29..c259f20 100644
 --- a/apple/internal/rule_attrs.bzl
 +++ b/apple/internal/rule_attrs.bzl
-@@ -180,6 +180,7 @@ def _binary_linking_attrs(
+@@ -186,6 +186,7 @@ def _binary_linking_attrs(
          _common_linking_api_attrs(deps_cfg = deps_cfg),
          {
              "codesign_inputs": attr.label_list(
@@ -644,18 +749,26 @@ index cf632cbe..7494032b 100644
  A list of dependencies targets that provide inputs that will be used by
  `codesign` (referenced with `codesignopts`).
 diff --git a/apple/internal/stub_support.bzl b/apple/internal/stub_support.bzl
-index 6b618680..1d76820b 100644
+index 67d9f0c..f08e69b 100644
 --- a/apple/internal/stub_support.bzl
 +++ b/apple/internal/stub_support.bzl
-@@ -81,6 +81,7 @@ def _create_stub_binary(
-                 out = shell.quote(binary_artifact.path),
-             ),
-             execution_requirements = {"no-sandbox": "1"},
-+            inputs = sdk_tool_files,
-             mnemonic = "AppleLipoExtract",
-             outputs = [binary_artifact],
-             apple_fragment = platform_prerequisites.apple_fragment,
-@@ -96,6 +97,7 @@ def _create_stub_binary(
+@@ -38,6 +38,7 @@ def _create_stub_binary(
+         output_discriminator = None,
+         platform_prerequisites,
+         rule_label,
++        sdk_tool_files = [],
+         xcode_stub_path):
+     """Returns a symlinked stub binary from the Xcode distribution.
+ 
+@@ -50,6 +51,7 @@ def _create_stub_binary(
+             or `None`.
+         platform_prerequisites: Struct containing information on the platform being targeted.
+         rule_label: The label of the target being analyzed.
++        sdk_tool_files: Files of Xcode's tools that the action runs, declared as its inputs.
+         xcode_stub_path: The Xcode SDK root relative path to where the stub binary is to be copied
+             from.
+ 
+@@ -84,6 +86,7 @@ def _create_stub_binary(
                  output_path = binary_artifact.path,
                  xcode_stub_path = xcode_stub_path,
              ),
@@ -663,30 +776,273 @@ index 6b618680..1d76820b 100644
              mnemonic = "CopyStubExecutable",
              outputs = [binary_artifact],
              progress_message = "Copying stub executable for %s" % (rule_label),
-diff --git a/apple/internal/watchos_rules.bzl b/apple/internal/watchos_rules.bzl
-index 36e3f253..9b3fa1fb 100644
---- a/apple/internal/watchos_rules.bzl
-+++ b/apple/internal/watchos_rules.bzl
-@@ -874,7 +874,7 @@ reproducible error case.".format(
-         archs_for_lipo = sets.to_list(requested_archs),
-         platform_prerequisites = platform_prerequisites,
-         rule_label = label,
--        sdk_tool_files = ctx.files._sdk_tool_files,
-+        sdk_tool_files = apple_toolchain_utils.get_mac_toolchain(ctx).sdk_tool_files,
-         xcode_stub_path = rule_descriptor.stub_binary_path,
-     )
- 
+diff --git a/doc/rules-apple.md b/doc/rules-apple.md
+index 8b4dd6a..17599dc 100755
+--- a/doc/rules-apple.md
++++ b/doc/rules-apple.md
+@@ -321,7 +321,7 @@ Pass `--apple_generate_dsym` to include dSYM bundles in the XCFramework.
+ | <a id="apple_xcframework-additional_linker_inputs"></a>additional_linker_inputs |  A list of input files to be passed to the linker.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="apple_xcframework-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for each of the embedded frameworks. If present, this value will be embedded in an Info.plist within each framework bundle.   | String | required |  |
+ | <a id="apple_xcframework-bundle_name"></a>bundle_name |  The desired name of the xcframework bundle (without the extension) and the bundles for all embedded frameworks. If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="apple_xcframework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="apple_xcframework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="apple_xcframework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="apple_xcframework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="apple_xcframework-extension_safe"></a>extension_safe |  If true, compiles and links this framework with `-application-extension`, restricting the binary to use only extension-safe APIs.   | Boolean | optional |  `False`  |
+diff --git a/doc/rules-ios.md b/doc/rules-ios.md
+index 6bd7ed4..bdb4d4c 100644
+--- a/doc/rules-ios.md
++++ b/doc/rules-ios.md
+@@ -32,7 +32,7 @@ Builds and bundles an iOS App Clip.
+ | <a id="ios_app_clip-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="ios_app_clip-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="ios_app_clip-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="ios_app_clip-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="ios_app_clip-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="ios_app_clip-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="ios_app_clip-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="ios_app_clip-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -94,7 +94,7 @@ Builds and bundles an iOS Application.
+ | <a id="ios_application-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="ios_application-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"_"`  |
+ | <a id="ios_application-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="ios_application-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="ios_application-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="ios_application-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="ios_application-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="ios_application-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -193,7 +193,7 @@ Builds and bundles an iOS dynamic framework that is consumable by Xcode.
+ | <a id="ios_dynamic_framework-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from the base bundle ID rule referenced by `base_bundle_id`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="ios_dynamic_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="ios_dynamic_framework-bundle_only"></a>bundle_only |  Avoid linking the dynamic framework, but still include it in the app. This is useful when you want to manually dlopen the framework at runtime.   | Boolean | optional |  `False`  |
+-| <a id="ios_dynamic_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="ios_dynamic_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="ios_dynamic_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="ios_dynamic_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="ios_dynamic_framework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+@@ -251,7 +251,7 @@ However, iOS 14 introduced Widget Extensions that use a traditional `main` entry
+ | <a id="ios_extension-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="ios_extension-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="ios_extension-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="ios_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="ios_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="ios_extension-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="ios_extension-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="ios_extension-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -311,7 +311,7 @@ of those `ios_application` and/or `ios_extension` rules.
+ | <a id="ios_framework-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from the base bundle ID rule referenced by `base_bundle_id`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="ios_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="ios_framework-bundle_only"></a>bundle_only |  Avoid linking the dynamic framework, but still include it in the app. This is useful when you want to manually dlopen the framework at runtime.   | Boolean | optional |  `False`  |
+-| <a id="ios_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="ios_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="ios_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="ios_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="ios_framework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+@@ -409,7 +409,7 @@ Builds and bundles an iOS iMessage Extension.
+ | <a id="ios_imessage_extension-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="ios_imessage_extension-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="ios_imessage_extension-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="ios_imessage_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="ios_imessage_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="ios_imessage_extension-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="ios_imessage_extension-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="ios_imessage_extension-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -461,7 +461,7 @@ Builds and bundles an iOS Kernel Extension.
+ | <a id="ios_kernel_extension-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="ios_kernel_extension-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"_"`  |
+ | <a id="ios_kernel_extension-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="ios_kernel_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="ios_kernel_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="ios_kernel_extension-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="ios_kernel_extension-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="ios_kernel_extension-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -546,7 +546,7 @@ i.e. `--features=-swift.no_generated_header`).
+ | <a id="ios_static_framework-additional_linker_inputs"></a>additional_linker_inputs |  A list of input files to be passed to the linker.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="ios_static_framework-avoid_deps"></a>avoid_deps |  A list of library targets on which this framework depends in order to compile, but the transitive closure of which will not be linked into the framework's binary.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="ios_static_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="ios_static_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="ios_static_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="ios_static_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="ios_static_framework-exclude_resources"></a>exclude_resources |  Indicates whether resources should be excluded from the bundle. This can be used to avoid unnecessarily bundling resources if the static framework is being distributed in a different fashion, such as a Cocoapod.   | Boolean | optional |  `False`  |
+ | <a id="ios_static_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+diff --git a/doc/rules-macos.md b/doc/rules-macos.md
+index 634e089..7409295 100644
+--- a/doc/rules-macos.md
++++ b/doc/rules-macos.md
+@@ -69,7 +69,7 @@ Builds and bundles a macOS Quick Look Plugin.
+ | <a id="macos_quick_look_plugin-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="macos_quick_look_plugin-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"_"`  |
+ | <a id="macos_quick_look_plugin-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="macos_quick_look_plugin-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="macos_quick_look_plugin-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="macos_quick_look_plugin-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="macos_quick_look_plugin-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="macos_quick_look_plugin-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -121,7 +121,7 @@ Builds and bundles a macOS Spotlight Importer.
+ | <a id="macos_spotlight_importer-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="macos_spotlight_importer-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"_"`  |
+ | <a id="macos_spotlight_importer-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="macos_spotlight_importer-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="macos_spotlight_importer-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="macos_spotlight_importer-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="macos_spotlight_importer-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="macos_spotlight_importer-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -172,7 +172,7 @@ Builds and bundles a macOS XPC Service.
+ | <a id="macos_xpc_service-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="macos_xpc_service-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"_"`  |
+ | <a id="macos_xpc_service-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="macos_xpc_service-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="macos_xpc_service-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="macos_xpc_service-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="macos_xpc_service-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="macos_xpc_service-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+diff --git a/doc/rules-tvos.md b/doc/rules-tvos.md
+index 70671c8..fad8cbf 100644
+--- a/doc/rules-tvos.md
++++ b/doc/rules-tvos.md
+@@ -34,7 +34,7 @@ Builds and bundles a tvOS Application.
+ | <a id="tvos_application-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="tvos_application-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"_"`  |
+ | <a id="tvos_application-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="tvos_application-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="tvos_application-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="tvos_application-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="tvos_application-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="tvos_application-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -130,7 +130,7 @@ Builds and bundles a tvOS dynamic framework that is consumable by Xcode.
+ | <a id="tvos_dynamic_framework-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from the base bundle ID rule referenced by `base_bundle_id`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="tvos_dynamic_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="tvos_dynamic_framework-bundle_only"></a>bundle_only |  Avoid linking the dynamic framework, but still include it in the app. This is useful when you want to manually dlopen the framework at runtime.   | Boolean | optional |  `False`  |
+-| <a id="tvos_dynamic_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="tvos_dynamic_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="tvos_dynamic_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="tvos_dynamic_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="tvos_dynamic_framework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+@@ -179,7 +179,7 @@ Builds and bundles a tvOS Extension.
+ | <a id="tvos_extension-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="tvos_extension-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="tvos_extension-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="tvos_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="tvos_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="tvos_extension-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="tvos_extension-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="tvos_extension-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -238,7 +238,7 @@ To use this framework for your app and extensions, list it in the frameworks att
+ | <a id="tvos_framework-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from the base bundle ID rule referenced by `base_bundle_id`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="tvos_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="tvos_framework-bundle_only"></a>bundle_only |  Avoid linking the dynamic framework, but still include it in the app. This is useful when you want to manually dlopen the framework at runtime.   | Boolean | optional |  `False`  |
+-| <a id="tvos_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="tvos_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="tvos_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="tvos_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="tvos_framework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+@@ -322,7 +322,7 @@ i.e. `--features=-swift.no_generated_header`).
+ | <a id="tvos_static_framework-additional_linker_inputs"></a>additional_linker_inputs |  A list of input files to be passed to the linker.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="tvos_static_framework-avoid_deps"></a>avoid_deps |  A list of library targets on which this framework depends in order to compile, but the transitive closure of which will not be linked into the framework's binary.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="tvos_static_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="tvos_static_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="tvos_static_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="tvos_static_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="tvos_static_framework-exclude_resources"></a>exclude_resources |  Indicates whether resources should be excluded from the bundle. This can be used to avoid unnecessarily bundling resources if the static framework is being distributed in a different fashion, such as a Cocoapod.   | Boolean | optional |  `False`  |
+ | <a id="tvos_static_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+diff --git a/doc/rules-visionos.md b/doc/rules-visionos.md
+index 1e84789..b68ff53 100755
+--- a/doc/rules-visionos.md
++++ b/doc/rules-visionos.md
+@@ -35,7 +35,7 @@ Builds and bundles a visionOS Application.
+ | <a id="visionos_application-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="visionos_application-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="visionos_application-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="visionos_application-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="visionos_application-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="visionos_application-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="visionos_application-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="visionos_application-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -129,7 +129,7 @@ Builds and bundles a visionos dynamic framework that is consumable by Xcode.
+ | <a id="visionos_dynamic_framework-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from the base bundle ID rule referenced by `base_bundle_id`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="visionos_dynamic_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="visionos_dynamic_framework-bundle_only"></a>bundle_only |  Avoid linking the dynamic framework, but still include it in the app. This is useful when you want to manually dlopen the framework at runtime.   | Boolean | optional |  `False`  |
+-| <a id="visionos_dynamic_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="visionos_dynamic_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="visionos_dynamic_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="visionos_dynamic_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="visionos_dynamic_framework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+@@ -183,7 +183,7 @@ To use this framework for your app and extensions, list it in the frameworks att
+ | <a id="visionos_framework-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from the base bundle ID rule referenced by `base_bundle_id`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="visionos_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="visionos_framework-bundle_only"></a>bundle_only |  Avoid linking the dynamic framework, but still include it in the app. This is useful when you want to manually dlopen the framework at runtime.   | Boolean | optional |  `False`  |
+-| <a id="visionos_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="visionos_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="visionos_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="visionos_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="visionos_framework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+@@ -267,7 +267,7 @@ i.e. `--features=-swift.no_generated_header`).
+ | <a id="visionos_static_framework-additional_linker_inputs"></a>additional_linker_inputs |  A list of input files to be passed to the linker.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="visionos_static_framework-avoid_deps"></a>avoid_deps |  A list of library targets on which this framework depends in order to compile, but the transitive closure of which will not be linked into the framework's binary.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="visionos_static_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="visionos_static_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="visionos_static_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="visionos_static_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="visionos_static_framework-exclude_resources"></a>exclude_resources |  Indicates whether resources should be excluded from the bundle. This can be used to avoid unnecessarily bundling resources if the static framework is being distributed in a different fashion, such as a Cocoapod.   | Boolean | optional |  `False`  |
+ | <a id="visionos_static_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+diff --git a/doc/rules-watchos.md b/doc/rules-watchos.md
+index 2fbf4b1..4310476 100644
+--- a/doc/rules-watchos.md
++++ b/doc/rules-watchos.md
+@@ -34,7 +34,7 @@ Builds and bundles a watchOS Application.
+ | <a id="watchos_application-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="watchos_application-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"watchkitapp"`  |
+ | <a id="watchos_application-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="watchos_application-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="watchos_application-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="watchos_application-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="watchos_application-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="watchos_application-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -128,7 +128,7 @@ Builds and bundles a watchOS dynamic framework that is consumable by Xcode.
+ | <a id="watchos_dynamic_framework-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from the base bundle ID rule referenced by `base_bundle_id`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="watchos_dynamic_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="watchos_dynamic_framework-bundle_only"></a>bundle_only |  Avoid linking the dynamic framework, but still include it in the app. This is useful when you want to manually dlopen the framework at runtime.   | Boolean | optional |  `False`  |
+-| <a id="watchos_dynamic_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="watchos_dynamic_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="watchos_dynamic_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="watchos_dynamic_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="watchos_dynamic_framework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+@@ -180,7 +180,7 @@ Builds and bundles a watchOS Extension.
+ | <a id="watchos_extension-bundle_id"></a>bundle_id |  The bundle ID (reverse-DNS path followed by app name) for this target. Only use this attribute if the bundle ID is not intended to be composed through an assigned base bundle ID rule found within `signed_capabilities`.   | String | optional |  `""`  |
+ | <a id="watchos_extension-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from a base bundle ID rule found within `signed_capabilities`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"watchkitapp.watchkitextension"`  |
+ | <a id="watchos_extension-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="watchos_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="watchos_extension-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="watchos_extension-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="watchos_extension-entitlements"></a>entitlements |  The entitlements file required for device builds of this target. If absent, the default entitlements from the provisioning profile will be used.<br><br>The following variables are substituted in the entitlements file: `$(CFBundleIdentifier)` with the bundle ID of the application and `$(AppIdentifierPrefix)` with the value of the `ApplicationIdentifierPrefix` key from the target's provisioning profile.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+ | <a id="watchos_extension-entitlements_validation"></a>entitlements_validation |  An `entitlements_validation_mode` to control the validation of the requested entitlements against the provisioning profile to ensure they are supported.   | String | optional |  `"loose"`  |
+@@ -239,7 +239,7 @@ those `watchos_extension` rules.
+ | <a id="watchos_framework-bundle_id_suffix"></a>bundle_id_suffix |  A string to act as the suffix of the composed bundle ID. If this target's bundle ID is composed from the base bundle ID rule referenced by `base_bundle_id`, then this string will be appended to the end of the bundle ID following a "." separator.   | String | optional |  `"bundle_name"`  |
+ | <a id="watchos_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="watchos_framework-bundle_only"></a>bundle_only |  Avoid linking the dynamic framework, but still include it in the app. This is useful when you want to manually dlopen the framework at runtime.   | Boolean | optional |  `False`  |
+-| <a id="watchos_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="watchos_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="watchos_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="watchos_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
+ | <a id="watchos_framework-exported_symbols_lists"></a>exported_symbols_lists |  A list of targets containing exported symbols lists files for the linker to control symbol resolution.<br><br>Each file is expected to have a list of global symbol names that will remain as global symbols in the compiled binary owned by this framework. All other global symbols will be treated as if they were marked as `__private_extern__` (aka `visibility=hidden`) and will not be global in the output file.<br><br>See the man page documentation for `ld(1)` on macOS for more details.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+@@ -287,7 +287,7 @@ Builds and bundles a watchOS Static Framework.
+ | <a id="watchos_static_framework-additional_linker_inputs"></a>additional_linker_inputs |  A list of input files to be passed to the linker.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="watchos_static_framework-avoid_deps"></a>avoid_deps |  A list of library targets on which this framework depends in order to compile, but the transitive closure of which will not be linked into the framework's binary.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+ | <a id="watchos_static_framework-bundle_name"></a>bundle_name |  The desired name of the bundle (without the extension). If this attribute is not set, then the name of the target will be used instead.   | String | optional |  `""`  |
+-| <a id="watchos_static_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
++| <a id="watchos_static_framework-codesign_inputs"></a>codesign_inputs |  A list of dependencies targets that provide inputs that will be used by `codesign` (referenced with `codesignopts`).   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `["@rules_apple//apple:sdk_tool_files"]`  |
+ | <a id="watchos_static_framework-codesignopts"></a>codesignopts |  A list of strings representing extra flags that should be passed to `codesign`.   | List of strings | optional |  `[]`  |
+ | <a id="watchos_static_framework-exclude_resources"></a>exclude_resources |  Indicates whether resources should be excluded from the bundle. This can be used to avoid unnecessarily bundling resources if the static framework is being distributed in a different fashion, such as a Cocoapod.   | Boolean | optional |  `False`  |
+ | <a id="watchos_static_framework-executable_name"></a>executable_name |  The desired name of the executable, if the bundle has an executable. If this attribute is not set, then the name of the `bundle_name` attribute will be used if it is set; if not, then the name of the target will be used instead.   | String | optional |  `""`  |
 diff --git a/tools/bundletool/process_and_sign.sh.template b/tools/bundletool/process_and_sign.sh.template
-index ec387373..d1c69491 100644
+index ec38737..455ea6b 100644
 --- a/tools/bundletool/process_and_sign.sh.template
 +++ b/tools/bundletool/process_and_sign.sh.template
-@@ -7,6 +7,17 @@ set -eu
+@@ -7,6 +7,15 @@ set -eu
  #    are there to allow action logging to have some visibility into what the
  #    actions running the script is doing each time.
  
-+# Resolve relative PATH entries (execroot-relative toolchain directories)
-+# against the initial working directory so that tools stay reachable after
-+# the script changes directories to archive the bundle.
++# Make relative PATH entries absolute before changing directories.
 +_abs_path=""
 +IFS=':' read -r -a _path_entries <<< "$PATH"
 +for _entry in "${_path_entries[@]}"; do
@@ -698,20 +1054,3 @@ index ec387373..d1c69491 100644
  # The path where the archive should be created, including the name of the
  # archive itself.
  readonly OUTPUT_PATH=%output_path%
-diff --git a/apple/internal/partials/framework_import.bzl b/apple/internal/partials/framework_import.bzl
---- a/apple/internal/partials/framework_import.bzl
-+++ b/apple/internal/partials/framework_import.bzl
-@@ -186,9 +186,12 @@
- 
-         # Inputs of action are all the framework files, plus binaries needed for identifying the
-         # current build's preferred architecture, and the provisioning profile if specified.
-+        # The cross-toolchain's xcrun and lipo, found through PATH, are
-+        # inputs too, so a sandbox or remote executor stages them.
-         input_files = (
-             files_by_framework[framework_basename] +
--            framework_binaries_by_framework[framework_basename]
-+            framework_binaries_by_framework[framework_basename] +
-+            apple_mac_toolchain_info.sdk_tool_files
-         )
-         if codesign_args and provisioning_profile:
-             input_files.append(provisioning_profile)

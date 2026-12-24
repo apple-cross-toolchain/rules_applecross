@@ -10,24 +10,20 @@ apple_support_toolchain_env = use_repo_rule("@apple_support//toolchain:toolchain
 
 apple_support_toolchain_env(name = "apple_support_toolchain_env")
 
-bazel_dep(name = "rules_apple", version = "5.3.1", repo_name = "build_bazel_rules_apple")
+bazel_dep(name = "rules_apple", version = "5.5.0", repo_name = "build_bazel_rules_apple")
 single_version_override(
     module_name = "rules_apple",
     patch_strip = 1,
     patches = [
-        "//patches:rules_apple_execution_platform.patch",
-        "//patches:rules_apple_bundletool_path.patch",
-        "//patches:rules_apple_no_absolute_tool_paths.patch",
-        "//patches:rules_apple_codesign_inputs_sdk_tools.patch",
-        "//patches:rules_apple_alticonstool_missing_icons.patch",
-        "//patches:rules_apple_xctoolrunner_sorted_listdir.patch",
         "//patches:rules_apple_arm64_default.patch",
+        "//patches:rules_apple_bundletool_path.patch",
         "//patches:rules_apple_codesign_smartcards_off_mac.patch",
+        "//patches:rules_apple_execution_platform.patch",
+        "//patches:rules_apple_codesign_inputs_sdk_tools.patch",
         "//patches:rules_apple_app_intents_off_mac.patch",
         "//patches:rules_apple_coreml_off_mac.patch",
-        "//patches:rules_apple_ditto_off_mac.patch",
     ],
-    version = "5.3.1",
+    version = "5.5.0",
 )
 
 bazel_dep(name = "rules_swift", version = "4.2.2")
@@ -66,6 +62,8 @@ register_toolchains("//testing:default_test_toolchain")
 register_toolchains(
     "//toolchain:apple_bundling_on_macos",
     "//toolchain:apple_bundling_on_linux",
+    "//toolchain:apple_mac_tools_on_macos",
+    "//toolchain:apple_mac_tools_on_linux",
     dev_dependency = True,
 )
 
