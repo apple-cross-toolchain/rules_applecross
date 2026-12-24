@@ -449,9 +449,13 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             let plain = ctm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
             // Outlined as the SVG is, y down, which isn't the outline's mirror
             // image drawn y up.
-            let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path), width, &paint.style, plain);
+            // One the transform mirrors is outlined before that: the
+            // outline's order decides a level where edges meet (3 of 48
+            // mirrored strokes).
+            let across = if a * d - b * c < 0.0 { -1.0 } else { 1.0 };
+            let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path, across), width, &paint.style, plain);
             out.1 &= sure;
-            Some(painted(source, mirrored(&outline), false, paint.stroke_opacity)?)
+            Some(painted(source, mirrored(&outline, across), false, paint.stroke_opacity)?)
         }
         _ => None,
     };
@@ -667,10 +671,10 @@ pub fn arc(from: (f64, f64), radii: (f64, f64), rotation: f64, large: bool, swee
     Some(out)
 }
 
-/// A path upside down.
-fn mirrored(path: &[Element]) -> Vec<Element> {
+/// A path upside down, and its x times `across`.
+fn mirrored(path: &[Element], across: f64) -> Vec<Element> {
     let mut at = Point { x: 0.0, y: 0.0 };
-    let m = |p: Point| Point { x: p.x, y: -p.y };
+    let m = |p: Point| Point { x: p.x * across, y: -p.y };
     let mut out = Vec::new();
     for e in path {
         let e = match *e {
