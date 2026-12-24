@@ -587,16 +587,15 @@ alphas, coverage kept between 1/32 and 31/32) was measured earlier on our own
 disc and squares.
 
 **Normals** are the central gradient of the distance blurred by a Gaussian
-of 4.5 texels. All six documents score best there (4, 4.25, 4.75 and 5 were
+of 4.5 texels (a fit; since measured: see the last section). All six documents score best there (4, 4.25, 4.75 and 5 were
 tried), and boxes, repeated boxes and spread 1-2-1 passes of the same width do
 no better. This is what rounds the rims at corners: Shireworks goes from
 11,668 pixels more than one level off to 3,386.
 
 **Distances inside** are the flood's from the coverage's own seeds. A full or
 empty texel has a seed only where the alpha steps by more than 31/32 along one
-axis; taking the length of the gradient instead gives empty texels beside a
-slanted edge a seed on the wrong side of it. Outside, the exact distance
-scores better. (The seeds' lengths and the field's scale are in the last
+axis (since replaced by the gradient's size: see "Whole texels' seeds"). Outside, the exact distance
+scored better (since explained: see the last section). (The seeds' lengths and the field's scale are in the last
 section.)
 
 **A group's field** starts as the lowest layer's own, everywhere. Each other
@@ -697,10 +696,10 @@ the last section).
 
 - A neutral shadow subtracts q = round(1024 H(0.1 o) H(a)) / 1024. No other
   step size, nor none, fits.
-- A layer-colour one subtracts q = round(1024 H(0.5 o) H(a)) / 1024 and adds
-  H(H(0.5 o) H(rgb)), in two steps. White's shadow is not quite nothing for
-  that: Overcast's cloud, 14.1% of the shadow's pixels not exact before, 3.2%
-  after.
+- A layer-colour one subtracts q = round(1024 H(0.5 o) H(a)) / 1024, then adds
+  its colour, in a second step (as corrected in the last section). White's
+  shadow is not quite nothing for that: Overcast's cloud, 14.1% of the shadow's
+  pixels not exact before, 3.2% after.
 
 The lowest group's neutral shadow is now 98.4% exact or better in every
 document, and 99.7% or better in the probes.
@@ -889,7 +888,8 @@ again: the filter's tables both ways, and
     h(h(0.213 r + 0.072 b) + 0.715 g)
 
 in halves, the weights halves too. Of the weights and orders tried it is the
-only one that gives all 256 greys. (The luma was taken of the encoded colour
+only one that gives all 256 greys. (Greys alone don't tell the weights: "The
+grey pass's weights and the body's alpha" below corrects them.) (The luma was taken of the encoded colour
 before, which is as good for a grey and wrong for a gradient's dither.)
 
 **A translucent texel** of colour c and alpha a, whole numbers, becomes
@@ -912,7 +912,8 @@ alphas from 145 to 244 and for none of the other 99 from 128 on, which is where
 
 **Dashes** are distances like other strokes, with the one-pixel ramp. The curve
 is flattened first, by the rule for curves, and the dashes are cut from those
-lines, each end square to its line. Where the piece at a flat end is shorter
+lines, each end square to its line. (Not where the path itself starts, and
+with slightly more lines than a fill: "Issues' dashed ring" below.) Where the piece at a flat end is shorter
 than a pixel the cut is a pixel further out: 0.08 to 0.83 of a pixel do so, 1.05
 does not. Of our dashed probes' pixels 187 and 78 are more than one level off,
 where 12,744 and 12,362 were.
@@ -1057,7 +1058,8 @@ Not established:
   makes them: about ninety colours in ours come out a level off, whole, always
   where the luma is at the edge of a step of the filter's table and in both
   directions. No linear weights fit them all, nor do any of the orders of
-  rounding tried with the published weights;
+  rounding tried with the published weights (found since: "The grey pass's
+  weights and the body's alpha" below);
 - four of the eighty stops, saturated colours that Xcode clips to a smaller
   gamut, one channel of each off by about a tenth of a level;
 - the red of Storybook's dark automatic background, a level under in 6% of its
@@ -1080,7 +1082,8 @@ and compared with what each way of reading the tile back would give.
   and by nothing half way between two, which is that filter's excess. Averages
   of a box from 0.4 to 0.7 of a texel were tried: 0.5, the B-spline, is best in
   all five documents. Of 301 columns read off, 21 still differ, most
-  within 0.035 of a tie. How Xcode takes the samples can't be told from this.
+  within 0.035 of a tie. How Xcode takes the samples can't be told from this (it
+  was later: see [Coloured shadows](#coloured-shadows-and-the-splines-two-reads-2026-12-24)).
 - **The blur's taps** are read at 256ths of a texel, into halves; their sum is
   kept in more precision than a half. Every stage (the tile drawn, blurred
   across, blurred down, and the shadow's image) is stored in 8 bits: leaving any
@@ -1115,3 +1118,566 @@ Not established:
 
 - whether the 0.08 depends on the stroke's width (only one of 63 was measured);
 - the last hundredths of a level of the reading back, which decide ties.
+
+### A clipped shape's blend (2026-12-23)
+
+Playground's light and creases, which are drawn through clips, were nearly all
+of its pixels more than one level off in Any and Dark. The rule was found by rendering the corpus with each order of
+rounding and comparing the images with Xcode's.
+
+- **Over an image of halves a clipped shape's blend rounds twice**: what the
+  shape leaves of the image, under * (1 - a), is rounded to a half, and so is
+  its sum with the shape's colour. An unclipped shape's is rounded once, after
+  the sum; so are the canvas's rims and hairlines, for which rounding twice is
+  much worse.
+- **Tintable's 8-bit image keeps the one rounding** before its 8 bits: seven
+  other orders and precisions were tried, and all are worse.
+
+| Playground | Before: exact, over one level | After |
+|---|---|---|
+| Any | 99.13, 527 | 99.82, 12 |
+| Dark | 98.71, 530 | 99.40, 15 |
+| Tintable | 99.64, 327 | 99.64, 327 |
+
+No other document of the corpus changes. Its pixels more than one level off go
+from 42,693 to 40,633.
+
+Not established: whether the clip or the gradient is what decides it, since
+Playground's clipped shapes have both. Going by the clip is two or three pixels
+better.
+
+## A layer's own gradient (2026-12-23)
+
+After the sections above, the body's pixels that still differed from Xcode's
+lay in whole rows, all to one side, and only where the layer is painted with an
+automatic gradient: its own, or the icon's in Dark. Flat colours had no such
+rows. Moving the body's weight, the fill below or the layer's colour by one
+last place cleaned some of the rows and never all, so the gradient's own
+arithmetic was read from our documents' images: 13 renderings a document, each
+with the gradient's way moved by some last places, give the values each row
+allows, and formulas were tried against those.
+
+- **The way** is the background's: u = H((y + 0.5 - top) / height), t =
+  clamp(H(u H(1 / 0.7) - o)), with o = H(0.3 / 0.7) for a light colour and 0
+  otherwise. No offset or other height fits as well.
+- **The smoothstep and the mix are floats, rounded once**: l = t t (3 - 2 t),
+  H(a + (b - a) l). The background's gradient, Dark's grey one and an SVG's
+  keep H(H(a - a t) + b t); with this one each of them is worse.
+- **The stops** are the background's halves. Half a last place more or less on
+  either multiplies the body's wrong pixels by 1.4 to 11.
+
+| Pixels over one level | Before | After |
+|---|---|---|
+| AgentUI, Dark | 901 | 480 |
+| Printer, Dark | 836 | 416 |
+| USBImageImporter, Any / Dark / Tintable | 1402 / 1166 / 1403 | 859 / 749 / 1190 |
+| Images, Any / Dark / Tintable | 744 / 804 / 1336 | 414 / 555 / 751 |
+| Applications, Dark | 777 | 703 |
+| Monitor, Dark | 850 | 647 |
+| Overcast, Dark | 1245 | 974 |
+
+No document is worse, and the corpus goes from 40,633 to 35,323.
+
+Not established:
+
+- about one row in fifteen of USBImageImporter's and Images' in Any, most of
+  them off by less than a last place of the eased way;
+- Printer's Dark, whose body is still 96% exact where the others are 98 to 99%;
+- runs of rows in USBImageImporter's and Images' Tintable, all to one side.
+
+## Whole texels' seeds, and the body's edge (2026-12-23)
+
+What was left at body edges and rims was read along straight sides, where a
+whole row or column is off together: each was rendered again with the field, the
+body's weight or the rim's light moved by one last place, and the one that
+cleaned the row named the stage.
+
+- **A whole texel is seeded by the size of its gradient.** A full or an empty
+  texel beside an edge has a seed of its own where |g|^2 is over 15 (a straight
+  side leaving a whole step has 16), g the Sobel gradient of the alphas. In the
+  seeds recorded on 2026-12-07 the 671 seeds of such texels all have |g| / 4 of
+  0.96844 or more, with sqrt(15) / 4 = 0.96825, though its larger component goes
+  down to 0.716 in corners; the rule before took the step along one axis. Of the
+  thresholds tried on the images this is the best too.
+- **The body's edge is a mix from the rim's to the inside's**: y = mix(rim,
+  inside, clamp(H(d / 25.8))), d = H(H(R - 0.5) 409.6). It was written the other
+  way about, inside + (1 - d / 25.8)(rim - inside), which rounds differently.
+  Rows of Visor's that had 250 to 490 pixels off have 2 to 4. The constants were
+  fitted again: 25.79 and 25.81, 0.799 and 0.8005, 0.6095 and 0.6105 are all
+  worse than 25.8, 0.8 and 0.61 (by 20% to 70% of the wrong pixels).
+- **The rims' light** in the shaders' order: the way through the band H(H(d -
+  start) / width); the angle's factor H(n.l H(1 / (1 - cut)) - H(cut / (1 -
+  cut))); the light H(H(amplitude) H(H(H(ri ro) decay) angle)). The distance
+  itself stays a float (as a half, 47% more rim pixels are wrong). These were
+  picked by the count of exact pixels among some thirty orders. The first is
+  clear; the angle's gains 2% of the rims' wrong pixels and the product's less.
+
+| Pixels over one level: Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 479 / 480 / 575 | 370 / 361 / 361 |
+| Applications | 752 / 703 / 801 | 636 / 570 / 684 |
+| GitHubDrive | 870 / 399 / 195 | 807 / 318 / 175 |
+| Images | 414 / 555 / 751 | 320 / 323 / 600 |
+| Issues | 1717 / 1585 / 1282 | 1555 / 1391 / 1124 |
+| Monitor | 754 / 647 / 2235 | 557 / 524 / 2116 |
+| Overcast | 595 / 974 / 769 | 533 / 897 / 600 |
+| Printer | 1340 / 416 / 1211 | 852 / 257 / 757 |
+| Shireworks | 1007 / 1043 / 841 | 728 / 689 / 568 |
+| USBImageImporter | 859 / 749 / 1190 | 618 / 438 / 1018 |
+| Visor | 598 / 638 / 437 | 270 / 296 / 237 |
+
+Playground and Storybook have no glass and are unchanged. The corpus goes from
+35,323 to 26,513.
+
+Not established:
+
+- the rims along curved and slanted sides, where 4 to 8% of the pixels are off
+  by a level against 1 to 4% along straight ones (Printer's Dark aside): the
+  normals are still a blur fitted to them;
+- the right side of Printer's body, which covers 0.0025 more of its column than
+  its path says, and whose neighbours are a step of the field nearer the edge;
+  every other side of that icon agrees. (Since established: "The field's mask"
+  below.)
+
+## The field's distances and normals (2026-12-23)
+
+Read from the passes recorded on 2026-12-07 of one probe document of our own,
+rendered at the Mac's sizes: the mask, the seeds, the flood, the distance, the
+blurs after it and the field, as images. The body is 824 texels wide in the
+largest, then 412, 206 and 103. Only the images were used.
+
+**A distance of less than two texels is to the seed's edge**, not to the seed:
+the vector's component along the normal at the seed, with its own sign. From two
+on it is the vector's length, + where at least half of the texel is covered. It
+is the same inside and outside. Beside a side at 45 degrees every other row of
+texels has its nearest seeds 0.71 to either side, so its lengths are too long
+(0.833 where the image has 0.441, 1.985 where it has 1.855), and the third row
+in is the length again (2.490). Of the 93,404 texels within 40 of the edge all but
+117 are exact, and all but 4 of those within two last places. This is why the
+exact distance scored better outside: the flood's was missing this.
+
+**The blur the normals are taken from** is a Gaussian of 0.005 of the body's
+width, drawn across and then down:
+
+- a pass is no wider than 3.5 texels. What is left of the variance is a second
+  pass: 824 has 3.5 and 2.173, and the smaller sizes have one pass (2.06, 1.04,
+  0.52). There are two at most: at 1024, where 5.12 would leave a third, the
+  icons are best at exactly 3.5 twice (4.95 in all; 4.8 has 15% to 20% more
+  pixels off by over a level, 5.12 with its third pass 27% to 41%);
+- a tap is two texels read at once, at a whole number of 256ths between them,
+  into a half: the texel itself, halved, and its neighbour, then the second and
+  third, and so on to ceil(1.5 sigma) taps on each side, four at most;
+- weights are the Gaussian's own, 1 / (sigma sqrt(2 pi)) and not divided by
+  their sum. The first tap has what the others leave of 0.5;
+- the sum is a float, rounded once to a half. How ties go is under [Ties in the
+  normals' blur](#ties-in-the-normals-blur-2026-12-24).
+
+| Body | Passes | Texels exact, across / down |
+|---|---|---|
+| 103 | 0.52 | 918 of 918 / 1227 of 1227 |
+| 206 | 1.04 | 1704 of 1720 / 1764 of 1773 |
+| 412 | 2.06 | 1500 of 1524 / 1545 of 1581 |
+| 824 | 3.5 | 1473 of 1502 / 1495 of 1509 |
+| 824 | 2.173 | 1493 of 1518 / 1482 of 1513 |
+
+**The normal** is the central difference of that, over its length:
+H(0.5 + 0.5 n), 5900 of 5924 exact in floats. [Which steps are halves](#what-is-worked-out-in-halves-2026-12-24)
+leaves fewer.
+
+| Pixels over one level: Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 370 / 361 / 361 | 79 / 66 / 48 |
+| Applications | 636 / 570 / 684 | 442 / 404 / 557 |
+| GitHubDrive | 807 / 318 / 175 | 677 / 273 / 137 |
+| Images | 320 / 323 / 600 | 186 / 122 / 383 |
+| Issues | 1555 / 1391 / 1124 | 1431 / 1262 / 1069 |
+| Monitor | 557 / 524 / 2116 | 501 / 481 / 2054 |
+| Overcast | 533 / 897 / 600 | 446 / 828 / 463 |
+| Printer | 852 / 257 / 757 | 644 / 188 / 581 |
+| Shireworks | 728 / 689 / 568 | 272 / 213 / 184 |
+| USBImageImporter | 618 / 438 / 1018 | 357 / 164 / 806 |
+| Visor | 270 / 296 / 237 | 196 / 195 / 142 |
+
+Playground and Storybook have no glass and are unchanged. The corpus goes from
+26,513 to 19,523.
+
+Not established:
+
+- which of a group's layers a texel just outside an upper layer belongs to.
+  "Less than a pixel outside", of the field's own halves, is still the best of
+  the rules tried (0.88 to 2 pixels, and the length to the seed), but texels
+  alike in distance and normal go both ways, and it costs Visor the faint light
+  beside its 45 degree sides (since found for those: [half covered
+  seeds](#half-covered-seeds-and-slivers-in-the-mask-2026-12-24));
+- the number of taps of a pass between 1.04 and 2.06 texels wide.
+
+## The grey pass's weights and the body's alpha (2026-12-23)
+
+**Tintable's luma** weighs a colour by the luminance row of sRGB as ICC profiles
+have it, under D50: 0.2225, 0.7169 and 0.0606, each a half, added in the order
+the filter's own matrices are (green, red, blue, fused, each step a half). A
+grey is the same under any weights that add to one, so these are told by the
+dither's texels, whose channels differ by a level. Of 1460 triples seen on at
+least twenty pixels of our gradients of colours, all give Xcode's grey. With
+0.213, 0.715 and 0.072 some are a level off, such as (176, 177, 177), 176 in
+Xcode's. They were what was left unexplained in Tintable's gradients above.
+
+**The body weighs the raster's texel whole.** For the premultiplied texel p and
+the body's weight w, a half:
+
+    alpha = H(p.a w)
+    c = H(H(p.rgb w) + H(c H(1 - alpha)))
+
+The colour was divided by the alpha and multiplied again, with the weight and
+the alpha one factor: a level off along antialiased edges and in translucent
+layers.
+
+| Pixels over one level: Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 79 / 66 / 48 | 78 / 62 / 48 |
+| Applications | 442 / 404 / 557 | 441 / 404 / 347 |
+| GitHubDrive | 677 / 273 / 137 | 675 / 273 / 137 |
+| Images | 186 / 122 / 383 | 184 / 117 / 165 |
+| Issues | 1431 / 1262 / 1069 | 1379 / 1098 / 1062 |
+| Monitor | 501 / 481 / 2054 | 499 / 479 / 460 |
+| Overcast | 446 / 828 / 463 | 447 / 828 / 462 |
+| Playground, Tintable | 327 | 7 |
+| Printer | 644 / 188 / 581 | 643 / 188 / 580 |
+| Shireworks | 272 / 213 / 184 | 262 / 201 / 182 |
+| Storybook, Tintable | 119 | 7 |
+| USBImageImporter | 357 / 164 / 806 | 348 / 163 / 258 |
+| Visor | 196 / 195 / 142 | 195 / 191 / 142 |
+
+The corpus goes from 19,523 to 15,574. Our probes of greys, glass off, are exact
+in both appearances.
+
+## Issues' dashed ring (2026-12-24)
+
+A ring of radius 42, 22 wide, dashed 16 and 14 with flat ends. Its dashes' ends
+were turned by up to 5 degrees and some a pixel out, and the light follows them.
+Each of the 18 ends was drawn turned by -5 to 5 degrees from the curve's
+direction there, and moved by 0 and a pixel, and the turn that gives Xcode's
+pixels about it read off. The directions found lie on a grid of 9 degrees, 4.5
+off the start: the ends are square to chords, ten a quarter, where the rule for
+fills gives nine.
+
+- **A stroke's curves have a tolerance a little under a fill's**: 0.2420 to
+  0.2462 of a pixel in place of 0.25, 0.244 here. It gives this ring its ten
+  chords, our probes' rings of radius 130.5 and 180 the 16 and 19 they had, and
+  this ring's shadow, in a tile 0.234 of the size, the five it had. (Since
+  established: it goes by the pen's width, "Strokes' chords by the pen" below.)
+- **The path's own ends are square to the curve**, as without dashes: the dash
+  the ring starts with is level, not turned by half a chord. With this no pixel
+  about that end is more than a level off.
+
+| Pixels over one level | Before | After |
+|---|---|---|
+| Issues, Any | 1379 | 544 |
+| Issues, Dark | 1098 | 502 |
+| Issues, Tintable | 1062 | 506 |
+| probe: dashed lines and rings, flat ends | 119 | 81 |
+
+No other document changes; the corpus goes from 15,574 to 13,587.
+
+Not established:
+
+- where a dash crosses the seam of a closed path;
+- the tolerance of a stroke with neither dashes nor round ends: it is taken to be
+  the same, and no document we have tells.
+
+## The field's mask, small paths and the shadow's layers (2026-12-24)
+
+Read from Xcode's flattened images of documents of our own: four discs whose
+layers start on even and odd pixels, 57 with cards, rings and dashes, of which 12
+are Printer's outline with one thing changed at a time and most of the others
+cards by the dozen at every fraction of a pixel and size, with the glass on and
+off. Each rule was
+found by drawing the shapes with the alternatives and keeping the one that
+leaves the pixels exact.
+
+- **A shadow's image is rounded after each layer.** The layers' tiles are drawn
+  one over the other into 8 bits; the sum was rounded once before.
+- **The mask the distance is flooded from is an image of its own**, drawn from
+  one texel outside the layer's raster on each side. The two by two quads an
+  analytic edge's ramp is measured over are so the other ones of the raster's:
+  with a layer that starts on an even pixel they start on odd ones.
+- **It keeps analytic shapes and small paths in 8 bits**, and large paths in halves.
+- **It is drawn as a rectangle of the layer's bounds**, itself an analytic shape.
+  Where the outermost side of a layer lies between pixels, that column's or row's
+  coverage is taken twice: a side at 0.3 of a pixel leaves 0.3 times
+  smoothstep(0.3), 0.065. An inner side at the same fraction, of a shape that
+  another in the layer reaches past, is drawn once. This is Printer's right side.
+- **A small path is measured at every pixel its edge touches.** The rule known
+  before, that an edge picks one pixel a row or a column and the others are full or
+  empty by their centres, is that of large paths. A path is small when the bounds
+  of its points, rounded out to whole pixels, take fewer than 16,384 of them:
+  129 by 127 is small, 128 by 128 and 128 by 127.5 aren't, nor 100 by 163.7. The
+  points include those off a curve, and the bounds are of the whole path: a small
+  dash in one path with a long bar is large. With this none of the pixels of six
+  documents of small cards and paths is more than a level off, where 417 to 1,968
+  were.
+
+| Pixels over one level, Any | Before | After |
+|---|---|---|
+| probe: card 740.3 wide, corners cut | 6614 | 9 |
+| probe: Printer's outline | 1073 | 74 |
+| probe: that a third of a pixel down | 2810 | 47 |
+| probe: that 0.27 to the right | 2597 | 42 |
+| probe: 96 cards, no glass | 1968 | 0 |
+| probe: 96 cards of other radii, no glass | 1610 | 0 |
+
+The corpus, in pixels more than one level off:
+
+| | Any | Dark | Tintable |
+|---|---|---|---|
+| AgentUI | 78 to 54 | 62 to 64 | 48 to 48 |
+| Applications | 441 to 201 | 404 to 188 | 347 to 184 |
+| GitHubDrive | 675 to 492 | 273 to 114 | 137 to 57 |
+| Images | 184 to 172 | 117 to 109 | 165 to 157 |
+| Issues | 544 to 127 | 502 to 100 | 506 to 154 |
+| Monitor | 499 to 180 | 479 to 168 | 460 to 179 |
+| Overcast | 447 to 162 | 828 to 303 | 462 to 107 |
+| Printer | 643 to 200 | 188 to 130 | 580 to 214 |
+| Shireworks | 262 to 170 | 201 to 135 | 182 to 125 |
+| USBImageImporter | 348 to 333 | 163 to 158 | 258 to 257 |
+| Visor | 195 to 185 | 191 to 184 | 142 to 125 |
+| VisorIsomer | 186 to 176 | 195 to 188 | 138 to 128 |
+
+Together it goes from 13,587 to 13,336 with the shadow's rule, 10,212 with the
+mask's quads and bits, 7,587 with its rectangle and 7,190 with small paths.
+
+### Strokes' chords by the pen, and arcs
+
+75 dashed rings and 25 open arcs of our own, glass off, each drawn with
+several numbers of chords and the number read off that leaves its pixels exact.
+
+- **A stroke's tolerance is 5 / w of a pixel, 0.25 at most**, w the pen's width in the
+  path's own units. Rings of radius 41.4 to 64.5 change their number at the
+  radii of 0.25 for pens of 4, 8 and 14; between 0.1656 and 0.1672 for one of 30
+  (5 / 30 is 0.1667); between 0.1311 and 0.1321 for one of 38 (0.1316). This
+  replaces both of the fits above: 0.244 (Issues' pen is 22: 0.2273) and round
+  ends' 0.08, which was GitHubDrive's pen of 63 (0.0794). The ends don't matter.
+  That the width isn't scaled is that branch's shadow, in a tile 0.234 of the size.
+- **A stroked `<circle>` is four curves**, one a quarter. usvg's path of one has more.
+- **An arc in a path's data is a curve for each quarter turn from where it
+  starts, then one for the rest**: 120 degrees are 90 and 30, not 60 and 60, nor
+  30 and 90.
+
+| Pixels over one level, Any | Before | After |
+|---|---|---|
+| probe: 16 rings whose dashes meet at the seam | 3327 | 167 |
+| probe: 25 dashed rings of radius 16 to 66 | 4586 | 64 |
+| probe: 25 open arcs with flat ends | 3164 | 49 |
+
+No document of the corpus changes: none has an arc over a quarter, and their
+pens' chords were those of the fits.
+
+The distance to the outline itself is needed only for the texels no seed reaches,
+and is now worked out for those alone: a disc's document takes 7 seconds in place of 38.
+
+Not established:
+
+- small paths used as clips are taken to be so by their rings' bounds;
+- a dash of 1.4 pixels that ends at the seam of a closed path, which Xcode starts a
+  pixel earlier (0.5 as the short ends above, 2.9 as it is);
+- the pen's width under a transform inside the SVG;
+- which layer has the texels just outside an upper one.
+
+## Ties in the normals' blur (2026-12-24)
+
+From the same recorded images of our probe document as the field's distances: the
+blur's input and output of each pass at 824, compared texel by texel. All but a
+few of the texels the rules above got wrong lay within 0.02 of a last place of
+half-way between two halves. They are common: beside a straight side the distance
+is an even slope, each pair of taps has the same sum, and an odd sum halved is a tie.
+
+- **A read between two texels rounds a tie away from zero.** A store takes the even
+  one. Of 1,280 texels of the first pass with one tap on a tie, rounding to even
+  misses 152, towards zero 304 and away from zero none; of 3,046 in the second,
+  136, 288 and none.
+- **The sum is added up in 32 bits, a pair of taps at a time from the middle out**,
+  each pair's sum multiplied and added in one step. With the weights a last place
+  or so from ours, all of the 12,364 near ties of the passes of 2.173 come out as
+  recorded. Added from the outside in, the best weights found leave 152 in 1,200
+  wrong; multiplied and added in two steps, 58.
+- **The table of seeds' lengths is read at 256ths of a texel** too.
+
+| Pass at 824 | Texels | Wrong before | After | With weights fitted to the pass |
+|---|---|---|---|---|
+| 3.5, across | 44,634 | 876 | 512 | 228 |
+| 3.5, down | 70,108 | 716 | 512 | 268 |
+| 2.173, across | 35,004 | 618 | 422 | 4 |
+| 2.173, down | 57,572 | 2,190 | 1,156 | 0 |
+
+The corpus's pixels more than a level off go from 7,190 to 6,623. Every document
+has fewer or as many in each appearance except AgentUI's Dark (64 to 68).
+
+Not established:
+
+- the weights' last places. Ours are the Gaussian's in doubles, rounded to 32 bits,
+  and for 2.173 the recorded ones are one, one, one and two or three away;
+- why 51 of the 475 odd sums in the passes of 3.5 go to the odd half. No weights
+  within the last places searched explain them in any order of adding four pairs.
+
+## What is worked out in halves (2026-12-24)
+
+Two sources. The first is the recorded images of our probe document used above, with
+the seeds, the flood and the distance replayed one at a time, each from Xcode's own
+image of the one before. The second is the Juicebox project's measurements of how the
+Mac's GPU rounds: small kernels of its own run through the public Metal API, their
+inputs and outputs. From it come how a read adds up its texels, `normalize` of a half
+vector and the blend into 8 bits. Each was kept only where our recorded images or the
+corpus agree. No shader of Apple's was read for either.
+
+Below, H rounds to a half and F to 32 bits.
+
+- **A read between texels of halves** drops what each texel times its weight has
+  below 2^(E - 17), E being the largest of their exponents (the texel's plus the
+  weight's), and rounds the sum to a half, a tie away from zero. It can show
+  only where the texels' signs differ.
+- **A read between texels of 8 bits** is to a sixteenth of a level, a tie up.
+- **The seeds' gradient is added up in halves**, a texel at a time, the middle
+  one first: -2 left, - top left, + 2 right, + top right, - bottom left, + bottom
+  right; and -2 top, - top left, - top right, + 2 bottom, + bottom left, + bottom
+  right. So the component along a straight side isn't quite zero, in a pattern
+  that gives the order away. The normal is H(g H(1 / sqrt(H(H(gx gx) + gy gy)))).
+  Of 6,164 recorded seeds 6,155 are exact, where 4,039 were.
+- **The flood adds nothing**: from the recorded seeds every texel is exact.
+- **The distance to a seed's edge** is along the gradient over its length in
+  floats, not along the seed's rounded normal.
+- **The field's red** is H(F(0.5 + F(d / S))), S its scale, exact on all of the
+  117,000 texels compared. The blur starts from H(F(0.5 + F(d / S)) - 0.5): all of
+  22,328 texels two or more from their seed, and 4,487 of 4,504 nearer.
+- **The field's normal** is of differences that are halves, 55,617 of 55,646 exact.
+- **An analytic shape's ramp** is t = H(t), H(H(t t) H(3 - 2 t)). A disc's
+  recorded edge has 1,762 of 2,348 texels exact, where it had 1,088. A stroked
+  circle or box is still in floats: with halves Issues' ring has about 100 more
+  pixels off, which says that its distance or width is not yet right.
+- **A layer of the shadow is blended** as H(t + H(d) H(1 - a)), into 8 bits.
+
+The corpus's pixels more than a level off, in all, go from 6,623 to 6,533 with the
+reads, the seeds and the blend, 6,247 with the field and 6,225 with the ramp.
+
+| Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 53 / 68 / 44 | 57 / 62 / 44 |
+| Applications | 182 / 181 / 164 | 164 / 163 / 147 |
+| GitHubDrive | 488 / 112 / 56 | 440 / 83 / 40 |
+| Images | 147 / 96 / 143 | 138 / 86 / 132 |
+| Issues | 119 / 99 / 149 | 114 / 98 / 156 |
+| Monitor | 175 / 168 / 175 | 175 / 167 / 162 |
+| Overcast | 156 / 294 / 99 | 146 / 310 / 93 |
+| Printer | 194 / 121 / 196 | 179 / 111 / 180 |
+| Shireworks | 128 / 116 / 94 | 114 / 108 / 84 |
+| USBImageImporter | 302 / 135 / 230 | 278 / 119 / 217 |
+| Visor | 166 / 161 / 106 | 164 / 161 / 106 |
+
+Not established:
+
+- the rest of the disc's edge. What is left acts like an edge up to 0.0002 of a
+  pixel away, by more than the last place allows and not by one shift; the
+  distance in 32 bits, in five systems of coordinates, doesn't explain it;
+- why a disc's field still differs from Xcode's most 5.5 to 6.5 pixels in. One level
+  of a mask's texel moves its seed by a place, and that a distance by a whole one.
+
+## Half covered seeds, and slivers in the mask (2026-12-24)
+
+From one probe document of our own: 64 small shapes over a square, 32 with a side at
+every 32nd of a pixel and 32 squares, each turned further than the last. Its image
+by Xcode was compared with ours texel by texel, and the texels off by most were
+sorted by the seed their distance is from.
+
+- **Beside a texel half covered, the distance is to the seed** (its vector's
+  length), not to the seed's edge, when the side is at the texel's centre or up to
+  about 0.0018 of a texel outside it: 128 of 255, not 127. The square turned by 45
+  degrees passes through texels' corners, so every texel along it is such a one,
+  and the next one out is 1 from its seed and 0.7071 from the side. Xcode has it
+  outside the square, which reaches less than 1. A bound of 0.0015 leaves the
+  corners of that square wrong and one of 0.002 spoils two of another's. Visor's
+  45 degree sides are the same case.
+- **A path that is an upright rectangle is one in the mask too**, with its ramp;
+  only the raster had it so.
+- **A sliver doesn't count in the mask.** Where a path covers less than a 384th of a
+  texel, or all but that, the mask has none or all of it, and the seed goes. Of
+  the texels whose seed's coverage rounds to 254 of 255, one of some 4,700 is over
+  two levels off below 0.9973, and 54 of 1,190 from 0.997315 to where ours rounds
+  up, 0.9977. The first is where the coverage as a half passes 1 - 1/384. For the
+  empty end 0.0026 is the best bound; 0.0025 and 0.0027 are worse. The raster
+  keeps its slivers. No other byte is rounded otherwise than to the nearest: a
+  bias of 0.03 of a level is already worse.
+
+| Probe, pixels over one level: Any / Dark | |
+|---|---|
+| before | 806 / 985 |
+| with half covered seeds | 702 / 877 |
+| and rectangles | 544 / 686 |
+| and slivers | 374 / 481 |
+
+| Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 57 / 62 / 44 | 51 / 57 / 41 |
+| GitHubDrive | 440 / 83 / 40 | 440 / 82 / 40 |
+| Images | 138 / 86 / 132 | 138 / 87 / 132 |
+| Shireworks | 114 / 108 / 84 | 115 / 110 / 84 |
+| Visor | 164 / 161 / 106 | 52 / 62 / 39 |
+
+The corpus goes from 6,225 to 5,657.
+
+Not established:
+
+- why the length is used there. Seeds a little inside their texel's centre aren't
+  affected, by 12 pixels of the corpus and the probe;
+- the bounds more closely than given.
+
+## Coloured shadows, and the spline's two reads (2026-12-24)
+
+From Xcode's images of the probes of
+[The shadow's tile read back](#the-shadows-tile-read-back-and-round-ended-curves-2026-12-23),
+one rectangle in several colours, and of our corpus. That a read between texels of
+8 bits is to a sixteenth of a level is from Juicebox's measurements of a Mac's GPU
+through Metal's public interface.
+
+- **A layer-colour shadow is drawn in two steps**, of its texel's alpha a and its
+  colour rgb, not times its alpha: with k = H(0.5 o) a, not yet rounded, q =
+  round(1024 F(k)) / 1024, and then H(H(c - q) + rgb H(k)), the product not rounded
+  before it is added. q from a k already a half leaves Overcast 166 pixels more than
+  a level off, where the unrounded one leaves 103.
+- **Its tile is an image of 8 bits, in Display P3, from the start**: each shape's
+  paint is converted, and blended into 255ths. A neutral shadow's is as it was.
+- **The B-spline is taken in two reads on each axis**, four in all. One is between
+  the texel before the nearest and the nearest, the other is the texel after alone.
+  With f of the way across the nearest,
+
+      s = H(1 - H(f^2 / 2))
+      p = (3/4 - (f - 1/2)^2) / s, to 256ths: how far on to the nearest
+      mix(after, H(read at p), s)
+
+  across, then down. Each read is to a sixteenth of a level, then a half. Down
+  before across is worse, as are sums in floats. Beside the red rectangle 92 pixels
+  are more than a level off so, and 257 or more with p over an s not rounded. With
+  that p itself a half there are 101, but 264 in GitHubDrive where this has 245.
+
+| Probe, pixels over one level | Before | After |
+|---|---|---|
+| red rectangle, whole opacity | 1217 | 92 |
+| purple rectangle, half opacity | 279 | 101 |
+
+| Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 51 / 57 / 41 | 35 / 56 / 38 |
+| Applications | 164 / 163 / 147 | 154 / 160 / 146 |
+| GitHubDrive | 440 / 82 / 40 | 245 / 78 / 40 |
+| Images | 138 / 87 / 132 | 112 / 82 / 129 |
+| Issues | 114 / 98 / 156 | 96 / 92 / 152 |
+| Monitor | 175 / 167 / 162 | 142 / 150 / 129 |
+| Overcast | 146 / 310 / 93 | 68 / 280 / 84 |
+| Printer | 179 / 111 / 180 | 151 / 105 / 165 |
+| Shireworks | 115 / 110 / 84 | 114 / 108 / 84 |
+| USBImageImporter | 278 / 119 / 217 | 252 / 117 / 213 |
+| Visor | 52 / 62 / 39 | 48 / 58 / 37 |
+
+The corpus goes from 5,657 pixels more than a level off to 4,976: 5,529 with the
+blend and its tile, 5,063 with the two reads, and the rest with s in halves.
+
+Not established: what is left beside the coloured rectangles, which lies where a
+stage is close to a tie.
