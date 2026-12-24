@@ -1235,7 +1235,8 @@ Not established:
   normals are still a blur fitted to them;
 - the right side of Printer's body, which covers 0.0025 more of its column than
   its path says, and whose neighbours are a step of the field nearer the edge;
-  every other side of that icon agrees.
+  every other side of that icon agrees. (Since established: "The field's mask"
+  below.)
 
 ## The field's distances and normals (2026-12-23)
 
@@ -1359,7 +1360,8 @@ fills gives nine.
 - **A stroke's curves have a tolerance a little under a fill's**: 0.2420 to
   0.2462 of a pixel in place of 0.25, 0.244 here. It gives this ring its ten
   chords, our probes' rings of radius 130.5 and 180 the 16 and 19 they had, and
-  this ring's shadow, in a tile 0.234 of the size, the five it had.
+  this ring's shadow, in a tile 0.234 of the size, the five it had. (Since
+  established: it goes by the pen's width, "Strokes' chords by the pen" below.)
 - **The path's own ends are square to the curve**, as without dashes: the dash
   the ring starts with is level, not turned by half a chord. With this no pixel
   about that end is more than a level off.
@@ -1378,3 +1380,101 @@ Not established:
 - where a dash crosses the seam of a closed path;
 - the tolerance of a stroke with neither dashes nor round ends: it is taken to be
   the same, and no document we have tells.
+
+## The field's mask, small paths and the shadow's layers (2026-12-24)
+
+Read from Xcode's flattened images of documents of our own: four discs whose
+layers start on even and odd pixels, 57 with cards, rings and dashes, of which 12
+are Printer's outline with one thing changed at a time and most of the others
+cards by the dozen at every fraction of a pixel and size, with the glass on and
+off. Each rule was
+found by drawing the shapes with the alternatives and keeping the one that
+leaves the pixels exact.
+
+- **A shadow's image is rounded after each layer.** The layers' tiles are drawn
+  one over the other into 8 bits; the sum was rounded once before.
+- **The mask the distance is flooded from is an image of its own**, drawn from
+  one texel outside the layer's raster on each side. The two by two quads an
+  analytic edge's ramp is measured over are so the other ones of the raster's:
+  with a layer that starts on an even pixel they start on odd ones.
+- **It keeps analytic shapes in 8 bits** and paths in halves.
+- **It is drawn as a rectangle of the layer's bounds**, itself an analytic shape.
+  Where the outermost side of a layer lies between pixels, that column's or row's
+  coverage is taken twice: a side at 0.3 of a pixel leaves 0.3 times
+  smoothstep(0.3), 0.065. An inner side at the same fraction, of a shape that
+  another in the layer reaches past, is drawn once. This is Printer's right side.
+- **A small path is measured at every pixel its edge touches.** The rule known
+  before, that an edge picks one pixel a row or a column and the others are full or
+  empty by their centres, is that of large paths. A path is small when the bounds
+  of its points, rounded out to whole pixels, take fewer than 16,384 of them:
+  129 by 127 is small, 128 by 128 and 128 by 127.5 aren't, nor 100 by 163.7. The
+  points include those off a curve, and the bounds are of the whole path: a small
+  dash in one path with a long bar is large. With this none of the pixels of six
+  documents of small cards and paths is more than a level off, where 417 to 1,968
+  were.
+
+| Pixels over one level, Any | Before | After |
+|---|---|---|
+| probe: card 740.3 wide, corners cut | 6614 | 9 |
+| probe: Printer's outline | 1073 | 74 |
+| probe: that a third of a pixel down | 2810 | 47 |
+| probe: that 0.27 to the right | 2597 | 42 |
+| probe: 96 cards, no glass | 1968 | 0 |
+| probe: 96 cards of other radii, no glass | 1610 | 0 |
+
+The corpus, in pixels more than one level off:
+
+| | Any | Dark | Tintable |
+|---|---|---|---|
+| AgentUI | 78 to 54 | 62 to 64 | 48 to 48 |
+| Applications | 441 to 201 | 404 to 188 | 347 to 184 |
+| GitHubDrive | 675 to 492 | 273 to 114 | 137 to 57 |
+| Images | 184 to 172 | 117 to 109 | 165 to 157 |
+| Issues | 544 to 127 | 502 to 100 | 506 to 154 |
+| Monitor | 499 to 180 | 479 to 168 | 460 to 179 |
+| Overcast | 447 to 162 | 828 to 303 | 462 to 107 |
+| Printer | 643 to 200 | 188 to 130 | 580 to 214 |
+| Shireworks | 262 to 170 | 201 to 135 | 182 to 125 |
+| USBImageImporter | 348 to 333 | 163 to 158 | 258 to 257 |
+| Visor | 195 to 185 | 191 to 184 | 142 to 125 |
+| VisorIsomer | 186 to 176 | 195 to 188 | 138 to 128 |
+
+Together it goes from 13,587 to 13,336 with the shadow's rule, 10,212 with the
+mask's quads and bits, 7,587 with its rectangle and 7,190 with small paths.
+
+### Strokes' chords by the pen, and arcs
+
+75 dashed rings and 25 open arcs of our own, glass off, each drawn with
+several numbers of chords and the number read off that leaves its pixels exact.
+
+- **A stroke's tolerance is 5 / w of a pixel, 0.25 at most**, w the pen's width in the
+  path's own units. Rings of radius 41.4 to 64.5 change their number at the
+  radii of 0.25 for pens of 4, 8 and 14; between 0.1656 and 0.1672 for one of 30
+  (5 / 30 is 0.1667); between 0.1311 and 0.1321 for one of 38 (0.1316). This
+  replaces both of the fits above: 0.244 (Issues' pen is 22: 0.2273) and round
+  ends' 0.08, which was GitHubDrive's pen of 63 (0.0794). The ends don't matter.
+  That the width isn't scaled is that branch's shadow, in a tile 0.234 of the size.
+- **A stroked `<circle>` is four curves**, one a quarter. usvg's path of one has more.
+- **An arc in a path's data is a curve for each quarter turn from where it
+  starts, then one for the rest**: 120 degrees are 90 and 30, not 60 and 60, nor
+  30 and 90.
+
+| Pixels over one level, Any | Before | After |
+|---|---|---|
+| probe: 16 rings whose dashes meet at the seam | 3327 | 167 |
+| probe: 25 dashed rings of radius 16 to 66 | 4586 | 64 |
+| probe: 25 open arcs with flat ends | 3164 | 49 |
+
+No document of the corpus changes: none has an arc over a quarter, and their
+pens' chords were those of the fits.
+
+The distance to the outline itself is needed only for the texels no seed reaches,
+and is now worked out for those alone: a disc's document takes 7 seconds in place of 38.
+
+Not established:
+
+- small paths used as clips are taken to be so by their rings' bounds;
+- a dash of 1.4 pixels that ends at the seam of a closed path, which Xcode starts a
+  pixel earlier (0.5 as the short ends above, 2.9 as it is);
+- the pen's width under a transform inside the SVG;
+- which layer has the texels just outside an upper one.

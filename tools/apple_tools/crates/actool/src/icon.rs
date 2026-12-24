@@ -1654,22 +1654,28 @@ impl Document {
         // A scaled layer gets one pixel more on each axis, placed about a centre half a pixel up and left (the 600-px disc
         // at 0.6, 0.8 and 1.2: rasters of 361, 481 and 721 px at 331..692 x 451..812, 271..752, 151..872; the body draw's
         // uniforms carry 512/361 and the centre 511.5); measured with content edges on whole pixels only.
-        let Some((x0, y0, x1, y1)) = crate::pathraster::extent(polys.iter()) else { return Ok(None) };
-        if x0 < 0.0 || y0 < 0.0 || x1 > CANVAS as f64 || y1 > CANVAS as f64 {
+        let rect = |polys: &[crate::pathraster::Polygon]| -> Option<(i32, i32, i32, i32)> {
+            let (x0, y0, x1, y1) = crate::pathraster::extent(polys.iter())?;
+            Some(if scaled {
+                let (w, h) = ((x1.ceil() - x0.floor()) as i32 + 1, (y1.ceil() - y0.floor()) as i32 + 1);
+                let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                let (ox, oy) = ((cx - w as f64 / 2.0).floor() as i32, (cy - h as f64 / 2.0).floor() as i32);
+                (ox, oy, ox + w, oy + h)
+            } else {
+                (x0.floor() as i32, y0.floor() as i32, x1.ceil() as i32, y1.ceil() as i32)
+            })
+        };
+        let Some((left, top, right, bottom)) = crate::pathraster::extent(polys.iter()) else { return Ok(None) };
+        if left < 0.0 || top < 0.0 || right > CANVAS as f64 || bottom > CANVAS as f64 {
             return Ok(None);
         }
-        let rows = (y0, y1 - y0);
-        let (x0, y0, x1, y1) = if scaled {
-            let (w, h) = ((x1.ceil() - x0.floor()) as i32 + 1, (y1.ceil() - y0.floor()) as i32 + 1);
-            let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-            let (ox, oy) = ((cx - w as f64 / 2.0).floor() as i32, (cy - h as f64 / 2.0).floor() as i32);
-            (ox, oy, ox + w, oy + h)
-        } else {
-            (x0.floor() as i32, y0.floor() as i32, x1.ceil() as i32, y1.ceil() as i32)
-        };
+        let rows = (top, bottom - top);
+        let Some((x0, y0, x1, y1)) = rect(&polys) else { return Ok(None) };
         if x0 < 0 || y0 < 0 || x1 > CANVAS as i32 || y1 > CANVAS as i32 {
             return Ok(None);
         }
+        // a layer's own raster's corner; a layer that draws nothing has no field either
+        let corners: Vec<_> = layers.iter().map(|l| rect(l).map_or((0, 0), |r| (r.0.max(0) as usize, r.1.max(0) as usize))).collect();
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         let size = CANVAS as usize;
         let flat = flat == Some(true);
@@ -1683,7 +1689,7 @@ impl Document {
             height: h,
             raster,
             // combined lighting lights the layers as one shape
-            field: if look.lighting == 2 { crate::derived::group_field(&shapes, size) } else { crate::derived::field(&shapes.concat(), size) },
+            field: if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners) } else { crate::derived::field(&shapes.concat(), size, (x0 as usize, y0 as usize)) },
             shadow: crate::derived::shadow(&tiles, size),
             // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
             colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&tiles, size)),

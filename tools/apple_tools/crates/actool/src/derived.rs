@@ -26,7 +26,7 @@
 
 use crate::colour::{half_to_f64, to_half};
 use crate::glass::{from_p3, h, partner, to_p3, FIELD_SCALE};
-use crate::pathraster::{inside, raster, Polygon};
+use crate::pathraster::{inside, mask, raster, Polygon};
 
 fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -122,7 +122,7 @@ const NEAR: f64 = 2.0;
 ///
 /// The distances are signed, + where at least half of the texel is covered. One of less than `NEAR` is to the seed's edge,
 /// along its normal, not to the seed's point.
-fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
+fn flood(alpha: &[f64], w: usize, exact: &dyn Fn(usize) -> (f64, f64)) -> Vec<Option<f64>> {
     let n = w as i64;
     let within = |x: i64, y: i64| (0..n).contains(&x) && (0..n).contains(&y);
     let at = |x: i64, y: i64| if within(x, y) { alpha[(y * n + x) as usize] } else { 0.0 };
@@ -147,7 +147,10 @@ fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
                 normals[i] = normal;
                 (h(-d * normal.0), h(-d * normal.1), i)
             } else {
-                (exact[i].0, exact[i].1, i)
+                {
+                    let v = exact(i);
+                    (v.0, v.1, i)
+                }
             });
         }
     }
@@ -231,26 +234,27 @@ fn relax(mut plane: Vec<f64>, w: usize, sigma: f64) -> Vec<f64> {
     plane
 }
 
-/// The distance field of the polygons for a canvas of `size` pixels: (size + 2)² RGBA16F texels.
-pub fn field(polys: &[Polygon], size: usize) -> Vec<u8> {
+/// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
+/// raster they are drawn in.
+pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> {
     let w = size + 2;
     let edges = outline(polys);
-    // the signed distance (+ inside) to the union's outline and the vector to the nearest point on it
-    let (mut distance, mut nearest_edge) = (Vec::with_capacity(w * w), Vec::with_capacity(w * w));
-    for ty in 0..w {
-        for tx in 0..w {
-            let (u, v) = (tx as f64 - 0.5, ty as f64 - 0.5);
-            let (l, q) = edges.iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
-            distance.push(if polys.iter().any(|p| inside(&p.rings, u, v, p.even_odd)) { l } else { -l });
-            nearest_edge.push((q.0 - u, q.1 - v));
-        }
-    }
-    // the distance is the flood's, from the coverage's own seeds
-    let solid: Vec<Polygon> = polys.iter().map(|p| Polygon { opacity: 1.0, gradient: None, ..p.clone() }).collect();
-    let mask: Vec<f64> = raster(&solid, (-1, -1, w, w), (0, 0)).chunks_exact(8).map(|t| half_to_f64(u16::from_le_bytes([t[6], t[7]]))).collect();
-    for (d, flooded) in distance.iter_mut().zip(flood(&mask, w, &nearest_edge)) {
-        *d = flooded.unwrap_or(*d);
-    }
+    // the signed distance (+ inside) of a texel to the union's outline, and the vector to the nearest point on it
+    let exact = |i: usize| {
+        let (u, v) = ((i % w) as f64 - 0.5, (i / w) as f64 - 0.5);
+        let (l, q) = edges.iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
+        (if polys.iter().any(|p| inside(&p.rings, u, v, p.even_odd)) { l } else { -l }, (q.0 - u, q.1 - v))
+    };
+    // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
+    // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner
+    let (a, b) = (origin.0 & 1, origin.1 & 1);
+    let mask: Vec<f64> = mask(polys, (-1 - a as i32, -1 - b as i32, w + a, w + b))
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| i % (w + a) >= a && i / (w + a) >= b)
+        .map(|(_, v)| v)
+        .collect();
+    let distance: Vec<f64> = flood(&mask, w, &|i| exact(i).1).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| exact(i).0)).collect();
     // the normals are the gradient of a blurred distance
     let smooth = relax(distance.iter().map(|d| h((d / FIELD_SCALE).clamp(-0.5, 0.5))).collect(), w, NORMAL_SIGMA * size as f64);
     let mut out = Vec::with_capacity(w * w * 8);
@@ -285,11 +289,11 @@ fn red(t: &[u8]) -> f64 {
 }
 
 /// The distance field of a group of glass layers' shapes (`pathraster::svg_shapes`; the lowest first): the lowest layer's
-/// own, and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
+/// own (`origins` the corners of their rasters), and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
 /// lower one's.
-pub fn group_field(shapes: &[Vec<Polygon>], size: usize) -> Vec<u8> {
-    let mut fields = shapes.iter().map(|s| field(s, size));
+pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)]) -> Vec<u8> {
+    let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o));
     let mut out = fields.next().expect("a group has layers");
     for own in fields {
         let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1.0 / FIELD_SCALE;
@@ -386,8 +390,9 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([
                 if rows.iter().all(|r| r.iter().all(|t| t[N - 1] == 0)) {
                     continue;
                 }
-                let t = std::array::from_fn(|c| rows.iter().zip(down).map(|(r, w)| w * r.iter().zip(across).map(|(t, w)| w * t[c] as f64).sum::<f64>()).sum::<f64>() / 255.0);
-                acc[y * size + x] = over(t, acc[y * size + x]);
+                let t: [f64; N] = std::array::from_fn(|c| rows.iter().zip(down).map(|(r, w)| w * r.iter().zip(across).map(|(t, w)| w * t[c] as f64).sum::<f64>()).sum::<f64>() / 255.0);
+                // a layer's is a half as it is read, and the image it is drawn into has 8 bits
+                acc[y * size + x] = over(t.map(crate::glass::h), acc[y * size + x]).map(|v| round(255.0 * v) as f64 / 255.0);
             }
         }
     }
@@ -411,7 +416,7 @@ mod tests {
     /// Two overlapping squares' outline is their union's, and one inside another leaves nothing.
     #[test]
     fn union_outline() {
-        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None, within: None };
+        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None };
         let length = |p: &[Polygon]| outline(p).iter().map(|(a, b)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()).sum::<f64>();
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(5.0, 5.0, 10.0)]) - 60.0).abs() < 1e-6);
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(2.0, 2.0, 5.0)]) - 40.0).abs() < 1e-6);
@@ -440,7 +445,7 @@ mod tests {
     fn whole_texels_seeds() {
         let inside = |alpha: f64| {
             let mask: Vec<f64> = (0..64).map(|i| [0.0, 0.0, 0.0, alpha, 1.0, 1.0, 1.0, 1.0][i % 8]).collect();
-            flood(&mask, 8, &[(0.0, 0.0); 64])[3 * 8 + 4].unwrap()
+            flood(&mask, 8, &|_| (0.0, 0.0))[3 * 8 + 4].unwrap()
         };
         assert_eq!(inside(0.0075), 0.468505859375);
         assert!((inside(0.043) - (1.0 - 0.4568)).abs() < 1e-3, "{}", inside(0.043));
@@ -451,7 +456,7 @@ mod tests {
     #[test]
     fn distances_to_a_diagonal() {
         let mask: Vec<f64> = (0..400i32).map(|i| match i % 20 + i / 20 - 20 { 0 => 0.8047, d if d > 0 => 1.0, _ => 0.0 }).collect();
-        let distances = flood(&mask, 20, &[(0.0, 0.0); 400]);
+        let distances = flood(&mask, 20, &|_| (0.0, 0.0));
         for (row, want) in [(-1, -0.441), (0, 0.267), (1, 0.973), (2, 1.680), (3, 2.490)] {
             let d = distances[(10 * 20 + 10 + row) as usize].unwrap();
             assert!((d - want).abs() < 2e-3, "{row}: {d}");
@@ -475,13 +480,13 @@ mod tests {
     /// two layers', where the upper one's reaches less than a pixel past its edge.
     #[test]
     fn square_fields() {
-        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, primitive: None, within: None }];
+        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None }];
         let at = |f: &[u8], x: usize, y: usize| {
             let o = ((y + 1) * 98 + x + 1) * 8;
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))
         };
         let distance = |t: [f64; 3]| (t[0] - 0.5) * FIELD_SCALE;
-        let one = field(&sq(16.0, 64.0), 96);
+        let one = field(&sq(16.0, 64.0), 96, (16, 16));
         let side = at(&one, 48, 20);
         assert!((distance(side) - 4.5).abs() < 0.15, "{side:?}");
         assert!((side[1] - 0.5).abs() < 0.01 && side[2] > 0.999, "{side:?}");
@@ -489,7 +494,7 @@ mod tests {
         let corner = at(&one, 24, 23);
         assert!(corner[1] > 0.52 && corner[2] > 0.9, "{corner:?}");
         assert_eq!(at(&one, 27, 22)[1..], [0.5, 1.0]);
-        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96);
+        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)]);
         assert!((distance(at(&two, 48, 39)) + 0.5).abs() < 0.11, "the pixel outside the upper square");
         assert_eq!(at(&two, 48, 38), at(&one, 48, 38));
     }
@@ -514,7 +519,7 @@ mod tests {
         let Ok(dir) = std::env::var("GLASS_DUMPS_VISOR") else { return };
         let polys = crate::pathraster::probe::visor();
         let (field_cap, shadow_cap) = (read(&dir, "pass034-"), read(&dir, "pass038-"));
-        let f = field(&polys, 1024);
+        let f = field(&polys, 1024, (204, 204));
         assert_eq!(f.len(), field_cap.len());
         // R inside the shape (captured R >= 0.5 - 3/409.6): exact or one half ulp
         let (mut inside_n, mut exact, mut within1) = (0, 0, 0);
