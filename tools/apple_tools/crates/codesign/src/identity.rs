@@ -10,7 +10,7 @@ use crate::requirement::{self, Expr};
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::traits::PublicKeyParts;
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use sha1::{Digest, Sha1};
 use x509_cert::der::{Decode, DecodePem, Encode};
 use x509_cert::Certificate;
@@ -29,7 +29,7 @@ pub enum Kind {
 }
 
 pub struct Identity {
-    pub key: RsaPrivateKey,
+    pub key: PrivateKey,
     /// DER certificates, the key's first, each issued by the next.
     pub chain: Vec<Vec<u8>>,
     /// The key's certificate's issuer Name and serial number, DER.
@@ -42,12 +42,10 @@ pub struct Identity {
 fn common_name(cert: &Certificate) -> Option<String> {
     // id-at-commonName, 2.5.4.3
     const CN: &str = "2.5.4.3";
-    for rdn in cert.tbs_certificate.subject.0.iter() {
-        for atv in rdn.0.iter() {
-            if atv.oid.to_string() == CN {
-                let bytes = atv.value.value();
-                return Some(String::from_utf8_lossy(bytes).into_owned());
-            }
+    for atv in cert.tbs_certificate().subject().iter() {
+        if atv.oid.to_string() == CN {
+            let bytes = atv.value.value();
+            return Some(String::from_utf8_lossy(bytes).into_owned());
         }
     }
     None
@@ -85,27 +83,27 @@ impl Identity {
     }
 
     pub fn from_pem(key_pem: &str, certs_pem: &str) -> Result<Identity, String> {
-        let key = RsaPrivateKey::from_pkcs8_pem(key_pem)
-            .or_else(|_| RsaPrivateKey::from_pkcs1_pem(key_pem))
+        let key = PrivateKey::from_pkcs8_pem(key_pem)
+            .or_else(|_| PrivateKey::from_pkcs1_pem(key_pem))
             .map_err(|e| format!("private key: {e} (only RSA keys are supported)"))?;
         let certs = pem_certificates(certs_pem)?;
-        let modulus = key.n().to_bytes_be();
+        let modulus = key.n().to_be_bytes_trimmed_vartime();
         // The key's own certificate: the one whose RSA public key is the key's.
         let leaf = certs
             .iter()
             .position(|c| {
-                let spki = c.tbs_certificate.subject_public_key_info.subject_public_key.raw_bytes();
-                rsa::pkcs1::RsaPublicKey::from_der(spki).map(|p| p.modulus.as_bytes() == modulus.as_slice()).unwrap_or(false)
+                let spki = c.tbs_certificate().subject_public_key_info().subject_public_key.raw_bytes();
+                rsa::pkcs1::RsaPublicKeyRef::from_der(spki).map(|p| p.modulus.as_bytes() == &modulus[..]).unwrap_or(false)
             })
             .ok_or("no certificate holds the private key's public key")?;
         // Follow issuers to a self-signed certificate.
         let mut chain = vec![leaf];
         loop {
             let last = &certs[*chain.last().unwrap()];
-            if last.tbs_certificate.issuer == last.tbs_certificate.subject {
+            if last.tbs_certificate().issuer() == last.tbs_certificate().subject() {
                 break;
             }
-            match certs.iter().position(|c| c.tbs_certificate.subject == last.tbs_certificate.issuer) {
+            match certs.iter().position(|c| c.tbs_certificate().subject() == last.tbs_certificate().issuer()) {
                 Some(i) if !chain.contains(&i) => chain.push(i),
                 _ => break,
             }
@@ -114,8 +112,8 @@ impl Identity {
         Ok(Identity {
             key,
             chain: chain.iter().map(|&i| der(&certs[i])).collect::<Result<_, _>>()?,
-            issuer: leaf_cert.tbs_certificate.issuer.to_der().map_err(|e| e.to_string())?,
-            serial: leaf_cert.tbs_certificate.serial_number.as_bytes().to_vec(),
+            issuer: leaf_cert.tbs_certificate().issuer().to_der().map_err(|e| e.to_string())?,
+            serial: leaf_cert.tbs_certificate().serial_number().as_bytes().to_vec(),
             common_name: common_name(leaf_cert).unwrap_or_default(),
         })
     }
@@ -139,13 +137,13 @@ impl Identity {
 
     fn has_extension(&self, index: usize, oid: &str) -> bool {
         self.certificate(index)
-            .and_then(|c| c.tbs_certificate.extensions)
-            .is_some_and(|exts| exts.iter().any(|e| e.extn_id.to_string() == oid))
+            .is_some_and(|c| c.tbs_certificate().extensions().is_some_and(|exts| exts.iter().any(|e| e.extn_id.to_string() == oid)))
     }
 
     fn subject_attribute(&self, index: usize, oid: &str) -> Option<String> {
         let cert = self.certificate(index)?;
-        cert.tbs_certificate.subject.0.iter().flat_map(|rdn| rdn.0.iter()).find(|atv| atv.oid.to_string() == oid).map(|atv| String::from_utf8_lossy(atv.value.value()).into_owned())
+        let attribute = cert.tbs_certificate().subject().iter().find(|atv| atv.oid.to_string() == oid);
+        attribute.map(|atv| String::from_utf8_lossy(atv.value.value()).into_owned())
     }
 
     /// Whether the chain ends in one of Apple's roots (organization "Apple Inc.").

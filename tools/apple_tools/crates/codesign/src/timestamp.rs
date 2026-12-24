@@ -123,7 +123,7 @@ fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
 /// A timestamp token for a signature value from the authority at `url`.
 pub fn timestamp(url: &str, signature: &[u8]) -> Result<Vec<u8>, String> {
     let mut nonce = [0u8; 8];
-    rsa::rand_core::RngCore::fill_bytes(&mut rsa::rand_core::OsRng, &mut nonce);
+    getrandom::fill(&mut nonce).map_err(|e| format!("a timestamp's nonce: {e}"))?;
     token(&post(url, &request(signature, &nonce))?)
 }
 
