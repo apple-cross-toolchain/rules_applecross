@@ -1338,18 +1338,26 @@ values at a formatting threshold, which it refuses.
 everything in it is of a kind measured against CoreGraphics' or Xcode's own
 drawing, and, for a PDF, when its page is one this actool writes again as
 CoreGraphics does ("Exact PDFs"). That is a rule about kinds, not a proof for
-each image: some kinds leave a rare pixel one level off (a byte of coverage),
-and an image holding one compiles strictly all the same. The rates measured:
+each image: a rare one may still have a pixel one level off (a byte of
+coverage), and compiles strictly all the same. An image with a pixel that hangs
+on where a row is cut, in a place where that isn't certain, is refused ("Fills"
+below). The rates measured, of those accepted:
 
 | Drawing | Pixels off by one |
 | --- | --- |
 | random edges, clipped wedges, rectangles | none |
-| random polygons | 1 to 4 of 430,000 to 510,000 edge pixels |
-| pentagons on a 1/8 px grid | 13 of 380,742 |
-| random cubics | 8, in 4,500 shapes |
-| quadratic curves | 3, in 15 SVGs at 1x and 2x |
-| strokes | 36 of 100,000 shapes have one |
-| symbols' glyphs, unclipped | 5 of 1,257,451 |
+| random triangles, polygons and rounded shapes | none of 160,000 |
+| polygons over the canvas' top or bottom | 1 of 180,000 |
+| curved shapes over the top or bottom | none of 6,000 |
+| curves exactly on the limit for halving them | none of 11,942 |
+| polygons on a coarse grid | 3 of 40,000 |
+| polygons folding back along nearly level or vertical edges | 24 of 80,000 |
+| strokes' outlines | 8 of 160,000 (836 refused) |
+| symbols' glyphs, unclipped | 5 of 1,257,451 pixels |
+
+Of a fresh set of random SVGs, compiled by Xcode 27.2, strict mode accepts 1,795
+(1,097 strokes, and 698 fills of lines and curves, many past the top or bottom),
+and all have Xcode's bytes. It refuses three more over a pixel in doubt.
 
 Of 18 asset catalogs from real apps, 4 of them with vector images or symbols,
 17 compile strictly: 16 to Xcode's bytes, and one to an order of its own of
@@ -1367,7 +1375,9 @@ the scan converter's:
 - strokes a pixel wide or less, strokes in PDFs, and strokes along curves
   outside the domain below;
 - shapes with a vertex beside the canvas (left or right of it, level with one
-  of its rows): about 1 in 200 edge pixels in such a row is a level off.
+  of its rows): about 1 in 100 such shapes has a pixel a level off;
+- shapes with a pixel that hangs on a cut in doubt ("Fills" below): 1 random
+  stroke in 200.
 
 How they are drawn:
 
@@ -1377,6 +1387,19 @@ How they are drawn:
   pixels back (the research is on the branch `coregraphics-fills-research`).
   Xcode draws the two kinds of file the same: a PDF and an SVG of one drawing
   give byte-identical bitmaps.
+  - Rows are cut at the vertices and where edges change places. Which of two
+    edges from one vertex comes first follows their order in the path, in
+    blocks of 39, 78, 156 and so on, the newest block first (a million
+    observations, with the places of the edges varied). Where three edges or
+    more all but meet, such a rule isn't certain: there the shape is drawn with
+    the cut and without it, and strict mode refuses it if a pixel differs.
+  - The canvas cuts each edge on its own, from its own ends, before they are
+    rounded to 1/4096 of a pixel.
+  - A curve is halved until its second differences are at most 1/15 of a
+    pixel, a limit found to 1e-9 of itself: with one decimal in an SVG's
+    numbers, curves exactly on it do occur.
+  - `crates/actool/data/fills.txt` holds 26 shapes that need these rules, with
+    CoreGraphics' coverage.
 - **Colour and compositing:** a grey or RGB colour becomes sRGB bytes as
   `floor(v · 255 + 0.5)`. Each fill composites over the bitmap per
   premultiplied channel as `c · a / 255` plus `d · (255 − a) / 255`, a its
@@ -1502,13 +1525,13 @@ CoreGraphics' own stroke in every case accepted.
 - **Coordinates:** a pixel's y is height · scale − y · scale, in that order,
   to the last bit, which the images picked: it decides where evenly spaced
   points are cut. How a transform rounds isn't known, so under one strict mode
-  refuses curves whose cuts hang on it.
+  refuses curves whose cuts hang on it. A stroke that its transform mirrors is
+  outlined before that and mirrored with its outline, which the images picked
+  too: outlined afterwards, 3 of 48 mirrored strokes had a pixel a level off.
 
-Of 772 random stroked SVGs that strict mode accepts (lines, arcs, quadratics
-and cubics, with every cap and join, some of them transformed), 765 compile to
-Xcode's bytes. The other seven have one pixel one level off at one scale of
-three: the scan converter's own misses (8 in 4,500 random cubic shapes, above),
-which it can't tell.
+Compared with Xcode's output, all 1,867 random stroked SVGs that strict mode
+accepts (arcs, quadratics and cubics, with every cap and join, some of them
+transformed) have its bytes.
 
 #### Storage
 
