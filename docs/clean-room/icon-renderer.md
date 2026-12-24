@@ -888,7 +888,8 @@ again: the filter's tables both ways, and
     h(h(0.213 r + 0.072 b) + 0.715 g)
 
 in halves, the weights halves too. Of the weights and orders tried it is the
-only one that gives all 256 greys. (The luma was taken of the encoded colour
+only one that gives all 256 greys. (Greys alone don't tell the weights: "The
+grey pass's weights and the body's alpha" below corrects them.) (The luma was taken of the encoded colour
 before, which is as good for a grey and wrong for a gradient's dither.)
 
 **A translucent texel** of colour c and alpha a, whole numbers, becomes
@@ -1056,7 +1057,8 @@ Not established:
   makes them: about ninety colours in ours come out a level off, whole, always
   where the luma is at the edge of a step of the filter's table and in both
   directions. No linear weights fit them all, nor do any of the orders of
-  rounding tried with the published weights;
+  rounding tried with the published weights (found since: "The grey pass's
+  weights and the body's alpha" below);
 - four of the eighty stops, saturated colours that Xcode clips to a smaller
   gamut, one channel of each off by about a tenth of a level;
 - the red of Storybook's dark automatic background, a level under in 6% of its
@@ -1302,3 +1304,43 @@ Not established:
   alike in distance and normal go both ways, and it costs Visor the faint light
   beside its 45 degree sides;
 - the number of taps of a pass between 1.04 and 2.06 texels wide.
+
+## The grey pass's weights and the body's alpha (2026-12-23)
+
+**Tintable's luma** weighs a colour by the luminance row of sRGB as ICC profiles
+have it, under D50: 0.2225, 0.7169 and 0.0606, each a half, added in the order
+the filter's own matrices are (green, red, blue, fused, each step a half). A
+grey is the same under any weights that add to one, so these are told by the
+dither's texels, whose channels differ by a level. Of 1460 triples seen on at
+least twenty pixels of our gradients of colours, all give Xcode's grey. With
+0.213, 0.715 and 0.072 some are a level off, such as (176, 177, 177), 176 in
+Xcode's. They were what was left unexplained in Tintable's gradients above.
+
+**The body weighs the raster's texel whole.** For the premultiplied texel p and
+the body's weight w, a half:
+
+    alpha = H(p.a w)
+    c = H(H(p.rgb w) + H(c H(1 - alpha)))
+
+The colour was divided by the alpha and multiplied again, with the weight and
+the alpha one factor: a level off along antialiased edges and in translucent
+layers.
+
+| Pixels over one level: Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 79 / 66 / 48 | 78 / 62 / 48 |
+| Applications | 442 / 404 / 557 | 441 / 404 / 347 |
+| GitHubDrive | 677 / 273 / 137 | 675 / 273 / 137 |
+| Images | 186 / 122 / 383 | 184 / 117 / 165 |
+| Issues | 1431 / 1262 / 1069 | 1379 / 1098 / 1062 |
+| Monitor | 501 / 481 / 2054 | 499 / 479 / 460 |
+| Overcast | 446 / 828 / 463 | 447 / 828 / 462 |
+| Playground, Tintable | 327 | 7 |
+| Printer | 644 / 188 / 581 | 643 / 188 / 580 |
+| Shireworks | 272 / 213 / 184 | 262 / 201 / 182 |
+| Storybook, Tintable | 119 | 7 |
+| USBImageImporter | 357 / 164 / 806 | 348 / 163 / 258 |
+| Visor | 196 / 195 / 142 | 195 / 191 / 142 |
+
+The corpus goes from 19,523 to 15,574. Our probes of greys, glass off, are exact
+in both appearances.

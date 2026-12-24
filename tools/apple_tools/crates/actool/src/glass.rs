@@ -87,14 +87,14 @@ pub fn from_p3(c: [f64; 3]) -> [f64; 3] {
 
 /// Tintable's pass over a layer's image, a texel in 255ths (premultiplied) to its grey: the luma of its colour, divided by its
 /// alpha, in linear light and encoded again, through the filter's tables, times its alpha, in 255ths. That image is then divided
-/// by its alpha and multiplied again in whole numbers, a reciprocal of 16 bits, which costs some translucent texels a level. All
-/// 256 opaque greys, all 127 whites and 5294 of 5317 translucent greys (docs/clean-room/icon-renderer.md).
+/// by its alpha and multiplied again in whole numbers, a reciprocal of 16 bits, which costs some translucent texels a level. Every
+/// texel of our probes of greys (docs/clean-room/icon-renderer.md).
 pub fn grey(c: [u8; 4]) -> u8 {
-    const W: [f64; 3] = [0.213, 0.715, 0.072];
     let whole = c[3].max(1) as u32;
     let a = h(whole as f64 / 255.0);
     let l = [c[0], c[1], c[2]].map(|v| look(&d::FILTER_B, h(h(v as f64 / 255.0) / a).min(1.0)));
-    let luma = h(h(h(h(W[0]) * l[0]) + h(h(W[2]) * l[2])) + h(h(W[1]) * l[1]));
+    // sRGB's luminance as ICC profiles have it, under D50
+    let luma = hdot([0.2225, 0.7169, 0.0606].map(to_half), l);
     let grey = (h(look(&d::FILTER_A, luma) * a) * 255.0).round() as u32;
     let divided = ((grey * 255 * (65536 / whole) + 32768) >> 16).min(255);
     ((divided * whole + 127) / 255) as u8
@@ -728,13 +728,13 @@ impl Glass<'_> {
                 }
             }
         } else if on_layer {
-            let cov = self.layer.px(x - lx, y - ly)[3];
-            if cov > 0.0 {
+            let p = self.layer.px(x - lx, y - ly);
+            if p[3] > 0.0 {
                 let dd = (rf - 0.5) * FIELD_SCALE;
-                let k = match self.body {
-                    BodyWeight::Measured => h(k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64) * edge_falloff(dd, 1.0 - 2.0 * bf) * cov),
+                let weight = match self.body {
+                    BodyWeight::Measured => k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64) * edge_falloff(dd, 1.0 - 2.0 * bf),
                     // a disabled group's body is opaque
-                    BodyWeight::Formula { translucency: 0.0, .. } => cov,
+                    BodyWeight::Formula { translucency: 0.0, .. } => 1.0,
                     BodyWeight::Formula { translucency, y0_doc, h_doc } => {
                         // the weight is smoothstep(y), y falling down the layer from 1 to 1 - v and, by its edge, from 1 - 0.8 v to
                         // 0.61: the shaders' mixes in half, exact on every interior row six of our documents' images pin
@@ -744,19 +744,17 @@ impl Glass<'_> {
                         // outside the edge the body turns opaque again over one pixel: k + (1 - k) |d|. The factor once fitted
                         // on a disc (1.17, 1.31 and 1.51 at its top, middle and bottom, a pixel out) is 1/k there, and a dark
                         // dot over a white card, where the factor fails by 12 levels, is exact on nearly every pixel with this
-                        h((k + (1.0 - k) * (-dd).clamp(0.0, 1.0)) * cov)
+                        h(k + (1.0 - k) * (-dd).clamp(0.0, 1.0))
                     }
                 };
-                // the body takes the layer raster's colour (white gives k itself); in Dark a light layer takes the fill colour
+                // the raster's texel, premultiplied, is weighted whole, its colour as its alpha; in Dark a light layer takes the
+                // fill colour
                 let colour = match (self.appearance, self.dark_takes_fill) {
-                    (Appearance::Dark, true) => self.stops,
-                    _ => {
-                        // the raster is premultiplied; the body uses the straight colour
-                        let p = self.layer.px(x - lx, y - ly);
-                        [p[0] / p[3], p[1] / p[3], p[2] / p[3]]
-                    }
+                    (Appearance::Dark, true) => self.stops.map(|v| h(h(v) * p[3])),
+                    _ => [p[0], p[1], p[2]],
                 };
-                c = [0, 1, 2].map(|j| h(h(k * h(colour[j])) + h(c[j] * h(1.0 - k))));
+                let one = h(1.0 - h(p[3] * weight));
+                c = [0, 1, 2].map(|j| h(h(colour[j] * weight) + h(c[j] * one)));
             }
         }
         if self.flat {
@@ -959,6 +957,10 @@ mod tests {
         // greys of an alpha, by what they come out as
         for (g, a, want) in [(169, 253, 170), (163, 253, 162), (172, 253, 173), (171, 253, 171), (210, 250, 211), (177, 222, 178), (179, 224, 178), (69, 128, 69)] {
             assert_eq!(grey([g, g, g, a]), want, "{g} {a}");
+        }
+        // unequal channels, where the weights of 0.213, 0.715 and 0.072 are a level off
+        for (c, want) in [([176, 177, 177], 176), ([182, 183, 182], 182), ([184, 185, 184], 185), ([166, 167, 167], 167), ([159, 160, 159], 160)] {
+            assert_eq!(grey([c[0], c[1], c[2], 255]), want, "{c:?}");
         }
         for (g, want) in [(212, 212), (225, 225), (226, 225)] {
             assert_eq!(grey([g, g, g, 255]), want);
