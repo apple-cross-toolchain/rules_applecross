@@ -121,9 +121,10 @@ pub fn signed_data(cd: &[u8], identity: &Identity, time: u64, timestamp_url: Opt
     // carries the same bytes under [0] IMPLICIT.
     let signed_attrs = set_of(0x31, attributes);
     let digest = Sha256::digest(&signed_attrs);
+    // blinded, so that its timing says nothing of the key; the signature is the same bytes either way
     let signature = identity
         .key
-        .sign(Pkcs1v15Sign::new::<Sha256>(), &digest)
+        .sign_with_rng(&mut getrandom::SysRng, Pkcs1v15Sign::new::<Sha256>(), &digest)
         .map_err(|e| format!("signing: {e}"))?;
     let mut implicit = signed_attrs.clone();
     implicit[0] = 0xa0;

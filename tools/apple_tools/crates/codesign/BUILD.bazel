@@ -8,6 +8,7 @@ rust_binary(
     deps = [
         "//crates/cf",
         "//crates/macho",
+        "@crates//:getrandom",
         "@crates//:regex",
         "@crates//:rsa",
         "@crates//:sha1",

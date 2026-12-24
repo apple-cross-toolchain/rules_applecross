@@ -1205,12 +1205,13 @@ cleaned the row named the stage.
   Rows of Visor's that had 250 to 490 pixels off have 2 to 4. The constants were
   fitted again: 25.79 and 25.81, 0.799 and 0.8005, 0.6095 and 0.6105 are all
   worse than 25.8, 0.8 and 0.61 (by 20% to 70% of the wrong pixels).
-- **The rims' light** in the shaders' order: the way through the band H(H(d -
+- **The rims' light**, in the order the images fit best, picked by the count of
+  exact pixels among some thirty orders: the way through the band H(H(d -
   start) / width); the angle's factor H(n.l H(1 / (1 - cut)) - H(cut / (1 -
   cut))); the light H(H(amplitude) H(H(H(ri ro) decay) angle)). The distance
-  itself stays a float (as a half, 47% more rim pixels are wrong). These were
-  picked by the count of exact pixels among some thirty orders. The first is
-  clear; the angle's gains 2% of the rims' wrong pixels and the product's less.
+  itself stays a float (as a half, 47% more rim pixels are wrong). The choice of
+  the first is clear; the angle's gains 2% of the rims' wrong pixels and the
+  product's less.
 
 | Pixels over one level: Any / Dark / Tintable | Before | After |
 |---|---|---|

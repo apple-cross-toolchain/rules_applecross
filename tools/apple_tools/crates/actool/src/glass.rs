@@ -36,7 +36,7 @@ pub fn dith(c: f64, n: u8, opacity: f64) -> f64 {
     h(c + h(f(h(n as f64 / 255.0) - 0.5) * k) * opacity)
 }
 
-/// The shaders' mix(a, b, t) in half: two fused steps, b t + (a - a t).
+/// mix(a, b, t) in half, by the order that fits Xcode's images: two fused steps, b t + (a - a t).
 pub fn mix(a: f64, b: f64, t: f64) -> f64 {
     h(h(a - a * t) + b * t)
 }
@@ -51,7 +51,7 @@ fn look(table: &[u16; 4096], v: f64) -> f64 {
     sign * half_to_f64(table[((bits & 0x7fff) >> 3) as usize])
 }
 
-/// A row of a half matrix times a vector as the shaders chain it: FMA in the order 1, 0, 2, each rounded to half.
+/// A row of a half matrix times a vector, in the order that fits Xcode's images: FMA in the order 1, 0, 2, each rounded to half.
 fn hdot(row: [u16; 3], v: [f64; 3]) -> f64 {
     let r = row.map(half_to_f64);
     let acc = h(r[1] * v[1]);
@@ -661,8 +661,8 @@ fn hairline_alpha(u: f64, v: f64) -> f64 {
 fn body_weight(translucency: f64, t: f64, rf: f64) -> f64 {
     let inside = mix(1.0, h(1.0 - translucency), t);
     let rim = mix(h(1.0 - 0.8 * translucency), h(0.61), t);
-    // the edge fades over 25.8 units: a mix from the rim's to the inside's, never the other way about, as the shaders' mix rounds
-    // differently (rows of Visor's 250 to 490 pixels off are exact with this)
+    // the edge fades over 25.8 units: a mix from the rim's to the inside's, never the other way about, which
+    // rounds differently: rows of Visor's 250 to 490 pixels off are exact with this
     let d = h(h(rf - 0.5) * FIELD_SCALE);
     let y = mix(rim, inside, clamp01(h(d / 25.8)));
     h(h(y * y) * h(3.0 - 2.0 * y))
@@ -685,8 +685,8 @@ impl Glass<'_> {
             Appearance::Any => match self.gradient {
                 None => [0, 1, 2].map(|j| dith(self.stops[j], n[j], 1.0)),
                 // the uniforms map the band (102.4 over 819.3 units, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
-                // light colour: the top stop to 70% down, or from 30% down to the bottom. With u and t halves and the
-                // shaders' mix, the fill beside the glyph is Xcode's at every pixel of eleven of our twelve documents
+                // light colour: the top stop to 70% down, or from 30% down to the bottom. With u and t halves and
+                // `mix`, the fill beside the glyph is Xcode's at every pixel of eleven of our twelve documents
                 Some((bottom, light)) => {
                     let u = h(((y as f64 + 0.5) * scale - 102.4) / 819.3);
                     let t = clamp01(h(h(1.4287109375) * u - if light { h(0.428466796875) } else { 0.0 }));
@@ -741,7 +741,7 @@ impl Glass<'_> {
                     BodyWeight::Formula { translucency: 0.0, .. } => 1.0,
                     BodyWeight::Formula { translucency, y0_doc, h_doc } => {
                         // the weight is smoothstep(y), y falling down the layer from 1 to 1 - v and, by its edge, from 1 - 0.8 v to
-                        // 0.61: the shaders' mixes in half, exact on every interior row six of our documents' images pin
+                        // 0.61: `mix` in half, exact on every interior row six of our documents' images pin
                         let fw = (s + 2) as f64 / 1024.0;
                         let t = h(f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw)));
                         let k = body_weight(translucency, t, rf);
