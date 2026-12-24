@@ -1351,7 +1351,7 @@ and an image holding one compiles strictly all the same. The rates measured:
 Of 18 asset catalogs from real apps, 4 of them with vector images or symbols,
 17 compile strictly: 16 to Xcode's bytes, and one to an order of its own of
 the kind `tools/xcode_equivalence.py` accepts. The one refused holds a linear
-gradient and strokes along curves outside the domain below.
+gradient with a pixel too close to call.
 
 Everything else is refused, and `--config=relax_actool_vector` accepts this
 actool's own drawing of it, by resvg (SVGs) and hayro (PDFs) where it isn't
@@ -1360,8 +1360,6 @@ the scan converter's:
 - gradients with a pixel too close to call ("Gradients" below), which is
   most of those between colours;
 - dashes, masks, text and images, and opacity and gradients in PDFs;
-- strokes along quadratic curves (CoreGraphics' outline of three of four
-  probes was another);
 - clips other than a rectangle over the whole view;
 - strokes a pixel wide or less, strokes in PDFs, and strokes along curves
   outside the domain below;
@@ -1471,14 +1469,30 @@ CoreGraphics' own stroke in every case accepted.
   round one, starting at (−√½, +√½) of the half width; for a square one, a
   square turned 45 degrees, starting at its left corner; for a butt one,
   nothing.
-- **Curves** are accepted where they are nearly circular arcs, since how
-  CoreGraphics divides others isn't established. Either the tangents' and
-  handles' ratios are at least 0.85, the handles' length within 0.15 of an
-  arc's, the turn at most 2.4 radians, the misfit at most 0.08, the handles at
-  least 0.1 px and the offset's not reversed; or the curve is all but exactly
-  an arc, of any radius. One pixel in about 175,000 is off up to a misfit of
-  0.06, 4 in 13,442 from there to 0.08, and none of 20,320 for exact arcs
-  with a stroke wider than their radius.
+- **Curves** are cut into pieces in four steps, found from the outlines the
+  public call returns for our own random curves (`d` is half the width):
+  1. If the control polygon's two turns aren't the same way, the curve is cut
+     where x″ and where y″ changes sign. The signs are those of the rounded
+     differences ((p2 − p1) − (p1 − p0)), so three points evenly spaced along
+     an axis are cut at whatever parameter the rounding gives.
+  2. A piece whose control polygon turns more than a right angle at either
+     corner is halved, until none does.
+  3. Each of those is fitted: ends on the exact offsets, and handles along the
+     curve's own with lengths linear in `d`. A handle whose cross product with
+     the curve's tangent at ½ is 1e-4 px² or less gets the point X = (8M −
+     P0 − P3)/6 instead, M being the offset middle.
+  4. A fitted piece is halved, four times at most, unless the true offset at
+     0.1, 0.3, 0.5, 0.7 and 0.9 is within 0.1 px of it. The search for the
+     nearest point starts at the same parameter, and takes an end of the piece
+     instead if that is nearer.
+
+  Strict mode accepts a curve when none of these decisions is near its limit,
+  the search can't have found another nearest point, no bend is tighter than
+  0.1 px (CoreGraphics puts runs of short lines around those), and an S-shaped
+  curve has no cusp in its offset. All 112,820 such of 300,000 random curves,
+  nearly straight ones and ones with missing handles among them, had
+  CoreGraphics' outline to 1e-5 px. A quadratic's outline is that of the cubic
+  it equals (6,000 of 6,000).
 
 #### Storage
 

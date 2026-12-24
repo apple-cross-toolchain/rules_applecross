@@ -447,8 +447,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             // Outlined as the SVG is, y down, which isn't the outline's mirror
             // image drawn y up.
             let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path), width, &paint.style);
-            // CoreGraphics strokes a quadratic otherwise (three of four probes).
-            out.1 &= sure && !path.iter().any(|e| matches!(e, Element::Quadratic(..)));
+            out.1 &= sure;
             Some(painted(source, mirrored(&outline), false, paint.stroke_opacity)?)
         }
         _ => None,
