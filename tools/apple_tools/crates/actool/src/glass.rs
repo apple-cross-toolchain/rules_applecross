@@ -648,6 +648,17 @@ fn hairline_alpha(u: f64, v: f64) -> f64 {
     }
 }
 
+/// The body's weight a share `t` down its layer where the field holds `rf`, inside the edge.
+fn body_weight(translucency: f64, t: f64, rf: f64) -> f64 {
+    let inside = mix(1.0, h(1.0 - translucency), t);
+    let rim = mix(h(1.0 - 0.8 * translucency), h(0.61), t);
+    // the edge fades over 25.8 units: a mix from the rim's to the inside's, never the other way about, as the shaders' mix rounds
+    // differently (rows of Visor's 250 to 490 pixels off are exact with this)
+    let d = h(h(rf - 0.5) * FIELD_SCALE);
+    let y = mix(rim, inside, clamp01(h(d / 25.8)));
+    h(h(y * y) * h(3.0 - 2.0 * y))
+}
+
 impl Glass<'_> {
     /// The composite at target pixel (x, y) of the canvas before the colour filter; None off the canvas.
     pub fn composite(&self, x: usize, y: usize) -> Option<[f64; 3]> {
@@ -726,16 +737,10 @@ impl Glass<'_> {
                     BodyWeight::Formula { translucency: 0.0, .. } => cov,
                     BodyWeight::Formula { translucency, y0_doc, h_doc } => {
                         // the weight is smoothstep(y), y falling down the layer from 1 to 1 - v and, by its edge, from 1 - 0.8 v to
-                        // 0.61: the shaders' mixes in half, exact on every interior row six of our documents' images pin, and
-                        // on 92% or more of four others'
+                        // 0.61: the shaders' mixes in half, exact on every interior row six of our documents' images pin
                         let fw = (s + 2) as f64 / 1024.0;
                         let t = h(f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw)));
-                        let inside = mix(1.0, h(1.0 - translucency), t);
-                        let rim = mix(h(1.0 - 0.8 * translucency), h(0.61), t);
-                        // the edge fades over 25.8 units
-                        let d = f(h(rf - 0.5) * FIELD_SCALE);
-                        let y = h(inside + clamp01(f(1.0 - d * h(1.0 / 25.8))) * h(rim - inside));
-                        let k = h(h(y * y) * h(3.0 - 2.0 * y));
+                        let k = body_weight(translucency, t, rf);
                         // outside the edge the body turns opaque again over one pixel: k + (1 - k) |d|. The factor once fitted
                         // on a disc (1.17, 1.31 and 1.51 at its top, middle and bottom, a pixel out) is 1/k there, and a dark
                         // dot over a white card, where the factor fails by 12 levels, is exact on nearly every pixel with this
@@ -799,9 +804,9 @@ impl Glass<'_> {
             for (i, (amp, cut)) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
                 let ro = clamp01(0.5 + 1.2 * (p.start + p.width - dpx) / wr);
-                let dec = h(1.0 - h(p.decay) * clamp01((dpx - p.start) / p.width));
-                let ang = clamp01((ndl - cut) / (1.0 - cut));
-                out[1 + i] = h(h(amp) * h(f(ri * ro * dec * ang)));
+                let dec = h(1.0 - h(p.decay) * clamp01(h(h(dpx - p.start) / p.width)));
+                let ang = clamp01(h(ndl * h(1.0 / (1.0 - cut)) - h(cut / (1.0 - cut))));
+                out[1 + i] = h(h(amp) * h(h(h(ri * ro) * dec) * ang));
             }
         }
         out
@@ -958,6 +963,13 @@ mod tests {
         for (g, want) in [(212, 212), (225, 225), (226, 225)] {
             assert_eq!(grey([g, g, g, 255]), want);
         }
+    }
+
+    /// The body's weight a pixel and a half above the lower side of a shape of Visor's (row 426), where mixing the other way about
+    /// gives 0.66650390625, and Xcode's image has 250 pixels against it.
+    #[test]
+    fn body_weights() {
+        assert_eq!(body_weight(0.35, 0.994140625, 0.50341796875), 0.666015625);
     }
 
     #[test]

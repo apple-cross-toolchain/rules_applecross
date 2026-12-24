@@ -594,8 +594,7 @@ no better. This is what rounds the rims at corners: Shireworks goes from
 
 **Distances inside** are the flood's from the coverage's own seeds. A full or
 empty texel has a seed only where the alpha steps by more than 31/32 along one
-axis; taking the length of the gradient instead gives empty texels beside a
-slanted edge a seed on the wrong side of it. Outside, the exact distance
+axis (since replaced by the gradient's size: see the last section). Outside, the exact distance
 scores better. (The seeds' lengths and the field's scale are in the last
 section.)
 
@@ -1181,3 +1180,56 @@ Not established:
   them off by less than a last place of the eased way;
 - Printer's Dark, whose body is still 96% exact where the others are 98 to 99%;
 - runs of rows in USBImageImporter's and Images' Tintable, all to one side.
+
+## Whole texels' seeds, and the body's edge (2026-12-23)
+
+What was left at body edges and rims was read along straight sides, where a
+whole row or column is off together: each was rendered again with the field, the
+body's weight or the rim's light moved by one last place, and the one that
+cleaned the row named the stage.
+
+- **A whole texel is seeded by the size of its gradient.** A full or an empty
+  texel beside an edge has a seed of its own where |g|^2 is over 15 (a straight
+  side leaving a whole step has 16), g the Sobel gradient of the alphas. In the
+  seeds recorded on 2026-12-07 the 671 seeds of such texels all have |g| / 4 of
+  0.96844 or more, with sqrt(15) / 4 = 0.96825, though its larger component goes
+  down to 0.716 in corners; the rule before took the step along one axis. Of the
+  thresholds tried on the images this is the best too.
+- **The body's edge is a mix from the rim's to the inside's**: y = mix(rim,
+  inside, clamp(H(d / 25.8))), d = H(H(R - 0.5) 409.6). It was written the other
+  way about, inside + (1 - d / 25.8)(rim - inside), which rounds differently.
+  Rows of Visor's that had 250 to 490 pixels off have 2 to 4. The constants were
+  fitted again: 25.79 and 25.81, 0.799 and 0.8005, 0.6095 and 0.6105 are all
+  worse than 25.8, 0.8 and 0.61 (by 20% to 70% of the wrong pixels).
+- **The rims' light** in the shaders' order: the way through the band H(H(d -
+  start) / width); the angle's factor H(n.l H(1 / (1 - cut)) - H(cut / (1 -
+  cut))); the light H(H(amplitude) H(H(H(ri ro) decay) angle)). The distance
+  itself stays a float (as a half, 47% more rim pixels are wrong). These were
+  picked by the count of exact pixels among some thirty orders. The first is
+  clear; the angle's gains 2% of the rims' wrong pixels and the product's less.
+
+| Pixels over one level: Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 479 / 480 / 575 | 370 / 361 / 361 |
+| Applications | 752 / 703 / 801 | 636 / 570 / 684 |
+| GitHubDrive | 870 / 399 / 195 | 807 / 318 / 175 |
+| Images | 414 / 555 / 751 | 320 / 323 / 600 |
+| Issues | 1717 / 1585 / 1282 | 1555 / 1391 / 1124 |
+| Monitor | 754 / 647 / 2235 | 557 / 524 / 2116 |
+| Overcast | 595 / 974 / 769 | 533 / 897 / 600 |
+| Printer | 1340 / 416 / 1211 | 852 / 257 / 757 |
+| Shireworks | 1007 / 1043 / 841 | 728 / 689 / 568 |
+| USBImageImporter | 859 / 749 / 1190 | 618 / 438 / 1018 |
+| Visor | 598 / 638 / 437 | 270 / 296 / 237 |
+
+Playground and Storybook have no glass and are unchanged. The corpus goes from
+35,323 to 26,513.
+
+Not established:
+
+- the rims along curved and slanted sides, where 4 to 8% of the pixels are off
+  by a level against 1 to 4% along straight ones (Printer's Dark aside): the
+  normals are still a blur fitted to them;
+- the right side of Printer's body, which covers 0.0025 more of its column than
+  its path says, and whose neighbours are a step of the field nearer the edge;
+  every other side of that icon agrees.

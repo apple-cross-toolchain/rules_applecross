@@ -114,8 +114,8 @@ fn seed_distance(slope: f64, alpha: f64) -> f64 {
 
 /// The jump flood's distance to the edge at each texel of a w x w mask of alphas, None where it found no seed. A partly
 /// covered texel's seed is the point of a straight edge that would leave its alpha, along the Sobel gradient of the
-/// alphas; a full or an empty texel has one where the alpha steps by more than 31/32 across it along an axis. The vectors
-/// are halves at every step. `exact` gives the vector to the outline for a texel whose gradient is zero.
+/// alphas; a full or an empty texel has one where the square of that gradient is over 15 of the 16 a straight side can have.
+/// The vectors are halves at every step. `exact` gives the vector to the outline for a texel whose gradient is zero.
 fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
     let n = w as i64;
     let within = |x: i64, y: i64| (0..n).contains(&x) && (0..n).contains(&y);
@@ -125,13 +125,12 @@ fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
         for x in 0..n {
             let i = (y * n + x) as usize;
             let a = alpha[i];
-            let step = (at(x + 1, y) - at(x - 1, y)).abs().max((at(x, y + 1) - at(x, y - 1)).abs());
-            if !(a > 0.0 && a < 1.0 || step > 31.0 / 32.0) {
-                continue;
-            }
             let row = |y: i64| at(x - 1, y) + 2.0 * at(x, y) + at(x + 1, y);
             let column = |x: i64| at(x, y - 1) + 2.0 * at(x, y) + at(x, y + 1);
             let (gx, gy) = (column(x + 1) - column(x - 1), row(y + 1) - row(y - 1));
+            if !(a > 0.0 && a < 1.0 || gx * gx + gy * gy > 15.0) {
+                continue;
+            }
             let g = gx.hypot(gy);
             seeds[i] = Some(if g > 0.0 {
                 let normal = (h(gx / g), h(gy / g));
@@ -391,6 +390,17 @@ mod tests {
         for (alpha, length) in [(0.34961, -0.15027), (0.64990, 0.14978), (0.78320, 0.28296), (0.21692, -0.28271), (1.0, 0.468506), (0.0, -0.468506)] {
             assert!((seed_distance(0.0, alpha) - length).abs() < 1e-5, "{alpha}: {}", seed_distance(0.0, alpha));
         }
+    }
+
+    /// A whole texel beside a side has a seed of its own while the side leaves next to nothing of the next one covered.
+    #[test]
+    fn whole_texels_seeds() {
+        let inside = |alpha: f64| {
+            let mask: Vec<f64> = (0..64).map(|i| [0.0, 0.0, 0.0, alpha, 1.0, 1.0, 1.0, 1.0][i % 8]).collect();
+            flood(&mask, 8, &[(0.0, 0.0); 64])[3 * 8 + 4].unwrap()
+        };
+        assert_eq!(inside(0.0075), 0.468505859375);
+        assert!((inside(0.043) - (1.0 - 0.4568)).abs() < 1e-3, "{}", inside(0.043));
     }
 
     /// A square's field: distances inside from the coverage, normals straight at a side's middle and rounded near a corner; and
