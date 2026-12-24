@@ -4,7 +4,7 @@ module(
 )
 
 bazel_dep(name = "bazel_features", version = "1.51.0")
-bazel_dep(name = "apple_support", version = "2.11.0")
+bazel_dep(name = "apple_support", version = "2.13.0")
 
 apple_support_toolchain_env = use_repo_rule("@apple_support//toolchain:toolchain_env.bzl", "toolchain_env")
 
@@ -31,7 +31,7 @@ single_version_override(
 )
 
 bazel_dep(name = "rules_swift", version = "4.2.2")
-bazel_dep(name = "rules_cc", version = "0.2.26")
+bazel_dep(name = "rules_cc", version = "0.2.29")
 bazel_dep(name = "rules_python", version = "1.8.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.0")
 bazel_dep(name = "llvm", version = "0.8.25")
