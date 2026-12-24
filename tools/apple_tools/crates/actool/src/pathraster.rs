@@ -235,7 +235,13 @@ impl Primitive {
             _ => (at(x | 1, y) - at(x & !1, y)).abs() + (at(x, y | 1) - at(x, y & !1)).abs(),
         };
         let t = if width > 0.0 { (d / width + 0.5).clamp(0.0, 1.0) } else { (d > 0.0) as u8 as f64 };
-        t * t * (3.0 - 2.0 * t)
+        if self.pen.is_none() || matches!(self.shape, Shape::Lines { .. }) {
+            // the ramp is worked out in halves
+            let t = h(t);
+            h(h(t * t) * h(3.0 - 2.0 * t))
+        } else {
+            t * t * (3.0 - 2.0 * t)
+        }
     }
 }
 
@@ -1553,6 +1559,15 @@ mod tests {
         assert!(disc.len() > 40 && disc.iter().all(whole), "{disc:?}");
         assert!(small.len() > 40 && small.iter().all(whole), "{small:?}");
         assert!(large.iter().filter(|a| !whole(a)).count() > 100);
+    }
+
+    /// A side's ramp is worked out in halves: 0.3 along it is a half's last place over 0.216's nearest.
+    #[test]
+    fn a_ramp_in_halves() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect x="4" y="4" width="16.3" height="20"/></svg>"#;
+        let primitive = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap()[0].primitive.clone().unwrap();
+        assert_eq!(primitive.coverage(20, 10, (0, 0)), 0.216064453125);
+        assert_eq!(h(0.3 * 0.3 * (3.0 - 0.6)), 0.2159423828125);
     }
 
     /// A path's sides between pixels are masked twice where they are its bounds, and once where another path reaches further.

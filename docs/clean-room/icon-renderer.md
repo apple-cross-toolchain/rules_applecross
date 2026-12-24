@@ -1279,8 +1279,9 @@ width, drawn across and then down:
 | 824 | 3.5 | 1473 of 1502 / 1495 of 1509 |
 | 824 | 2.173 | 1493 of 1518 / 1482 of 1513 |
 
-**The normal** is the central difference of that, over its length, in floats:
-H(0.5 + 0.5 n), 5900 of 5924 exact.
+**The normal** is the central difference of that, over its length:
+H(0.5 + 0.5 n), 5900 of 5924 exact in floats. [Which steps are halves](#what-is-worked-out-in-halves-2026-12-24)
+leaves fewer.
 
 | Pixels over one level: Any / Dark / Tintable | Before | After |
 |---|---|---|
@@ -1515,3 +1516,64 @@ Not established:
   and for 2.173 the recorded ones are one, one, one and two or three away;
 - why 51 of the 475 odd sums in the passes of 3.5 go to the odd half. No weights
   within the last places searched explain them in any order of adding four pairs.
+
+## What is worked out in halves (2026-12-24)
+
+Two sources. The first is the recorded images of our probe document used above, with
+the seeds, the flood and the distance replayed one at a time, each from Xcode's own
+image of the one before. The second is the Juicebox project's measurements of how the
+Mac's GPU rounds: small kernels of its own run through the public Metal API, their
+inputs and outputs. From it come how a read adds up its texels, `normalize` of a half
+vector and the blend into 8 bits. Each was kept only where our recorded images or the
+corpus agree. No shader of Apple's was read for either.
+
+Below, H rounds to a half and F to 32 bits.
+
+- **A read between texels of halves** drops what each texel times its weight has
+  below 2^(E - 17), E being the largest of their exponents (the texel's plus the
+  weight's), and rounds the sum to a half, a tie away from zero. It can show
+  only where the texels' signs differ.
+- **A read between texels of 8 bits** is to a sixteenth of a level, a tie up.
+- **The seeds' gradient is added up in halves**, a texel at a time, the middle
+  one first: -2 left, - top left, + 2 right, + top right, - bottom left, + bottom
+  right; and -2 top, - top left, - top right, + 2 bottom, + bottom left, + bottom
+  right. So the component along a straight side isn't quite zero, in a pattern
+  that gives the order away. The normal is H(g H(1 / sqrt(H(H(gx gx) + gy gy)))).
+  Of 6,164 recorded seeds 6,155 are exact, where 4,039 were.
+- **The flood adds nothing**: from the recorded seeds every texel is exact.
+- **The distance to a seed's edge** is along the gradient over its length in
+  floats, not along the seed's rounded normal.
+- **The field's red** is H(F(0.5 + F(d / S))), S its scale, exact on all of the
+  117,000 texels compared. The blur starts from H(F(0.5 + F(d / S)) - 0.5): all of
+  22,328 texels two or more from their seed, and 4,487 of 4,504 nearer.
+- **The field's normal** is of differences that are halves, 55,617 of 55,646 exact.
+- **An analytic shape's ramp** is t = H(t), H(H(t t) H(3 - 2 t)). A disc's
+  recorded edge has 1,762 of 2,348 texels exact, where it had 1,088. A stroked
+  circle or box is still in floats: with halves Issues' ring has about 100 more
+  pixels off, which says that its distance or width is not yet right.
+- **A layer of the shadow is blended** as H(t + H(d) H(1 - a)), into 8 bits.
+
+The corpus's pixels more than a level off, in all, go from 6,623 to 6,533 with the
+reads, the seeds and the blend, 6,247 with the field and 6,225 with the ramp.
+
+| Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 53 / 68 / 44 | 57 / 62 / 44 |
+| Applications | 182 / 181 / 164 | 164 / 163 / 147 |
+| GitHubDrive | 488 / 112 / 56 | 440 / 83 / 40 |
+| Images | 147 / 96 / 143 | 138 / 86 / 132 |
+| Issues | 119 / 99 / 149 | 114 / 98 / 156 |
+| Monitor | 175 / 168 / 175 | 175 / 167 / 162 |
+| Overcast | 156 / 294 / 99 | 146 / 310 / 93 |
+| Printer | 194 / 121 / 196 | 179 / 111 / 180 |
+| Shireworks | 128 / 116 / 94 | 114 / 108 / 84 |
+| USBImageImporter | 302 / 135 / 230 | 278 / 119 / 217 |
+| Visor | 166 / 161 / 106 | 164 / 161 / 106 |
+
+Not established:
+
+- the rest of the disc's edge. What is left acts like an edge up to 0.0002 of a
+  pixel away, by more than the last place allows and not by one shift; the
+  distance in 32 bits, in five systems of coordinates, doesn't explain it;
+- why a disc's field still differs from Xcode's most 5.5 to 6.5 pixels in. One level
+  of a mask's texel moves its seed by a place, and that a distance by a whole one.

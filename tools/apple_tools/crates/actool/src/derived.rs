@@ -106,6 +106,22 @@ fn fetch(v: f64) -> f64 {
     if twin.abs() > near.abs() && h(twin) == twin { twin } else { near }
 }
 
+/// What a read between texels of bytes gives: their weighted sum `v` to the nearest sixteenth of a byte, a tie up.
+fn between_bytes(v: f64) -> f64 {
+    (v * 16.0 + 0.5).floor() / 4080.0
+}
+
+/// What a read between texels of halves gives, from each texel and its weight.
+fn between<const N: usize>(texels: [(f64, f64); N]) -> f64 {
+    let place = |v: f64| if v == 0.0 { i32::MIN / 2 } else { v.abs().log2().floor() as i32 };
+    let least = texels.iter().map(|(t, w)| place(*t) + place(*w)).max().unwrap();
+    if least < -100 {
+        return 0.0;
+    }
+    let unit = 2f64.powi(least - 17);
+    fetch(texels.iter().map(|(t, w)| (t * w / unit).trunc()).sum::<f64>() * unit)
+}
+
 /// `edge_distance` as the seeds read it: from a table of 16 x 16 halves over the slope and the alpha, bilinearly, its outer
 /// texels' centres (1/32 and 31/32) the least and the most of either. The table is read by 256ths of a texel.
 fn seed_distance(slope: f64, alpha: f64) -> f64 {
@@ -116,12 +132,21 @@ fn seed_distance(slope: f64, alpha: f64) -> f64 {
         (p as usize, (p as usize + 1).min(15), (p.fract() * 256.0).round() / 256.0)
     };
     let ((j, k, y), (i, l, x)) = (place(slope), place(alpha));
-    let row = |r: &[f64; 16]| r[i] * (1.0 - x) + r[l] * x;
-    fetch(row(&TABLE[j]) * (1.0 - y) + row(&TABLE[k]) * y)
+    between([(TABLE[j][i], (1.0 - x) * (1.0 - y)), (TABLE[j][l], x * (1.0 - y)), (TABLE[k][i], (1.0 - x) * y), (TABLE[k][l], x * y)])
 }
 
 /// The length under which a texel's distance is to its seed's edge, not to its seed.
 const NEAR: f64 = 2.0;
+
+/// The Sobel gradient of the texels about one, each sum kept in a half as it is added up. The order is read off seeds of straight
+/// sides, whose components along the side aren't quite zero.
+fn sobel(at: impl Fn(i64, i64) -> f64) -> (f64, f64) {
+    let sum = |order: [(i64, i64, f64); 6]| order.iter().fold(0.0, |sum, &(x, y, k)| h(sum + k * at(x, y)));
+    (
+        sum([(-1, 0, -2.0), (-1, -1, -1.0), (1, 0, 2.0), (1, -1, 1.0), (-1, 1, -1.0), (1, 1, 1.0)]),
+        sum([(0, -1, -2.0), (-1, -1, -1.0), (1, -1, -1.0), (0, 1, 2.0), (-1, 1, 1.0), (1, 1, 1.0)]),
+    )
+}
 
 /// The jump flood's distance to the edge at each texel of a w x w mask of alphas, None where it found no seed. A partly
 /// covered texel's seed is the point of a straight edge that would leave its alpha, along the Sobel gradient of the
@@ -141,24 +166,22 @@ fn flood(alpha: &[f64], w: usize, exact: &dyn Fn(usize) -> (f64, f64)) -> Vec<Op
         for x in 0..n {
             let i = (y * n + x) as usize;
             let a = alpha[i];
-            let row = |y: i64| at(x - 1, y) + 2.0 * at(x, y) + at(x + 1, y);
-            let column = |x: i64| at(x, y - 1) + 2.0 * at(x, y) + at(x, y + 1);
-            let (gx, gy) = (column(x + 1) - column(x - 1), row(y + 1) - row(y - 1));
-            if !(a > 0.0 && a < 1.0 || gx * gx + gy * gy > 15.0) {
+            let (gx, gy) = sobel(|dx, dy| at(x + dx, y + dy));
+            let square = h(h(gx * gx) + gy * gy);
+            if !(a > 0.0 && a < 1.0 || square > 15.0) {
                 continue;
             }
-            let g = gx.hypot(gy);
-            seeds[i] = Some(if g > 0.0 {
-                let normal = (h(gx / g), h(gy / g));
+            seeds[i] = Some(if square > 0.0 {
+                let over = h(1.0 / square.sqrt());
+                let normal = (h(gx * over), h(gy * over));
                 let (u, v) = (normal.0.abs().max(normal.1.abs()), normal.0.abs().min(normal.1.abs()));
-                let d = seed_distance(v / u, a);
-                normals[i] = normal;
+                let d = seed_distance(h(v / u), a);
+                // the distance's own normal isn't rounded
+                normals[i] = (gx / gx.hypot(gy), gy / gx.hypot(gy));
                 (h(-d * normal.0), h(-d * normal.1), i)
             } else {
-                {
-                    let v = exact(i);
-                    (v.0, v.1, i)
-                }
+                let v = exact(i);
+                (v.0, v.1, i)
             });
         }
     }
@@ -237,7 +260,7 @@ fn relax(mut plane: Vec<f64>, w: usize, sigma: f64) -> Vec<f64> {
                 let i = if step == 1 { o % w } else { o / w };
                 let back = |k: usize| plane[o - k.min(i) * step];
                 let on = |k: usize| plane[o + k.min(w - 1 - i) * step];
-                let tap = |a: f64, b: f64, t: f64| fetch(a + (b - a) * t);
+                let tap = |a: f64, b: f64, t: f64| between([(a, 1.0 - t), (b, t)]);
                 h(taps.iter().fold(0.0, |sum, &(k, t, weight)| f(sum + weight * f(tap(back(k), back(k + 1), t) + tap(on(k), on(k + 1), t)))))
             })
             .collect();
@@ -267,15 +290,16 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> 
         .collect();
     let distance: Vec<f64> = flood(&mask, w, &|i| exact(i).1).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| exact(i).0)).collect();
     // the normals are the gradient of a blurred distance
-    let smooth = relax(distance.iter().map(|d| h((d / FIELD_SCALE).clamp(-0.5, 0.5))).collect(), w, NORMAL_SIGMA * size as f64);
+    let red = |d: f64| f(0.5 + f(d / FIELD_SCALE)).clamp(0.0, 1.0);
+    let smooth = relax(distance.iter().map(|d| h(red(*d) - 0.5)).collect(), w, NORMAL_SIGMA * size as f64);
     let mut out = Vec::with_capacity(w * w * 8);
     for ty in 0..w {
         for tx in 0..w {
             let at = |x: usize, y: usize| smooth[y.min(w - 1) * w + x.min(w - 1)];
-            let (gx, gy) = (at(tx + 1, ty) - at(tx.saturating_sub(1), ty), at(tx, ty + 1) - at(tx, ty.saturating_sub(1)));
+            let (gx, gy) = (h(at(tx + 1, ty) - at(tx.saturating_sub(1), ty)), h(at(tx, ty + 1) - at(tx, ty.saturating_sub(1))));
             let g = gx.hypot(gy);
-            let (nx, ny) = if g > 0.0 { (-gx / g, -gy / g) } else { (0.0, 0.0) };
-            for c in [h((0.5 + distance[ty * w + tx] / FIELD_SCALE).clamp(0.0, 1.0)), h(0.5 - nx / 2.0), h(0.5 - ny / 2.0), 0.0] {
+            let part = |v: f64| if g > 0.0 { h(f(0.5 + 0.5 * f(v * f(1.0 / g)))) } else { 0.5 };
+            for c in [h(red(distance[ty * w + tx])), part(gx), part(gy), 0.0] {
                 out.extend_from_slice(&to_half(c).to_le_bytes());
             }
         }
@@ -368,7 +392,7 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([
                 let o = y * n + x;
                 out[o] = std::array::from_fn(|c| {
                     // a tap is read between two texels, by 256ths, into a half
-                    let tap = |near: usize, far: usize, f: f64| crate::glass::h((t[near][c] as f64 * (1.0 - f) + t[far][c] as f64 * f) / 255.0);
+                    let tap = |near: usize, far: usize, f: f64| h(between_bytes(t[near][c] as f64 * (1.0 - f) + t[far][c] as f64 * f));
                     let sum: f64 = SHADOW_TAPS.iter().map(|(at, w)| {
                         let (i, f) = (*at as usize, (at.fract() * 256.0).round() / 256.0);
                         w * (tap(o + i * step, o + (i + 1) * step, f) + tap(o - i * step, o - (i + 1) * step, f))
@@ -403,16 +427,12 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([
                 }
                 let t: [f64; N] = std::array::from_fn(|c| rows.iter().zip(down).map(|(r, w)| w * r.iter().zip(across).map(|(t, w)| w * t[c] as f64).sum::<f64>()).sum::<f64>() / 255.0);
                 // a layer's is a half as it is read, and the image it is drawn into has 8 bits
-                acc[y * size + x] = over(t.map(crate::glass::h), acc[y * size + x]).map(|v| round(255.0 * v) as f64 / 255.0);
+                let (t, d) = (t.map(h), acc[y * size + x]);
+                acc[y * size + x] = std::array::from_fn(|c| round(255.0 * h(t[c] + h(d[c]) * h(1.0 - t[N - 1]))) as f64 / 255.0);
             }
         }
     }
     acc.iter().map(|t| t.map(|v| round(255.0 * v))).collect()
-}
-
-/// Premultiplied source-over, alpha last.
-fn over<const N: usize>(top: [f64; N], under: [f64; N]) -> [f64; N] {
-    std::array::from_fn(|c| top[c] + under[c] * (1.0 - top[N - 1]))
 }
 
 #[cfg(test)]
@@ -450,6 +470,27 @@ mod tests {
         assert_eq!([0.5, 1.5, -0.5, -1.5].map(|n: f64| fetch(n.signum() + n * place)), [1.0 + place, 1.0 + 2.0 * place, -1.0 - place, -1.0 - 2.0 * place]);
         assert_eq!([0.5, 1.5].map(|n| h(1.0 + n * place)), [1.0, 1.0 + 2.0 * place]);
         assert_eq!([0.4, 0.6, 1.0].map(|n| fetch(1.0 + n * place)), [1.0, 1.0 + place, 1.0 + place]);
+    }
+
+    /// Between texels of halves each one's part loses what lies past a half's last places at the larger part's size, which shows
+    /// where their signs differ; between bytes the sum is kept to a sixteenth of one.
+    #[test]
+    fn parts_of_a_read() {
+        let (a, b) = (1025.0 / 2048.0, -1025.0 / 262144.0);
+        assert_eq!(between([(a, 0.75), (b, 0.25)]), 1534.0 / 4096.0);
+        assert_eq!(fetch(a * 0.75 + b * 0.25), 1533.0 / 4096.0);
+        assert_eq!(between([(0.0, 0.5), (0.0, 0.5)]), 0.0);
+        assert_eq!([100.0, 100.03, 100.03125].map(|v: f64| between_bytes(v) * 4080.0), [1600.0, 1600.0, 1601.0]);
+    }
+
+    /// Along an upright side the gradient's sum isn't quite zero, as the halves it is added up in lose a place on the way; a level
+    /// one's is.
+    #[test]
+    fn gradients_in_halves() {
+        let alpha = h(0.9);
+        let side = |x: i64| [0.0, alpha, 1.0][(x + 1) as usize];
+        assert_eq!(sobel(|x, _| side(x)), (4.0, -1.0 / 1024.0));
+        assert_eq!(sobel(|_, y| side(y)), (0.0, 4.0));
     }
 
     /// Seeds' lengths beside sides along an axis, as Xcode's of our squares: a half's last place short of 0.5 - a.
