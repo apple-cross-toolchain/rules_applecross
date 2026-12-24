@@ -87,14 +87,14 @@ pub fn from_p3(c: [f64; 3]) -> [f64; 3] {
 
 /// Tintable's pass over a layer's image, a texel in 255ths (premultiplied) to its grey: the luma of its colour, divided by its
 /// alpha, in linear light and encoded again, through the filter's tables, times its alpha, in 255ths. That image is then divided
-/// by its alpha and multiplied again in whole numbers, a reciprocal of 16 bits, which costs some translucent texels a level. All
-/// 256 opaque greys, all 127 whites and 5294 of 5317 translucent greys (docs/clean-room/icon-renderer.md).
+/// by its alpha and multiplied again in whole numbers, a reciprocal of 16 bits, which costs some translucent texels a level. Every
+/// texel of our probes of greys (docs/clean-room/icon-renderer.md).
 pub fn grey(c: [u8; 4]) -> u8 {
-    const W: [f64; 3] = [0.213, 0.715, 0.072];
     let whole = c[3].max(1) as u32;
     let a = h(whole as f64 / 255.0);
     let l = [c[0], c[1], c[2]].map(|v| look(&d::FILTER_B, h(h(v as f64 / 255.0) / a).min(1.0)));
-    let luma = h(h(h(h(W[0]) * l[0]) + h(h(W[2]) * l[2])) + h(h(W[1]) * l[1]));
+    // sRGB's luminance as ICC profiles have it, under D50
+    let luma = hdot([0.2225, 0.7169, 0.0606].map(to_half), l);
     let grey = (h(look(&d::FILTER_A, luma) * a) * 255.0).round() as u32;
     let divided = ((grey * 255 * (65536 / whole) + 32768) >> 16).min(255);
     ((divided * whole + 127) / 255) as u8
@@ -522,6 +522,15 @@ pub enum Appearance {
     Tintable,
 }
 
+/// A colour with a layer-colour shadow's texel over it, its colour not times its alpha. The alpha is taken away as a neutral
+/// shadow's is, by 1024ths, and the colour given back, times the alpha's share and added in one step: a white layer's shadow
+/// (Overcast) is what the first step rounds off.
+fn cast(c: [f64; 3], t: [f64; 4], opacity: f64) -> [f64; 3] {
+    let share = h(0.5 * opacity) * t[3];
+    let q = (f(share) * 1024.0).round_ties_even() / 1024.0;
+    [0, 1, 2].map(|j| h(h(c[j] - q) + t[j] * h(share)))
+}
+
 /// The inputs of the one-layer glass composite of one canvas.
 #[derive(Clone)]
 pub struct Glass<'a> {
@@ -543,8 +552,8 @@ pub struct Glass<'a> {
     pub field: Field<'a>,
     /// The shadow mask, R8, S x S (unread at opacity 0).
     pub shadow: &'a [u8],
-    /// A layer-colour shadow's premultiplied RGBA texels, S x S, drawn instead of `shadow`: c - 0.5 o (a - rgb), the same
-    /// darkening a neutral shadow makes with black at 0.1 o (white casts none).
+    /// A layer-colour shadow's RGBA texels, S x S, the colour not times its alpha, drawn instead of `shadow`:
+    /// c - 0.5 o a (1 - rgb), the same darkening a neutral shadow makes with black at 0.1 o (white casts none).
     pub colour_shadow: Option<&'a [[f64; 4]]>,
     /// The fill's CPU stop colour (an automatic gradient's top stop).
     pub stops: [f64; 3],
@@ -648,6 +657,17 @@ fn hairline_alpha(u: f64, v: f64) -> f64 {
     }
 }
 
+/// The body's weight a share `t` down its layer where the field holds `rf`, inside the edge.
+fn body_weight(translucency: f64, t: f64, rf: f64) -> f64 {
+    let inside = mix(1.0, h(1.0 - translucency), t);
+    let rim = mix(h(1.0 - 0.8 * translucency), h(0.61), t);
+    // the edge fades over 25.8 units: a mix from the rim's to the inside's, never the other way about, as the shaders' mix rounds
+    // differently (rows of Visor's 250 to 490 pixels off are exact with this)
+    let d = h(h(rf - 0.5) * FIELD_SCALE);
+    let y = mix(rim, inside, clamp01(h(d / 25.8)));
+    h(h(y * y) * h(3.0 - 2.0 * y))
+}
+
 impl Glass<'_> {
     /// The composite at target pixel (x, y) of the canvas before the colour filter; None off the canvas.
     pub fn composite(&self, x: usize, y: usize) -> Option<[f64; 3]> {
@@ -693,12 +713,7 @@ impl Glass<'_> {
         };
         // shadow: plain subtraction of q from the R8 texel, no clamp
         if let Some(t) = self.colour_shadow {
-            // its alpha is taken away as a neutral shadow's is, by 1024ths, and its colour given back: a white layer's shadow
-            // (Overcast) is what the first step rounds off
-            let t = t[y * s + x].map(h);
-            let k = h(0.5 * self.shadow_opacity);
-            let q = (f(k * t[3]) * 1024.0).round_ties_even() / 1024.0;
-            c = [0, 1, 2].map(|j| h(h(c[j] - q) + h(k * t[j])));
+            c = cast(c, t[y * s + x], self.shadow_opacity);
         } else if self.shadow_opacity > 0.0 {
             let a = self.shadow[y * s + x] as f64;
             let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round_ties_even() / 1024.0;
@@ -717,41 +732,33 @@ impl Glass<'_> {
                 }
             }
         } else if on_layer {
-            let cov = self.layer.px(x - lx, y - ly)[3];
-            if cov > 0.0 {
+            let p = self.layer.px(x - lx, y - ly);
+            if p[3] > 0.0 {
                 let dd = (rf - 0.5) * FIELD_SCALE;
-                let k = match self.body {
-                    BodyWeight::Measured => h(k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64) * edge_falloff(dd, 1.0 - 2.0 * bf) * cov),
+                let weight = match self.body {
+                    BodyWeight::Measured => k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64) * edge_falloff(dd, 1.0 - 2.0 * bf),
                     // a disabled group's body is opaque
-                    BodyWeight::Formula { translucency: 0.0, .. } => cov,
+                    BodyWeight::Formula { translucency: 0.0, .. } => 1.0,
                     BodyWeight::Formula { translucency, y0_doc, h_doc } => {
                         // the weight is smoothstep(y), y falling down the layer from 1 to 1 - v and, by its edge, from 1 - 0.8 v to
-                        // 0.61: the shaders' mixes in half, exact on every interior row six of our documents' images pin, and
-                        // on 92% or more of four others'
+                        // 0.61: the shaders' mixes in half, exact on every interior row six of our documents' images pin
                         let fw = (s + 2) as f64 / 1024.0;
                         let t = h(f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw)));
-                        let inside = mix(1.0, h(1.0 - translucency), t);
-                        let rim = mix(h(1.0 - 0.8 * translucency), h(0.61), t);
-                        // the edge fades over 25.8 units
-                        let d = f(h(rf - 0.5) * FIELD_SCALE);
-                        let y = h(inside + clamp01(f(1.0 - d * h(1.0 / 25.8))) * h(rim - inside));
-                        let k = h(h(y * y) * h(3.0 - 2.0 * y));
+                        let k = body_weight(translucency, t, rf);
                         // outside the edge the body turns opaque again over one pixel: k + (1 - k) |d|. The factor once fitted
                         // on a disc (1.17, 1.31 and 1.51 at its top, middle and bottom, a pixel out) is 1/k there, and a dark
                         // dot over a white card, where the factor fails by 12 levels, is exact on nearly every pixel with this
-                        h((k + (1.0 - k) * (-dd).clamp(0.0, 1.0)) * cov)
+                        h(k + (1.0 - k) * (-dd).clamp(0.0, 1.0))
                     }
                 };
-                // the body takes the layer raster's colour (white gives k itself); in Dark a light layer takes the fill colour
+                // the raster's texel, premultiplied, is weighted whole, its colour as its alpha; in Dark a light layer takes the
+                // fill colour
                 let colour = match (self.appearance, self.dark_takes_fill) {
-                    (Appearance::Dark, true) => self.stops,
-                    _ => {
-                        // the raster is premultiplied; the body uses the straight colour
-                        let p = self.layer.px(x - lx, y - ly);
-                        [p[0] / p[3], p[1] / p[3], p[2] / p[3]]
-                    }
+                    (Appearance::Dark, true) => self.stops.map(|v| h(h(v) * p[3])),
+                    _ => [p[0], p[1], p[2]],
                 };
-                c = [0, 1, 2].map(|j| h(h(k * h(colour[j])) + h(c[j] * h(1.0 - k))));
+                let one = h(1.0 - h(p[3] * weight));
+                c = [0, 1, 2].map(|j| h(h(colour[j] * weight) + h(c[j] * one)));
             }
         }
         if self.flat {
@@ -799,9 +806,9 @@ impl Glass<'_> {
             for (i, (amp, cut)) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
                 let ro = clamp01(0.5 + 1.2 * (p.start + p.width - dpx) / wr);
-                let dec = h(1.0 - h(p.decay) * clamp01((dpx - p.start) / p.width));
-                let ang = clamp01((ndl - cut) / (1.0 - cut));
-                out[1 + i] = h(h(amp) * h(f(ri * ro * dec * ang)));
+                let dec = h(1.0 - h(p.decay) * clamp01(h(h(dpx - p.start) / p.width)));
+                let ang = clamp01(h(ndl * h(1.0 / (1.0 - cut)) - h(cut / (1.0 - cut))));
+                out[1 + i] = h(h(amp) * h(h(h(ri * ro) * dec) * ang));
             }
         }
         out
@@ -955,9 +962,29 @@ mod tests {
         for (g, a, want) in [(169, 253, 170), (163, 253, 162), (172, 253, 173), (171, 253, 171), (210, 250, 211), (177, 222, 178), (179, 224, 178), (69, 128, 69)] {
             assert_eq!(grey([g, g, g, a]), want, "{g} {a}");
         }
+        // unequal channels, where the weights of 0.213, 0.715 and 0.072 are a level off
+        for (c, want) in [([176, 177, 177], 176), ([182, 183, 182], 182), ([184, 185, 184], 185), ([166, 167, 167], 167), ([159, 160, 159], 160)] {
+            assert_eq!(grey([c[0], c[1], c[2], 255]), want, "{c:?}");
+        }
         for (g, want) in [(212, 212), (225, 225), (226, 225)] {
             assert_eq!(grey([g, g, g, 255]), want);
         }
+    }
+
+    /// The body's weight a pixel and a half above the lower side of a shape of Visor's (row 426), where mixing the other way about
+    /// gives 0.66650390625, and Xcode's image has 250 pixels against it.
+    #[test]
+    fn body_weights() {
+        assert_eq!(body_weight(0.35, 0.994140625, 0.50341796875), 0.666015625);
+    }
+
+    /// A white layer's shadow is only what the 1024ths round off, either way, and a red one's leaves the red.
+    #[test]
+    fn coloured_shadows() {
+        let grey = 0.25;
+        let over = |colour: [f64; 3], a: f64| cast([grey; 3], [colour[0], colour[1], colour[2], h(a / 255.0)], 0.4).map(|v| (v - grey) * 8192.0);
+        assert_eq!([40.0, 41.0, 42.0].map(|a| over([1.0; 3], a)[0]), [0.0, -1.0, -2.0]);
+        assert_eq!(over([1.0, 0.0, 0.0], 40.0), [0.0, -256.0, -256.0]);
     }
 
     #[test]
@@ -1120,7 +1147,7 @@ mod tests {
         assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
-        let (field, shadow) = (crate::derived::field(&polys, 1024), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))), 1024));
+        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204)), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))), 1024));
         let g = Glass { field: Field::Derived(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
