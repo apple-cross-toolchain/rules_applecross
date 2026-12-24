@@ -112,15 +112,23 @@ fn seed_distance(slope: f64, alpha: f64) -> f64 {
     h(row(&TABLE[j]) * (1.0 - y) + row(&TABLE[k]) * y)
 }
 
+/// The length under which a texel's distance is to its seed's edge, not to its seed.
+const NEAR: f64 = 2.0;
+
 /// The jump flood's distance to the edge at each texel of a w x w mask of alphas, None where it found no seed. A partly
 /// covered texel's seed is the point of a straight edge that would leave its alpha, along the Sobel gradient of the
 /// alphas; a full or an empty texel has one where the square of that gradient is over 15 of the 16 a straight side can have.
 /// The vectors are halves at every step. `exact` gives the vector to the outline for a texel whose gradient is zero.
+///
+/// The distances are signed, + where at least half of the texel is covered. One of less than `NEAR` is to the seed's edge,
+/// along its normal, not to the seed's point.
 fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
     let n = w as i64;
     let within = |x: i64, y: i64| (0..n).contains(&x) && (0..n).contains(&y);
     let at = |x: i64, y: i64| if within(x, y) { alpha[(y * n + x) as usize] } else { 0.0 };
-    let mut seeds: Vec<Option<(f64, f64)>> = vec![None; w * w];
+    // each texel's vector to its nearest seed, and that seed's texel
+    let mut seeds: Vec<Option<(f64, f64, usize)>> = vec![None; w * w];
+    let mut normals = vec![(0.0, 0.0); w * w];
     for y in 0..n {
         for x in 0..n {
             let i = (y * n + x) as usize;
@@ -136,9 +144,10 @@ fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
                 let normal = (h(gx / g), h(gy / g));
                 let (u, v) = (normal.0.abs().max(normal.1.abs()), normal.0.abs().min(normal.1.abs()));
                 let d = seed_distance(v / u, a);
-                (h(-d * normal.0), h(-d * normal.1))
+                normals[i] = normal;
+                (h(-d * normal.0), h(-d * normal.1), i)
             } else {
-                exact[i]
+                (exact[i].0, exact[i].1, i)
             });
         }
     }
@@ -146,44 +155,80 @@ fn flood(alpha: &[f64], w: usize, exact: &[(f64, f64)]) -> Vec<Option<f64>> {
         let from = seeds.clone();
         for y in 0..n {
             for x in 0..n {
-                let mut best: Option<(f64, (f64, f64))> = None;
+                let mut best: Option<(f64, (f64, f64, usize))> = None;
                 for (dx, dy) in (-1..=1).flat_map(|j| (-1..=1).map(move |i| (i * step, j * step))) {
                     if !within(x + dx, y + dy) {
                         continue;
                     }
                     let Some(v) = from[((y + dy) * n + x + dx) as usize] else { continue };
-                    let c = (v.0 + dx as f64, v.1 + dy as f64);
+                    let c = (v.0 + dx as f64, v.1 + dy as f64, v.2);
                     let l = c.0 * c.0 + c.1 * c.1;
                     if best.is_none_or(|b| l < b.0) {
                         best = Some((l, c));
                     }
                 }
-                seeds[(y * n + x) as usize] = best.map(|(_, v)| (h(v.0), h(v.1)));
+                seeds[(y * n + x) as usize] = best.map(|(_, v)| (h(v.0), h(v.1), v.2));
             }
         }
     }
-    seeds.iter().map(|s| s.map(|v| v.0.hypot(v.1))).collect()
+    let distance = |(x, y, seed): (f64, f64, usize), alpha: f64| {
+        let (l, n) = (x.hypot(y), normals[seed]);
+        if l < NEAR && n != (0.0, 0.0) {
+            -(x * n.0 + y * n.1)
+        } else if alpha >= 0.5 {
+            l
+        } else {
+            -l
+        }
+    };
+    seeds.iter().zip(alpha).map(|(s, a)| s.map(|v| distance(v, *a))).collect()
 }
 
-/// The standard deviation of the blur the normals are taken from, in texels.
-const NORMAL_SIGMA: f64 = 4.5;
+/// The Gaussian the normals' distance is blurred with, to the canvas's size, and the widest one pass takes, in texels.
+const NORMAL_SIGMA: f64 = 0.005;
+const PASS_SIGMA: f64 = 3.5;
 
-/// A Gaussian blur of a w x w plane, its border repeated.
-fn blur(plane: Vec<f64>, w: usize, sigma: f64) -> Vec<f64> {
-    let r = (4.0 * sigma).ceil() as i64;
-    let taps: Vec<f64> = (-r..=r).map(|i| (-(i * i) as f64 / (2.0 * sigma * sigma)).exp()).collect();
-    let total: f64 = taps.iter().sum();
-    let pass = |from: Vec<f64>, stride: usize, across: usize| {
-        let mut out = vec![0.0; w * w];
-        for line in 0..w {
-            for i in 0..w as i64 {
-                let tap = |k: i64| from[line * across + (i + k).clamp(0, w as i64 - 1) as usize * stride];
-                out[line * across + i as usize * stride] = (-r..=r).map(|k| taps[(k + r) as usize] * tap(k)).sum::<f64>() / total;
-            }
-        }
-        out
-    };
-    pass(pass(plane, 1, w), w, 1)
+/// The blur's passes, two at most: the widest there is, then what is left of the variance.
+fn passes(sigma: f64) -> Vec<f64> {
+    let left = sigma * sigma - PASS_SIGMA * PASS_SIGMA;
+    if left > 0.0 {
+        vec![PASS_SIGMA, left.sqrt().min(PASS_SIGMA)]
+    } else {
+        vec![sigma]
+    }
+}
+
+/// A pass's taps on each side of a texel: the texel each is read from, how far on to the next, by 256ths, and its weight. Each
+/// is two texels of the Gaussian, the first half of the texel itself and its neighbour; the first also takes what the others
+/// leave of the half.
+fn taps(sigma: f64) -> Vec<(usize, f64, f64)> {
+    let g = |k: usize| (-((k * k) as f64) / (2.0 * sigma * sigma)).exp() / (sigma * (2.0 * std::f64::consts::PI).sqrt());
+    let pairs = (1.5 * sigma).ceil().min(4.0) as usize;
+    let mut out: Vec<(usize, f64, f64)> = (0..pairs)
+        .map(|p| {
+            let (near, far) = (if p == 0 { 0.5 * g(0) } else { g(2 * p) }, g(2 * p + 1));
+            (2 * p, (256.0 * far / (near + far)).round() / 256.0, near + far)
+        })
+        .collect();
+    out[0].2 = 0.5 - out[1..].iter().map(|t| t.2).sum::<f64>();
+    out
+}
+
+/// The distance the normals are taken from: a w x w plane of halves blurred across, then down, by each of the passes, its border
+/// repeated. A tap is read into a half, and so is their sum.
+fn relax(mut plane: Vec<f64>, w: usize, sigma: f64) -> Vec<f64> {
+    for (taps, step) in passes(sigma).into_iter().map(taps).flat_map(|t| [(t.clone(), 1), (t, w)]) {
+        plane = (0..w * w)
+            .map(|o| {
+                let i = if step == 1 { o % w } else { o / w };
+                let back = |k: usize| plane[o - k.min(i) * step];
+                let on = |k: usize| plane[o + k.min(w - 1 - i) * step];
+                let tap = |a: f64, b: f64, f: f64| h(a + (b - a) * f);
+                h(taps.iter().map(|&(k, f, weight)| weight * (tap(back(k), back(k + 1), f) + tap(on(k), on(k + 1), f))).sum())
+            })
+            .collect();
+    }
+    plane
 }
 
 /// The distance field of the polygons for a canvas of `size` pixels: (size + 2)² RGBA16F texels.
@@ -200,23 +245,21 @@ pub fn field(polys: &[Polygon], size: usize) -> Vec<u8> {
             nearest_edge.push((q.0 - u, q.1 - v));
         }
     }
-    // inside, the distance is the flood's, from the coverage's own seeds
+    // the distance is the flood's, from the coverage's own seeds
     let solid: Vec<Polygon> = polys.iter().map(|p| Polygon { opacity: 1.0, gradient: None, ..p.clone() }).collect();
     let mask: Vec<f64> = raster(&solid, (-1, -1, w, w), (0, 0)).chunks_exact(8).map(|t| half_to_f64(u16::from_le_bytes([t[6], t[7]]))).collect();
-    for ((d, flooded), a) in distance.iter_mut().zip(flood(&mask, w, &nearest_edge)).zip(&mask) {
-        if let Some(l) = flooded.filter(|_| *a >= 0.5) {
-            *d = l;
-        }
+    for (d, flooded) in distance.iter_mut().zip(flood(&mask, w, &nearest_edge)) {
+        *d = flooded.unwrap_or(*d);
     }
     // the normals are the gradient of a blurred distance
-    let smooth = blur(distance.iter().map(|d| d.clamp(-205.0, 205.0)).collect(), w, NORMAL_SIGMA);
+    let smooth = relax(distance.iter().map(|d| h((d / FIELD_SCALE).clamp(-0.5, 0.5))).collect(), w, NORMAL_SIGMA * size as f64);
     let mut out = Vec::with_capacity(w * w * 8);
     for ty in 0..w {
         for tx in 0..w {
             let at = |x: usize, y: usize| smooth[y.min(w - 1) * w + x.min(w - 1)];
             let (gx, gy) = (at(tx + 1, ty) - at(tx.saturating_sub(1), ty), at(tx, ty + 1) - at(tx, ty.saturating_sub(1)));
             let g = gx.hypot(gy);
-            let (nx, ny) = if g > 1e-9 { (-gx / g, -gy / g) } else { (0.0, 0.0) };
+            let (nx, ny) = if g > 0.0 { (-gx / g, -gy / g) } else { (0.0, 0.0) };
             for c in [h((0.5 + distance[ty * w + tx] / FIELD_SCALE).clamp(0.0, 1.0)), h(0.5 - nx / 2.0), h(0.5 - ny / 2.0), 0.0] {
                 out.extend_from_slice(&to_half(c).to_le_bytes());
             }
@@ -403,6 +446,31 @@ mod tests {
         assert!((inside(0.043) - (1.0 - 0.4568)).abs() < 1e-3, "{}", inside(0.043));
     }
 
+    /// Beside a side at 45 degrees the distances are to the side: an odd row out from the seeds, theirs less a row's 0.7071,
+    /// where the nearest seed is 0.83 away. Three rows in, where it is 2.49 away, they are to the seed.
+    #[test]
+    fn distances_to_a_diagonal() {
+        let mask: Vec<f64> = (0..400i32).map(|i| match i % 20 + i / 20 - 20 { 0 => 0.8047, d if d > 0 => 1.0, _ => 0.0 }).collect();
+        let distances = flood(&mask, 20, &[(0.0, 0.0); 400]);
+        for (row, want) in [(-1, -0.441), (0, 0.267), (1, 0.973), (2, 1.680), (3, 2.490)] {
+            let d = distances[(10 * 20 + 10 + row) as usize].unwrap();
+            assert!((d - want).abs() < 2e-3, "{row}: {d}");
+        }
+    }
+
+    /// The normals' blur at the sizes whose passes Xcode's images pin: a fraction of a tap is a whole number of 256ths.
+    #[test]
+    fn normals_blur() {
+        let fractions = |sigma: f64| taps(sigma).iter().map(|t| (t.1 * 256.0) as u32).collect::<Vec<_>>();
+        assert_eq!(taps(0.52), [(0, 61.0 / 256.0, 0.5)]);
+        assert_eq!(fractions(1.04).len(), 2);
+        assert_eq!(fractions(3.5), [168, 115, 105, 95]);
+        assert!((passes(0.005 * 824.0)[1] - 2.173).abs() < 1e-3);
+        assert_eq!(passes(0.005 * 1024.0), [3.5, 3.5]);
+        // what the reach cuts off goes to the first tap
+        assert!((taps(3.5).iter().map(|t| t.2).sum::<f64>() - 0.5).abs() < 1e-12 && taps(3.5)[0].2 > 0.18);
+    }
+
     /// A square's field: distances inside from the coverage, normals straight at a side's middle and rounded near a corner; and
     /// two layers', where the upper one's reaches less than a pixel past its edge.
     #[test]
@@ -417,9 +485,10 @@ mod tests {
         let side = at(&one, 48, 20);
         assert!((distance(side) - 4.5).abs() < 0.15, "{side:?}");
         assert!((side[1] - 0.5).abs() < 0.01 && side[2] > 0.999, "{side:?}");
-        // six pixels in and twelve along from the corner the exact normal is the top side's; the blurred one leans
-        let corner = at(&one, 27, 22);
+        // beside the corner's diagonal the exact normal is the top side's; the blurred one leans, by a texel's reach at this size
+        let corner = at(&one, 24, 23);
         assert!(corner[1] > 0.52 && corner[2] > 0.9, "{corner:?}");
+        assert_eq!(at(&one, 27, 22)[1..], [0.5, 1.0]);
         let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96);
         assert!((distance(at(&two, 48, 39)) + 0.5).abs() < 0.11, "the pixel outside the upper square");
         assert_eq!(at(&two, 48, 38), at(&one, 48, 38));

@@ -587,15 +587,15 @@ alphas, coverage kept between 1/32 and 31/32) was measured earlier on our own
 disc and squares.
 
 **Normals** are the central gradient of the distance blurred by a Gaussian
-of 4.5 texels. All six documents score best there (4, 4.25, 4.75 and 5 were
+of 4.5 texels (a fit; since measured: see the last section). All six documents score best there (4, 4.25, 4.75 and 5 were
 tried), and boxes, repeated boxes and spread 1-2-1 passes of the same width do
 no better. This is what rounds the rims at corners: Shireworks goes from
 11,668 pixels more than one level off to 3,386.
 
 **Distances inside** are the flood's from the coverage's own seeds. A full or
 empty texel has a seed only where the alpha steps by more than 31/32 along one
-axis (since replaced by the gradient's size: see the last section). Outside, the exact distance
-scores better. (The seeds' lengths and the field's scale are in the last
+axis (since replaced by the gradient's size: see "Whole texels' seeds"). Outside, the exact distance
+scored better (since explained: see the last section). (The seeds' lengths and the field's scale are in the last
 section.)
 
 **A group's field** starts as the lowest layer's own, everywhere. Each other
@@ -1233,3 +1233,72 @@ Not established:
 - the right side of Printer's body, which covers 0.0025 more of its column than
   its path says, and whose neighbours are a step of the field nearer the edge;
   every other side of that icon agrees.
+
+## The field's distances and normals (2026-12-23)
+
+Read from the passes recorded on 2026-12-07 of one probe document of our own,
+rendered at the Mac's sizes: the mask, the seeds, the flood, the distance, the
+blurs after it and the field, as images. The body is 824 texels wide in the
+largest, then 412, 206 and 103. Only the images were used.
+
+**A distance of less than two texels is to the seed's edge**, not to the seed:
+the vector's component along the normal at the seed, with its own sign. From two
+on it is the vector's length, + where at least half of the texel is covered. It
+is the same inside and outside. Beside a side at 45 degrees every other row of
+texels has its nearest seeds 0.71 to either side, so its lengths are too long
+(0.833 where the image has 0.441, 1.985 where it has 1.855), and the third row
+in is the length again (2.490). Of the 93,404 texels within 40 of the edge all but
+117 are exact, and all but 4 of those within two last places. This is why the
+exact distance scored better outside: the flood's was missing this.
+
+**The blur the normals are taken from** is a Gaussian of 0.005 of the body's
+width, drawn across and then down:
+
+- a pass is no wider than 3.5 texels. What is left of the variance is a second
+  pass: 824 has 3.5 and 2.173, and the smaller sizes have one pass (2.06, 1.04,
+  0.52). There are two at most: at 1024, where 5.12 would leave a third, the
+  icons are best at exactly 3.5 twice (4.95 in all; 4.8 has 15% to 20% more
+  pixels off by over a level, 5.12 with its third pass 27% to 41%);
+- a tap is two texels read at once, at a whole number of 256ths between them,
+  into a half: the texel itself, halved, and its neighbour, then the second and
+  third, and so on to ceil(1.5 sigma) taps on each side, four at most;
+- weights are the Gaussian's own, 1 / (sigma sqrt(2 pi)) and not divided by
+  their sum. The first tap has what the others leave of 0.5;
+- the sum is a float, rounded once to a half.
+
+| Body | Passes | Texels exact, across / down |
+|---|---|---|
+| 103 | 0.52 | 918 of 918 / 1227 of 1227 |
+| 206 | 1.04 | 1704 of 1720 / 1764 of 1773 |
+| 412 | 2.06 | 1500 of 1524 / 1545 of 1581 |
+| 824 | 3.5 | 1473 of 1502 / 1495 of 1509 |
+| 824 | 2.173 | 1493 of 1518 / 1482 of 1513 |
+
+**The normal** is the central difference of that, over its length, in floats:
+H(0.5 + 0.5 n), 5900 of 5924 exact.
+
+| Pixels over one level: Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 370 / 361 / 361 | 79 / 66 / 48 |
+| Applications | 636 / 570 / 684 | 442 / 404 / 557 |
+| GitHubDrive | 807 / 318 / 175 | 677 / 273 / 137 |
+| Images | 320 / 323 / 600 | 186 / 122 / 383 |
+| Issues | 1555 / 1391 / 1124 | 1431 / 1262 / 1069 |
+| Monitor | 557 / 524 / 2116 | 501 / 481 / 2054 |
+| Overcast | 533 / 897 / 600 | 446 / 828 / 463 |
+| Printer | 852 / 257 / 757 | 644 / 188 / 581 |
+| Shireworks | 728 / 689 / 568 | 272 / 213 / 184 |
+| USBImageImporter | 618 / 438 / 1018 | 357 / 164 / 806 |
+| Visor | 270 / 296 / 237 | 196 / 195 / 142 |
+
+Playground and Storybook have no glass and are unchanged. The corpus goes from
+26,513 to 19,523.
+
+Not established:
+
+- which of a group's layers a texel just outside an upper layer belongs to.
+  "Less than a pixel outside", of the field's own halves, is still the best of
+  the rules tried (0.88 to 2 pixels, and the length to the seed), but texels
+  alike in distance and normal go both ways, and it costs Visor the faint light
+  beside its 45 degree sides;
+- the number of taps of a pass between 1.04 and 2.06 texels wide.
