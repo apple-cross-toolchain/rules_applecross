@@ -534,7 +534,7 @@ accepts, for every image, the storage this actool chooses where the rules
 for Xcode's aren't established, rather than refusing the catalog:
 
 - **dmp2:** a palette's stream near mode 1's margin, mode 1 in strips,
-  ties between modes, palettes and 16-bit images in strips, each taken as
+  ties between palettes or a 16-bit image's modes, palettes and 16-bit images in strips, each taken as
   for a bitmap this actool draws from a vector image.
 - **Bitmap keys:** bitmap keys in CoreFoundation's order for an identifier
   count whose table growth isn't pinned.
@@ -738,8 +738,11 @@ screen's two 1125 x 932 chunks, which Xcode stores as plain palettes, and
 14 probes of chunked images, byte-identical. Where it might be smaller,
 how Xcode splits it isn't established, and the image is refused. Every layer in the
 examples uses mode 4. Where a row's predictor isn't established and mode 2
-could be the smallest, the image is refused; so are ties between a colour image's modes
-(each accepted with `--config=relax_actool_storage`, above).
+could be the smallest, the image is refused; so is a tie between its two
+palettes (each accepted with `--config=relax_actool_storage`, above). Of a
+colour image's modes as long as each other, Xcode takes 2, then 3, then 4 (164
+of 164 probes: 152 of 3 and 4, 7 of 2 and 3, 4 of 2 and 4, and one of all
+three; `tests/actool_catalog/cases/TI00*`).
 Mode 1 stores the pixels as they are after the header, with no length
 (BGRA, or grey and alpha for GA8): images of fewer than 8 pixels (1x1 to
 1x7 and 2x2, opaque, translucent, black and white), and images the chosen
@@ -1474,7 +1477,10 @@ CoreGraphics' own stroke in every case accepted.
   1. If the control polygon's two turns aren't the same way, the curve is cut
      where x″ and where y″ changes sign. The signs are those of the rounded
      differences ((p2 − p1) − (p1 − p0)), so three points evenly spaced along
-     an axis are cut at whatever parameter the rounding gives.
+     an axis are cut at whatever parameter the rounding gives. Such a cut at
+     the curve's own end is left out; with one at its start, none of these cuts
+     is made. Both sides are cut as the curve is drawn (1,500 curves with a cut
+     at an end, each side).
   2. A piece whose control polygon turns more than a right angle at either
      corner is halved, until none does.
   3. Each of those is fitted: ends on the exact offsets, and handles along the
@@ -1489,10 +1495,20 @@ CoreGraphics' own stroke in every case accepted.
   Strict mode accepts a curve when none of these decisions is near its limit,
   the search can't have found another nearest point, no bend is tighter than
   0.1 px (CoreGraphics puts runs of short lines around those), and an S-shaped
-  curve has no cusp in its offset. All 112,820 such of 300,000 random curves,
-  nearly straight ones and ones with missing handles among them, had
-  CoreGraphics' outline to 1e-5 px. A quadratic's outline is that of the cubic
-  it equals (6,000 of 6,000).
+  curve has no cusp in its offset. All 78,889 such of 200,000 random curves,
+  nearly straight ones, evenly spaced ones and ones with missing handles among
+  them, had CoreGraphics' outline to 1e-5 px. A quadratic's outline is that of
+  the cubic it equals (6,000 of 6,000).
+- **Coordinates:** a pixel's y is height · scale − y · scale, in that order,
+  to the last bit, which the images picked: it decides where evenly spaced
+  points are cut. How a transform rounds isn't known, so under one strict mode
+  refuses curves whose cuts hang on it.
+
+Of 772 random stroked SVGs that strict mode accepts (lines, arcs, quadratics
+and cubics, with every cap and join, some of them transformed), 765 compile to
+Xcode's bytes. The other seven have one pixel one level off at one scale of
+three: the scan converter's own misses (8 in 4,500 random cubic shapes, above),
+which it can't tell.
 
 #### Storage
 
@@ -1500,7 +1516,7 @@ CoreGraphics' own stroke in every case accepted.
   page is within what this actool replays, else stored as it is, which
   CoreUI reads all the same.
 - **The bitmaps' encoding:** where Xcode's choice between valid dmp2
-  streams isn't established (tied modes, compressed or not, a palette in
+  streams isn't established (tied palettes, compressed or not, a palette in
   strips), the encoder with the config takes one rather than refusing, for
   these bitmaps and the atlases holding them alone.
 - **Their atlases:** packed next-fit, closed once their area reaches the

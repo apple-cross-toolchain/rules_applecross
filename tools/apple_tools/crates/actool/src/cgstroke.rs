@@ -341,7 +341,8 @@ fn bends(q: &[P; 4]) -> Option<Vec<f64>> {
 }
 /// The parameters where x'' or y'' changes sign, in order, to the bit: where
 /// three points are evenly spaced along an axis the sign is one of rounding,
-/// and CoreGraphics cuts there all the same.
+/// and CoreGraphics cuts there all the same. A cut all but at the curve's end
+/// is left out, and with one all but at its start none are made.
 fn coord_inflections(q: &[P; 4]) -> Vec<f64> {
     let l = legs(q);
     let mut ts = Vec::new();
@@ -352,10 +353,26 @@ fn coord_inflections(q: &[P; 4]) -> Vec<f64> {
             ts.push(a / (a - b));
         }
     }
-    ts.retain(|&t| t > 1e-9 && t < 1.0 - 1e-9);
+    if ts.iter().any(|&t| t < 1e-9) {
+        return Vec::new();
+    }
+    ts.retain(|&t| t <= 1.0 - 1e-9);
     ts.sort_by(f64::total_cmp);
     ts.dedup();
     ts
+}
+/// Whether the rounding of its points decides where `s` is cut: three points
+/// in a row are all but in line, which decides whether it's cut at all, or all
+/// but evenly spaced along an axis on a curve not wholly bent one way. Points
+/// that coincide do so however they are rounded.
+fn rounding_decides(s: &Seg) -> bool {
+    let Seg::Cubic(q) = s else { return false };
+    let l = legs(q);
+    let (a, b) = (cross(l[0], l[1]), cross(l[1], l[2]));
+    let missing = |i: usize| l[i] == (0.0, 0.0);
+    let line = |c: f64, i: usize| c.abs() < 1e-9 && !missing(i) && !missing(i + 1);
+    let even = |a: f64, b: f64, c: f64| (b - a).abs() < 1e-9 || (c - b).abs() < 1e-9;
+    line(a, 0) || line(b, 1) || a * b <= 0.0 && (even(l[0].0, l[1].0, l[2].0) || even(l[0].1, l[1].1, l[2].1))
 }
 /// A cubic being offset by `d`, piece by piece.
 struct Offset<'a> {
@@ -401,7 +418,8 @@ impl Offset<'_> {
     }
 }
 /// The offset of one segment on the side at d, without its start point.
-fn seg_off(s: &Seg, d: f64, sure: &mut bool) -> Vec<El> {
+/// `reversed` says that it's drawn backwards: its cuts are its own way's.
+fn seg_off(s: &Seg, d: f64, reversed: bool, sure: &mut bool) -> Vec<El> {
     let q = match *s {
         Seg::Line(a, b) => {
             let u = unit(a, b);
@@ -414,7 +432,12 @@ fn seg_off(s: &Seg, d: f64, sure: &mut bool) -> Vec<El> {
     let mut cuts = vec![0.0];
     let inflected = a * b <= 0.0;
     if inflected {
-        cuts.extend(coord_inflections(&q));
+        if reversed {
+            let own = coord_inflections(&[q[3], q[2], q[1], q[0]]);
+            cuts.extend(own.iter().rev().map(|t| 1.0 - t));
+        } else {
+            cuts.extend(coord_inflections(&q));
+        }
         // All but straight ones aren't always cut, unless three points are
         // exactly in line.
         *sure &= a.abs().max(b.abs()) >= 0.02 && (a * b == 0.0 || a.abs().min(b.abs()) >= 0.02);
@@ -431,7 +454,7 @@ fn seg_off(s: &Seg, d: f64, sure: &mut bool) -> Vec<El> {
 fn side(segs: &[Seg], d: f64, jt: &Style, rev_: bool, sure: &mut bool) -> (P, Vec<El>) {
     let mut out = Vec::new();
     for (i, s) in segs.iter().enumerate() {
-        out.extend(seg_off(s, d, sure));
+        out.extend(seg_off(s, d, rev_, sure));
         if i + 1 < segs.len() {
             let (_, u1) = seg_dirs(s);
             let (u2, _) = seg_dirs(&segs[i + 1]);
@@ -498,8 +521,10 @@ fn stroke_sub(segs: &[Seg], w: f64, jt: &Style, closed: bool, sure: &mut bool) -
 /// The outline of `path` stroked at `width` (over 1 px), a path in pixels,
 /// and whether every curve in it is of the kind that always matched
 /// CoreGraphics': none of its decisions near a limit, and no bend all but a
-/// corner.
-pub fn stroke(path: &[Element], width: f64, style: &Style) -> (Vec<Element>, bool) {
+/// corner. Where three points are evenly spaced along an axis, what's cut
+/// depends on their last bits, so those are accepted only if the points are
+/// CoreGraphics' own `to_the_bit`.
+pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> (Vec<Element>, bool) {
     let mut sure = true;
     let pt = |p: Point| (p.x, p.y);
     // Subpaths; one without segments is a point, where it is.
@@ -550,6 +575,9 @@ pub fn stroke(path: &[Element], width: f64, style: &Style) -> (Vec<Element>, boo
     if drawn {
         subs.push((segs, false, start));
     }
+    if !to_the_bit {
+        sure &= !subs.iter().flat_map(|s| &s.0).any(rounding_decides);
+    }
     let mut out = Vec::new();
     let p = |v: P| Point { x: v.0, y: v.1 };
     for (segs, closed, at) in subs {
@@ -581,7 +609,7 @@ mod tests {
             let p = |i: usize| Point { x: v[i], y: v[i + 1] };
             let path = [Element::Move(p(1)), Element::Cubic(p(3), p(5), p(7))];
             let style = Style { join: Join::Round, cap: Cap::Butt, miter_limit: 10.0 };
-            let (ours, sure) = stroke(&path, v[0], &style);
+            let (ours, sure) = stroke(&path, v[0], &style, true);
             all += 1;
             if !sure {
                 continue;
