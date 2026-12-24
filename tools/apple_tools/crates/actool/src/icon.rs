@@ -1632,11 +1632,7 @@ impl Document {
                         p.colour = top;
                         p.opacity = 1.0;
                         p.within = gradient.is_some().then(|| crate::pathraster::Primitive::upright(bounds));
-                        p.gradient = gradient.map(|(bottom, light)| {
-                            let h = y1 - y0;
-                            let rows = if light { (y0 + 0.3 * h, y1) } else { (y0, y0 + 0.7 * h) };
-                            crate::pathraster::eased(rows, top, bottom)
-                        });
+                        p.gradient = gradient.map(|(bottom, light)| crate::pathraster::eased((y0, y1), top, bottom, light));
                     }
                 } else if appearance == Appearance::Tinted {
                     layer.iter_mut().for_each(|p| p.make_grey());

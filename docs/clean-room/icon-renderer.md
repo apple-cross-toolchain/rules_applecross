@@ -1142,3 +1142,42 @@ from 42,693 to 40,633.
 Not established: whether the clip or the gradient is what decides it, since
 Playground's clipped shapes have both. Going by the clip is two or three pixels
 better.
+
+## A layer's own gradient (2026-12-23)
+
+After the sections above, the body's pixels that still differed from Xcode's
+lay in whole rows, all to one side, and only where the layer is painted with an
+automatic gradient: its own, or the icon's in Dark. Flat colours had no such
+rows. Moving the body's weight, the fill below or the layer's colour by one
+last place cleaned some of the rows and never all, so the gradient's own
+arithmetic was read from our documents' images: 13 renderings a document, each
+with the gradient's way moved by some last places, give the values each row
+allows, and formulas were tried against those.
+
+- **The way** is the background's: u = H((y + 0.5 - top) / height), t =
+  clamp(H(u H(1 / 0.7) - o)), with o = H(0.3 / 0.7) for a light colour and 0
+  otherwise. No offset or other height fits as well.
+- **The smoothstep and the mix are floats, rounded once**: l = t t (3 - 2 t),
+  H(a + (b - a) l). The background's gradient, Dark's grey one and an SVG's
+  keep H(H(a - a t) + b t); with this one each of them is worse.
+- **The stops** are the background's halves. Half a last place more or less on
+  either multiplies the body's wrong pixels by 1.4 to 11.
+
+| Pixels over one level | Before | After |
+|---|---|---|
+| AgentUI, Dark | 901 | 480 |
+| Printer, Dark | 836 | 416 |
+| USBImageImporter, Any / Dark / Tintable | 1402 / 1166 / 1403 | 859 / 749 / 1190 |
+| Images, Any / Dark / Tintable | 744 / 804 / 1336 | 414 / 555 / 751 |
+| Applications, Dark | 777 | 703 |
+| Monitor, Dark | 850 | 647 |
+| Overcast, Dark | 1245 | 974 |
+
+No document is worse, and the corpus goes from 40,633 to 35,323.
+
+Not established:
+
+- about one row in fifteen of USBImageImporter's and Images' in Any, most of
+  them off by less than a last place of the eased way;
+- Printer's Dark, whose body is still 96% exact where the others are 98 to 99%;
+- runs of rows in USBImageImporter's and Images' Tintable, all to one side.

@@ -304,8 +304,9 @@ pub struct Linear {
     pub alphas: Vec<f64>,
     /// Radial: the radius about `p1`.
     pub radius: Option<f64>,
-    /// Ease between the first and last stop with a smoothstep, as an icon's own gradient does on a layer.
-    pub smooth: bool,
+    /// An icon's own gradient on a layer, eased with a smoothstep over the upper 70% of the way or, for a light colour (true),
+    /// the lower.
+    pub eased: Option<bool>,
 }
 
 impl Linear {
@@ -325,11 +326,18 @@ impl Linear {
         let (dx, dy) = (self.p2.0 - self.p1.0, self.p2.1 - self.p1.1);
         let len2 = dx * dx + dy * dy;
         let t = if let Some(r) = self.radius { ((u - self.p1.0).hypot(v - self.p1.1) / r).min(1.0) } else if len2 > 0.0 { (((u - self.p1.0) * dx + (v - self.p1.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
-        let t = if self.smooth { t * t * (3.0 - 2.0 * t) } else { t };
         let stop = |i: usize| {
             let a = h(self.alphas[i] * opacity);
             (self.stops[i].1.map(|c| h(h(c) * a)), a)
         };
+        if let Some(light) = self.eased {
+            // the way down as the background's gradient has it, all halves; the smoothstep and the mix are floats, rounded once
+            let t = h(h(t) * h(1.0 / 0.7) - if light { h(0.3 / 0.7) } else { 0.0 }).clamp(0.0, 1.0);
+            let l = t * t * (3.0 - 2.0 * t);
+            let ((c0, a0), (c1, a1)) = (stop(0), stop(1));
+            let mix = |a: f64, b: f64| h(a + (b - a) * l);
+            return ([0, 1, 2].map(|j| mix(c0[j], c1[j])), mix(a0, a1));
+        }
         let last = self.stops.len() - 1;
         let i = self.stops.iter().position(|s| t <= s.0).unwrap_or(last);
         if i == 0 || t > self.stops[last].0 {
@@ -342,10 +350,10 @@ impl Linear {
     }
 }
 
-/// A vertical gradient down the canvas between two rows, eased with a smoothstep: what a light layer takes from an icon's
-/// automatic gradient in Dark.
-pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3]) -> Linear {
-    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], linear: vec![], alphas: vec![1.0; 2], radius: None, smooth: true }
+/// An automatic gradient down a layer's rows, `light` as its colour is: the layer's own, or what a light layer takes from the icon's
+/// in Dark.
+pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3], light: bool) -> Linear {
+    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], linear: vec![], alphas: vec![1.0; 2], radius: None, eased: Some(light) }
 }
 
 /// The texture rectangle of these polygons: (x, y, width, height), their bounds rounded out to whole pixels.
@@ -887,7 +895,7 @@ fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Opti
     let alphas = g.stops().iter().map(|s| s.opacity().get() as f64).collect();
     let linear: Vec<_> = g.stops().iter().map(|s| crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0))).collect();
     let stops = g.stops().iter().zip(&linear).map(|(s, l)| (s.offset().get() as f64, crate::glass::stop_colour(*l))).collect();
-    Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, linear, alphas, smooth: false })))
+    Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, linear, alphas, eased: None })))
 }
 
 /// A fill's or stroke's paint: a plain colour, or a gradient (pad) mapped onto the canvas.
@@ -1062,6 +1070,24 @@ mod tests {
         let clip = vec![(square.clone(), false)];
         assert_eq!((red(vec![], false), red(clip.clone(), false)), (0.5205078125, 0.52001953125));
         assert_eq!(red(vec![], true), red(clip, true));
+    }
+
+    /// USBImageImporter's layer in Any: rows whose red, green and blue its image pins, which other orders of rounding miss.
+    #[test]
+    fn an_eased_gradient() {
+        let (top, bottom) = ([1.0576171875, 0.634765625, 0.61376953125], [1.0, 0.493896484375, 0.47412109375]);
+        let at = |light, y: f64| eased((203.0, 820.93701171875), top, bottom, light).at(0.0, y + 0.5, 1.0).0;
+        let rows = [
+            (317.0, [1.0478515625, 0.6103515625, 0.58984375]),
+            (391.0, [1.0341796875, 0.57763671875, 0.55712890625]),
+            (400.0, [1.0322265625, 0.57373046875, 0.55322265625]),
+            (424.0, [1.02734375, 0.5615234375, 0.54150390625]),
+        ];
+        for (y, row) in rows {
+            assert_eq!(at(false, y), row, "{y}");
+        }
+        // a light colour's keeps its top stop over the upper 30%
+        assert_eq!((at(true, 380.0), at(true, 820.0)), (top, bottom));
     }
 
     /// A radial gradient drawn through a clip.
