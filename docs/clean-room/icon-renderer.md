@@ -1306,7 +1306,8 @@ Not established:
   "Less than a pixel outside", of the field's own halves, is still the best of
   the rules tried (0.88 to 2 pixels, and the length to the seed), but texels
   alike in distance and normal go both ways, and it costs Visor the faint light
-  beside its 45 degree sides;
+  beside its 45 degree sides (since found for those: [half covered
+  seeds](#half-covered-seeds-and-slivers-in-the-mask-2026-12-24));
 - the number of taps of a pass between 1.04 and 2.06 texels wide.
 
 ## The grey pass's weights and the body's alpha (2026-12-23)
@@ -1577,3 +1578,52 @@ Not established:
   distance in 32 bits, in five systems of coordinates, doesn't explain it;
 - why a disc's field still differs from Xcode's most 5.5 to 6.5 pixels in. One level
   of a mask's texel moves its seed by a place, and that a distance by a whole one.
+
+## Half covered seeds, and slivers in the mask (2026-12-24)
+
+From one probe document of our own: 64 small shapes over a square, 32 with a side at
+every 32nd of a pixel and 32 squares, each turned further than the last. Its image
+by Xcode was compared with ours texel by texel, and the texels off by most were
+sorted by the seed their distance is from.
+
+- **Beside a texel half covered, the distance is to the seed** (its vector's
+  length), not to the seed's edge, when the side is at the texel's centre or up to
+  about 0.0018 of a texel outside it: 128 of 255, not 127. The square turned by 45
+  degrees passes through texels' corners, so every texel along it is such a one,
+  and the next one out is 1 from its seed and 0.7071 from the side. Xcode has it
+  outside the square, which reaches less than 1. A bound of 0.0015 leaves the
+  corners of that square wrong and one of 0.002 spoils two of another's. Visor's
+  45 degree sides are the same case.
+- **A path that is an upright rectangle is one in the mask too**, with its ramp;
+  only the raster had it so.
+- **A sliver doesn't count in the mask.** Where a path covers less than a 384th of a
+  texel, or all but that, the mask has none or all of it, and the seed goes. Of
+  the texels whose seed's coverage rounds to 254 of 255, one of some 4,700 is over
+  two levels off below 0.9973, and 54 of 1,190 from 0.997315 to where ours rounds
+  up, 0.9977. The first is where the coverage as a half passes 1 - 1/384. For the
+  empty end 0.0026 is the best bound; 0.0025 and 0.0027 are worse. The raster
+  keeps its slivers. No other byte is rounded otherwise than to the nearest: a
+  bias of 0.03 of a level is already worse.
+
+| Probe, pixels over one level: Any / Dark | |
+|---|---|
+| before | 806 / 985 |
+| with half covered seeds | 702 / 877 |
+| and rectangles | 544 / 686 |
+| and slivers | 374 / 481 |
+
+| Any / Dark / Tintable | Before | After |
+|---|---|---|
+| AgentUI | 57 / 62 / 44 | 51 / 57 / 41 |
+| GitHubDrive | 440 / 83 / 40 | 440 / 82 / 40 |
+| Images | 138 / 86 / 132 | 138 / 87 / 132 |
+| Shireworks | 114 / 108 / 84 | 115 / 110 / 84 |
+| Visor | 164 / 161 / 106 | 52 / 62 / 39 |
+
+The corpus goes from 6,225 to 5,657.
+
+Not established:
+
+- why the length is used there. Seeds a little inside their texel's centre aren't
+  affected, by 12 pixels of the corpus and the probe;
+- the bounds more closely than given.

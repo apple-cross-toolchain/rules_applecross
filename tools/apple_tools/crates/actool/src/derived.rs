@@ -138,6 +138,10 @@ fn seed_distance(slope: f64, alpha: f64) -> f64 {
 /// The length under which a texel's distance is to its seed's edge, not to its seed.
 const NEAR: f64 = 2.0;
 
+/// How far inside its texel's centre an edge is at most when distances to its seed are to the seed, not to the edge: a texel half
+/// covered, 128 of 255 but not 127. (Between 0.0017 and 0.0020; slopes tell values in it apart.)
+const CENTRE: f64 = 0.0018;
+
 /// The Sobel gradient of the texels about one, each sum kept in a half as it is added up. The order is read off seeds of straight
 /// sides, whose components along the side aren't quite zero.
 fn sobel(at: impl Fn(i64, i64) -> f64) -> (f64, f64) {
@@ -176,8 +180,10 @@ fn flood(alpha: &[f64], w: usize, exact: &dyn Fn(usize) -> (f64, f64)) -> Vec<Op
                 let normal = (h(gx * over), h(gy * over));
                 let (u, v) = (normal.0.abs().max(normal.1.abs()), normal.0.abs().min(normal.1.abs()));
                 let d = seed_distance(h(v / u), a);
-                // the distance's own normal isn't rounded
-                normals[i] = (gx / gx.hypot(gy), gy / gx.hypot(gy));
+                // the distance's own normal isn't rounded; a seed at its texel's centre has none
+                if !(0.0..=CENTRE).contains(&d) {
+                    normals[i] = (gx / gx.hypot(gy), gy / gx.hypot(gy));
+                }
                 (h(-d * normal.0), h(-d * normal.1), i)
             } else {
                 let v = exact(i);
@@ -510,6 +516,18 @@ mod tests {
         };
         assert_eq!(inside(0.0075), 0.468505859375);
         assert!((inside(0.043) - (1.0 - 0.4568)).abs() < 1e-3, "{}", inside(0.043));
+    }
+
+    /// Beside a side at 45 degrees through the texels' corners, each half covered, the next texel out is a pixel from its seed and
+    /// not 0.7071 from the side; with 127 of 255 covered it is that.
+    #[test]
+    fn half_covered_seeds() {
+        let next = |alpha: f64| {
+            let mask: Vec<f64> = (0..400i32).map(|i| match i % 20 + i / 20 - 20 { 0 => h(alpha / 255.0), d if d > 0 => 1.0, _ => 0.0 }).collect();
+            flood(&mask, 20, &|_| (0.0, 0.0))[10 * 20 + 9].unwrap()
+        };
+        assert!((next(128.0) + 1.0).abs() < 3e-3, "{}", next(128.0));
+        assert!((next(127.0) + 0.7071).abs() < 5e-3, "{}", next(127.0));
     }
 
     /// Beside a side at 45 degrees the distances are to the side: an odd row out from the seeds, theirs less a row's 0.7071,

@@ -508,6 +508,9 @@ fn selected(rings: &[Vec<(f64, f64)>], ox: i32, oy: i32, w: usize, h: usize) -> 
 /// The pixels a path's points must span for its coverage to be exact at some of its edge's pixels only.
 const LARGE: f64 = 16384.0;
 
+/// How near none or all of a texel a path's coverage counts as that in the field's mask (between 0.0025 and 0.00268).
+const CLEAR: f64 = 1.0 / 384.0;
+
 /// Whether a path is measured at every pixel its edge touches: its points' bounds, rounded out to whole pixels, take fewer
 /// than `LARGE`.
 fn small((x0, y0, x1, y1): (f64, f64, f64, f64)) -> bool {
@@ -602,7 +605,12 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                     continue;
                 }
                 let (paint, opacity) = p.paint_at(px + 0.5, py + 0.5);
-                let cover = h(a);
+                let cover = match h(a) {
+                    a if store != Store::Mask || p.primitive.is_some() => a,
+                    a if a < CLEAR => continue,
+                    a if a > 1.0 - CLEAR => 1.0,
+                    a => a,
+                };
                 let a = h(cover * h(opacity));
                 let [r, g, b] = match &p.gradient {
                     None => c.map(|c| h(c * a)),
@@ -1065,8 +1073,10 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                     // dashes have too many points to measure a field from their fine outlines
                     Ok(if s.dasharray().is_some() { Polygon { rings: rings(&outline, &map, false), ..drawn } } else { drawn })
                 };
+                // a path that is an upright rectangle is drawn as one, in the field's mask too
+                let filled = || shape.clone().or_else(|| rectangle(p.data()).then(|| primitive(p.data(), true, &map)).flatten());
                 if reading.shapes {
-                    out.push(polygon(p.data(), p.fill().is_some_and(even_odd), shape.clone()));
+                    out.push(polygon(p.data(), p.fill().is_some_and(even_odd), filled()));
                     if let Some(s) = p.stroke() {
                         out.push(stroke(s)?);
                     }
@@ -1075,8 +1085,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                 }
                 if let Some(fill) = p.fill() {
                     let (colour, gradient) = paint(fill.paint(), &map)?;
-                    let filled = shape.clone().or_else(|| rectangle(p.data()).then(|| primitive(p.data(), true, &map)).flatten());
-                    out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..polygon(p.data(), even_odd(fill), filled) });
+                    out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..polygon(p.data(), even_odd(fill), filled()) });
                 }
                 if let Some(s) = p.stroke() {
                     let (colour, gradient) = paint(s.paint(), &map)?;
@@ -1568,6 +1577,33 @@ mod tests {
         let primitive = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap()[0].primitive.clone().unwrap();
         assert_eq!(primitive.coverage(20, 10, (0, 0)), 0.216064453125);
         assert_eq!(h(0.3 * 0.3 * (3.0 - 0.6)), 0.2159423828125);
+    }
+
+    /// A texel a path all but fills is full in the mask, and one it all but misses empty.
+    #[test]
+    fn a_mask_s_slivers() {
+        let row = |left: f64| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M2 2H20V38H2Z"/><path d="M24 4L{left} 20L24 36L38 20Z"/></svg>"#);
+            let polys = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap();
+            (mask(&polys, (0, 0, 40, 40)), raster(&polys, (0, 0, 40, 40), (0, 0)))
+        };
+        // the part of the tip in the texel right of its point
+        let part = |tip: f64| pixel_area(&[(24.0, 4.0), (tip, 20.0), (24.0, 36.0), (38.0, 20.0)], tip.floor(), 20.0);
+        let (thin, thick) = (21.98, 21.95);
+        assert!(part(thin) < CLEAR && part(thick) > CLEAR, "{} {}", part(thin), part(thick));
+        let at = |m: &[f64]| m[20 * 40 + 21];
+        assert_eq!(at(&row(thin).0), 0.0);
+        assert!(at(&row(thick).0) > 0.0);
+        // the raster keeps what the mask drops
+        assert!(row(thin).1[(20 * 40 + 21) * 8 + 6..][..2] != [0, 0]);
+    }
+
+    /// A path that is an upright rectangle has its ramp in the mask, not its area.
+    #[test]
+    fn a_rectangle_s_mask() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M4 4H20.25V24H4Z"/><path d="M2 30L38 30L34 38Z"/></svg>"#;
+        let mask = mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 40, 40));
+        assert_eq!(mask[10 * 40 + 20], h(40.0 / 255.0));
     }
 
     /// A path's sides between pixels are masked twice where they are its bounds, and once where another path reaches further.
