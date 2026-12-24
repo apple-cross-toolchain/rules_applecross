@@ -711,8 +711,8 @@ fn rectangle(path: &usvg::tiny_skia_path::Path) -> bool {
 }
 
 /// The primitive a path's stroke is: the distance to its centre line, or to each of its dashes. Its curves are flattened as Xcode does,
-/// those of one with round ends and no dashes more finely; a flat end is cut square to the curve and a square one, like a dash's, to
-/// its last chord.
+/// those of one with round ends and no dashes more finely, and dashes are cut from the chords. A flat end is cut square to the curve
+/// at the path's own ends, dashed or not, and to its chord at a dash's others; a square one to its chord.
 fn line(path: &usvg::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive> {
     let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
     // the path in its own space, its curves flattened at the canvas's scale but not turned
@@ -745,10 +745,22 @@ fn line(path: &usvg::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive
     };
     let of = |p: &usvg::tiny_skia_path::Path| chords(p, &|p| (p.x as f64, p.y as f64), Split::Fine);
     let centre = flat(if end == End::Round { Split::Round } else { Split::Stroke });
-    let cuts = if dashes.is_some() || end != End::Flat(0.0) { Vec::new() } else { tangents(path.data()) }.into_iter().map(Some).chain(std::iter::repeat(None));
     let ramp = dashes.is_some() || centre.len() != 1 || centre[0].len() != 2 || inverse[1].hypot(inverse[2]) > 1e-6;
-    let lines = dashes.as_ref().map_or(centre, of).into_iter().zip(cuts).map(|(l, cut)| {
+    // the curve's own ends, and the directions there
+    let ends: Vec<_> = if end == End::Flat(0.0) { centre.iter().map(|l| [l[0], l[l.len() - 1]]).zip(tangents(path.data())).collect() } else { Vec::new() };
+    let lines = dashes.as_ref().map_or(centre, of).into_iter().map(|l| {
         let bounds = extent_of(std::slice::from_ref(&l));
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-3;
+        let (first, last) = (l[0], l[l.len() - 1]);
+        let of = |i: usize, at: (f64, f64)| ends.iter().find(|(e, _)| near(e[i], at)).map(|(_, t)| t[i]);
+        let cut = match (of(0, first), of(1, last)) {
+            (None, None) => None,
+            (s, e) => {
+                let s = s.or_else(|| l[1..].iter().find_map(|q| unit(first, *q)));
+                let e = e.or_else(|| l.iter().rev().find_map(|q| unit(*q, last)));
+                s.zip(e).map(|(s, e)| [s, e])
+            }
+        };
         (l, bounds, cut)
     }).collect();
     let shape = Shape::Lines { lines, end, joint, ramp };
@@ -946,6 +958,9 @@ enum Split {
 /// How far Xcode's chords may be from a curve, in pixels, and from that of a stroke with round ends (0.0786 to 0.0814: 57 chords of
 /// GitHubDrive's branch on the canvas, and 28 in its shadow's tile).
 const TOLERANCE: f64 = 0.25;
+/// That of a stroke's (0.2420 to 0.2462: rings of radius 42, 130.5 and 180 have 10, 16 and 19 chords a quarter where their dashes'
+/// ends tell, and that of 42 has 5 in its shadow's tile).
+const STROKE_TOLERANCE: f64 = 0.244;
 const ROUND_TOLERANCE: f64 = 0.08;
 
 /// A path's lines, one through its points for each of its parts; a closed one's last point is its first.
@@ -978,7 +993,7 @@ fn chords(path: &usvg::tiny_skia_path::Path, map: &Map, split: Split) -> Vec<Vec
                 let n = match split {
                     Split::Fine => FINE,
                     Split::Fill => segments(&[last, b, a], TOLERANCE),
-                    Split::Stroke => segments(&[last, third(last), third(a), a], TOLERANCE),
+                    Split::Stroke => segments(&[last, third(last), third(a), a], STROKE_TOLERANCE),
                     Split::Round => segments(&[last, third(last), third(a), a], ROUND_TOLERANCE),
                 };
                 for i in 1..=n {
@@ -993,6 +1008,7 @@ fn chords(path: &usvg::tiny_skia_path::Path, map: &Map, split: Split) -> Vec<Vec
                 let n = match split {
                     Split::Fine => FINE,
                     Split::Round => segments(&[last, b, c2, a], ROUND_TOLERANCE),
+                    Split::Stroke => segments(&[last, b, c2, a], STROKE_TOLERANCE),
                     _ => segments(&[last, b, c2, a], TOLERANCE),
                 };
                 for i in 1..=n {
@@ -1306,5 +1322,21 @@ mod tests {
         assert!((alpha(line, 16, 20) - 0.972).abs() < 0.001);
         let bent = r##"<path d="M10 20H16.5V21" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round" stroke-dasharray="7 9"/>"##;
         assert_eq!(alpha(bent, 16, 20), 1.0);
+    }
+
+    /// A dashed ring as Issues has it: square to the curve where it starts, and to one of ten chords a quarter elsewhere.
+    #[test]
+    fn dashed_ring() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="110" height="110"><circle cx="54" cy="54" r="42" fill="none" stroke="#000" stroke-width="22" stroke-dasharray="16 14"/></svg>"##;
+        let read = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap();
+        let t = raster(&read, (0, 0, 110, 110), (0, 0));
+        let alpha = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([t[(y * 110 + x) * 8 + 6], t[(y * 110 + x) * 8 + 7]]));
+        for x in [87, 96, 105] {
+            assert_eq!((alpha(x, 53), alpha(x, 54)), (0.0, 1.0), "{x}");
+        }
+        let Some(Primitive { shape: Shape::Lines { lines, .. }, .. }) = &read[0].primitive else { panic!() };
+        let (p, q) = (lines[0].0[0], lines[0].0[1]);
+        let turned = (q.1 - 54.0).atan2(q.0 - 54.0).to_degrees() - (p.1 - 54.0).atan2(p.0 - 54.0).to_degrees();
+        assert!((turned - 9.3).abs() < 0.1, "{turned}");
     }
 }

@@ -912,7 +912,8 @@ alphas from 145 to 244 and for none of the other 99 from 128 on, which is where
 
 **Dashes** are distances like other strokes, with the one-pixel ramp. The curve
 is flattened first, by the rule for curves, and the dashes are cut from those
-lines, each end square to its line. Where the piece at a flat end is shorter
+lines, each end square to its line. (Not where the path itself starts, and
+with slightly more lines than a fill: "Issues' dashed ring" below.) Where the piece at a flat end is shorter
 than a pixel the cut is a pixel further out: 0.08 to 0.83 of a pixel do so, 1.05
 does not. Of our dashed probes' pixels 187 and 78 are more than one level off,
 where 12,744 and 12,362 were.
@@ -1344,3 +1345,36 @@ layers.
 
 The corpus goes from 19,523 to 15,574. Our probes of greys, glass off, are exact
 in both appearances.
+
+## Issues' dashed ring (2026-12-24)
+
+A ring of radius 42, 22 wide, dashed 16 and 14 with flat ends. Its dashes' ends
+were turned by up to 5 degrees and some a pixel out, and the light follows them.
+Each of the 18 ends was drawn turned by -5 to 5 degrees from the curve's
+direction there, and moved by 0 and a pixel, and the turn that gives Xcode's
+pixels about it read off. The directions found lie on a grid of 9 degrees, 4.5
+off the start: the ends are square to chords, ten a quarter, where the rule for
+fills gives nine.
+
+- **A stroke's curves have a tolerance a little under a fill's**: 0.2420 to
+  0.2462 of a pixel in place of 0.25, 0.244 here. It gives this ring its ten
+  chords, our probes' rings of radius 130.5 and 180 the 16 and 19 they had, and
+  this ring's shadow, in a tile 0.234 of the size, the five it had.
+- **The path's own ends are square to the curve**, as without dashes: the dash
+  the ring starts with is level, not turned by half a chord. With this no pixel
+  about that end is more than a level off.
+
+| Pixels over one level | Before | After |
+|---|---|---|
+| Issues, Any | 1379 | 544 |
+| Issues, Dark | 1098 | 502 |
+| Issues, Tintable | 1062 | 506 |
+| probe: dashed lines and rings, flat ends | 119 | 81 |
+
+No other document changes; the corpus goes from 15,574 to 13,587.
+
+Not established:
+
+- where a dash crosses the seam of a closed path;
+- the tolerance of a stroke with neither dashes nor round ends: it is taken to be
+  the same, and no document we have tells.
