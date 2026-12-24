@@ -491,11 +491,11 @@ fn selected(rings: &[Vec<(f64, f64)>], ox: i32, oy: i32, w: usize, h: usize) -> 
 /// The raster of the polygons, drawn in order, as RGBA16F premultiplied texels of the texture rectangle `rect`; a gradient's
 /// dither is read `dither` texels on.
 pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize)) -> Vec<u8> {
-    draw(polys, rect, dither, |v| v).iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
+    draw(polys, rect, dither, false).iter().flat_map(|v| to_half(*v).to_le_bytes()).collect()
 }
 
-/// `raster`, each shape blended into an image that keeps its texels as `kept` gives them.
-fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize), kept: impl Fn(f64) -> f64) -> Vec<f64> {
+/// `raster`, each shape blended into an image of halves or, for `eight`, of 255ths.
+fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize), eight: bool) -> Vec<f64> {
     let (ox, oy, w, hh) = rect;
     let mut out = vec![0.0f64; w * hh * 4];
     for p in polys {
@@ -544,7 +544,13 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                 let o = (y * w + x) * 4;
                 let under = h(1.0 - a);
                 for k in 0..4 {
-                    out[o + k] = kept(h(src[k] + out[o + k] * under));
+                    // over a half a clipped shape rounds what it leaves of the image before adding to it (Playground's light and creases)
+                    let below = out[o + k] * under;
+                    out[o + k] = if eight {
+                        h((h(src[k] + below) * 255.0).round() / 255.0)
+                    } else {
+                        h(src[k] + if p.clips.is_empty() { below } else { h(below) })
+                    };
                 }
             }
         }
@@ -555,7 +561,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
 /// `raster` in Tintable: the shapes, their paints made grey (`make_grey`), are blended into an 8-bit image, whose texels then
 /// become greys (`glass::grey`). Dithering before the 8 bits is why a dark grey follows the green noise alone.
 pub fn grey_raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize)) -> Vec<u8> {
-    let image = draw(polys, rect, dither, |v| h((v * 255.0).round() / 255.0));
+    let image = draw(polys, rect, dither, true);
     let mut out = Vec::with_capacity(image.len() * 2);
     let half = |v: u8| to_half(v as f64 / 255.0).to_le_bytes();
     for t in image.chunks_exact(4) {
@@ -1045,6 +1051,17 @@ mod tests {
         assert!((at(103, 400) - 0.97126).abs() < 2e-4, "{}", at(103, 400));
         assert!((at(512, 399) - 0.02873).abs() < 2e-5, "{}", at(512, 399));
         assert_eq!(at(512, 400), 1.0);
+    }
+
+    /// A clipped shape's blend rounds twice over halves, an unclipped one's once; an image of 8 bits doesn't tell them apart.
+    #[test]
+    fn a_clipped_shape_s_blend() {
+        let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]];
+        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, primitive: None, within: None };
+        let red = |clips, eight| draw(&[shape(0.7, 1.0, vec![]), shape(0.1, 0.3, clips)], (0, 0, 4, 4), (0, 0), eight)[(4 + 1) * 4];
+        let clip = vec![(square.clone(), false)];
+        assert_eq!((red(vec![], false), red(clip.clone(), false)), (0.5205078125, 0.52001953125));
+        assert_eq!(red(vec![], true), red(clip, true));
     }
 
     /// A radial gradient drawn through a clip.

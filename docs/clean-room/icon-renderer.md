@@ -1115,3 +1115,30 @@ Not established:
 
 - whether the 0.08 depends on the stroke's width (only one of 63 was measured);
 - the last hundredths of a level of the reading back, which decide ties.
+
+### A clipped shape's blend (2026-12-23)
+
+Playground's light and creases, which are drawn through clips, were nearly all
+of its pixels more than one level off in Any and Dark. The rule was found by rendering the corpus with each order of
+rounding and comparing the images with Xcode's.
+
+- **Over an image of halves a clipped shape's blend rounds twice**: what the
+  shape leaves of the image, under * (1 - a), is rounded to a half, and so is
+  its sum with the shape's colour. An unclipped shape's is rounded once, after
+  the sum; so are the canvas's rims and hairlines, for which rounding twice is
+  much worse.
+- **Tintable's 8-bit image keeps the one rounding** before its 8 bits: seven
+  other orders and precisions were tried, and all are worse.
+
+| Playground | Before: exact, over one level | After |
+|---|---|---|
+| Any | 99.13, 527 | 99.82, 12 |
+| Dark | 98.71, 530 | 99.40, 15 |
+| Tintable | 99.64, 327 | 99.64, 327 |
+
+No other document of the corpus changes. Its pixels more than one level off go
+from 42,693 to 40,633.
+
+Not established: whether the clip or the gradient is what decides it, since
+Playground's clipped shapes have both. Going by the clip is two or three pixels
+better.
