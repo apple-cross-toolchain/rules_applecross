@@ -1349,14 +1349,14 @@ fitted to its output, and checked against Xcode's. `src/pdf.rs` replays a page
 of paths (`m l c v y h re`), fills, strokes, clips (`W W*`), colours (`g rg k`,
 their stroking forms and `cs sc` in Device and ICC spaces), line state (`w J j M
 d`, or an ExtGState's), transforms (`cm q Q`) and constant alpha (`gs` with `ca`
-and `CA`), forms, transparency groups, soft masks and gradients
-([below](#gradients-in-pdfs)), and writes what CoreGraphics writes for them. On about 30,000 random pages of ours without
+and `CA`), forms, transparency groups, soft masks, gradients
+([below](#gradients-in-pdfs)) and images ([below](#images-in-pdfs)), and writes what CoreGraphics writes for them. On about 30,000 random pages of ours without
 groups, crowded with the numbers that fall between two last digits, none
 differed; nor did one of the 43,619 accepted of 49,000 pages with nested forms,
 groups and masks, once Xcode had shown a rule for line breaks that the first
 comparison had passed over ([below](#groups-and-soft-masks-in-pdfs)). Of the 4,697 PDFs
-in the image sets of 30 open-source apps 4,353 are stored and 344 refused, 191 of them
-for an image and 83 for text.
+in the image sets of 30 open-source apps 4,426 are stored and 271 refused, 83 of them
+for text and 75 for a JPEG.
 
 - **Numbers written** (160,000 numbers): 0 under 1e-6; within 1e-6 of an
   integer, that integer; from 1 up, 7 significant digits without trailing
@@ -1442,7 +1442,7 @@ for an image and 83 for text.
   (`generic_rgb.icc`). An archive packaged before `tools/package-sdks.sh` copied it
   lacks it: such a PDF is then refused with an error that names the profile, and
   everything else compiles as before.
-- Refused (stored as it is): text, images, tiling patterns, other shadings than
+- Refused (stored as it is): text, images but those of "Images in PDFs", tiling patterns, other shadings than
   axial and radial ones, and blend modes, a page not at the origin or with a crop box, rotation or user unit of its own, and
   more than one page. Of forms and masks: a mask in a form that is itself moved; a
   group whose box has a digit that hangs on a double's last bit, or ends all but on
@@ -1471,15 +1471,37 @@ doubt, and two kinds of symbols.
 
 The 229 asset catalogs of 30 open-source apps, compiled by Xcode 27.2 and by this
 actool (the survey of 2026-12-25), before and after a cut in doubt was warned of
-rather than refused, and with gradients in PDFs:
+rather than refused, with gradients in PDFs, and with images in them:
 
 | | Refused | Compiled with a warning | of which differ | Compiled without one | of which differ silently |
 | --- | --- | --- | --- | --- | --- |
 | before | 133 | 4 | 0 | 92 | 0 |
 | after | 128 | 9 | 1 | 92 | 0 |
 | gradients in PDFs | 125 | 9 | 1 | 95 | 0 |
+| images in PDFs | 122 | 10 | 1 | 97 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
+
+Why the 122 are refused. A catalog compiles only when all its causes are gone, so
+"added" is how many more would compile if the causes were solved in the table's
+order. Those are estimates: a cause can hide another, and what then compiles can
+still differ from Xcode's.
+
+| Cause | Catalogs with it | Added (estimate) |
+| --- | --- | --- |
+| watchOS as the platform | 13 | 13 |
+| a gradient with a pixel too close to call | 22 | 6 |
+| clip paths in SVGs | 20 | 7 |
+| PNGs with other colour profiles or sample depths | 12 | 6 |
+| symbols from another template than the SF Symbols app's | 5 | 5 |
+| JPEGs in PDFs | 18 | 2 |
+
+Left refused in PDFs, with the number of the survey's image sets that each stops from
+being stored: text (`BT` 63, `TL` 12), JPEGs (54), a group whose box is on a tie between
+two digits (33), blend modes (18), layer styles (7), and images' `ImageName` (4) and
+`Intent` (3). Drawing stops others, among them those in colours other than sRGB and grey
+(225 PDFs in 9 catalogs), groups in another colour space (122 in 12), and images cut so
+that rows are hidden by sixteens (the open question below).
 
 **What is compiled strictly.** A vector image compiles without a config when
 everything in it is of a kind measured against CoreGraphics' or Xcode's own
@@ -1575,7 +1597,7 @@ the scan converter's:
 
 - gradients with a pixel too close to call ("Gradients" below), which is
   most of those between colours;
-- dashes, text and images, and colours and gradients in Display P3 or CMYK in PDFs
+- dashes, text, images but those of "Images in PDFs", and colours and gradients in Display P3 or CMYK in PDFs
   (Xcode stores a page in Display P3 as two bitmaps, one of them in 16 bits);
 - in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out,
   and gradients of those "Gradients in PDFs" does;
@@ -1843,6 +1865,63 @@ warning: 10 for the table a shading keeps, not known then, and 2 with one pixel 
 off. With that rule, a new seed's 4,000 had 2,431 the same (79 with a warning), 1,568
 refused and 1 that differed, by a pixel a level off through a clip; and of 900 that paint
 with one shading several times 400 were the same, 500 refused and none differed.
+
+#### Images in PDFs
+
+`crates/actool/src/pdfimage.rs`. Images of 8 bits a component in grey, sRGB or
+DeviceRGB, with a soft mask of their own size or none, upright or mirrored, through
+clips, groups, masks and opacity. Found with images of our own, of noise and of single
+pixels, that we passed through CoreGraphics' public API.
+
+**The bitmap to compare with** is one of 32 bits a pixel, little-endian, with the alpha
+last and premultiplied: CoreGraphics makes images smaller by other rules in one with the
+alpha first and big-endian. Xcode's is the former: read back by AppKit from the
+catalogs it made of our pages, 1,344 bitmaps were those CoreGraphics draws so, within the
+reader's rounding. Our first rules were measured in the latter, and 611 of 2,400
+untouched catalogs differed. Nothing else drawn here hangs on it: 87,895 pages without
+images, of all the sets the other rules were measured with and the apps' PDFs, are the
+same in both.
+
+How they are written: each with its mask after it, inflated and deflated again; two of
+the same contents, mask included, are one; an image's name counts the images, not the
+masks.
+
+How they are drawn:
+
+- **Two pixels each way,** down first and then across. A pixel's size in the bitmap is
+  `a · scale · (1 / width)`, in single precision; the step from one output pixel to the
+  next is the inverse of the matrix of the two sizes, in double precision. The walk goes
+  in 32 bits below the point, from the middle of the first output pixel seen.
+- **Their weights are eighths,** made with shifts: `near − (near >> k) + (far >> k)`,
+  `k` being 4, 3, 2 and 1 for 1 to 4 eighths. A step of exactly 1 or 2 has no 1 or 7
+  eighths.
+- **A step of 4 and more** takes the nearest pixel instead, each axis by itself; but in
+  an image *on whole pixels* only where both axes have such a step, or one has and the
+  other's step is 1 or it has a single pixel.
+- **The box** goes out to whole pixels, but for 1/256 of one. An output pixel that isn't
+  wholly the image's takes the image's outermost pixel; in one on whole pixels, the
+  nearest to its middle.
+- **On whole pixels** is an image whose four edges, those that are seen, are within
+  1/512 of a pixel of the bitmap's (or of its own, where those are the larger), and which
+  is painted wholly or not at all: not in or through a soft mask, and through no clip but
+  a rectangle that is around all of it or has its four sides within 1/512 of a pixel's
+  edges.
+- **Refused:** images with `/Interpolate true` made smaller, JPEGs and other filters,
+  other colour spaces, turned ones, RGB ones in a luminosity mask, and one that meets its
+  clip within a pixel only.
+- **An open question:** of an image that is cut, the rows far from what's seen aren't
+  read, by sixteens (48 and more above, or 33 and more below, and fewer where both are cut).
+  About 1 in 100 of those has a row or a column drawn by another last bit, for a reason not
+  found, so all of them are refused.
+
+Of 25,788 whole images of all sizes none had a pixel wrong; of 7,060 pages with
+masks, clips, groups and opacity none accepted had.
+
+Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on macOS
+27.0.1) after the rules were fixed, and compared once, byte for byte. The first had 1,627
+the same, 162 refused and 611 that differed without a warning, for the byte order above.
+The second, with the rules measured again and a new seed, had 2,048 the same (2 with a
+warning), 352 refused and none that differed.
 
 #### Opacity
 

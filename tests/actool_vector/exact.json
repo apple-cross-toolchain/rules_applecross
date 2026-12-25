@@ -107,6 +107,24 @@
    ]
   }
  },
+ "exact-pdf-images": {
+  "mac": {
+   "Assets.car": [
+    "f4a9e03b507906342498ff52f2273c614c4e9ed7650197a4f9ef1e07870886f8"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "8c361d673687191ec69e409c8ad7d3787322b2d2ea03a14e08a476f411600979"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-rectangles": {
   "mac": {
    "Assets.car": [

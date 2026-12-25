@@ -247,6 +247,8 @@ enum Item {
     /// `sh`: a gradient over all the clip leaves, `Resources::shadings`' of that
     /// number.
     Shade(State, usize),
+    /// An image, `Resources::images`' of that number, on the unit square.
+    Image(State, usize),
     Group(State, Rc<Group>),
     /// What isn't painted, being beside what's left of the canvas; a group's box
     /// counts for that of one around it.
@@ -255,7 +257,7 @@ enum Item {
 
 impl Item {
     fn state(&self) -> &State {
-        let (Item::Paint(state, ..) | Item::Shade(state, _) | Item::Group(state, _) | Item::Beside(state, _)) = self;
+        let (Item::Paint(state, ..) | Item::Shade(state, _) | Item::Image(state, _) | Item::Group(state, _) | Item::Beside(state, _)) = self;
         state
     }
 }
@@ -477,6 +479,7 @@ struct Resources {
     profiles: Vec<Profile>,
     shadings: Vec<(Source, Rc<Shading>)>,
     patterns: Vec<Pattern>,
+    images: Vec<(Source, Rc<crate::pdfimage::Image>)>,
 }
 
 /// What tells an object of the page's: where it lies. (hayro gives one inside
@@ -591,6 +594,9 @@ pub struct Fill {
     pub shading: Option<(Rc<Shading>, Matrix)>,
     /// Where the path is a clip that a gradient fills whole (`sh`).
     pub whole: Option<Whole>,
+    /// Or where this is painted through it, the unit square taken to the page's
+    /// by the matrix.
+    pub image: Option<(Rc<crate::pdfimage::Image>, Matrix)>,
     /// Instead of the path.
     pub layer: Option<Layer>,
 }
@@ -663,6 +669,10 @@ struct Document<'a> {
     /// with, which take a name in order, and the rest of theirs.
     patterns: Vec<(usize, usize, bool)>,
     shadings: Vec<(usize, usize, bool)>,
+    /// The images, in the order they're named: which one, whether it's its
+    /// mask, and its object.
+    images: Vec<(usize, bool, usize)>,
+    images_written: usize,
     /// How many forms there are, and whether one is a group.
     forms: usize,
     grouped: bool,
@@ -681,6 +691,7 @@ struct Used {
     states: Vec<usize>,
     patterns: Vec<usize>,
     shadings: Vec<usize>,
+    images: Vec<usize>,
     forms: Vec<Form>,
 }
 
@@ -1005,6 +1016,42 @@ impl Writer<'_, '_> {
         self.painted = true;
     }
 
+    /// An image on the unit square.
+    fn image(&mut self, state: &State, image: usize) {
+        self.begin();
+        self.clip(state, false);
+        if state.intent != self.written.intent {
+            self.push(format!("/{}", state.intent));
+            self.push("ri");
+            self.written.intent = state.intent;
+        }
+        if state.fill.1 != self.written.fill.1 {
+            let name = self.number_state("ca", state.fill.1);
+            self.push(name);
+            self.push("gs");
+            self.written.fill.1 = state.fill.1;
+            self.recolour = true;
+        }
+        self.overprint(state);
+        self.mask(state);
+        let i = self.document.image(image);
+        if !self.used.images.contains(&i) {
+            self.used.images.push(i);
+        }
+        if state.ctm != IDENTITY {
+            self.push("q");
+            let matrix = state.ctm.map(|v| self.num(v)).join(" ");
+            self.push(matrix);
+            self.push("cm");
+        }
+        self.push(format!("/Im{}", self.document.image_name(i)));
+        self.push("Do");
+        if state.ctm != IDENTITY {
+            self.push("Q");
+        }
+        self.painted = true;
+    }
+
     fn begin(&mut self) {
         if !self.open {
             self.push("q");
@@ -1105,10 +1152,10 @@ impl Drawer<'_> {
         if let (Colour::Pattern(p), "f" | "f*") = (state.fill.0, op) {
             let pattern = &self.resources.patterns[p];
             let shading = self.shading(pattern.shading, pattern.matrix, state)?;
-            fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: None, layer: None });
+            fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
         } else if matches!(op, "f" | "f*" | "B" | "B*") {
             let Some(colour) = self.bytes(state.fill, state.intent) else { return None };
-            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, gradient: None, shading: None, whole: None, layer: None });
+            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         if matches!(op, "S" | "B" | "B*") {
             let Some(colour) = self.bytes(state.stroke, state.intent) else { return None };
@@ -1122,7 +1169,7 @@ impl Drawer<'_> {
             use crate::cgstroke::{Cap, Join, Style};
             let style = Style { join: [Join::Miter, Join::Round, Join::Bevel][state.join as usize], cap: [Cap::Butt, Cap::Round, Cap::Square][state.cap as usize], miter_limit: state.miter };
             let stroke = Stroke { width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY };
-            fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, gradient: None, shading: None, whole: None, layer: None });
+            fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         self.masked(state, fills)
     }
@@ -1146,7 +1193,27 @@ impl Drawer<'_> {
         }
         let shading = self.shading(shading, state.ctm, state)?;
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0, self.size.1)]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), layer: None }])
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
+    }
+
+    /// An image through the clip.
+    fn image(&mut self, state: &State, image: usize) -> Option<()> {
+        let clip = self.clip(state)?;
+        if self.clipped_twice(state) {
+            return None;
+        }
+        let image = &self.resources.images[image].1;
+        let known = match image.space {
+            GRAY | SRGB => true,
+            GENERIC => false,
+            own => state.intent == INTENTS[0] && self.resources.profiles[own - 2].srgb,
+        };
+        if !known || turned(&state.ctm) || image.averaged(&state.ctm) {
+            return None;
+        }
+        // (A page that ends inside a pixel doesn't cut it there.)
+        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0.ceil(), self.size.1.ceil())]), false, true), |c| (c.path, c.even_odd, c.rect));
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
     }
 
     /// Fills of a painting, through the state's mask.
@@ -1191,7 +1258,7 @@ impl Drawer<'_> {
         let fills = drawn(&mask.placed, self.size, self.resources, if mask.luminosity.is_some() { &[GRAY] } else { &[GENERIC] })?;
         // (Other colours' luminosity isn't a mean of their bytes.)
         fn grey(fills: &[Fill]) -> bool {
-            fills.iter().all(|f| f.layer.as_ref().map_or(f.colour[0] == f.colour[1] && f.colour[1] == f.colour[2], |l| grey(&l.fills)) && f.shading.as_ref().is_none_or(|(s, _)| s.space == GRAY))
+            fills.iter().all(|f| f.layer.as_ref().map_or(f.colour[0] == f.colour[1] && f.colour[1] == f.colour[2], |l| grey(&l.fills)) && f.shading.as_ref().is_none_or(|(s, _)| s.space == GRAY) && f.image.as_ref().is_none_or(|(i, _)| i.components == 1))
         }
         // (A group through a clip in one by luminosity, at an opacity or through
         // a mask of its own, rounds in a way not found.)
@@ -1285,7 +1352,7 @@ impl Drawer<'_> {
 
 /// `fills` as a layer.
 fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Through>) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], gradient: None, shading: None, whole: None, layer: Some(Layer { fills, opacity, mask, direct: false }) }
+    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, mask, direct: false }) }
 }
 
 /// Items as fills, when every one is of a kind this actool draws.
@@ -1296,6 +1363,7 @@ fn drawn(items: &[Item], size: (f64, f64), resources: &Resources, spaces: &[usiz
             Item::Paint(state, path, op) => drawer.paint(state, path, op)?,
             Item::Group(state, group) => drawer.group(state, group)?,
             Item::Shade(state, shading) => drawer.shade(state, *shading)?,
+            Item::Image(state, image) => drawer.image(state, *image)?,
             // (Painting nothing, its clip still counts for those after it.)
             Item::Beside(state, _) => {
                 drawer.clipped_twice(state);
@@ -1958,6 +2026,47 @@ impl Reader<'_> {
         self.based(source, self.stream, own, shading)
     }
 
+    /// The number of an image: of 8 bits a component, in grey or RGB.
+    fn image(&mut self, image: &Stream, default_gray: Option<usize>, default_rgb: Option<usize>) -> Result<usize, String> {
+        let dict = image.dict();
+        let source = Source::of(dict);
+        if let Some(i) = self.resources.images.iter().position(|(s, _)| *s == source) {
+            return Ok(i);
+        }
+        let (width, height, data, interpolate) = samples(image, &["SMask", "ColorSpace"])?;
+        let odd = "an image in a colour space of this kind in a PDF is not supported by this actool";
+        let (space, components) = match dict.get::<Object>(b"ColorSpace") {
+            Some(Object::Name(n)) if n.as_ref() == b"DeviceGray" => (default_gray.unwrap_or(GRAY), 1),
+            Some(Object::Name(n)) if n.as_ref() == b"DeviceRGB" => (default_rgb.unwrap_or(SRGB), 3),
+            Some(space @ Object::Array(_)) => {
+                let (profile, n) = own_space(space).ok_or(odd)?;
+                (self.resources.profile(&profile, n)?, n)
+            }
+            _ => return fail(odd),
+        };
+        let mask = match dict.get::<Stream>(b"SMask") {
+            Some(mask) => {
+                let (w, h, data, interpolate) = samples(&mask, &["ColorSpace"])?;
+                if (w, h) != (width, height) || data.len() != w * h || mask.dict().get::<Name>(b"ColorSpace").is_none_or(|n| n.as_ref() != b"DeviceGray") {
+                    return fail("an image's mask of this kind in a PDF is not supported by this actool");
+                }
+                Some(crate::pdfimage::Mask { data, interpolate })
+            }
+            None if dict.contains_key(b"SMask") => return fail("an image's mask of this kind in a PDF is not supported by this actool"),
+            None => None,
+        };
+        if data.len() != width * height * components {
+            return fail("an image in a PDF with other than its size's bytes is not supported by this actool");
+        }
+        // One like it, with a mask like its own, is the same one.
+        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask };
+        if let Some(i) = self.resources.images.iter().position(|(_, i)| **i == image) {
+            return Ok(i);
+        }
+        self.resources.images.push((source, Rc::new(image)));
+        Ok(self.resources.images.len() - 1)
+    }
+
     /// A form, and the space of its group.
     fn form<'b>(&mut self, form: &Stream<'b>) -> Result<FormSource<'b>, String> {
         let dict = form.dict();
@@ -2070,6 +2179,15 @@ impl Reader<'_> {
         // What's wholly beside its box and the clips in it isn't kept.
         for item in &mut items {
             if bounds(std::slice::from_ref(item)).is_none() {
+                // (An image is painted on the pixels it shares with its clip,
+                // though, in a way not known here.)
+                if let Item::Image(state, _) = &*item {
+                    let mut left = hull(&transformed(&UNIT_SQUARE, &state.ctm)).expect("a square has corners");
+                    for clip in &state.clips() {
+                        left = common(left, sized(hull(&clip.path).unwrap_or([0.0; 4])));
+                    }
+                    self.beside |= shared(left);
+                }
                 *item = Item::Beside(item.state().clone(), None);
             }
         }
@@ -2339,7 +2457,13 @@ impl Reader<'_> {
                     match form.dict().get::<Name>(b"Subtype").as_ref().map(|n| n.as_ref()) {
                         Some(b"Form") if default_gray.is_none() && default_rgb.is_none() => {}
                         Some(b"Form") => return fail("a PDF with a default colour space and forms is not supported by this actool"),
-                        _ => return fail("a PDF with an image is not supported by this actool"),
+                        Some(b"Image") => {
+                            let image = self.image(&form, default_gray, default_rgb)?;
+                            items.push(Item::Image(state.clone(), image));
+                            operands.clear();
+                            continue;
+                        }
+                        _ => return fail("an XObject of this kind in a PDF is not supported by this actool"),
                     }
                     let form = self.form(&form)?;
                     items.extend(self.paint_form(&form, &state)?);
@@ -2350,6 +2474,10 @@ impl Reader<'_> {
                 "BMC" | "BDC" => {
                     if matches!(operands.first(), Some(Token::Name(n)) if n == "OC") && hides_layers(self.pdf) {
                         return fail("a PDF with hidden layers is not supported by this actool");
+                    }
+                    // These are written again, with what they say, and drawn by it.
+                    if matches!(operands.first(), Some(Token::Name(n)) if n.starts_with("AAPL:")) {
+                        return fail("a PDF with layer styles (AAPL:Style) is not supported by this actool");
                     }
                     marks += 1;
                 }
@@ -2525,6 +2653,9 @@ fn sides_of(path: &[Segment]) -> Option<[f64; 4]> {
     Some(points.iter().fold([first.0, first.1, first.0, first.1], |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]))
 }
 
+/// Where an image is.
+const UNIT_SQUARE: [Segment; 1] = [Segment::Rect(0.0, 0.0, 1.0, 1.0)];
+
 /// The box of what items paint, as a group has it; None for nothing. A
 /// stroke's is its path's, with its width, or half of it times the miter limit
 /// for a mitered join, all round.
@@ -2541,6 +2672,7 @@ fn put_together(items: &[Item], sized: &dyn Fn([f64; 4]) -> [f64; 4]) -> Option<
             Item::Group(state, group) => (state, put_together(&group.items, sized)),
             Item::Beside(state, bounds) => (state, *bounds),
             Item::Shade(state, _) => (state, Some([-1e9, -1e9, 1e9, 1e9])),
+            Item::Image(state, _) => (state, hull(&transformed(&UNIT_SQUARE, &state.ctm))),
             Item::Paint(state, path, op) => {
                 let mut b = sides_of(&transformed(path, &state.ctm));
                 if op.starts_with(['S', 'B']) {
@@ -2577,7 +2709,7 @@ fn joined(numbers: &[f64]) -> Result<String, String> {
 impl Page {
     /// The file CoreGraphics writes for it, with `profile`'s ICC profiles.
     fn write(&self, info: &[String], id: &[String; 2], profile: &dyn Fn(usize) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
-        let mut d = Document { file: b"%PDF-1.3\n%\xc4\xe5\xf2\xe5\xeb\xa7\xf3\xa0\xd0\xc4\xc6\n".to_vec(), offsets: Vec::new(), next: 5, spaces: Vec::new(), states: Vec::new(), patterns: Vec::new(), shadings: Vec::new(), forms: 0, grouped: false, transfers: Vec::new(), queue: Default::default(), resources: &self.resources, profile };
+        let mut d = Document { file: b"%PDF-1.3\n%\xc4\xe5\xf2\xe5\xeb\xa7\xf3\xa0\xd0\xc4\xc6\n".to_vec(), offsets: Vec::new(), next: 5, spaces: Vec::new(), states: Vec::new(), patterns: Vec::new(), shadings: Vec::new(), images: Vec::new(), images_written: 0, forms: 0, grouped: false, transfers: Vec::new(), queue: Default::default(), resources: &self.resources, profile };
         let (content, used) = d.content(&self.items, false)?;
         d.stream(4, "", content.as_bytes());
         d.object(1, b"<< /Type /Page /Parent 2 0 R /Resources 3 0 R /Contents 4 0 R >>");
@@ -2703,6 +2835,47 @@ impl Document<'_> {
         Ok(tables)
     }
 
+    /// The place of an image, which its name has the number of.
+    fn image(&mut self, image: usize) -> usize {
+        self.images.iter().position(|i| (i.0, i.1) == (image, false)).unwrap_or_else(|| {
+            let object = self.take();
+            self.images.push((image, false, object));
+            self.images.len() - 1
+        })
+    }
+
+    /// The number in the name of the image at a place: masks have none.
+    fn image_name(&self, place: usize) -> usize {
+        self.images[..=place].iter().filter(|i| !i.1).count()
+    }
+
+    /// The images still to be written, then their masks: each one's own, though
+    /// two share it in the page.
+    fn write_images(&mut self) {
+        while let Some(&(image, mask, object)) = self.images.get(self.images_written) {
+            self.images_written += 1;
+            let resources = self.resources;
+            let i = &resources.images[image].1;
+            let size = format!("/Type /XObject /Subtype /Image /Width {} /Height {}", i.width, i.height);
+            let interpolate = |yes: bool| if yes { " /Interpolate true" } else { "" };
+            if mask {
+                let m = i.mask.as_ref().expect("a mask to write");
+                self.stream(object, &format!("{size} /ColorSpace /DeviceGray{} /BitsPerComponent 8 ", interpolate(m.interpolate)), &m.data);
+                continue;
+            }
+            let space = self.group_space(i.space);
+            let mut dict = format!("{size}{} /ColorSpace {space} ", interpolate(i.interpolate));
+            if i.mask.is_some() {
+                let object = self.take();
+                self.images.push((image, true, object));
+                self.grouped = true;
+                dict.push_str(&format!("/SMask {} ", reference(object)));
+            }
+            dict.push_str("/BitsPerComponent 8 ");
+            self.stream(object, &dict, &i.data);
+        }
+    }
+
     /// A space as a group names it.
     fn group_space(&mut self, space: usize) -> String {
         let i = self.space(space);
@@ -2723,6 +2896,7 @@ impl Document<'_> {
                 Item::Paint(state, path, op) => w.paint(state, path, op),
                 Item::Group(state, group) => w.group(state, group),
                 Item::Shade(state, shading) => w.shade(state, *shading),
+                Item::Image(state, image) => w.image(state, *image),
                 Item::Beside(..) => {}
             }
         }
@@ -2737,7 +2911,7 @@ impl Document<'_> {
 
     /// A stream's resources.
     fn write_resources(&mut self, n: usize, used: Used) -> Result<(), String> {
-        let mut dict = "<< /ProcSet [ /PDF ] ".to_string();
+        let mut dict = if used.images.is_empty() { "<< /ProcSet [ /PDF ] " } else { "<< /ProcSet [ /PDF /ImageB /ImageC /ImageI ] " }.to_string();
         if !used.spaces.is_empty() {
             dict.push_str("/ColorSpace << ");
             for i in used.spaces {
@@ -2754,8 +2928,11 @@ impl Document<'_> {
             }
             dict.push_str(">> ");
         }
-        if !used.forms.is_empty() {
+        if !used.forms.is_empty() || !used.images.is_empty() {
             dict.push_str("/XObject << ");
+            for &i in &used.images {
+                dict.push_str(&format!("/Im{} {} ", self.image_name(i), reference(self.images[i].2)));
+            }
             for f in &used.forms {
                 dict.push_str(&format!("/Fm{} {} ", f.number, reference(f.object)));
             }
@@ -2801,6 +2978,7 @@ impl Document<'_> {
         loop {
             self.write_forms()?;
             let tables = self.write_gradients()?;
+            self.write_images();
             let mut masks = Vec::new();
             for i in 0..self.states.len() {
                 let (setting, Some(object), false) = self.states[i].clone() else { continue };
@@ -2902,6 +3080,38 @@ fn lines_from<T: AsRef<str>>(tokens: &[T], mut most: usize) -> String {
 /// A colour's component as CoreGraphics takes it.
 fn unit(v: f64) -> f64 {
     v.clamp(0.0, 1.0)
+}
+
+/// An image's size, its bytes, and whether they're to be interpolated: of 8
+/// bits a component, with none but the usual keys and those said.
+fn samples(image: &Stream, more: &[&str]) -> Result<(usize, usize, Vec<u8>, bool), String> {
+    let dict = image.dict();
+    let kind = "an image of this kind in a PDF is not supported by this actool";
+    for key in dict.keys() {
+        let key = key.as_str();
+        if !["Type", "Subtype", "Width", "Height", "BitsPerComponent", "Interpolate", "Length", "Filter", "DecodeParms", "Name"].contains(&key) && !more.contains(&key) {
+            return fail(format!("the key {key} of an image in a PDF is not supported by this actool"));
+        }
+    }
+    let one = |key: &[u8]| dict.get::<i64>(key).filter(|v| (1..=20_000).contains(v)).map(|v| v as usize);
+    let (Some(width), Some(height), Some(8)) = (one(b"Width"), one(b"Height"), one(b"BitsPerComponent")) else {
+        return fail(kind);
+    };
+    let filters: Vec<Vec<u8>> = match dict.get::<hayro::hayro_syntax::object::Array>(b"Filter") {
+        Some(a) => a.iter::<Name>().map(|n| n.as_ref().to_vec()).collect(),
+        None => dict.get::<Name>(b"Filter").iter().map(|n| n.as_ref().to_vec()).collect(),
+    };
+    if filters.iter().any(|f| f == b"DCTDecode") {
+        return fail("a PDF with a JPEG image is not supported by this actool");
+    }
+    if filters != [b"FlateDecode"] {
+        return fail(kind);
+    }
+    let interpolate = match dict.contains_key(b"Interpolate") {
+        true => dict.get::<bool>(b"Interpolate").ok_or(kind)?,
+        false => false,
+    };
+    Ok((width, height, image.decoded().map_err(|_| kind)?.into_owned(), interpolate))
 }
 
 /// The profile of `[ /ICCBased … ]` and its components: one or three from 0
@@ -3035,7 +3245,7 @@ mod tests {
     /// The content written for a page.
     fn content_of(data: &[u8]) -> Result<String, String> {
         let page = read(data)?;
-        let mut d = Document { file: Vec::new(), offsets: Vec::new(), next: 5, spaces: Vec::new(), states: Vec::new(), patterns: Vec::new(), shadings: Vec::new(), forms: 0, grouped: false, transfers: Vec::new(), queue: Default::default(), resources: &page.resources, profile: &|_| Ok(Vec::new()) };
+        let mut d = Document { file: Vec::new(), offsets: Vec::new(), next: 5, spaces: Vec::new(), states: Vec::new(), patterns: Vec::new(), shadings: Vec::new(), images: Vec::new(), images_written: 0, forms: 0, grouped: false, transfers: Vec::new(), queue: Default::default(), resources: &page.resources, profile: &|_| Ok(Vec::new()) };
         d.content(&page.items, false).map(|c| c.0)
     }
 
@@ -3114,10 +3324,30 @@ mod tests {
         out
     }
 
-    /// Pages of ours with gradients, groups and masks (data/pdf_gradients.txt),
-    /// drawn and written as CoreGraphics does on macOS 27.2.
+    /// A gradient's function in parts that names itself, there or in an array, is
+    /// refused: hayro
+    /// follows no reference to an object it is inside of, so reading one ends.
     #[test]
-    fn gradients_are_coregraphics_s() {
+    fn functions_that_name_themselves_are_refused() {
+        for parts in ["[5 0 R 5 0 R]", "[[5 0 R] [5 0 R]]"] {
+            let file = file_of(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>".into(),
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R /Resources << /Shading << /S << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 9 0] /Function 5 0 R >> >> >> >>".into(),
+                    "<< /Length 5 >>\nstream\n/S sh\nendstream".into(),
+                    format!("<< /FunctionType 3 /Domain [0 1] /Functions {parts} /Bounds [0.5] /Encode [0 1 0 1] >>").into_bytes(),
+                ],
+                "",
+            );
+            assert!(read(&file).is_err_and(|e| e.contains("a gradient's function of this kind")), "{parts}");
+        }
+    }
+
+    /// Pages of ours with gradients, groups and masks (data/pdf_gradients.txt)
+    /// and with images (data/pdf_images.txt), drawn and written as CoreGraphics does on macOS 27.2.
+    #[test]
+    fn pages_are_coregraphics_s() {
         use sha2::{Digest, Sha256};
         let bytes = |line: &str| {
             let mut parts = line.split('\\');
@@ -3133,7 +3363,7 @@ mod tests {
             out
         };
         let mut wrong = Vec::new();
-        let pages: Vec<&str> = include_str!("../data/pdf_gradients.txt").split("\n\n").skip(1).collect();
+        let pages: Vec<&str> = [include_str!("../data/pdf_gradients.txt"), include_str!("../data/pdf_images.txt")].into_iter().flat_map(|f| f.split("\n\n").skip(1)).collect();
         for page in &pages {
             let mut lines = page.lines();
             let name = lines.next().unwrap();
