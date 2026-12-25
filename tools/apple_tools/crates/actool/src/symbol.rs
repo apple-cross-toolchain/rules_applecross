@@ -24,6 +24,10 @@ struct Glyph {
     drawn: String,
     /// Whether an arc of it is rotated.
     turned: bool,
+    /// Whether its size or place is written with a last digit that is a tie.
+    tied: bool,
+    /// Whether one of its paths is of rectangles alone.
+    rectangles: bool,
     width: f64,
     height: f64,
     /// Its lowest point's depth below its size's Baseline guide, in points
@@ -48,6 +52,12 @@ fn sizes(platform: &str) -> Option<(&'static [u32], [u32; 3])> {
 const DEPLOYMENT: u16 = 5;
 const WEIGHT_REGULAR: u16 = 4;
 const SIZE_MEDIUM: u16 = 2;
+
+/// The least width and height in points, at the medium size, of a glyph drawn
+/// strictly: Xcode draws nothing for thinner ones, its bitmaps empty at every
+/// size and scale. Of 500 random glyphs the 7 up to 0.992 points were empty and
+/// all from 1.037 on drawn; this leaves room above that.
+const THINNEST: f64 = 1.1;
 
 /// The template's weights, by the glyph weight attribute's value less one.
 const WEIGHTS: [&str; 9] = ["Ultralight", "Thin", "Light", "Regular", "Medium", "Semibold", "Bold", "Heavy", "Black"];
@@ -103,6 +113,9 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, medium, regular.then_some(points)) });
         }
         let glyph = glyphs.iter().find(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM).expect("checked");
+        if glyph.width.min(glyph.height) < THINNEST && !relax_vector {
+            return Err(format!("{}: its glyph is under {THINNEST} points wide or high at the medium size, and Xcode draws nothing for one as thin as 1 point; --config=relax_actool_vector accepts this actool's drawing of it", path.display()));
+        }
         for &scale in scales {
             for (size, &pt) in points.iter().enumerate() {
                 // Its view box's side times (point size × scale) / medium,
@@ -122,6 +135,17 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 }
                 bitmaps.push(SymbolBitmap { scale, identifier: id, attrs, deployment: DEPLOYMENT, filename: filename.to_string(), image });
             }
+        }
+        // What strict mode accepts without being sure of it.
+        let doubts: Vec<&str> = [
+            (glyphs.iter().any(|g| g.tied), "the last digit of a size or position halfway between two numbers of six digits"),
+            (glyph.rectangles, "a corner or edge pixel of a rectangle, by one step of 255"),
+        ]
+        .into_iter()
+        .filter_map(|(doubt, what)| doubt.then_some(what))
+        .collect();
+        if !doubts.is_empty() && !relax_vector {
+            eprintln!("warning: {}: the symbol {name:?} may differ from Xcode's in {}", path.display(), doubts.join(", and in "));
         }
     }
     Ok((facets, renditions, bitmaps))
@@ -258,7 +282,59 @@ fn glyph(group: roxmltree::Node, weight: u16, size: u16, baseline: f64, cap_heig
         format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg version=\"1.1\" viewBox=\"0 0 {w} {h}\"><g id=\"s\" transform=\"matrix({s} 0 0 {s} {x} {y})\">{paths}</g></svg>\n")
     };
     let (svg, drawn) = (write(g, &paths), write(|v| v.to_string(), &own));
-    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, width, height, depth, cap_height })
+    let tied = [width, height, left, top].into_iter().any(tied);
+    let rectangles = own.iter().any(|d| rectangles(d));
+    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height })
+}
+
+/// Whether `v` is halfway between two numbers of six digits but for its last
+/// bits, which then decide what is written. Of 500 random glyphs 44 had such a
+/// number and one of them wasn't as Xcode writes it (13.97655, 13.9766 there
+/// and 13.9765 here); what sets it apart isn't known.
+fn tied(v: f64) -> bool {
+    let digits = v.abs() * 10f64.powi(5 - v.abs().log10().floor() as i32);
+    v != 0.0 && (digits.fract() - 0.5).abs() < 1e-7
+}
+
+/// Whether a path is of upright rectangles alone, or all but upright ones, as
+/// CoreGraphics takes sides that lean by less than 1 in 4096 for upright. Of
+/// 628 accepted compiles of symbols with one, 4 had a pixel at a corner or a
+/// side's pixels a level off Xcode's.
+fn rectangles(d: &str) -> bool {
+    use svgtypes::SimplePathSegment as S;
+    let mut shapes: Vec<Vec<(f64, f64)>> = Vec::new();
+    for segment in svgtypes::SimplifyingPathParser::from(d) {
+        match segment {
+            Ok(S::MoveTo { x, y }) => shapes.push(vec![(x, y)]),
+            Ok(S::LineTo { x, y }) => match shapes.last_mut() {
+                Some(shape) => shape.push((x, y)),
+                None => return false,
+            },
+            Ok(S::ClosePath) => {}
+            _ => return false,
+        }
+    }
+    // A move after the last close draws nothing.
+    shapes.retain(|s| s.len() > 1);
+    let level = |a: (f64, f64), b: (f64, f64)| (b.1 - a.1).abs() * 1000.0 <= (b.0 - a.0).abs();
+    let upright = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).abs() * 1000.0 <= (b.1 - a.1).abs();
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+    !shapes.is_empty()
+        && shapes.iter().all(|shape| {
+            let mut points = shape.clone();
+            points.dedup_by(|a, b| near(*a, *b));
+            while points.len() > 1 && near(points[0], points[points.len() - 1]) {
+                points.pop();
+            }
+            // Its corners: the points where a level side meets an upright one.
+            let n = points.len();
+            let turns = |i: usize| {
+                let (a, b, c) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
+                !(level(a, b) && level(b, c) || upright(a, b) && upright(b, c))
+            };
+            let sides = (0..n).all(|i| level(points[i], points[(i + 1) % n]) || upright(points[i], points[(i + 1) % n]));
+            n >= 4 && sides && (0..n).filter(|&i| turns(i)).count() == 4
+        })
 }
 
 /// A number as C's `%g` writes it (six significant digits, no trailing
@@ -405,4 +481,36 @@ fn rewrite(d: &str, bounds: &mut Bounds) -> Result<String, String> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{rectangles, tied};
+
+    #[test]
+    fn paths_of_rectangles() {
+        for d in [
+            "M3.8 -23h116.32v31h-116.32z",
+            "M0 0L10 0L10 10L0 10L0 0Z",
+            "M0 0H5H10V10H0Z",
+            "M0 0h9v9h-9zM20 0h9v9h-9z",
+            "M-4.2610 -66.6448 L106.11 -66.6448 L106.107 42.92 L-4.261 42.92 Z",
+        ] {
+            assert!(rectangles(d), "{d}");
+        }
+        for d in ["M0 0L10 1L10 10L0 10Z", "M0 0h9v9z", "M0 0h9v9h-3v-3h-6z", "M0 0h9v9h-9zM0 0C1 1 2 2 3 3Z", "M0 0h9v9h-9zM0 0L5 5L9 0Z", ""] {
+            assert!(!rectangles(d), "{d}");
+        }
+    }
+
+    #[test]
+    fn ties() {
+        // Sizes of a real symbol and a random one, a last bit or so off them.
+        for v in [16.83425, 13.97655, 82.215 * 0.17, 99.025 * 0.17, -9.123455, 0.1234565] {
+            assert!(tied(v), "{v}");
+        }
+        for v in [0.0, 1.7, 16.8342, 13.97654, 13.97656, 0.123456] {
+            assert!(!tied(v), "{v}");
+        }
+    }
 }
