@@ -1378,6 +1378,11 @@ once the rules were fixed again, has all 1,205 accepted right: 762 strokes and
 443 fills, turned, mirrored and scaled, with capsules, round boxes drawn as
 paths and dots of `h.01` among them. Skewed strokes are nearly all refused.
 
+Symbols are drawn by the same rules but aren't as sure. Of 500 random ones, 486
+are accepted and 8 of those differ from Xcode's: 7 of the 8 thinner than 6 of
+the template's units, whose bitmaps Xcode stores as something shorter, and one
+whose SVG compresses a byte differently. Neither is understood yet.
+
 Of 18 asset catalogs from real apps, 4 of them with vector images or symbols,
 all compile strictly: 17 to Xcode's bytes, and one to an order of its own of
 the kind `tools/xcode_equivalence.py` accepts.
