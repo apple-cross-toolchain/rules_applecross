@@ -1392,8 +1392,9 @@ the scan converter's:
 - a rectangle whose sides are all within 1/128 of a pixel of pixels' edges but
   not all on them, which CoreGraphics may draw as if they were, and one with a
   side in the part of a pixel a canvas ends in;
-- turned or mirrored strokes of a `rect` with a side that is all corners (5 of
-  15 turned ones differed).
+- strokes of a `rect` with a side that is all corners (5 of 15 turned ones
+  differed, and 1 of 16 upright ones), and strokes with a line shorter than
+  1/1000 of a pixel, which rounding may have left between two points.
 
 How they are drawn:
 

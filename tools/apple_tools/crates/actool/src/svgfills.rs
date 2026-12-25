@@ -372,8 +372,8 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 (Some(rx), Some(ry)) => (rx?, ry?),
             };
             let (rx, ry) = (rx.min(w / 2.0), ry.min(h / 2.0));
-            // A side with nothing between its corners: 5 of 15 such strokes,
-            // turned, differed.
+            // A side with nothing between its corners: of such strokes 5 of 15
+            // turned ones differed, and 1 of 16 upright ones.
             rounded = rx >= w / 2.0 - 1e-6 || ry >= h / 2.0 - 1e-6;
             if rx == 0.0 || ry == 0.0 {
                 path.extend([Element::Move(p(x, y)), Element::Line(p(x + w, y)), Element::Line(p(x + w, y + h)), Element::Line(p(x, y + h)), Element::Close]);
@@ -462,7 +462,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             // mirrored strokes).
             let across = if a * d - b * c < 0.0 { -1.0 } else { 1.0 };
             let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path, across), width, &paint.style, plain);
-            out.1 &= sure && !(rounded && (b != 0.0 || c != 0.0 || a < 0.0 || d < 0.0));
+            out.1 &= sure && !rounded;
             // A gradient is clipped to the outline by the shape's own rule.
             let even_odd = paint.even_odd && matches!(source, Source::Url(_));
             Some(painted(source, mirrored(&outline, across), even_odd, paint.stroke_opacity, None, true)?)
