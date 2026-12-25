@@ -1378,10 +1378,8 @@ once the rules were fixed again, has all 1,205 accepted right: 762 strokes and
 443 fills, turned, mirrored and scaled, with capsules, round boxes drawn as
 paths and dots of `h.01` among them. Skewed strokes are nearly all refused.
 
-Symbols are drawn by the same rules but aren't as sure. Of 500 random ones, 486
-are accepted and 8 of those differ from Xcode's: 7 of the 8 thinner than 6 of
-the template's units, whose bitmaps Xcode stores as something shorter, and one
-whose SVG compresses a byte differently. Neither is understood yet.
+Symbols are drawn by the same rules, but have two gaps of their own, thin ones
+and ties ([Symbol sets](#symbol-sets)).
 
 Of 18 asset catalogs from real apps, 4 of them with vector images or symbols,
 all compile strictly: 17 to Xcode's bytes, and one to an order of its own of
@@ -1740,6 +1738,22 @@ symbol-weights, exact-symbols):
   platform's does: on iOS 7, 13, 12, 15, 16, 26, 27, 9, 25, 17, 1, 2; on
   macOS 7, 13, 1, 2, 3, 17, 9, 11, 12, 25, 26, 27. Its facet is element 85,
   part 181, its identifier and the deployment.
+
+**Thin glyphs are refused.** Xcode draws nothing for a glyph too thin: its
+bitmaps are there but empty, at every size and scale. In 500 random symbols the
+7 whose box was up to 0.992 points wide or high at the medium size were empty,
+and all from 1.037 points on were drawn. Strict mode refuses those under 1.1
+points (6.5 of the template's units on iOS, 8.5 on macOS), which leaves some
+room above the measured edge.
+
+**Ties are warned of.** Where a glyph's width, height or offset is exactly
+halfway between two numbers of six digits, the last bits of the arithmetic
+decide the last digit written, and this actool's aren't always Xcode's: a height
+of 13.97655 is 13.9766 in Xcode's file and 13.9765 in ours. 44 of the 500 random
+symbols had such a number and one of them differed, 1 in 500 of all. The bitmaps
+are the same either way. This is the one case strict mode compiles without being
+sure, as refusing it would refuse real symbols that are right; it prints a
+warning that names the symbol.
 
 Refused, not established: a template whose guides are another distance
 apart, two glyphs of one weight and size, glyph elements other than paths

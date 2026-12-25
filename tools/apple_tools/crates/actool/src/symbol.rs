@@ -24,6 +24,8 @@ struct Glyph {
     drawn: String,
     /// Whether an arc of it is rotated.
     turned: bool,
+    /// Whether its size or place is written with a last digit that is a tie.
+    tied: bool,
     width: f64,
     height: f64,
     /// Its lowest point's depth below its size's Baseline guide, in points
@@ -48,6 +50,12 @@ fn sizes(platform: &str) -> Option<(&'static [u32], [u32; 3])> {
 const DEPLOYMENT: u16 = 5;
 const WEIGHT_REGULAR: u16 = 4;
 const SIZE_MEDIUM: u16 = 2;
+
+/// The least width and height in points, at the medium size, of a glyph drawn
+/// strictly: Xcode draws nothing for thinner ones, its bitmaps empty at every
+/// size and scale. Of 500 random glyphs the 7 up to 0.992 points were empty and
+/// all from 1.037 on drawn; this leaves room above that.
+const THINNEST: f64 = 1.1;
 
 /// The template's weights, by the glyph weight attribute's value less one.
 const WEIGHTS: [&str; 9] = ["Ultralight", "Thin", "Light", "Regular", "Medium", "Semibold", "Bold", "Heavy", "Black"];
@@ -93,6 +101,9 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         if glyphs.iter().any(|g| g.turned) && !relax_vector {
             return Err(format!("{}: the size of a glyph with a rotated arc isn't known to its last digit; --config=relax_actool_vector accepts it", path.display()));
         }
+        if glyphs.iter().any(|g| g.tied) && !relax_vector {
+            eprintln!("warning: {}: the symbol {name:?} has a size or position halfway between two of six digits; its last digit may differ from Xcode's", path.display());
+        }
         // Each glyph is stored as it is, none interpolated; only Regular-M's
         // lists the platform's point sizes, and only it is drawn (probes of
         // three to five glyphs of six weights and all three sizes).
@@ -103,6 +114,9 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, medium, regular.then_some(points)) });
         }
         let glyph = glyphs.iter().find(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM).expect("checked");
+        if glyph.width.min(glyph.height) < THINNEST && !relax_vector {
+            return Err(format!("{}: its glyph is under {THINNEST} points wide or high at the medium size, and Xcode draws nothing for one as thin as 1 point; --config=relax_actool_vector accepts this actool's drawing of it", path.display()));
+        }
         for &scale in scales {
             for (size, &pt) in points.iter().enumerate() {
                 // Its view box's side times (point size × scale) / medium,
@@ -258,7 +272,17 @@ fn glyph(group: roxmltree::Node, weight: u16, size: u16, baseline: f64, cap_heig
         format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg version=\"1.1\" viewBox=\"0 0 {w} {h}\"><g id=\"s\" transform=\"matrix({s} 0 0 {s} {x} {y})\">{paths}</g></svg>\n")
     };
     let (svg, drawn) = (write(g, &paths), write(|v| v.to_string(), &own));
-    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, width, height, depth, cap_height })
+    let tied = [width, height, left, top].into_iter().any(tied);
+    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, width, height, depth, cap_height })
+}
+
+/// Whether `v` is halfway between two numbers of six digits but for its last
+/// bits, which then decide what is written. Of 500 random glyphs 44 had such a
+/// number and one of them wasn't as Xcode writes it (13.97655, 13.9766 there
+/// and 13.9765 here); what sets it apart isn't known.
+fn tied(v: f64) -> bool {
+    let digits = v.abs() * 10f64.powi(5 - v.abs().log10().floor() as i32);
+    v != 0.0 && (digits.fract() - 0.5).abs() < 1e-7
 }
 
 /// A number as C's `%g` writes it (six significant digits, no trailing
@@ -405,4 +429,20 @@ fn rewrite(d: &str, bounds: &mut Bounds) -> Result<String, String> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tied;
+
+    #[test]
+    fn ties() {
+        // Sizes of a real symbol and a random one, a last bit or so off them.
+        for v in [16.83425, 13.97655, 82.215 * 0.17, 99.025 * 0.17, -9.123455, 0.1234565] {
+            assert!(tied(v), "{v}");
+        }
+        for v in [0.0, 1.7, 16.8342, 13.97654, 13.97656, 0.123456] {
+            assert!(!tied(v), "{v}");
+        }
+    }
 }
