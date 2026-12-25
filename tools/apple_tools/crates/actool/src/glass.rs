@@ -897,7 +897,9 @@ impl Glass<'_> {
                 m = m.map(|v| h(v + al * (1.0 - v)));
             }
         }
-        Some(m)
+        // what the filter gives below 0 or above 1 is cut: with that, all 3,072 values of Tintable's dithered black (32x32 texels of
+        // noise, three channels) are Xcode's, each measured to a unit or two of 65,535 from its thousand places in the image
+        Some(m.map(clamp01))
     }
 }
 
