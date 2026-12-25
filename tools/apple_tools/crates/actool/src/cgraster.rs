@@ -380,14 +380,30 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>)
 /// edge without all being on one, or what the canvas leaves of it is no
 /// thicker than that: CoreGraphics may then draw it as if it were on them (at
 /// 63/8192, but not always; `rect_fast` was right for each of 37,736 others).
+/// Where the path's first side goes up or down, the level side it starts on
+/// may be anywhere: of 400,000 rectangles drawn from every corner both ways,
+/// 341,169 were neither and `rect_fast` was right for each. Xcode draws
+/// `M0 2.4V12H12.9945V2.4z` so, and not the same started on its level side.
 fn nearly_aligned(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
     let bounds = |of: fn(&Point) -> f64, n: usize| {
         let (lo, hi) = polys.iter().flatten().fold((f64::MAX, f64::MIN), |b, p| (b.0.min(of(p)), b.1.max(of(p))));
         [lo, hi].map(|v| v.clamp(0.0, n as f64) * 8192.0)
     };
     let sides = [bounds(|p| p.x, w), bounds(|p| p.y, h)];
-    let off = sides.iter().flatten().map(|v| (v - (v / 8192.0).round() * 8192.0).abs()).fold(0.0, f64::max);
-    (off > 1.0 && off <= 64.0) || sides.iter().any(|[lo, hi]| hi > lo && hi - lo <= 64.0)
+    let off = |v: f64| (v - (v / 8192.0).round() * 8192.0).abs();
+    let near = |sides: &[f64]| {
+        let most = sides.iter().map(|&v| off(v)).fold(0.0, f64::max);
+        most > 1.0 && most <= 64.0
+    };
+    let [[left, right], [low, high]] = sides;
+    // The level side a path that first goes up or down doesn't start on.
+    let end = polys.first().and_then(|p| {
+        let start = p.first()?;
+        let next = p.iter().find(|q| (q.x, q.y) != (start.x, start.y))?;
+        let upright = (next.y - start.y).abs() > (next.x - start.x).abs();
+        upright.then_some(if next.y > start.y { high } else { low })
+    });
+    near(&[left, right, low, high]) || end.is_some_and(|end| near(&[left, right, end])) || sides.iter().any(|[lo, hi]| hi > lo && hi - lo <= 64.0)
 }
 
 /// A path clipped to, as a gradient's shape is, inside a clip rectangle from
@@ -788,6 +804,22 @@ mod tests {
         let path = [Element::Move(p(1.0, 1.0)), Element::Line(p(3.0, 1.0)), Element::Line(p(3.0, 3.0)), Element::Line(p(1.0, 3.0)), Element::Close];
         let (cov, _) = coverage(&polygons(&path), 4, 4, Rule::NonZero);
         assert_eq!(cov, vec![vec![0, 0, 0, 0], vec![0, 255, 255, 0], vec![0, 255, 255, 0], vec![0, 0, 0, 0]]);
+    }
+
+    /// Three sides near pixels' edges are enough where the path starts up or
+    /// down, the one it starts on left out; on a level side it takes all four.
+    #[test]
+    fn rectangles_near_pixel_edges_are_in_doubt() {
+        let (left, right, near, off) = (0.0, 12.9945, 0.0, 9.6);
+        let doubt = |path: &[(f64, f64)]| nearly_aligned(&[path.iter().map(|&(x, y)| p(x, y)).collect()], 13, 12);
+        assert!(doubt(&[(left, off), (left, near), (right, near), (right, off)]));
+        assert!(doubt(&[(right, off), (right, near), (left, near), (left, off)]));
+        assert!(doubt(&[(left, off), (left, off), (left, near), (right, near), (right, off)]));
+        assert!(!doubt(&[(left, near), (left, off), (right, off), (right, near)]));
+        assert!(!doubt(&[(left, off), (right, off), (right, near), (left, near)]));
+        assert!(!doubt(&[(left, off), (left, near), (12.99, near), (12.99, off)]));
+        assert!(!doubt(&[(left, off), (left, near), (13.0, near), (13.0, off)]));
+        assert!(doubt(&[(left, near), (right, near), (right, 12.0), (left, 12.0)]));
     }
 
     /// As CoreGraphics covers a rectangle it clips to; a path left open is
