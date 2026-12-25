@@ -367,6 +367,58 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>)
     Some(cy.iter().map(|&ay| cx.iter().map(|&ax| (ax * ay / 255) as u8).collect()).collect())
 }
 
+/// Whether a rectangle's sides are all within 1/128 of a pixel of a pixel's
+/// edge without all being on one, or what the canvas leaves of it is no
+/// thicker than that: CoreGraphics may then draw it as if it were on them (at
+/// 63/8192, but not always; `rect_fast` was right for each of 37,736 others).
+fn nearly_aligned(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    let bounds = |of: fn(&Point) -> f64, n: usize| {
+        let (lo, hi) = polys.iter().flatten().fold((f64::MAX, f64::MIN), |b, p| (b.0.min(of(p)), b.1.max(of(p))));
+        [lo, hi].map(|v| v.clamp(0.0, n as f64) * 8192.0)
+    };
+    let sides = [bounds(|p| p.x, w), bounds(|p| p.y, h)];
+    let off = sides.iter().flatten().map(|v| (v - (v / 8192.0).round() * 8192.0).abs()).fold(0.0, f64::max);
+    (off > 1.0 && off <= 64.0) || sides.iter().any(|[lo, hi]| hi > lo && hi - lo <= 64.0)
+}
+
+/// A path clipped to, as a gradient's shape is, inside a clip rectangle from
+/// the origin to `clip`, when CoreGraphics takes it for a rectangle: closed,
+/// of four corners (the first again at most) and exactly upright (2,500
+/// rectangles, each drawn from several paths; any other path's coverage is
+/// that of its fill). Its sides are rounded to 1/256 of a pixel, and what is
+/// left inside the clip covers each axis by 255/256 of itself, truncated,
+/// and both by their product over 255, truncated. Gives its lower left and
+/// upper right too, and whether it is sure to be one.
+pub fn clip_rect(path: &[Element], w: usize, h: usize, clip: Option<(f64, f64)>) -> Option<(Vec<Vec<u8>>, [f64; 4], bool)> {
+    let (Some(Element::Close), Some(Element::Move(first))) = (path.last(), path.first()) else { return None };
+    let mut p = vec![*first];
+    for e in &path[1..path.len() - 1] {
+        let Element::Line(q) = *e else { return None };
+        p.push(q);
+    }
+    if p.len() == 5 && (p[4].x, p[4].y) == (p[0].x, p[0].y) {
+        p.pop();
+    }
+    let [a, b, c, d] = p[..] else { return None };
+    let upright = |near: f64| {
+        let same = |a: f64, b: f64| (a - b).abs() <= near;
+        (same(a.x, b.x) && same(b.y, c.y) && same(c.x, d.x) && same(d.y, a.y)) || (same(a.y, b.y) && same(b.x, c.x) && same(c.y, d.y) && same(d.x, a.x))
+    };
+    if !upright(1e-6) {
+        return None;
+    }
+    let round = |v: f64| (v * 256.0).round();
+    let (x0, x1) = (round(a.x.min(c.x)).max(0.0), round(a.x.max(c.x)));
+    let (y0, y1) = (round(a.y.min(c.y)).max(0.0), round(a.y.max(c.y)));
+    let (x1, y1) = clip.map_or((x1, y1), |(x, y)| (x1.min(round(x)), y1.min(round(y))));
+    let axis = |from: f64, to: f64, n: usize| -> Vec<i64> {
+        (0..n).map(|i| ((to.min(i as f64 * 256.0 + 256.0) - from.max(i as f64 * 256.0)).max(0.0) as i64) * 255 / 256).collect()
+    };
+    let (cx, cy) = (axis(x0, x1, w), axis(y0, y1, h));
+    let rows = cy.iter().map(|&ay| cx.iter().map(|&ax| (ax * ay / 255) as u8).collect()).collect();
+    Some((rows, [x0, y0, x1, y1].map(|v| v / 256.0), upright(0.0)))
+}
+
 /// How much a clip rectangle from 0 to `edge` covers of pixel `at` along an
 /// axis, of 255: its edge rounded to 1/256 of a pixel, times 255/256,
 /// truncated.
@@ -378,13 +430,20 @@ fn clipped(edge: f64, at: usize) -> i64 {
 /// pixel's coverage times the clip's (its two axes' product over 255,
 /// truncated), again over 255 and truncated (two pixels off of 1.7 million
 /// along the edges of random polygons' and curves' clips); a lone
-/// rectangle's as `rect_fast` has it.
-pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (f64, f64)) -> (Vec<Vec<u8>>, bool) {
+/// rectangle's as `rect_fast` has it. And whether it is of a kind measured
+/// exact. The clip is the shapes' `own` box where they're a glyph's.
+pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (f64, f64), own: bool) -> (Vec<Vec<u8>>, bool) {
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
     }
     if let Some(r) = rect_fast(polys, w, h, Some(clip)) {
-        return (r, true);
+        // Not sure where a side is in the pixel the clip ends inside: the
+        // rectangles a level off are of those. A glyph's outer sides are on
+        // its end, but for rounding and a side a little off upright (0.001).
+        let on = if own { 1.0 / 512.0 } else { 0.0 };
+        let beside = |v: f64, end: f64| end.fract() != 0.0 && v > end.floor() && v < end - on;
+        let sure = !polys.iter().flatten().any(|p| beside(p.x, clip.0) || beside(p.y, clip.1));
+        return (r, sure && !nearly_aligned(polys, w, h));
     }
     let (mut rows, known) = coverage(polys, w, h, rule);
     for (y, row) in rows.iter_mut().enumerate() {
@@ -529,7 +588,7 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
         return (vec![vec![0; w]; h], true);
     }
     if let Some(r) = rect_fast(polys, w, h, None) {
-        return (r, true);
+        return (r, !nearly_aligned(polys, w, h));
     }
     // About 1 shape in 100 with a vertex beside the canvas, level with one of
     // its rows, is a level off somewhere; past its top or bottom doesn't matter.
@@ -720,6 +779,17 @@ mod tests {
         let path = [Element::Move(p(1.0, 1.0)), Element::Line(p(3.0, 1.0)), Element::Line(p(3.0, 3.0)), Element::Line(p(1.0, 3.0)), Element::Close];
         let (cov, _) = coverage(&polygons(&path), 4, 4, Rule::NonZero);
         assert_eq!(cov, vec![vec![0, 0, 0, 0], vec![0, 255, 255, 0], vec![0, 255, 255, 0], vec![0, 0, 0, 0]]);
+    }
+
+    /// As CoreGraphics covers a rectangle it clips to; a path left open is
+    /// covered as its fill.
+    #[test]
+    fn clip_rectangles_truncate() {
+        let mut path = vec![Element::Move(p(0.5, 0.5)), Element::Line(p(2.0, 0.5)), Element::Line(p(2.0, 2.0)), Element::Line(p(0.5, 2.0)), Element::Close];
+        let (rows, sides, sure) = clip_rect(&path, 3, 2, None).unwrap();
+        assert_eq!((rows, sides, sure), (vec![vec![63, 127, 0], vec![127, 255, 0]], [0.5, 0.5, 2.0, 2.0], true));
+        path.pop();
+        assert!(clip_rect(&path, 3, 2, None).is_none());
     }
 
     #[test]

@@ -11,7 +11,10 @@
 //!   and two more, rounded up to a multiple of 16, at most 4096 (`size`): the
 //!   first and last the colours beyond the ends, each other's its middle's.
 //!   A pixel whose centre is at `t` along the axis, 0 to 1, takes the entry
-//!   `(t (size - 2) + 1) / size · (size - 1/256)`, rounded down.
+//!   `(t + 1/N) · (size - 1/256) / (1 + 2/N)`, rounded down, `N` the size less
+//!   two, each step in single precision (`Table`).
+//! - A linear gradient's `t` is linear in the pixel, its three factors found
+//!   from the axis and stepped along the row in single precision (`Axis`).
 //! - Each channel, premultiplied, is dithered into a byte by an ordered
 //!   pattern of 16 by 16 thresholds from the top left pixel of the shape's
 //!   box (`Pattern`).
@@ -88,14 +91,73 @@ pub struct Gradient {
     entries: Vec<[f64; 4]>,
     before: [f64; 4],
     after: [f64; 4],
-    /// The place on the axis (0 to 1) of a point in pixels, y up:
-    /// `t[0] x + t[1] y + t[2]`.
-    t: [f64; 3],
+    axis: Axis,
     /// Scales its dithered pixels.
     pub opacity: u8,
+    /// Whether CoreGraphics may take its shape for a rectangle to clip to
+    /// (crate::cgraster::clip_rect): an SVG's `path`, but its `rect` only
+    /// mirrored; None where that isn't known, as for a path not drawn along
+    /// its top or bottom first, clockwise in the pixels.
+    pub boxes: Option<bool>,
+    /// Whether the table's size is sure: not where the axis is within the last
+    /// bits of a length that starts a larger one, unless it is exactly that.
+    sized: bool,
     circle: Option<Circle>,
-    /// How far from a threshold a value has to be to be sure, in levels.
+    /// How far from a threshold a value has to be to be sure, in levels: of
+    /// each entry, then of the colours beyond the ends.
+    margins: Vec<f64>,
     margin: f64,
+}
+
+/// A linear gradient's axis in pixels, y up: its start, the way to its end,
+/// and that way turned left by a right angle in the gradient's own space.
+#[derive(Clone, Copy, Default)]
+pub struct Axis {
+    pub start: (f64, f64),
+    pub along: (f64, f64),
+    pub across: (f64, f64),
+}
+
+impl Axis {
+    /// The place on the axis (0 to 1) of a point is `[0] x + [1] y + [2]`,
+    /// with x and y from the top left of the pixel `corner` and y down. The
+    /// axis is rounded to single precision, and what is found from it again:
+    /// found from single pixels, moving the axis until each took its next
+    /// entry. Then of 7,400 gradients (some 550 million pixels) of ours,
+    /// scaled, turned, skewed and clipped, no pixel differed.
+    fn factors(&self, height: usize, corner: (usize, usize)) -> [f32; 3] {
+        let [x, y, dx, dy, px, py] = self.rounded(height, corner).map(|v| v as f32 as f64);
+        let det = dx * py - dy * px;
+        [(py / det) as f32, (-px / det) as f32, (-(x * py - y * px) / det) as f32]
+    }
+
+    fn rounded(&self, height: usize, corner: (usize, usize)) -> [f64; 6] {
+        let (start, along, across) = (self.start, self.along, self.across);
+        [start.0 - corner.0 as f64, height as f64 - start.1 - corner.1 as f64, along.0, -along.1, across.0, -across.1]
+    }
+
+    /// Whether the last bits of our double precision can't change how the
+    /// axis rounds.
+    fn sure(&self, height: usize, corner: (usize, usize)) -> bool {
+        self.rounded(height, corner).iter().all(|v| (v - 1e-10) as f32 == (v + 1e-10) as f32 || (*v as f32 as f64 - v).abs() < 1e-10)
+    }
+}
+
+/// How a place on the axis finds its entry in the table.
+struct Table {
+    first: f32,
+    scale: f32,
+}
+
+impl Table {
+    fn new(entries: usize) -> Table {
+        let first = 1.0 / entries as f32;
+        Table { first, scale: (entries as f32 + 2.0 - 1.0 / 256.0) / (1.0 + first + first) }
+    }
+
+    fn entry(&self, t: f32) -> usize {
+        ((t + self.first) * self.scale) as usize
+    }
 }
 
 /// Circles from a focus, of no radius, to one around a centre.
@@ -127,29 +189,58 @@ enum Pattern {
     Fours,
 }
 
-/// How far off a place along the axis may be: three times single precision's
-/// last bit under 1 (no pixel of 1.7 million was further off).
+/// How far off a place along the axis may be when its rounding isn't sure:
+/// three times single precision's last bit under 1.
 const PLACE_MARGIN: f32 = 1.8e-7;
-const RADIUS_MARGIN: f32 = 1e-6;
+/// A radial one's: 1.0e-6 from the next entry one of 72 was drawn with it.
+const RADIUS_MARGIN: f32 = 4e-6;
 
 impl Gradient {
-    /// `stops` along an axis `length` pixels long, with `t` the place on it.
-    pub fn new(stops: &[Stop], length: f64, t: [f64; 3]) -> Gradient {
+    /// `stops` along an axis `length` pixels long.
+    pub fn new(stops: &[Stop], length: f64, axis: Axis) -> Gradient {
         // Black and white convert exactly. Other colours are off by up to
         // 0.00024 of a level (3,534 values), as ColorSync's powers are
         // approximate.
         let pure = stops.iter().all(|s| s.colour[..3] == [0.0; 3]) || stops.iter().all(|s| s.colour[..3] == [1.0; 3]);
-        let margin = if pure { 0.00004 } else { 0.0003 };
+        // A fade from all to nothing of black or white has one table for each
+        // size: in all 256, each way, no entry was more than 0.0000229 off.
+        let full = pure && matches!(stops, [a, b] if [a.at, b.at] == [0.0, 1.0] && a.colour[3] + b.colour[3] == 1.0 && a.colour[3] * b.colour[3] == 0.0);
+        let margin = match (pure, full) {
+            (_, true) => 0.000024,
+            (true, _) => 0.00004,
+            _ => 0.0003,
+        };
         let mut stops: Vec<Stop> = stops.iter().map(|s| Stop { colour: generic(s.colour), at: s.at }).collect();
         // By place, whatever their order (SVG would clamp them).
         stops.sort_by(|a, b| a.at.total_cmp(&b.at));
-        let count = (((length + 2.0) / 16.0).ceil() * 16.0).min(4096.0) as usize - 2;
+        let size = |length: f64| (((length + 2.0) / 16.0).ceil() * 16.0).min(4096.0) as usize;
+        let count = size(length) - 2;
+        let short = |v: f64| v * 1024.0 == (v * 1024.0).round();
+        let exact = [axis.start.0, axis.start.1, axis.along.0, axis.along.1, length].into_iter().all(short);
+        let sized = exact || size(length - 1e-9) == size(length + 1e-9);
         let entries = (0..count).map(|i| out(between(&stops, (i as f64 + 0.5) / count as f64))).collect();
-        Gradient { entries, before: out(stops[0].colour), after: out(stops[stops.len() - 1].colour), t, opacity: 255, circle: None, margin }
+        // Offsets that aren't exact in single precision move a steep fade's
+        // colours by more than that (a stop at 0.48 did, by 0.00007 between
+        // two only 0.05 apart).
+        let exact = stops.iter().all(|s| s.at as f32 as f64 == s.at);
+        let margins = (0..count)
+            .map(|i| {
+                let at = |off: f64| out(between(&stops, (i as f64 + 0.5) / count as f64 + off));
+                let (low, high) = if exact { ([0.0; 4], [0.0; 4]) } else { (at(-1e-7), at(1e-7)) };
+                margin + low.iter().zip(high).map(|(l, h)| (h - l).abs()).fold(0.0, f64::max)
+            })
+            .collect();
+        Gradient { entries, before: out(stops[0].colour), after: out(stops[stops.len() - 1].colour), axis, opacity: 255, boxes: None, sized, circle: None, margins, margin }
     }
 
     pub fn radial(stops: &[Stop], length: f64, back: [f64; 6], focus: (f64, f64), centre: (f64, f64), r: f64) -> Gradient {
-        Gradient { circle: Some(Circle { back, focus, centre, r }), ..Gradient::new(stops, length, [0.0; 3]) }
+        let gradient = Gradient::new(stops, length, Axis::default());
+        // Unturned, a length is as exact as its digits; turned, its last bits
+        // may differ. With the focus off the centre the size isn't known (2
+        // of 7 accepted were drawn with another).
+        let size = |length: f64| ((length + 2.0) / 16.0).ceil();
+        let sized = gradient.sized && (back[1] == 0.0 && back[3] == 0.0 || size(length - 1e-9) == size(length + 1e-9)) && focus == centre;
+        Gradient { circle: Some(Circle { back, focus, centre, r }), sized, ..gradient }
     }
 
     /// The premultiplied bytes of `width` pixels of the row `y` from the top
@@ -157,23 +248,28 @@ impl Gradient {
     /// left of the shape's box, on; and whether each is sure, not decided by
     /// the last bits of CoreGraphics' arithmetic.
     pub fn row(&self, y: usize, height: usize, corner: (usize, usize), width: usize) -> Vec<([u8; 4], bool)> {
-        // The place is stepped from pixel to pixel in single precision (1.7
-        // million pixels: 8 take the wrong one of two entries, for 102 in
-        // exact arithmetic).
-        let [step, down, from] = self.t.map(|v| v as f32);
-        let mut t = down.mul_add((height - 1 - y) as f32 + 0.5, step.mul_add(corner.0 as f32 + 0.5, from));
-        // The table's size with an entry more at each end.
-        let size = self.entries.len() as f32 + 2.0;
-        let (scale, first) = ((size - 2.0) / size, 1.0 / size);
-        let thresholds = &DITHER[y.saturating_sub(corner.1) % 16];
-        let margin = if self.circle.is_some() { RADIUS_MARGIN } else { PLACE_MARGIN };
+        let [step, down, from] = self.axis.factors(height, corner);
+        let row = y.saturating_sub(corner.1);
+        let mut t = 0.5 * step + (row as f32 + 0.5) * down + from;
+        let table = Table::new(self.entries.len());
+        let thresholds = &DITHER[row % 16];
+        let margin = match self.circle {
+            Some(_) => RADIUS_MARGIN,
+            None if self.axis.sure(height, corner) => 0.0,
+            None => PLACE_MARGIN,
+        };
         // How the pattern's columns go along the row: by one; around one
         // centre, unrotated, 0, 1, 1, 2, 2 and so on; and in a row of one
         // colour 0, 1, 1, 2, then 1, 2, 2, 3 and so on by fours.
+        let mut settled = true;
         let pattern = match &self.circle {
             None if step == 0.0 => Pattern::Fours,
-            Some(c) if c.focus == c.centre && c.back[1] == 0.0 && c.back[3] == 0.0 => {
-                if (0..width).all(|x| c.place(corner.0 + x, height - 1 - y) > 1.0) {
+            Some(c) if c.focus == c.centre && c.back[3] == 0.0 => {
+                // Beyond the circle as a line, not only at its pixels' middles
+                // (one row between the two); such a row is refused.
+                let beyond = (c.back[4] * (height as f64 - 0.5 - y as f64) + c.back[5] - c.centre.1).abs() > c.r;
+                settled = beyond == (0..width).all(|x| c.place(corner.0 + x, height - 1 - y) > 1.0);
+                if beyond {
                     Pattern::Fours
                 } else {
                     Pattern::Pairs
@@ -197,20 +293,20 @@ impl Gradient {
                 let bytes = |c: &[f64; 4]| c.map(|v| (v as f32 + up as f32).floor() as u8);
                 let at = |t: f32| {
                     if t < 0.0 {
-                        return &self.before;
+                        return (&self.before, self.margin);
                     }
                     if t > 1.0 {
-                        return &self.after;
+                        return (&self.after, self.margin);
                     }
-                    match (t.mul_add(scale, first) * (size - 1.0 / 256.0)) as usize {
-                        0 => &self.before,
-                        i => &self.entries[i - 1],
+                    match table.entry(t) {
+                        0 => (&self.before, self.margin),
+                        i => (&self.entries[i - 1], self.margins[i - 1]),
                     }
                 };
-                let colour = at(place);
+                let (colour, colour_margin) = at(place);
                 let pixel = bytes(colour);
-                let near = colour.iter().any(|v| *v != 0.0 && *v != 255.0 && ((v + up) - (v + up).round()).abs() < self.margin);
-                let sure = !near && bytes(at(place - margin)) == pixel && bytes(at(place + margin)) == pixel;
+                let near = colour.iter().any(|v| *v != 0.0 && *v != 255.0 && ((v + up) - (v + up).round()).abs() < colour_margin);
+                let sure = self.sized && settled && !near && bytes(at(place - margin).0) == pixel && bytes(at(place + margin).0) == pixel;
                 (pixel, sure)
             })
             .collect()
@@ -238,4 +334,49 @@ fn between(stops: &[Stop], t: f64) -> [f64; 4] {
         }
     }
     stops[stops.len() - 1].colour
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(axis: Axis, height: usize, corner: (usize, usize), pixel: (usize, usize), entries: usize) -> usize {
+        let [step, down, from] = axis.factors(height, corner);
+        let mut t = 0.5 * step + ((pixel.1 - corner.1) as f32 + 0.5) * down + from;
+        (corner.0..pixel.0).for_each(|_| t += step);
+        Table::new(entries).entry(t)
+    }
+
+    /// Where CoreGraphics moved a gradient's first pixel from one entry to
+    /// the next: the last and first single precision x of the axis' start,
+    /// its y, the way to its end, the entries, and the first of the two.
+    /// Each is one that `t` not rounded this way gets wrong.
+    #[test]
+    fn places_change_entry_as_core_graphics() {
+        for (last, first, y, d, entries, before) in [
+            (-984.4132690429688, -984.413330078125, -6.0, (1695.1631676314014, 252.65252075806973), 1726, 982),
+            (-158.3498077392578, -158.34979248046875, 142.625, (-49.30202728343658, -100.83003992191568), 126, 65),
+            (-105.47320556640625, -105.47319793701172, 111.0, (-29.75110417154714, -34.69767327849848), 46, 15),
+            (17.54466438293457, 17.544662475585938, -145.0, (28.948086261572453, 7.971245418698749), 46, 34),
+            (99.69536590576172, 99.69535827636719, 281.625, (183.788377003179, -76.48296893417553), 206, 17),
+        ] {
+            let at = |x: f64| entry(Axis { start: (x, y), along: d, across: (-d.1, d.0) }, 1, (0, 0), (0, 0), entries);
+            assert_eq!((at(last), at(first)), (before, before + 1), "from {last} {y}");
+        }
+    }
+
+    /// Pixels of skewed gradients clipped to a box, drawn by CoreGraphics:
+    /// the axis' start, the way to its end and that way turned, the bitmap's
+    /// height, the box' corner, the pixel, the entries and the one it took.
+    #[test]
+    fn skewed_gradients_as_core_graphics() {
+        for (start, along, across, corner, pixel, entries, took) in [
+            ((599.8713639162837, -4.113927134484584), (-476.5058476742226, 773.1488366405084), (-1029.4165651291153, -1560.7615273788983), (53, 0), (133, 81), 910, 517),
+            ((397.27463964230276, 283.5585946282446), (862.1485447218446, 148.20767718286737), (444.5594383944716, -1719.1050916710046), (53, 16), (468, 21), 878, 49),
+            ((482.39918356188895, 49.38290606817375), (-49.53246387253307, 543.4485890364749), (556.7393832203122, -106.86095207953848), (171, 23), (426, 57), 558, 108),
+            ((-94.03048953201815, -27.342075714065516), (882.3545878719641, 133.2424898522851), (-127.74300255410583, 430.92356712846424), (179, 57), (472, 210), 894, 560),
+        ] {
+            assert_eq!(entry(Axis { start, along, across }, 220, corner, pixel, entries), took, "at {pixel:?}");
+        }
+    }
 }

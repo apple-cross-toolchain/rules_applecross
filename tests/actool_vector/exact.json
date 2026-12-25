@@ -2,7 +2,7 @@
  "exact-gradients": {
   "mac": {
    "Assets.car": [
-    "f36361d609383213bee1d3793633ab9a28595f3e8ded94be1cd5c437ba909161"
+    "fcb8befad0c92ca8c6772da6e3f91679cb98d042a983f8ca951720e9fa3d73e7"
    ],
    "partial.plist": [
     "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
@@ -10,7 +10,43 @@
   },
   "sim": {
    "Assets.car": [
-    "776ceab44c4f640dbc7794c90aca73cc79fb568a15362e97a60e1322cc294312"
+    "1878bbd485a442ab9392cae8af0823a0889d5e687a2c755003bcac5a69318b60"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "exact-gradients-turned": {
+  "mac": {
+   "Assets.car": [
+    "81c6adeec8ea4c0f18be3f510287f6d72828bd8503d1fade65843fe461cba5d2"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "0e6956cab3ea34c1a7adeed6c842b276f7794cd4b50696749d0cd0f9029ea04d"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "exact-part-pixels": {
+  "mac": {
+   "Assets.car": [
+    "0629998f231ea43826e792da86e074f55c128de1b054ed9eabe31951f1246c57"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "a076463ff0aec82156eb3fc63ca00632c89c375f42593739eb9d5aaa54738488"
    ],
    "partial.plist": [
     "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
@@ -101,6 +137,24 @@
   "sim": {
    "Assets.car": [
     "78bbd1763963bd5d4d6468354a76d825f9de55d4fc3311a83a062bdf9236de32"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "gradients-in-doubt": {
+  "mac": {
+   "Assets.car": [
+    "53291a76df67a9651c4b1bf02aa325077f6766e38a35d65d6ad38f5a6962b883"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "94c044112e597c1b339f9333198262e6133a2c6c6a37db61142d2686488c52fb"
    ],
    "partial.plist": [
     "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
