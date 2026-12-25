@@ -334,14 +334,62 @@ fn moved(mut path: Vec<crate::cgraster::Element>, at: (usize, usize)) -> Vec<cra
 /// rectangle of that size from the lower left corner, a glyph's `own` box or an
 /// SVG's size.
 pub(crate) fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
-    draw_over(fills, scale, clip, own, width, height, (0, 0), false)
+    draw_over(fills, scale, clip, own, width, height, (0, 0), false, &Tables::of(fills))
+}
+
+/// The sizes of the tables of colours CoreGraphics has made of a page's
+/// shadings while it draws a bitmap: a shading object that's painted with
+/// again keeps its table, but where it's to be larger it's made anew. Another
+/// object that says the same has its own (120 pairs of lengths of ours).
+struct Tables {
+    kept: std::cell::RefCell<Vec<(*const crate::shading::Shading, usize)>>,
+    /// Those a mask paints with that something else does too, whose tables
+    /// aren't known.
+    shared: Vec<*const crate::shading::Shading>,
+}
+
+impl Tables {
+    fn of(fills: &[crate::pdf::Fill]) -> Tables {
+        // Each place a shading is painted in, and whether that's a mask.
+        fn places(fills: &[crate::pdf::Fill], in_mask: bool, out: &mut Vec<(*const crate::shading::Shading, bool)>) {
+            for f in fills {
+                out.extend(f.shading.iter().map(|(s, _)| (std::rc::Rc::as_ptr(s), in_mask)));
+                if let Some(l) = &f.layer {
+                    places(&l.fills, in_mask, out);
+                    l.mask.iter().for_each(|m| places(&m.fills, true, out));
+                }
+            }
+        }
+        let mut all = Vec::new();
+        places(fills, false, &mut all);
+        let shared = all.iter().filter(|(s, m)| *m && all.iter().filter(|(t, _)| s == t).count() > 1).map(|(s, _)| *s).collect();
+        Tables { kept: Default::default(), shared }
+    }
+
+    /// A shading's gradient with the table it has when it's painted with now,
+    /// where any of it is `seen`.
+    fn gradient(&self, shading: &std::rc::Rc<crate::shading::Shading>, matrix: &crate::pdf::Matrix, scale: f64, at: (usize, usize), seen: bool) -> Option<crate::gradient::Gradient> {
+        let id = std::rc::Rc::as_ptr(shading);
+        if self.shared.contains(&id) {
+            return None;
+        }
+        let mut kept = self.kept.borrow_mut();
+        let before = kept.iter().position(|k| k.0 == id);
+        let drawn = shading.gradient(matrix, scale, at, before.map(|i| kept[i].1))?;
+        match before {
+            _ if !seen => {}
+            Some(i) => kept[i].1 = drawn.table(),
+            None => kept.push((id, drawn.table())),
+        }
+        Some(drawn)
+    }
 }
 
 /// `draw_fills`, or a mask's fills: there what is painted is rounded up, and
 /// what is below shows through rounded down (62 sets of ours of a level, an
 /// alpha and an edge over each other, and every pair of levels, none off).
 /// The canvas has its lower left corner at `at` in the bitmap.
-fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, at: (usize, usize), in_mask: bool) -> (Vec<u8>, bool) {
+fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, at: (usize, usize), in_mask: bool, tables: &Tables) -> (Vec<u8>, bool) {
     use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
     // A path in this canvas' pixels.
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
@@ -358,13 +406,13 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
     // of a box (which shows where the outline crosses itself or that box).
     let apart = |fills: &[crate::pdf::Fill], ((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), in_mask: bool| {
         if (x0, y0, x1, y1) == (0, 0, width, height) {
-            return draw_over(fills, scale, clip, own, width, height, at, in_mask);
+            return draw_over(fills, scale, clip, own, width, height, at, in_mask, tables);
         }
         let mut whole = vec![0u8; width * height * 4];
         if x0 >= x1 || y0 >= y1 {
             return (whole, true);
         }
-        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, (at.0 + x0, at.1 + y0), in_mask);
+        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, (at.0 + x0, at.1 + y0), in_mask, tables);
         for (row, from) in drawn.chunks_exact((x1 - x0) * 4).enumerate() {
             let to = ((height - y1 + row) * width + x0) * 4;
             whole[to..to + from.len()].copy_from_slice(from);
@@ -447,7 +495,13 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         let path = scaled(&path, scale);
         let rule = if f.even_odd { Rule::EvenOdd } else { Rule::NonZero };
         let polys = polygons(&path);
-        let shaded = f.shading.as_ref().map(|(s, matrix)| s.gradient(matrix, scale, at));
+        // (Beside the canvas nothing is painted, and no table made.)
+        let seen = || {
+            let ((a, c), (b, d)) = pixel_box(&polys, width, height);
+            let ((e, g), (f, h)) = f.clip.as_ref().map_or(((0, width), (0, height)), |c| pixel_box(&polygons(&scaled(&c.path, scale)), width, height));
+            a.max(e) < c.min(g) && b.max(f) < d.min(h)
+        };
+        let shaded = f.shading.as_ref().map(|(s, matrix)| tables.gradient(s, matrix, scale, at, seen()));
         if matches!(shaded, Some(None)) {
             sure = false;
             continue;

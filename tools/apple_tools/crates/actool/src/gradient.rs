@@ -254,8 +254,15 @@ impl Gradient {
     /// times 255 is single again (9,000 random RGB gradients of ours, none a
     /// level off; a grey one has a `margin`). `circle` is a radial one's way
     /// back from pixels, centre and radius.
-    pub fn shaded(colour: &dyn Fn(f64) -> Option<[f64; 4]>, extend: [bool; 2], margin: f64, length: f64, axis: Axis, circle: Option<([f64; 6], (f64, f64), f64)>) -> Option<Gradient> {
-        let (count, sized) = size(length, &axis);
+    pub fn shaded(colour: &dyn Fn(f64) -> Option<[f64; 4]>, extend: [bool; 2], margin: f64, length: f64, axis: Axis, circle: Option<([f64; 6], (f64, f64), f64)>, kept: Option<usize>) -> Option<Gradient> {
+        // (One kept has the first and the last entry too, and serves lengths
+        // up to all of them.)
+        let (new, sized) = size(length, &axis);
+        let (count, sized) = match kept {
+            Some(k) if length <= (k + 2) as f64 => (k, sized || (length - (k + 2) as f64).abs() > 1e-9),
+            Some(k) => (new, sized && length - (k + 2) as f64 > 1e-9),
+            None => (new, sized),
+        };
         let level = |t: f64| Some(colour(t)?.map(|v| f64::from(v as f32 * 255.0)));
         let each = 1.0 / count as f32;
         let entries = (0..count).map(|i| level(f64::from((i as f32 + 0.5) * each))).collect::<Option<_>>()?;
@@ -273,6 +280,11 @@ impl Gradient {
             margins: vec![margin; count],
             margin,
         })
+    }
+
+    /// The entries of its table.
+    pub fn table(&self) -> usize {
+        self.entries.len()
     }
 
     /// The premultiplied bytes of `width` pixels of the row `y` from the top

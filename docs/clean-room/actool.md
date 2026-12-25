@@ -1821,6 +1821,13 @@ How they are drawn, where it differs from "Gradients" below:
   paints. The shape is cut to the canvas' rows, then its columns, and a point it starts
   from still counts though the second cut takes it away.
 - **In a mask** the opacity's product with the colour is rounded up.
+- **A shading object painted with again** in a bitmap keeps the table of colours it
+  has, where the axis' length is at most the table's size, and else gets a new one by
+  "Gradients" below. It does so by `sh` or as a pattern, in forms and groups and at any
+  opacity; not where nothing of it is in the canvas, and an equal object has a table of
+  its own. Measured with pairs of lengths (2 to 260 pixels and then one of nine), and
+  of 9,000 random pages of ours that paint with one shading 2 to 7 times over, none
+  accepted differs. A shading that a mask and something else both paint with is refused.
 - **Not drawn, so refused:** where the start is within 1/250,000 of a pixel of
   another, would be another with the cuts the other way round (3 of 9,000 pages), or
   hangs on where a curve passes the canvas' top or foot beside it (lines always count

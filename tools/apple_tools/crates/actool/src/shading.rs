@@ -496,8 +496,9 @@ impl Shading {
 
     /// The gradient in the pixels of a canvas at `scale` with its lower left
     /// corner at `at`, its own space taken to the page's by `matrix`.
-    /// None where that isn't known.
-    pub fn gradient(&self, matrix: &Matrix, scale: f64, at: (usize, usize)) -> Option<Gradient> {
+    /// None where that isn't known. Its table is the one `kept`, of so many
+    /// entries, where that's large enough.
+    pub fn gradient(&self, matrix: &Matrix, scale: f64, at: (usize, usize), kept: Option<usize>) -> Option<Gradient> {
         let m = multiply(matrix, &[scale, 0.0, 0.0, scale, -(at.0 as f64), -(at.1 as f64)]);
         let [a, b, c, d, ..] = m;
         let colour = |t: f64| {
@@ -523,7 +524,7 @@ impl Shading {
         if length == 0.0 || !length.is_finite() {
             return None;
         }
-        Gradient::shaded(&colour, self.extend, margin, length, axis, circle)
+        Gradient::shaded(&colour, self.extend, margin, length, axis, circle, kept)
     }
 
     /// The corners in those pixels of what it paints of a box (left, bottom,
