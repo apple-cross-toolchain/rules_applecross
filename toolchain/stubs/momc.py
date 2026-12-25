@@ -1607,7 +1607,7 @@ SHORT = "eilotrm.apdnsIc ufkMShjTRxgC4013bDNvwyUL2O856P-B79AFKEWV_zGJ/HYX"
 
 def held_in_reference(name):
     """Whether VersionInfo.plist has a version's name once, both its tables'
-    keys one object, instead of twice: Xcode's for 118 names chosen for their
+    keys one object, instead of twice: Xcode's for 77 names chosen for their
     lengths and characters. Up to 11, 9 or 7 characters fit in a reference, of
     five, six and eight bits each; those under 8, 6 and 4 are written twice all
     the same."""
