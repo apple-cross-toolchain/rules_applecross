@@ -19,7 +19,7 @@ import tempfile
 from common import HERE, cases, compile_catalog, digests, exact, HAS_PROFILE, platforms
 
 # The cases with something in them this actool doesn't write exactly.
-REFUSED = {"gradients-in-doubt", "texture", "texture-kinds"}
+REFUSED = {"gradients-in-doubt", "rectangles-in-doubt", "texture", "texture-kinds"}
 
 
 def main(argv):
