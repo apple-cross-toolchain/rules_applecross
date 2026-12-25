@@ -398,7 +398,12 @@ fn csi(h: &CsiHeader, tlvs: &[u8], payload: &[u8]) -> Vec<u8> {
     le32(&mut out, 0); // modification time
     le16(&mut out, h.layout);
     le16(&mut out, 0);
-    out.extend(fixed(h.name, 128));
+    // At most 127 bytes of the name, whatever characters they end in, then
+    // zeros (34 names of 118 to 140).
+    let name = h.name.as_bytes();
+    let mut field = name[..name.len().min(127)].to_vec();
+    field.resize(128, 0);
+    out.extend(field);
     le32(&mut out, tlvs.len() as u32);
     le32(&mut out, 1); // bitmap count
     le32(&mut out, 0);

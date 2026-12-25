@@ -684,7 +684,8 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     // first atlas at 2x.
     let reserved: &[(u32, usize)] = if mac && document.is_some() { &[(2, 1)] } else { &[] };
     let (symbol_facets, glyphs, symbols) = symbol::compile(&scan.symbol_sets, platform, o.relax_vector, name_identifier)?;
-    let mut images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, Vec::new(), symbols.clone())?;
+    let packed_data = dataset::images(&scan.data_sets, name_identifier)?;
+    let mut images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, Vec::new(), symbols.clone(), packed_data.clone())?;
     // An app icon set of an image per size whose atlases would share a scale
     // and idiom with image sets' packed images: its icons pack with theirs.
     let deferred_icons = per_size_deferral(o, platform, &scan, document.is_some(), phone, pad, &images)?;
@@ -692,7 +693,7 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
         let watch = o.target_devices.iter().any(|d| d == "watch");
         let mac = o.target_devices.iter().any(|d| d == "mac");
         let icons = iconset::compile_deferring(name, name_identifier(name), slots, phone, pad, watch, mac, defer)?.deferred;
-        images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, icons, symbols)?;
+        images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, icons, symbols, packed_data)?;
     }
     let defer: Vec<(u32, u16)> = deferred_icons.map(|d| d.2).unwrap_or_default();
     // A sticker icon set compiles only when --app-icon names it (two
@@ -1098,7 +1099,8 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
             .chain(images.facets)
             .collect(),
         // A catalog of data alone, or with a sticker icon, has no
-        // appearance table (one probe; an image set beside them brings one).
+        // appearance table (one probe; an image set beside them brings one,
+        // the atlas of images in data sets doesn't).
         appearances: if matches!(kind, Kind::MacLayered) {
             // An Icon Composer document's: always these four, and any other
             // its catalog's sets use (two probes).
@@ -1114,7 +1116,7 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
             // macOS: a table only when an image or colour has an appearance
             // (seven probes and the holdouts).
             mac_appearances(&renditions)
-        } else if renditions.iter().all(|r| r.is_data() || sticker.is_some_and(|id| r.attrs.contains(&(car::ATTR_IDENTIFIER, id)))) {
+        } else if renditions.iter().all(|r| r.is_data() || r.attrs[0] == (car::ATTR_ELEMENT, car::ELEMENT_PACKED) || sticker.is_some_and(|id| r.attrs.contains(&(car::ATTR_IDENTIFIER, id)))) {
             Vec::new()
         } else {
             appearances(&renditions)

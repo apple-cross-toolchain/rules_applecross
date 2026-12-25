@@ -426,12 +426,15 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
         _ => unreachable!(),
     }
     // One paint takes the element's opacity as its own; two are drawn apart.
+    // An opacity of its own takes the groups' around it as well, as a group's
+    // does (150 random nestings).
+    let own = if paint.opacity == 1.0 { 1.0 } else { paint.opacity * paint.around };
     let layered = paint.opacity != 1.0 && paint.fill.is_some() && paint.stroke.is_some();
     let painted = |source: &Source, path: Vec<Element>, even_odd: bool, opacity: f64, boxes: Option<bool>, stroked: bool| -> Option<Fill> {
-        let alone = if layered { 1.0 } else { paint.opacity };
+        let alone = if layered { 1.0 } else { own };
         Some(match source {
-            Source::Colour([r, g, b], own) => {
-                let opacity = opacity * own * alone;
+            Source::Colour([r, g, b], alpha) => {
+                let opacity = opacity * alpha * alone;
                 // In single precision, which decides halves (684 of them, each
                 // channel times each hundredth).
                 let alpha = opacity as f32 * 255.0;
@@ -495,7 +498,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     }
     fills.extend(stroke);
     if layered {
-        fills = vec![apart(fills, paint.opacity)];
+        fills = vec![apart(fills, own)];
     }
     out.0.extend(fills);
     Some(())

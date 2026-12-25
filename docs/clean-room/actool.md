@@ -1067,6 +1067,15 @@ after the space's code, then `RLOC`, version 1, the name's length and the
 name. Names Xcode doesn't know (`whiteColor`) resolve to a placeholder
 colour; they are refused (ten probes).
 
+What a name resolves to also depends on the platform built for and, in some
+cases, on the reference's own platform. The table
+(`crates/actool/data/system_colors.txt`) has a row per platform (iOS, macOS,
+tvOS, visionOS), reference platform and name, from one probe of each in all six
+appearances. The Mac's accent colour, highlight colour and dark mode change none
+of the values (702 of each of six catalogs, compiled under each setting).
+Before the table, this actool used iOS's values on every platform
+(`tests/actool_catalog/cases/SD005`).
+
 ## Image sets
 
 For iOS, an image set's PNG images (universal idiom, at 1x, 2x or 3x, or no
@@ -1101,6 +1110,16 @@ where the next image would fit in the closed atlas, see above), one
 closed once its area reaches the cap and the next taking the following
 dimension1 (and the same name), even for a single image. The key format
 has dimension1 only when an atlas uses it.
+
+The dimension1 of a scale's atlases runs through the four groups in that
+order. Within a group it follows the atlases' places as decimal strings: with
+eleven, `0, 1, 10, 2, ..., 9`. Counting all groups
+together gave 10 of 14 random catalogs the wrong numbers; group by group all 14
+are Xcode's (`tests/actool_catalog/cases/SD001`).
+
+A rendition's name field holds at most 127 bytes of the name and a zero, cut
+wherever that falls, in the middle of a character too (34 names of 118 to 140
+bytes; `SD008`).
 
 An image may be for an appearance, as a colour set's colour is (luminosity
 light or dark, high contrast, or both): its rendition's key has that
@@ -1265,6 +1284,17 @@ their exact bytes. JPEGs with Adobe RGB or other profiles, which were
 re-encoded, are refused, as is XMP that ImageIO merges into a Photoshop
 IPTC record already present (a corpus JPEG).
 
+The rest of an IPTC record, from our own JPEGs with one or two datasets
+(`tests/actool_catalog/cases/SD004`):
+
+- The padding of a record of odd length comes after the digest's resource, not
+  before it (152 records).
+- 35 of the 255 datasets of the second part come through; ImageIO leaves out the
+  others, so they are refused.
+- The byline (2:80), copyright (2:116) and caption (2:120) are also written to
+  Exif, as Artist, Copyright and ImageDescription. A file whose Exif lacks them is
+  refused.
+
 ### Vector images
 
 Xcode 27.2, 58 probes of PDF and SVG image sets on iOS and macOS, plus 15
@@ -1337,6 +1367,13 @@ values at a formatting threshold, which it refuses.
   colour spaces (ICC-based ones included), soft masks and blend modes, a
   page not at the origin or with a crop box, rotation or user unit of its
   own, and more than one page.
+- A closed path of four lines, with or without a fifth back to its start, is
+  written as `x y w h re` when it is exactly an upright rectangle, begun at any
+  corner either way round, under any upright transform, mirrored or not. So is a
+  `re` of negative width or height; a plain `re` under a mirroring transform is
+  four lines. Not closed with `h`, with another corner along a side, with no area
+  or 1e-7 off, it stays lines. The same holds for `f*`, strokes and clips
+  (1,100 pages).
 
 ### Vector images' bitmaps
 
@@ -1400,6 +1437,8 @@ the scan converter's:
   of its rows): about 1 in 100 such shapes has a pixel a level off;
 - shapes with a pixel that hangs on a cut in doubt ("Fills" below): 1 random
   stroke in 200;
+- any other outline of upright and level sides that near pixels' edges, by the
+  same rule, as CoreGraphics may draw it as if it were on them too;
 - a rectangle whose sides are all within 1/128 of a pixel of pixels' edges but
   not all on them, at any scale compiled, which CoreGraphics may draw as if they
   were. Where the path first goes up or down, three sides are enough: the level
@@ -1481,6 +1520,25 @@ How they are drawn:
   corner, so where a side's pixels are rounded up, the slack is at the top
   (pages of 200.5 x 150.75 and 200.25 x 150.5 points, PDFs and SVGs, 1x to
   3x).
+- **Edges on each other** (`Twins` in `cgraster.rs`), as an outline that turns
+  back along itself has, or two subpaths that share a side. Two that start at one
+  point with one stepped slope count as a single edge with the sum of their
+  windings. If another edge from that point is read between them, that still
+  holds when the first such edge has the pair on its right, and mostly doesn't
+  when it has it on its left. The pattern was found by comparing 64,000 of our
+  own shapes with CoreGraphics' public drawing. It is a level in one pixel.
+  Where a pixel hangs on the uncertain part, or on two edges within 2/4096 of a
+  pixel of each other, strict mode prints a warning and goes on: of 640 such
+  drawings from real SVGs one was a level off.
+- **Shapes the canvas cuts to a rectangle** are drawn by CoreGraphics' rectangle
+  path, as a rectangle of its own is: always where they go past the top or
+  bottom, and past the left or right unless the outline crosses the top's or
+  bottom's height out there (`SD006`).
+
+The rasteriser was also run over every plain path of the app survey's SVGs at 1x,
+2x and 3x, against CoreGraphics' own drawing of each: of 14,232 drawings 347 are
+refused and none of the others is wrong. Two were before the rule for cut
+rectangles, and a dozen before the one for edges on each other.
 
 #### Opacity
 
@@ -1492,7 +1550,8 @@ Sixteen of our own SVGs, all exact, and seven more with gradients in them:
 - **`opacity` on a group, or on a shape with a fill and a stroke,** draws it
   apart, and scales each byte of that by the opacity as a byte. A group within
   such a group takes the outer one's opacity as well as its own, and then the
-  outer one's again.
+  outer one's again. So does a shape with an `opacity` of its own other than 1;
+  one with `fill-opacity` alone doesn't (196 random nests; `SD007`).
 - **Not as CSS has it:** `#rgba` and `#rrggbbaa` paint nothing, and a
   percentage for an opacity is ignored (refused here, as `hsl()` and colours
   without commas are, which are drawn otherwise too).
@@ -1878,6 +1937,13 @@ identifier and a NUL) and 0x3ee 1, and its payload the file as `RAWD`
 (version 0, length, bytes), whatever its size. A catalog of data alone has
 no appearance table. Several files or other idioms are refused (eight
 probes).
+
+The image of a file named `.png`, in any case and whatever its type identifier,
+is also packed into the catalog's 1x atlases with the image sets', though
+nothing links to it there: an app reads the file, and those pixels are never
+used. An image too large to pack, or alone in its group, adds nothing, nor does a file
+that isn't a PNG inside, nor other extensions (`tests/actool_catalog/cases/
+SD002` and `SD003`). A small PDF and a HEIC add something too and are refused.
 
 Without a type identifier Xcode records the one the Mac's type database
 gives the file's last extension, whatever its case, lowercased (`.drawing`

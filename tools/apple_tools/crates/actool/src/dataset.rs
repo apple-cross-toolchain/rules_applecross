@@ -49,6 +49,47 @@ pub fn compile(sets: &[(String, std::path::PathBuf)], identifier: impl Fn(&str) 
     Ok((facets, renditions))
 }
 
+/// The images among data sets' files, which Xcode packs with image sets' 1x
+/// ones as well as storing them as data. Their links share the data's keys and
+/// are lost, so nothing shows but their pixels in the atlases (some 60 of our
+/// own catalogs, and a survey app's). They are the files named `.png`,
+/// whatever type their entry gives. A PDF drawn small enough to pack and a
+/// HEIC image are refused, since how those are added isn't established; GIF,
+/// TIFF, JPEG, JPEG 2000, BMP, PSD, WebP and SVG ones aren't packed (one
+/// probe each).
+pub fn images(sets: &[(String, std::path::PathBuf)], identifier: impl Fn(&str) -> u16) -> Result<Vec<crate::imageset::DataImage>, String> {
+    let mut found = Vec::new();
+    for (name, dir) in sets {
+        let contents = read_json(&dir.join("Contents.json"))?;
+        for filename in contents["data"].as_array().into_iter().flatten().filter_map(|e| e["filename"].as_str()) {
+            let path = dir.join(filename);
+            let unsupported = |what: &str| Err(format!("{}: {what} in a data set, which Xcode may pack with the catalog's images, is not supported by this actool", path.display()));
+            let extension = filename.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+            let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            match extension.as_str() {
+                // One that isn't a PNG is data alone (one probe).
+                "png" if data.starts_with(b"\x89PNG") => {
+                    let (image, extended) = crate::image::decode_png_extended(&data).map_err(|e| format!("{}: {e}", path.display()))?;
+                    found.push((identifier(name), image, extended));
+                }
+                "pdf" => {
+                    let pdf = hayro::hayro_syntax::Pdf::new(data).map_err(|e| format!("{}: not a PDF Xcode could read ({e:?})", path.display()))?;
+                    let small = pdf.pages().iter().next().is_none_or(|p| {
+                        let (w, h) = p.render_dimensions();
+                        (w * h) as usize <= crate::stack::PACKING_AREA
+                    });
+                    if small {
+                        return unsupported("a small PDF");
+                    }
+                }
+                "heic" | "heif" | "hif" | "avif" => return unsupported("a HEIC image"),
+                _ => {}
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// The type identifier Xcode records for a file of a data set that names
 /// none, by its last extension, whatever its case (five probes): macOS's
 /// and Xcode's declared types (`data_utis`), and for a file without an
