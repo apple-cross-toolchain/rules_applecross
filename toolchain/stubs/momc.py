@@ -1600,11 +1600,32 @@ def version_hashes(model):
     return hashes, checksum
 
 
+# The characters Foundation's short strings hold in six bits each, the first 32
+# of them in five (long public knowledge of NSTaggedPointerString).
+SHORT = "eilotrm.apdnsIc ufkMShjTRxgC4013bDNvwyUL2O856P-B79AFKEWV_zGJ/HYX"
+
+
+def held_in_reference(name):
+    """Whether VersionInfo.plist has a version's name once, both its tables'
+    keys one object, instead of twice: Xcode's for 77 names chosen for their
+    lengths and characters. Up to 11, 9 or 7 characters fit in a reference, of
+    five, six and eight bits each; those under 8, 6 and 4 are written twice all
+    the same."""
+    if not name.isascii():
+        return False
+    fewest, most = (8, 11) if set(name) <= set(SHORT[:32]) else (6, 9) if set(name) <= set(SHORT) else (4, 7)
+    return fewest <= len(name) <= most
+
+
 def version_info(name, model):
     """A single version's VersionInfo.plist, as Xcode's momc writes it: its
     entities' hashes and its checksum, in CoreFoundation dictionaries, the
-    version's name a string of its own in each (106 test models)."""
+    version's name a string of its own in each, but for some short ones
+    (`held_in_reference`)."""
     hashes, checksum = version_hashes(model)
+    # Xcode decomposes it, as macOS's file names are (12 probes).
+    if not name.isascii():
+        unestablished("a model version whose name isn't ASCII")
     if name in hashes:
         unestablished("an entity named as its model version")
     # The entities' table as the .mom's (filled in name order), filled again
@@ -1614,9 +1635,11 @@ def version_info(name, model):
     order = cf_dictionary_order(cf_dictionary_order(sorted(hashes, key=natural_key)))
     order = cf_created_order(cf_created_order(order))
     entities = Dict([(Str(n), Data(hashes[n])) for n in order])
+    # Written once where Foundation holds the name in the reference itself.
+    shared = ("version name", name) if held_in_reference(name) else None
     tables = {
-        "NSManagedObjectModel_VersionHashes": Dict([(Str(name, fresh()), entities)]),
-        "NSManagedObjectModel_VersionChecksums": Dict([(Str(name, fresh()), Str(checksum, fresh()))]),
+        "NSManagedObjectModel_VersionHashes": Dict([(Str(name, shared or fresh()), entities)]),
+        "NSManagedObjectModel_VersionChecksums": Dict([(Str(name, shared or fresh()), Str(checksum, fresh()))]),
     }
     return Writer().to_bytes(Dict([(Str(k), tables[k]) for k in cf_dictionary_order(sorted(tables))]))
 

@@ -65,7 +65,8 @@ API agree with rounding first).
 A device build's bundle icons are CgBI PNGs with `--compress-pngs` (which
 rules_apple always passes); without it they are the simulator's PNGs
 (below), byte for byte, and Assets.car is the same either way. Observed
-chunk sequence: `CgBI` (0x50002006), `IHDR` (8-bit RGBA),
+chunk sequence: `CgBI` (0x50002006, or 0x50002002 where a pixel isn't opaque:
+15 icons), `IHDR` (8-bit RGBA),
 `gAMA` 45455, `sRGB` 0, `cHRM` (sRGB primaries), `eXIf` (ColorSpace 1 and
 the pixel dimensions), `iDOT`, two `IDAT`, `IEND`. Pixels are premultiplied
 BGRA, every row filter 0. The two IDATs are one raw deflate stream with a
@@ -175,7 +176,7 @@ runs of 27.2 choose differently too.
 Image payloads under 16 KiB (stride times height) are one LZFSE stream
 (`MLEC` version 2, method 4, the stream's length); larger ones are `KCBC`
 chunks: as many as the bitmap has 8 KiB, at most three, of a whole number
-of rows each, the remainder in a fourth (`MLEC` version 3; 1 in macOS
+of rows each, the remainder in a fourth (`MLEC` version 3, or 1 where a pixel isn't opaque; 1 in macOS
 catalogs). Rows are 32-byte aligned (`0x3ef`). Measured over 24 atlas and
 image sizes.
 

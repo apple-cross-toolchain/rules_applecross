@@ -35,7 +35,24 @@ with Xcode's output.
   dictionary. Only `&`, `<` and `>` are escaped; control characters, quotes
   and newlines are written as they are.
 - One directory per language that localizes something, `Base` as
-  `base.lproj`. A language whose only localizations were left out has none;
+  `base.lproj`, and others under the name Xcode gives them: a code it has
+  another for by that one (`kmr-TR` as `ku-TR`, `iw` as `he`, `deu` as
+  `de`; every code of two and of three letters was compiled, and 272 are
+  renamed), so four regions' (`UK` as `GB`), a script left out where it is
+  the language's own (`sr-Cyrl-RS` as `sr-RS`, `zh-Hans` kept), and in
+  the usual case (`pt-br` as `pt-BR`; 674,000 names:
+  every code and region of two letters, and 223 languages with 40 scripts
+  and 23 regions). `no` is `nb` alone but not before most scripts and
+  regions, `sh` goes to `sr`, `hr` or itself by the region, and `CS` isn't
+  `RS` after `cs` and `sk`: refused. Any other shape of name is refused,
+  as is a script not among those 40 or with a language not among the 223,
+  as are two languages that come to one directory.
+- The source language's directory is named as the catalog writes it
+  (`kmr-TR`). Once a string is localized into it, the one it would have as
+  any other language (`ku-TR`) is written too, with the same files. Where
+  the two differ only in case, the Mac's disk decides which name stays:
+  refused.
+- A language whose only localizations were left out has none;
   one whose localizations compiled to nothing has an empty one. A catalog
   with no localizations writes nothing.
 - States don't matter (`new`, `needs_review`, `stale` and `translated` are
@@ -58,14 +75,15 @@ category kept, known or not. An empty plural writes nothing.
   - The value type is the length and conversion (`%05.2f` is `f`).
 - **Errors:**
   - No form has a number: "Plural variation requires referencing the number in the string".
-  - A form has two different numeric specifiers: "Cannot infer format specifier for string group because more than one numerical specifier was found".
+  - The forms have two different numeric specifiers between them, flags, width and precision counted (`%d` and `%5d`; 171 pairs, each written in three ways): "Cannot infer format specifier for string group because more than one numerical specifier was found".
   - A form that is itself varied: "Plural case cannot be further varied".
-- **Position:** the number's argument position, counting every specifier in the form.
+- **Names:** an argument's name (`%(count)lld`, `%1$(who)@`: any text but parentheses, right after the `%` or the position) is left out of every string (38 ways to write one). Whether a string added by hand falls back to its key where one has a name isn't established: refused.
+- **Position:** the number's argument position: the one it is written with, or its place among the form's specifiers without one (`%1$@ %lld` is 1; 300 random plurals).
   - At position 1: the format key is `%#@value@` and the forms are kept.
   - At position N > 1: the format key is `%N$#@value@`, and every unpositioned specifier in every form is given its position.
 - **Disagreement:** forms that disagree on the position, or one that uses the number twice.
   - If the source language's plural has an `other` form and agrees on a position, that position is used, without a warning.
-  - Otherwise Xcode warns ("Cannot reliably infer argument number…") and uses `%#@value@`, the forms kept.
+  - Otherwise Xcode warns ("Cannot reliably infer argument number…") and uses the lowest of its positions, as above.
 
 ## Devices
 

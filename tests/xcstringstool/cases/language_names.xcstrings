@@ -1,0 +1,137 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "k": {
+      "extractionState": "manual",
+      "localizations": {
+        "kmr-TR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kmr-TR"
+          }
+        },
+        "iw": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iw"
+          }
+        },
+        "in-ID": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "in-ID"
+          }
+        },
+        "no": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no"
+          }
+        },
+        "tl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tl"
+          }
+        },
+        "tw": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tw"
+          }
+        },
+        "pt-br": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pt-br"
+          }
+        },
+        "ZH-Hant-hk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZH-Hant-hk"
+          }
+        },
+        "sr-Cyrl-RS": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sr-Cyrl-RS"
+          }
+        },
+        "uz-Latn": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uz-Latn"
+          }
+        },
+        "kk-Latn-KZ": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kk-Latn-KZ"
+          }
+        },
+        "en-UK": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "en-UK"
+          }
+        },
+        "ar-YU": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ar-YU"
+          }
+        },
+        "deu": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "deu"
+          }
+        },
+        "cmn-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmn-Hans"
+          }
+        },
+        "yue-Hant-HK": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yue-Hant-HK"
+          }
+        },
+        "es-419": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "es-419"
+          }
+        },
+        "hbs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hbs"
+          }
+        },
+        "Base": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base"
+          }
+        },
+        "fr_CA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "fr_CA"
+          }
+        },
+        "ha-Latn-NG": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ha-Latn-NG"
+          }
+        }
+      }
+    }
+  }
+}
