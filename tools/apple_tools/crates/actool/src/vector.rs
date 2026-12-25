@@ -101,7 +101,7 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             let size = (points.0 * scale, points.1 * scale);
             let clip = (glyph || size.0.fract() != 0.0 || size.1.fract() != 0.0).then_some(size);
             let own = (tree.size().width() as f64, tree.size().height() as f64);
-            let fills = crate::svgfills::fills(data, scale, points.1).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
+            let fills = crate::svgfills::fills(data, scale, points.1, glyph).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
             if let Some((fills, known)) = fills {
                 let (drawn, exact) = draw_fills(&fills, 1.0, clip, glyph, width as usize, height as usize);
                 return Ok((straight(drawn, width, height), known && exact));

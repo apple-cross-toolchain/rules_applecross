@@ -1400,8 +1400,16 @@ the scan converter's:
 - shapes with a pixel that hangs on a cut in doubt ("Fills" below): 1 random
   stroke in 200;
 - a rectangle whose sides are all within 1/128 of a pixel of pixels' edges but
-  not all on them, which CoreGraphics may draw as if they were, and one with a
-  side in the part of a pixel a canvas ends in;
+  not all on them, at any scale compiled, which CoreGraphics may draw as if they
+  were. Where the path first goes up or down, three sides are enough: the level
+  one it starts on can be anywhere. Xcode draws `M0 2.4V12H12.9945V2.4z` in a
+  view of 13 by 12 so at 1x, and not the same path started along its top. To
+  have such a drawing compile, put the sides exactly on pixels' edges or, where
+  one level side is well off them, start the path along a level side (a `rect`
+  does). In 1,200 random images made to come near this limit, strict mode
+  accepts 1,043 and all are Xcode's; without the rule for three sides it took
+  98 more, of which 17 were a level off and 81 right;
+- a rectangle with a side in the part of a pixel a canvas ends in;
 - strokes of a `rect` with a side that is all corners (5 of 15 turned ones
   differed, and 1 of 16 upright ones), and strokes with a line shorter than
   1/1000 of a pixel, which rounding may have left between two points.
@@ -1739,12 +1747,12 @@ symbol-weights, exact-symbols):
   macOS 7, 13, 1, 2, 3, 17, 9, 11, 12, 25, 26, 27. Its facet is element 85,
   part 181, its identifier and the deployment.
 
-**Thin glyphs are refused.** Xcode draws nothing for a glyph too thin: its
-bitmaps are there but empty, at every size and scale. In 500 random symbols the
-7 whose box was up to 0.992 points wide or high at the medium size were empty,
-and all from 1.037 points on were drawn. Strict mode refuses those under 1.1
-points (6.5 of the template's units on iOS, 8.5 on macOS), which leaves some
-room above the measured edge.
+**Thin glyphs are blank.** Xcode draws nothing for a glyph under a point wide or
+high at the medium size (5.9 of the template's units on iOS, 7.7 on macOS): its
+bitmaps are there but empty, at every size and scale, and so are strict mode's.
+In 1,316 compiles of random symbols, on both platforms, those up to 0.9997 points
+were empty and those from 1.0010 on drawn. In the first untouched check below,
+all 215 such compiles are blank in both, the nearest 0.9979 and 1.0014.
 
 **Ties are warned of.** Where a glyph's width, height or offset is exactly
 halfway between two numbers of six digits, the last bits of the arithmetic
@@ -1754,21 +1762,36 @@ symbols had such a number and one of them differed, 1 in 500 of all. The bitmaps
 are the same either way.
 
 **Rectangles are warned of.** In a symbol with a path of rectangles alone, a
-pixel at a corner, or those along a side, can be one step of 255 off Xcode's: in
-4 of 557 accepted compiles of random symbols drawn as rectangles, 8 bitmaps
-between them (628 of all those accepted have such a path and get the warning).
-The rule isn't known yet.
+pixel at a corner, or those along a side, can be one step of 255 off Xcode's. Two
+causes are known:
+
+- A path's own additions can leave the glyph's left side 1e-16 each way of the
+  canvas' edge. Xcode doesn't draw such a rectangle as one, nor does this actool.
+  Which side of the edge an end is on takes the glyph's numbers through one
+  matrix, `(unit · k) · x + left · k`. All 18 such bitmaps of 3,124 of random
+  rectangles are Xcode's this way.
+- A path that draws its last side back to the start (`h30v-20.4h-30v20.4z`) can
+  end 1e-15 of a pixel off it. Xcode draws a rectangle, and this actool still
+  another shape: 18 of 138 accepted compiles written so are a level off.
 
 These two are all strict mode compiles without being sure, as refusing them would
 refuse many symbols that are right. It prints one warning for each such symbol,
 naming it and what may differ.
 
-**An untouched check:** 900 more random symbols, half of them thin one way,
-compiled by Xcode 27.2 for iOS and macOS once these rules were fixed, and
-compared once. For iOS strict mode accepts 747, 64 of them with a tie, and 2 are
-wrong; for macOS 663, 57 with a tie, and 2 are wrong. No tie is among the wrong
-ones: all four are the symbols of rectangles above, seven of their eight wrong
-bitmaps in one corner pixel and the other along one side.
+**Two untouched checks:** random symbols compiled by Xcode 27.2 for iOS and macOS
+once the rules were fixed, and compared once, each set then used to find what was
+wrong in it.
+
+| Set | Accepted | Wrong | Before these rules |
+|---|---|---|---|
+| 900, rectangles written seven ways, a third thin | 1,697 | 1 | 2 of 1,437 |
+| 900, rectangles' sides near pixels' edges | 1,628 | 18 | 33 of 1,658 |
+
+The one was a rectangle with three sides nearly on pixels' edges, refused since
+([vector images](#vector-images-bitmaps)); the 18 are the paths above that draw
+their last side. None of the 19 has a tie, and all 147 accepted compiles with one
+are right. The last column is this actool as it was, wrong of accepted: it
+refused glyphs under 1.1 points and knew neither rule for rectangles.
 
 Refused, not established: a template whose guides are another distance
 apart, two glyphs of one weight and size, glyph elements other than paths

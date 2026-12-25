@@ -71,6 +71,24 @@
    ]
   }
  },
+ "exact-rectangles": {
+  "mac": {
+   "Assets.car": [
+    "5b1b08f62159721242d9edab7893594d547a7683e33c2fbd3c9a87d2bde6cda0"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "b5d26a704ec445e251f6fd4093de24162d57f51a1d796d5d04776fe40137cdb0"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-strokes": {
   "mac": {
    "Assets.car": [
@@ -345,6 +363,24 @@
    ]
   }
  },
+ "rectangles-in-doubt": {
+  "mac": {
+   "Assets.car": [
+    "ce74cba24c252fa84fe7d1768e1415431c812444ccbd511e0d415e4e87bbae70"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "3cc0f91a16eb78e7d61097f0c3decbdfed1a7c4bb9cbee8afd9964e5a9399f8e"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "svg": {
   "mac": {
    "Assets.car": [
@@ -577,6 +613,24 @@
   "sim": {
    "Assets.car": [
     "d0dacd436b001d5d1434c7fb36c34cd5dbba9d74753929aeeda80c9bc5cff59a"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbol-edges": {
+  "mac": {
+   "Assets.car": [
+    "0af5e6b02765537dc76ccddf47ff1bf952a563fbb3eeeda62cb6281b984ee15f"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "8d50d0213ce69ff621d8336cedefb4d43dc6a519ec177f5ec58665c9ba154c71"
    ],
    "partial.plist": [
     "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"

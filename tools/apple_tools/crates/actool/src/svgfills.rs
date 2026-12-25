@@ -42,8 +42,9 @@ fn number(n: roxmltree::Node, name: &str) -> Option<f64> {
 
 /// The fills of `data` in pixels at `scale`, y up from the bottom of a
 /// canvas of `height` points, and whether every stroke's outline is one that
-/// always matched CoreGraphics'; None where it holds anything else.
-pub fn fills(data: &[u8], scale: f64, height: f64) -> Option<(Vec<Fill>, bool)> {
+/// always matched CoreGraphics'; None where it holds anything else. A symbol's
+/// `glyph` is placed across by one matrix, an image in two steps.
+pub fn fills(data: &[u8], scale: f64, height: f64, glyph: bool) -> Option<(Vec<Fill>, bool)> {
     let text = std::str::from_utf8(data).ok()?;
     let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: false, ..Default::default() }).ok()?;
     let root = doc.root_element();
@@ -63,10 +64,13 @@ pub fn fills(data: &[u8], scale: f64, height: f64) -> Option<(Vec<Fill>, bool)> 
         base = [s, 0.0, 0.0, s, (size.0 - w * s) / 2.0 - x * s, (size.1 - h * s) / 2.0 - y * s];
     }
     // From the SVG's user space to pixels, y up.
-    let to_pixels = |m: &Matrix, (x, y): (f64, f64)| {
-        let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
-        // In this order: the last bit decides where some strokes are divided.
-        Point { x: x * scale, y: height * scale - y * scale }
+    let to_pixels = |m: &Matrix, (px, py): (f64, f64)| {
+        let (x, y) = (m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]);
+        // In this order: the last bit decides where some strokes are divided;
+        // a glyph's by one matrix, where it decides which side of the canvas'
+        // edge an end of a rectangle's left side is (crate::cgraster).
+        let across = if glyph { m[0] * scale * px + m[2] * scale * py + m[4] * scale } else { x * scale };
+        Point { x: across, y: height * scale - y * scale }
     };
     let sheet = sheet(root)?;
     let mut out = (Vec::new(), true);

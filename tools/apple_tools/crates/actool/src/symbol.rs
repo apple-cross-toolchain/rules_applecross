@@ -53,11 +53,11 @@ const DEPLOYMENT: u16 = 5;
 const WEIGHT_REGULAR: u16 = 4;
 const SIZE_MEDIUM: u16 = 2;
 
-/// The least width and height in points, at the medium size, of a glyph drawn
-/// strictly: Xcode draws nothing for thinner ones, its bitmaps empty at every
-/// size and scale. Of 500 random glyphs the 7 up to 0.992 points were empty and
-/// all from 1.037 on drawn; this leaves room above that.
-const THINNEST: f64 = 1.1;
+/// The least width and height in points, at the medium size, of a glyph Xcode
+/// draws: the bitmaps of a thinner one are empty at every size and scale. In
+/// 1,316 compiles of random glyphs those up to 0.9997 points were empty and
+/// those from 1.0010 on drawn.
+const THINNEST: f64 = 1.0;
 
 /// The template's weights, by the glyph weight attribute's value less one.
 const WEIGHTS: [&str; 9] = ["Ultralight", "Thin", "Light", "Regular", "Medium", "Semibold", "Bold", "Heavy", "Black"];
@@ -113,9 +113,6 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, medium, regular.then_some(points)) });
         }
         let glyph = glyphs.iter().find(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM).expect("checked");
-        if glyph.width.min(glyph.height) < THINNEST && !relax_vector {
-            return Err(format!("{}: its glyph is under {THINNEST} points wide or high at the medium size, and Xcode draws nothing for one as thin as 1 point; --config=relax_actool_vector accepts this actool's drawing of it", path.display()));
-        }
         for &scale in scales {
             for (size, &pt) in points.iter().enumerate() {
                 // Its view box's side times (point size × scale) / medium,
@@ -124,7 +121,11 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 let k = (pt * scale) as f64 / medium;
                 let pixels = |v: f64| (v * k).ceil() as u32;
                 let (w, h) = (pixels(glyph.width), pixels(glyph.height));
-                let (image, exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h)).map_err(|e| format!("{}: {e}", path.display()))?;
+                let (mut image, mut exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h)).map_err(|e| format!("{}: {e}", path.display()))?;
+                if glyph.width.min(glyph.height) < THINNEST {
+                    image.data.fill(0);
+                    exact = true;
+                }
                 if !exact && !relax_vector {
                     return Err(format!("{}: its glyph has shapes this actool isn't known to draw as CoreGraphics does (strokes along some curves, for one); --config=relax_actool_vector accepts its own drawing", path.display()));
                 }
@@ -297,9 +298,9 @@ fn tied(v: f64) -> bool {
 }
 
 /// Whether a path is of upright rectangles alone, or all but upright ones, as
-/// CoreGraphics takes sides that lean by less than 1 in 4096 for upright. Of
-/// 628 accepted compiles of symbols with one, 4 had a pixel at a corner or a
-/// side's pixels a level off Xcode's.
+/// CoreGraphics takes sides that lean by less than 1 in 4096 for upright. Where
+/// one draws its last side back to its start, a pixel at a corner or a side's
+/// pixels can be a level off Xcode's (18 of 138 compiles).
 fn rectangles(d: &str) -> bool {
     use svgtypes::SimplePathSegment as S;
     let mut shapes: Vec<Vec<(f64, f64)>> = Vec::new();
