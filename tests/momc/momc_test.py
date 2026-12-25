@@ -114,12 +114,31 @@ class MomcTest(unittest.TestCase):
             result = run(case, os.path.join(tmp, "a.momd"), xcode_root=stand_in_xcode("28.0", "28A1"), env=RELAXED)
             self.assertEqual(result.returncode, 1)
             self.assertIn("relax_xcode_version", result.stderr)
-            result = run(case, os.path.join(tmp, "b.momd"), xcode_root=stand_in_xcode("28.0", "28A1"),
-                         env=dict(RELAXED, RULES_APPLECROSS_RELAX_XCODE_VERSION="1"))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            with open(os.path.join(HERE, "expected", "two_entities", "Model.mom"), "rb") as f, \
-                    open(os.path.join(tmp, "b.momd", "Model.mom"), "rb") as g:
-                self.assertEqual(f.read(), g.read())
+            # Relaxed, the nearest known one's versions.
+            for version, expected in (("27.1", "expected"), ("28.0", "expected_27_3")):
+                out = os.path.join(tmp, version + ".momd")
+                result = run(case, out, xcode_root=stand_in_xcode(version, "1A1"),
+                             env=dict(RELAXED, RULES_APPLECROSS_RELAX_XCODE_VERSION="1"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with open(os.path.join(HERE, expected, "two_entities", "Model.mom"), "rb") as f, \
+                        open(os.path.join(out, "Model.mom"), "rb") as g:
+                    self.assertEqual(f.read(), g.read())
+
+    def test_xcode_27_3(self):
+        # Its models differ from 27.2's in the two versions they record.
+        # random_13 has a default of 270200, which is stored once with 27.2's
+        # own version and apart from 27.3's, so its model is longer.
+        cases = os.listdir(os.path.join(HERE, "expected_27_3"))
+        self.assertEqual(len(cases), 2)
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                out = os.path.join(tmp, "Model.momd")
+                result = run("--iphonesimulator-deployment-target", "18.0", "--module", "App",
+                             model(os.path.join(HERE, "cases", case)), out, xcode_root=stand_in_xcode("27.3", "27C47"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with open(os.path.join(HERE, "expected_27_3", case, "Model.mom"), "rb") as f, \
+                        open(os.path.join(out, "Model.mom"), "rb") as g:
+                    self.assertEqual(f.read(), g.read())
 
     def test_generate_matches_xcode(self):
         cases = sorted(os.listdir(os.path.join(HERE, "generate")))

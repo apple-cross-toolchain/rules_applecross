@@ -196,8 +196,10 @@ Compiling refuses these, relaxed or not:
 - fetch request options other than a limit and a batch size;
 - a userInfo key given twice;
 - names other than ASCII, which Xcode orders by a collation of its own;
-- an Xcode other than 27.2 unless `--config=relax_xcode_version`, since
-  every model records momc's version (27.2's is 25436) and Xcode's.
+- an Xcode other than 27.2 and 27.3 unless `--config=relax_xcode_version`,
+  since every model records momc's version (27.2's is 25436, 27.3's 25533)
+  and Xcode's (270200, 270300). Nothing else differs between the two in the
+  110 models of the tests, compiled by both.
 
 ### Models used with CloudKit
 

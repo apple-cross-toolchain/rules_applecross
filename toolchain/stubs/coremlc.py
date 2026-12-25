@@ -549,6 +549,7 @@ def print_program(program, spec_version, extra_build_info, function_attributes):
 COREMLC_BUILD_INFO = {
     "27.0": [("coremlc-component-MIL", "3600.16.1"), ("coremlc-version", "3600.25.1")],  # 27A266a
     "27.2": [("coremlc-component-MIL", "3605.1.1"), ("coremlc-version", "3600.25.1")],  # 27B52
+    "27.3": [("coremlc-component-MIL", "3605.1.1"), ("coremlc-version", "3610.2.3")],  # 27C47
 }
 
 
@@ -558,7 +559,8 @@ def xcode_version():
     Refused for an Xcode whose coremlc this doesn't know, which it would
     record wrongly, unless RULES_APPLECROSS_RELAX_XCODE_VERSION=1
     (--config=relax_xcode_version, or --config=relaxed) accepts the nearest
-    known Xcode's: 27.0's before 27.2, 27.2's from it on."""
+    known Xcode's: 27.0's before 27.2, 27.2's before 27.3, 27.3's from it
+    on."""
     developer = os.environ.get("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer")
     try:
         with open(os.path.join(developer, "..", "version.plist"), "rb") as f:
@@ -571,11 +573,11 @@ def xcode_version():
                 os.environ.get("RULES_APPLECROSS_RESOURCE_OUTPUT_MODE") == "relaxed":
             major, _, minor = version.partition(".")
             try:
-                before = (int(major), int(minor.partition(".")[0] or 0)) < (27, 2)
+                number = (int(major), int(minor.partition(".")[0] or 0))
             except ValueError:
-                before = True
-            return "27.0" if before else "27.2"
-        sys.exit("coremlc: Xcode %s (%s) is not supported by this coremlc: it writes the models of Xcode 27.0 and 27.2 (--config=relax_xcode_version records the nearest one's)"
+                return "27.0"
+            return "27.0" if number < (27, 2) else "27.2" if number < (27, 3) else "27.3"
+        sys.exit("coremlc: Xcode %s (%s) is not supported by this coremlc: it writes the models of Xcode 27.0, 27.2 and 27.3 (--config=relax_xcode_version records the nearest one's)"
                  % (version, info.get("ProductBuildVersion", "?")))
     return version
 

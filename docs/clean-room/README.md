@@ -87,8 +87,8 @@ top-level [README.md](../../README.md#byte-identical-output):
   Flexible Matching's assets left out.
 - `momc`: `VersionInfo.plist` without the entity version hashes and
   checksums, and no `.omo` ([momc.md](momc.md#versioninfoplist)).
-- `actool`, `coremlc` and `momc`, for an Xcode other than 27.0 and 27.2 (and,
-  for `actool`, 27.3): the versions they record, the nearest known Xcode's.
+- `actool`, `coremlc` and `momc`, for an Xcode other than 27.0 (which `momc`
+  doesn't know), 27.2 and 27.3: the versions they record, the nearest known Xcode's.
 
 Beyond that, `coremlc` and the other tools have no near match to write, and refuse such
 inputs either way.

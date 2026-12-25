@@ -44,9 +44,9 @@ when its SDKs were built by the same Swift, which the toolchain reads from the
 macOS SDK's standard library interface; the pin still selects the Swift.
 
 What the strict tools check against is the Xcode version, not its build:
-actool, coremlc and momc reproduce Xcode 27.0's and 27.2's output, and actool
-27.3's too, and record those releases' library versions, so an unpinned Xcode
-of another version needs `--config=relax_xcode_version`, and another build of 27.0 or 27.2 gets
+actool, coremlc and momc reproduce the output of Xcode 27.0 (not momc), 27.2 and
+27.3, and record those releases' library versions, so an unpinned Xcode of
+another version needs `--config=relax_xcode_version`, and another build of 27.0 or 27.2 gets
 the pinned build's output. Without `xcode_version` nothing checks the staged
 Xcode's build, and `swift_tools` must name the Swift that built its SDKs.
 
