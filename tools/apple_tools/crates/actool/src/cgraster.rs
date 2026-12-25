@@ -154,6 +154,14 @@ fn fixed(v: f64) -> i64 {
     (v * UNIT as f64 + 0.5).floor() as i64
 }
 
+/// Whether two points are one to CoreGraphics' eye: the same once rounded to
+/// 1/4096 of a pixel. The pixels are those drawn, after any scaling, so what a
+/// path's own additions leave between its last point and its first counts for
+/// as much as it is at 3x.
+fn same_place(a: &Point, b: &Point) -> bool {
+    fixed(a.x) == fixed(b.x) && fixed(a.y) == fixed(b.y)
+}
+
 fn floor_div(a: i64, b: i64) -> i64 {
     a.div_euclid(b) - if b < 0 && a.rem_euclid(b) != 0 { 1 } else { 0 }
 }
@@ -322,7 +330,15 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>)
     }
     // Without points along its level sides, as a square-capped level line's
     // outline has (one along an upright side makes it no rectangle).
-    let all = &polys[0];
+    // Nor a point where the one before is, or a last one where the first is:
+    // CoreGraphics drew as one each of 270,714 rectangles with such a point, at
+    // a corner or the path's end, and often didn't once the two were in
+    // different places.
+    let mut all = polys[0].clone();
+    all.dedup_by(|b, a| same_place(a, b));
+    while all.len() > 1 && same_place(&all[0], &all[all.len() - 1]) {
+        all.pop();
+    }
     let n = all.len();
     let along = |i: usize| {
         let (a, b, c) = (all[(i + n - 1) % n], all[i], all[(i + 1) % n]);
@@ -399,7 +415,7 @@ fn nearly_aligned(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
     // The level side a path that first goes up or down doesn't start on.
     let end = polys.first().and_then(|p| {
         let start = p.first()?;
-        let next = p.iter().find(|q| (q.x, q.y) != (start.x, start.y))?;
+        let next = p.iter().find(|q| !same_place(q, start))?;
         let upright = (next.y - start.y).abs() > (next.x - start.x).abs();
         upright.then_some(if next.y > start.y { high } else { low })
     });
@@ -820,6 +836,23 @@ mod tests {
         assert!(!doubt(&[(left, off), (left, near), (12.99, near), (12.99, off)]));
         assert!(!doubt(&[(left, off), (left, near), (13.0, near), (13.0, off)]));
         assert!(doubt(&[(left, near), (right, near), (right, 12.0), (left, 12.0)]));
+    }
+
+    /// A point on its neighbour once rounded to 1/4096 of a pixel is no corner.
+    #[test]
+    fn a_rectangle_may_end_beside_its_start() {
+        let corners = [(1.3, 1.2), (4.7, 1.2), (4.7, 3.6), (1.3, 3.6)].map(|(x, y)| p(x, y));
+        let with = |at: usize, q: Point| {
+            let mut points = corners.to_vec();
+            points.insert(at, q);
+            rect_fast(&[points], 6, 5, None)
+        };
+        let plain = rect_fast(&[corners.to_vec()], 6, 5, None);
+        assert!(plain.is_some());
+        assert_eq!(with(4, p(1.3, 1.2 + 1e-15)), plain);
+        assert_eq!(with(4, p(1.3 - 1e-6, 1.2)), plain);
+        assert_eq!(with(2, p(4.7, 1.2 + 1e-6)), plain);
+        assert_eq!(with(4, p(1.3, 1.2 + 1.0 / 2048.0)), None);
     }
 
     /// As CoreGraphics covers a rectangle it clips to; a path left open is

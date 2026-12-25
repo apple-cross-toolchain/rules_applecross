@@ -363,6 +363,24 @@
    ]
   }
  },
+ "rectangle-ends": {
+  "mac": {
+   "Assets.car": [
+    "70d8a41ae080d67ed72eb1631bd0c9e98f63899bb9908ee4ee8afb147fb06f73"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "fb6f7d33cd1b485cec5438beed0db45a74c13f1b63fcfc0c5566b910d0b77abd"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "rectangles-in-doubt": {
   "mac": {
    "Assets.car": [
