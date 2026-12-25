@@ -134,6 +134,24 @@ class CoremlcTest(unittest.TestCase):
                     mil = f.read()
                 self.assertIn('"coremlc-component-MIL", "3600.16.1"', mil)
 
+    def test_records_each_xcodes_versions(self):
+        # Xcode 27.3's model.mil is 27.2's with another compiler version (all
+        # 205 models here, compiled by both); a later one records 27.3's.
+        case = os.path.join(HERE, "cases", "cmp_A16_ret")
+        package = glob.glob(os.path.join(case, "*.mlpackage"))[0]
+        with open(glob.glob(os.path.join(HERE, "expected", "cmp_A16_ret", "compiled", "*.mlmodelc", "model.mil"))[0]) as f:
+            xcode_27_2 = f.read()
+        old, new = '"coremlc-version", "3600.25.1"', '"coremlc-version", "3610.2.3"'
+        self.assertIn(old, xcode_27_2)
+        relax = {"RULES_APPLECROSS_RELAX_XCODE_VERSION": "1"}
+        for version, env, expected in (("27.3", {}, xcode_27_2.replace(old, new)), ("28.0", relax, xcode_27_2.replace(old, new)),
+                                       ("27.2.1", relax, xcode_27_2)):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                result = run("compile", package, tmp, xcode_root=stand_in_xcode(version, "27C47"), env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with open(glob.glob(os.path.join(tmp, "*.mlmodelc", "model.mil"))[0]) as f:
+                    self.assertEqual(f.read(), expected)
+
     def test_refuses_neural_networks(self):
         with tempfile.TemporaryDirectory() as tmp:
             # A neural network: the Model message's field 500.

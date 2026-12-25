@@ -56,6 +56,7 @@ class Invalid(Exception):
 # recorded in every model.
 MOMC_VERSIONS = {
     "27.2": (25436, 270200),  # 27B52
+    "27.3": (25533, 270300),  # 27C47
 }
 
 
@@ -63,7 +64,8 @@ def xcode_version():
     """The Xcode whose SDK the build targets, from the version.plist beside
     DEVELOPER_DIR. One whose momc this doesn't know is refused, unless
     RULES_APPLECROSS_RELAX_XCODE_VERSION=1 (--config=relax_xcode_version,
-    or --config=relaxed) records the nearest known one's."""
+    or --config=relaxed) records the nearest known one's: 27.2's before 27.3, 27.3's from it
+    on."""
     developer = os.environ.get("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer")
     try:
         with open(os.path.join(developer, "..", "version.plist"), "rb") as f:
@@ -75,8 +77,12 @@ def xcode_version():
         return version
     if os.environ.get("RULES_APPLECROSS_RELAX_XCODE_VERSION") == "1" or \
             os.environ.get("RULES_APPLECROSS_RESOURCE_OUTPUT_MODE") == "relaxed":
-        return "27.2"
-    sys.exit("momc: Xcode %s (%s) is not supported by this momc: it writes the models of Xcode 27.2 (--config=relax_xcode_version records its)"
+        major, _, minor = version.partition(".")
+        try:
+            return "27.2" if (int(major), int(minor.partition(".")[0] or 0)) < (27, 3) else "27.3"
+        except ValueError:
+            return "27.2"
+    sys.exit("momc: Xcode %s (%s) is not supported by this momc: it writes the models of Xcode 27.2 and 27.3 (--config=relax_xcode_version records the nearest one's)"
              % (version, info.get("ProductBuildVersion", "?")))
 
 

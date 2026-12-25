@@ -324,7 +324,7 @@ draw the icon from its layers:
 | `relax_xcstrings` | `RULES_APPLECROSS_RELAX_XCSTRINGS` | String Catalog entries not yet reproduced, in their nearest form |
 | `relax_app_intents` | `RULES_APPLECROSS_RELAX_APP_INTENTS` | App Intents not yet reproduced, left out |
 | `relax_app_intents_flexible_matching` | `RULES_APPLECROSS_RELAX_APP_INTENTS_FLEXIBLE_MATCHING` | App Shortcuts Flexible Matching's assets, left out |
-| `relax_xcode_version` | `RULES_APPLECROSS_RELAX_XCODE_VERSION` | an Xcode other than 27.0 and 27.2 (for actool, 27.3 too): actool and coremlc record the library versions of the nearest one before it that they know (27.0's for an older one), momc 27.2's |
+| `relax_xcode_version` | `RULES_APPLECROSS_RELAX_XCODE_VERSION` | an Xcode other than 27.0 (which momc doesn't know), 27.2 and 27.3: actool, coremlc and momc record the library versions of the nearest one before it that they know (the oldest one's for an older one) |
 | `relax_clang_apple_flags` | `RULES_APPLECROSS_RELAX_APPLE_CLANG_FLAGS` | C, C++ and Objective-C compiled off a Mac with flags only Xcode's clang accepts (`-fobjc-relative-method-lists` and 97 others, listed in `toolchain/wrapped_clang.cc`), dropped with a warning: LLVM's clang compiles there and rejects them, so the code may compile otherwise (Objective-C method lists absolute rather than relative, say) |
 | `relax_xcode_build` | `RULES_APPLECROSS_RELAX_XCODE_BUILD` (a `--repo_env`) | another build of `xcode_version`'s Xcode than the pinned one (27B48 for 27.2's 27B52), when the same Swift built its SDKs: the Swift the pin selects compiles, and the bundling tools still produce the pinned build's output |
 
