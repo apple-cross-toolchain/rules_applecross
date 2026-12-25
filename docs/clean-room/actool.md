@@ -1371,6 +1371,13 @@ fixed, and compared once. Strict mode accepts 777 (408 gradients, 369 plain),
 and all have Xcode's bytes. Three such sets before it found 7 of 279, 2 of 387
 and 3 of 767 wrong, and each led to a rule or a refusal here.
 
+Its plain images had no circles, ellipses or rounded rectangles, so two more
+sets were of those, mostly strokes. The first, 1,800 images, had 1 of 444
+accepted strokes wrong, a kind refused since. The second, 2,400 images made
+once the rules were fixed again, has all 1,205 accepted right: 762 strokes and
+443 fills, turned, mirrored and scaled, with capsules, round boxes drawn as
+paths and dots of `h.01` among them. Skewed strokes are nearly all refused.
+
 Of 18 asset catalogs from real apps, 4 of them with vector images or symbols,
 all compile strictly: 17 to Xcode's bytes, and one to an order of its own of
 the kind `tools/xcode_equivalence.py` accepts.
