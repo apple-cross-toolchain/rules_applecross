@@ -1048,6 +1048,10 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                 eprintln!("warning: {}: the image may differ from Xcode's by a level in a pixel where a path's outline runs along itself", path.display());
                 doubtful.push(name);
             }
+            if !relax && !doubtful.contains(&name) && crate::vector::cuts_in_doubt(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels) {
+                eprintln!("warning: {}: the image may differ from Xcode's by a level in a pixel where outlines cross or touch at one place", path.display());
+                doubtful.push(name);
+            }
             if !relax && !doubtful.contains(&name) && crate::vector::through_mask(kind, &data) {
                 eprintln!("warning: {}: the image may differ from Xcode's by a level in a few pixels on the edge of a shape painted through a soft mask", path.display());
                 doubtful.push(name);

@@ -1461,8 +1461,8 @@ drawing, and, for a PDF, when its page is one this actool writes again as
 CoreGraphics does ("Exact PDFs"). That is a rule about kinds, not a proof for
 each image: a rare one may still have a pixel one level off (a byte of
 coverage), and compiles strictly all the same. An image with a pixel that hangs
-on where a row is cut, in a place where that isn't certain, is refused ("Fills"
-below). The rates measured, of those accepted:
+on where a row is cut, in a place where that isn't certain, compiles with a warning
+("Fills" below). The rates measured, of those accepted:
 
 | Drawing | Pixels off by one |
 | --- | --- |
@@ -1480,6 +1480,7 @@ below). The rates measured, of those accepted:
 | polygons on a coarse grid | 3 of 40,000 |
 | polygons folding back along nearly level or vertical edges | 24 of 80,000 |
 | strokes' outlines | 8 of 160,000 (836 refused) |
+| shapes made to have edges cross or touch at one place, warned of | 59 of 5,456 |
 | symbols' glyphs, unclipped | 5 of 1,257,451 pixels |
 
 Of a fresh set of random SVGs, compiled by Xcode 27.2, strict mode accepts 1,795
@@ -1501,6 +1502,10 @@ outlined strokes with several parts on or nearly on each other's edges. Strict
 mode warns about 24 of the 29 (a pixel that hangs on "edges on each other",
 below; it warns about 61 right ones too). The other 5 are off without a warning,
 in one pixel each.
+
+Another 187 bitmaps, of 117 files, have a pixel that hangs on a cut in doubt
+("Fills" below). Strict mode compiles them and warns: 152 are right, and 35 are a
+level off in up to 13 pixels.
 
 So what holds is: **no silent difference in the survey's catalogs, but a PDF icon
 can differ from Xcode's by 1/255 in an edge pixel without a warning, in about 1 of
@@ -1558,8 +1563,6 @@ the scan converter's:
   h`), strokes along curves outside the domain below,
   and in PDFs strokes under a transform that skews or stretches, or adjusted
   (`SA`);
-- shapes with a pixel that hangs on a cut in doubt ("Fills" below): 1 random
-  stroke in 200;
 - any other outline of upright and level sides that near pixels' edges, by the
   same rule, as CoreGraphics may draw it as if it were on them too;
 - a rectangle whose sides are all within 1/128 of a pixel of pixels' edges but
@@ -1610,7 +1613,10 @@ How they are drawn:
     drawings, all as this order has it; the sizes past 156 are the doubling
     carried on, not measured). Where three edges or
     more all but meet, such a rule isn't certain: there the shape is drawn with
-    the cut and without it, and strict mode refuses it if a pixel differs.
+    the cut and without it, and strict mode warns if a pixel differs. A symbol's
+    glyph is refused then. CoreGraphics nearly always does as the rule says, but
+    one arrangement of the edges at such a place goes either way, so what
+    decides is elsewhere in the shape; not found.
   - The canvas cuts each edge on its own, from its own ends, before they are
     rounded to 1/4096 of a pixel. What lies left or right of it runs along
     its side. A vertex out there cuts no row, unless it is the path's first
