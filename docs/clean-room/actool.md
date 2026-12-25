@@ -1364,10 +1364,16 @@ Of a fresh set of random SVGs, compiled by Xcode 27.2, strict mode accepts 1,795
 (1,097 strokes, and 698 fills of lines and curves, many past the top or bottom),
 and all have Xcode's bytes. It refuses three more over a pixel in doubt.
 
+An untouched check of all of it: 1,500 random images, two thirds gradients and
+a third plain, turned, skewed, mirrored, cut by the canvas and on canvases that
+end inside a pixel, generated and compiled by Xcode 27.2 once the rules were
+fixed, and compared once. Strict mode accepts 777 (408 gradients, 369 plain),
+and all have Xcode's bytes. Three such sets before it found 7 of 279, 2 of 387
+and 3 of 767 wrong, and each led to a rule or a refusal here.
+
 Of 18 asset catalogs from real apps, 4 of them with vector images or symbols,
-17 compile strictly: 16 to Xcode's bytes, and one to an order of its own of
-the kind `tools/xcode_equivalence.py` accepts. The one refused holds a linear
-gradient with a pixel too close to call.
+all compile strictly: 17 to Xcode's bytes, and one to an order of its own of
+the kind `tools/xcode_equivalence.py` accepts.
 
 Everything else is refused, and `--config=relax_actool_vector` accepts this
 actool's own drawing of it, by resvg (SVGs) and hayro (PDFs) where it isn't
@@ -1382,7 +1388,12 @@ the scan converter's:
 - shapes with a vertex beside the canvas (left or right of it, level with one
   of its rows): about 1 in 100 such shapes has a pixel a level off;
 - shapes with a pixel that hangs on a cut in doubt ("Fills" below): 1 random
-  stroke in 200.
+  stroke in 200;
+- a rectangle whose sides are all within 1/128 of a pixel of pixels' edges but
+  not all on them, which CoreGraphics may draw as if they were, and one with a
+  side in the part of a pixel a canvas ends in;
+- turned or mirrored strokes of a `rect` with a side that is all corners (5 of
+  15 turned ones differed).
 
 How they are drawn:
 
@@ -1391,7 +1402,13 @@ How they are drawn:
   through CoreGraphics' public API into bitmaps on a Mac and reading the
   pixels back (the research is on the branch `coregraphics-fills-research`).
   Xcode draws the two kinds of file the same: a PDF and an SVG of one drawing
-  give byte-identical bitmaps.
+  give byte-identical bitmaps, but where the image's size ends inside a pixel.
+  There an SVG is clipped to its size, its coverage in the last row and column
+  scaled by the part left, and a PDF isn't: of 200 random plain fills of each,
+  strict mode accepts 149 SVGs and 146 PDFs, and all have Xcode's bytes.
+  - A colour's channels times its opacity are found in single precision,
+    `c / 255 · (opacity · 255)`, rounded half up: of 684 products that are
+    exactly a half, 0.71 of 250 is one that goes down.
   - Rows are cut at the vertices and where edges change places. Which of two
     edges from one vertex comes first follows their order in the path, in
     blocks of 39, 78, 156 and so on, the newest block first. The sizes are the
@@ -1480,26 +1497,29 @@ Xcode's actool.
 - **Dither:** each premultiplied channel becomes a byte by an ordered pattern
   of 16 by 16 thresholds, 256 different ones, from the top left pixel of the
   shape's box: that of what the canvas' top and bottom leave of the shape, its
-  sides rounded to 1/4096 of a pixel. A row takes the pattern's columns one by one; in fours (0, 1,
-  1, 2, then 1, 2, 2, 3) where the whole row is one colour, a linear
-  gradient's down the page or beyond the circle; and in pairs (0, 1, 1, 2, 2)
-  for circles around one centre whose y doesn't change along a row.
+  sides rounded to 1/4096 of a pixel. A row takes the pattern's columns one by
+  one; in fours (0, 1, 1, 2, then 1, 2, 2, 3) where the whole row is one
+  colour, a linear gradient's down the page or beyond the circle; and in pairs
+  (0, 1, 1, 2, 2) for circles around one centre whose y doesn't change along a
+  row, unless the row, as a line, is beyond the circle.
 - **Coverage:** the gradient is drawn through its shape as a clip, by the
   shape's own fill rule even for a stroke's outline. A closed `path` of four
   corners, exactly upright, is a clip rectangle: its sides are rounded to 1/256
   of a pixel, each axis covers 255/256 of what's inside, truncated, and both
-  their product over 255, truncated. A `rect` is one only when mirrored. Every
-  other path covers what its fill does.
+  their product over 255, truncated. That holds for a `path` begun rightwards
+  and then down (70 of 70), and for a `rect` only when mirrored left to right (8
+  of 8); a rectangle begun another way is refused (2 of 4 begun downwards
+  weren't clip rectangles). Every other path covers what its fill does.
 - **Painting:** the shape's opacity scales the pixel's bytes, then its
   coverage does.
 - **The SVG's side:** the box of `objectBoundingBox` is that of the control
   points in pixels, its corners taken back to the user space and boxed again,
   so it grows around a turned or skewed shape. For the fill of a `circle`, an
   `ellipse` or a `rect` the points are the corners of its own box; for a stroke
-  they are the outline's. Stops are sorted
-  by offset (SVG clamps them), `spreadMethod` is ignored, a percentage in the
-  user space is its share of one, and an axis of no length runs one unit
-  along x. A focus outside the circle is refused.
+  they are the outline's. Stops are sorted by offset (SVG clamps them),
+  `spreadMethod` is ignored, a percentage in the user space is its share of
+  one, and an axis of no length runs one unit along x. A focus off the circle's
+  centre is refused: its table's size isn't known.
 
 The arithmetic of a linear gradient's `t` was found by moving the axis of a
 gradient of alternating black and white entries, through the public API, until
@@ -1514,15 +1534,14 @@ that close to a threshold or to the next entry. Black and white convert
 exactly, up to single precision: a fade of one of them from opaque to clear has
 one table for each of the 256 sizes, and in all of them, each way, no entry
 fell on the wrong side of a threshold more than 0.0000229 of a level away, so
-0.000024 is kept clear there and 0.00004 in their other fades. Of our 269
-catalogs 116 are accepted, all of them Xcode's bytes. So are all 977 accepted
-of 1,500 random black and white fades (600, then 900 more; the rules above for
-boxes, clips and the dither's start came from the pixels that differed, and
-most of the rest are strokes the outline of which isn't sure, and pixels too
-near a threshold). A shape past a side of a canvas that ends inside a pixel is
-refused. Of gradients between
-colours nearly none are, though with the config 234 of the 269 are Xcode's
-bytes all the same, and most others a pixel or so off.
+0.000024 is kept clear there and 0.00004 in their other fades, and more where
+stops' offsets aren't exact in single precision and the fade is steep. Of our
+269 catalogs 109 are accepted, all of them Xcode's bytes. The rules above for
+boxes, clips and the dither's start came from 1,500 random fades (600, then
+900); those they were checked against are under "Vector images' bitmaps". Of
+gradients between colours few are accepted (51 of 250 in the untouched set),
+though with the config 234 of the 269 are Xcode's bytes all the same, and most
+others a pixel or so off.
 
 #### Strokes
 
