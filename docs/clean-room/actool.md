@@ -1836,6 +1836,14 @@ How they are drawn, where it differs from "Gradients" below:
   group whose box hangs on a double's last bit; and every pixel too close to call, as in
   SVGs.
 
+Two untouched checks, each of new random pages compiled by Xcode 27.2 (on macOS 27.0.1)
+after the rules were fixed, and compared once, byte for byte. The first, 4,000 pages,
+had 2,435 the same (77 with a warning), 1,553 refused and 12 that differed without a
+warning: 10 for the table a shading keeps, not known then, and 2 with one pixel a level
+off. With that rule, a new seed's 4,000 had 2,431 the same (79 with a warning), 1,568
+refused and 1 that differed, by a pixel a level off through a clip; and of 900 that paint
+with one shading several times 400 were the same, 500 refused and none differed.
+
 #### Opacity
 
 Sixteen of our own SVGs, all exact, and seven more with gradients in them:
