@@ -74,8 +74,9 @@ build:relax_app_intents --action_env=RULES_APPLECROSS_RELAX_APP_INTENTS=1
 # App Shortcuts Flexible Matching's trained assets, left out.
 build:relax_app_intents_flexible_matching --action_env=RULES_APPLECROSS_RELAX_APP_INTENTS_FLEXIBLE_MATCHING=1
 # An Xcode whose recorded library versions actool, coremlc and momc don't
-# know, recorded with the nearest known Xcode's (27.0's before 27.2, 27.2's
-# after; momc knows 27.2's only).
+# know, recorded with the nearest known Xcode's: 27.0's before 27.2, 27.2's
+# after (actool knows 27.3's too, and records them from it on; momc knows 27.2's
+# only).
 build:relax_xcode_version --action_env=RULES_APPLECROSS_RELAX_XCODE_VERSION=1
 # Flags only Xcode's clang accepts (-fobjc-relative-method-lists and others),
 # dropped off a Mac, where LLVM's clang compiles.

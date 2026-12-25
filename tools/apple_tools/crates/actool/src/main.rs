@@ -481,7 +481,7 @@ fn xcode_identity() -> Result<String, String> {
     let short = v.as_ref().and_then(|v| v.get("CFBundleShortVersionString")).and_then(|x| x.as_str()).unwrap_or("27.0").to_string();
     let build = v.as_ref().and_then(|v| v.get("ProductBuildVersion")).and_then(|x| x.as_str()).unwrap_or("27A266a").to_string();
     if car::library_versions(&short).is_none() && !relaxed("XCODE_VERSION") {
-        return Err(format!("Xcode {short} ({build}) is not supported by this actool: it writes the catalogs of Xcode 27.0 and 27.2 (--config=relax_xcode_version records the nearest one's library versions)"));
+        return Err(format!("Xcode {short} ({build}) is not supported by this actool: it writes the catalogs of Xcode 27.0, 27.2 and 27.3 (--config=relax_xcode_version records the nearest one's library versions)"));
     }
     Ok(format!("Xcode {short} ({build})"))
 }
