@@ -2179,6 +2179,15 @@ impl Reader<'_> {
         // What's wholly beside its box and the clips in it isn't kept.
         for item in &mut items {
             if bounds(std::slice::from_ref(item)).is_none() {
+                // (An image is painted on the pixels it shares with its clip,
+                // though, in a way not known here.)
+                if let Item::Image(state, _) = &*item {
+                    let mut left = hull(&transformed(&UNIT_SQUARE, &state.ctm)).expect("a square has corners");
+                    for clip in &state.clips() {
+                        left = common(left, sized(hull(&clip.path).unwrap_or([0.0; 4])));
+                    }
+                    self.beside |= shared(left);
+                }
                 *item = Item::Beside(item.state().clone(), None);
             }
         }

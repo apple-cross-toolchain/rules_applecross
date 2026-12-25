@@ -51,6 +51,35 @@ impl Tap {
     }
 }
 
+/// An axis of an image as it's drawn: its edge in the bitmap, a pixel's size
+/// there (less than 0 for backwards), the pixels an output pixel steps over,
+/// and the output pixels seen.
+#[derive(Clone, Copy)]
+struct Axis {
+    n: usize,
+    edge: f64,
+    size: f64,
+    step: f64,
+    seen: (i64, i64),
+}
+
+impl Axis {
+    /// The whole output pixels its box is of, but for 1/256 of one.
+    fn pixels(&self) -> (f64, f64) {
+        let far = self.edge + self.n as f64 * self.size;
+        ((self.edge.min(far) + 1.0 / 256.0).floor(), (self.edge.max(far) - 1.0 / 256.0).ceil())
+    }
+
+    /// Whether the seen ends of it are the output pixels' own, but for 1/512
+    /// of one, or of a pixel of its own where those are the larger.
+    fn whole(&self) -> bool {
+        let far = self.edge + self.n as f64 * self.size;
+        let (from, to) = self.pixels();
+        let ends = |short: f64| short * self.step.abs().min(1.0) < 1.0 / 512.0;
+        (from < self.seen.0 as f64 || ends(self.edge.min(far) - from)) && (to > self.seen.1 as f64 || ends(to - self.edge.max(far)))
+    }
+}
+
 /// The taps of `n` pixels drawn from `edge` on, each of `size` output pixels
 /// (less than 0 for backwards) and `step` of them an output pixel, and the
 /// output pixel the first is of. The box is taken out to whole pixels, but for
@@ -60,14 +89,19 @@ impl Tap {
 /// pixels each one lies on a tie, and the last bits decide it (4,700 images of
 /// that kind and of others, mirrored or not, 1 with a pixel wrong).
 ///
+/// Where both axes are `whole` an output pixel at an end of the image takes
+/// the pixel nearest its middle, and else the image's outermost one; `nearest`
+/// is whether all of them take the nearest (25,788 images, none wrong).
+///
 /// Only the `seen` output pixels are painted, and the walk starts at the first
 /// of them. Of its `rows` those far above and below aren't there: they go in
 /// sixteens, by the numbers found here (images of 40 to 161 rows, each cut at
-/// every row above and below), and what is left ends as an image does.
-fn taps(n: usize, edge: f64, size: f64, step: f64, seen: (i64, i64), rows: bool) -> Option<(i64, Vec<Tap>)> {
+/// every row above and below), and what is left ends as an image does. Such an
+/// image has its last bits worked out anew, in a way not found (1 in 100 had a
+/// row or a column wrong): the last of what is given is whether it isn't one.
+fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, rows: bool) -> Option<(i64, Vec<Tap>, bool)> {
     const ONE: i64 = 1 << 32;
-    let far = edge + n as f64 * size;
-    let (from, to) = ((edge.min(far) + 1.0 / 256.0).floor(), (edge.max(far) - 1.0 / 256.0).ceil());
+    let (from, to) = Axis { n, edge, size, step, seen }.pixels();
     if !(1e-4..1e4).contains(&size.abs()) || !(1e-4..1e4).contains(&step.abs()) || !(0.0..1048576.0).contains(&(to - from)) {
         return None;
     }
@@ -75,9 +109,8 @@ fn taps(n: usize, edge: f64, size: f64, step: f64, seen: (i64, i64), rows: bool)
     let begin = from.max(seen.0 as f64);
     let start = (((begin + 0.5) * step - (from + off) * step) * ONE as f64) as i64 - ONE / 2;
     let end = off + n as f64 * (size as f32 as f64);
-    // Exactly one or two pixels a step, or four and more.
+    // Exactly one or two pixels a step.
     let coarse = step.abs() == 1.0 || step.abs() == 2.0;
-    let nearest = step.abs() >= 4.0;
     let (mut first, mut last) = (0, n as i64 - 1);
     if rows {
         let source = |v: i64| ((v as f64 - (from + off)) * step).clamp(0.0, n as f64);
@@ -100,19 +133,20 @@ fn taps(n: usize, edge: f64, size: f64, step: f64, seen: (i64, i64), rows: bool)
     let taps = (0..(to - begin).max(0.0) as i64)
         .map(|k| {
             let at = start + k * step;
-            // One that isn't wholly the image's takes its outermost pixel.
+            let middle = one(pixel((at + ONE / 2) >> 32));
+            // One that isn't wholly the image's.
             let from_first = k + (begin - from) as i64;
             if at + ONE / 2 - step.abs() / 2 < first * ONE {
-                return one(first as usize);
+                return if whole { middle } else { one(first as usize) };
             }
             if if step > 0 { (from_first + 1) as f64 > end } else { (from_first as f64) < end } {
-                return one(pixel(last));
+                return if whole { middle } else { one(pixel(last)) };
             }
             if last + 1 < n as i64 && at + ONE / 2 + step.abs() / 2 > (last + 1) * ONE {
-                return one(last as usize);
+                return if whole { middle } else { one(last as usize) };
             }
             if nearest {
-                return one(pixel((at + ONE / 2) >> 32));
+                return middle;
             }
             let (i, f) = (at >> 32, at & (ONE - 1));
             let eighths = match ((8 * f + ONE / 2) >> 32) as u32 {
@@ -123,7 +157,7 @@ fn taps(n: usize, edge: f64, size: f64, step: f64, seen: (i64, i64), rows: bool)
             Tap { first: pixel(i), second: pixel(i + 1), eighths, nearer: 2 * f >= ONE }
         })
         .collect();
-    Some((begin as i64, taps))
+    Some((begin as i64, taps, (first, last) == (0, n as i64 - 1)))
 }
 
 impl Image {
@@ -151,8 +185,9 @@ impl Image {
     /// It drawn on a canvas of so many pixels that has its lower left corner at
     /// `at` in the bitmap, `tall` pixels high, where `matrix` takes a square of 1 to the page, at
     /// `scale`: premultiplied, the top row first. What clips it touches the
-    /// canvas' `columns` and `rows`, these from the lowest on.
-    pub fn drawn(&self, matrix: &[f64; 6], scale: f64, (width, height): (usize, usize), at: (usize, usize), tall: usize, (columns, rows): ((usize, usize), (usize, usize))) -> Option<Vec<[u8; 4]>> {
+    /// canvas' `columns` and `rows`, these from the lowest on, and is `hard`
+    /// where no pixel is painted in part. And whether all of it is known.
+    pub fn drawn(&self, matrix: &[f64; 6], scale: f64, (width, height): (usize, usize), at: (usize, usize), tall: usize, (columns, rows): ((usize, usize), (usize, usize)), hard: bool) -> Option<(Vec<[u8; 4]>, bool)> {
         let [a, b, c, d, e, f] = *matrix;
         if b != 0.0 || c != 0.0 {
             return None;
@@ -162,9 +197,16 @@ impl Image {
         let (wide, high) = (a * scale * (1.0 / self.width as f64), d * scale * (1.0 / self.height as f64));
         let (x, y) = (wide as f32 as f64, high as f32 as f64);
         let over = 1.0 / (x * y);
-        let (left, across) = taps(self.width, e * scale, wide, y * over, (at.0 as i64 + columns.0 as i64, at.0 as i64 + columns.1 as i64), false)?;
+        let across = Axis { n: self.width, edge: e * scale, size: wide, step: y * over, seen: (at.0 as i64 + columns.0 as i64, at.0 as i64 + columns.1 as i64) };
         let seen = (tall as i64 - (at.1 + rows.1) as i64, tall as i64 - (at.1 + rows.0) as i64);
-        let (top, down) = taps(self.height, tall as f64 - (f * scale + self.height as f64 * high), high, x * over, seen, true)?;
+        let down = Axis { n: self.height, edge: tall as f64 - (f * scale + self.height as f64 * high), size: high, step: x * over, seen };
+        // Four pixels a step and more: an axis by itself, but in a whole image
+        // both have to, or have nothing to go between.
+        let whole = hard && across.whole() && down.whole();
+        let [far, fine] = [across, down].map(|a| (a.step.abs() >= 4.0, a.step.abs() == 1.0 || a.n == 1)).into_iter().fold([false, true], |[any, all], (far, still)| [any || far, all && (far || still)]);
+        let nearest = |a: Axis| if whole { far && fine } else { a.step.abs() >= 4.0 };
+        let (left, across, _) = taps(across, whole, nearest(across), false)?;
+        let (top, down, known) = taps(down, whole, nearest(down), true)?;
         let (left, top) = (left - at.0 as i64, top - (tall as i64 - at.1 as i64 - height as i64));
         let mut out = vec![[0; 4]; width * height];
         for (y, v) in down.iter().enumerate() {
@@ -180,6 +222,6 @@ impl Image {
                 out[row * width + column] = std::array::from_fn(|k| u.of((p[k], q[k])));
             }
         }
-        Some(out)
+        Some((out, known))
     }
 }

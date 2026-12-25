@@ -533,13 +533,38 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         let image = f.image.as_ref().map(|(i, matrix)| {
             let (across, up) = pixel_box(&polys, width, height);
             let seen = if across.0 < across.1 && up.0 < up.1 { (across, up) } else { ((0, width), (0, height)) };
-            i.drawn(matrix, scale, (width, height), at, tall, seen)
+            // Whether each pixel is painted wholly or not at all: a rectangle
+            // along the pixels' edges, but for 1/512 of one, or around all of
+            // the image, and no mask. (A mask's own canvas never is so.)
+            let points = || polys.iter().flatten();
+            let [l, r] = [f64::min as fn(f64, f64) -> f64, f64::max].map(|m| points().map(|p| p.x).reduce(m).unwrap_or(0.0));
+            let [b, t] = [f64::min as fn(f64, f64) -> f64, f64::max].map(|m| points().map(|p| p.y).reduce(m).unwrap_or(0.0));
+            let upright = polys.len() == 1 && polys[0].len() == 4 && points().all(|p| (p.x == l || p.x == r) && (p.y == b || p.y == t));
+            let within = |[l, r]: [f64; 2], from: usize, size: f64, by: f64| {
+                let [p, q] = [by * scale - from as f64, (by + size) * scale - from as f64];
+                l <= p.min(q) && p.max(q) <= r
+            };
+            let around = within([l, r], at.0, matrix[0], matrix[4]) && within([b, t], at.1, matrix[3], matrix[5]);
+            let hard = veil.is_none() && !in_mask && upright && (around || [l, b, r, t].iter().all(|v| (v - v.round()).abs() <= 1.0 / 512.0));
+            // (One of another shape that covers the page is none at all, and
+            // one that meets the image within a pixel only isn't known.)
+            let apart = |[l, r]: [f64; 2], from: usize, size: f64, by: f64| {
+                let [p, q] = [by * scale - from as f64, (by + size) * scale - from as f64];
+                l >= p.max(q) || p.min(q) >= r
+            };
+            if !upright && veil.is_none() && is_rect(&polys, width, height) || apart([l, r], at.0, matrix[0], matrix[4]) || apart([b, t], at.1, matrix[3], matrix[5]) {
+                sure = false;
+            }
+            i.drawn(matrix, scale, (width, height), at, tall, seen, hard)
         });
         if matches!(image, Some(None)) {
             sure = false;
             continue;
         }
-        let image = image.flatten();
+        let image = image.flatten().map(|(pixels, known)| {
+            sure &= known;
+            pixels
+        });
         // A gradient fills the canvas through its shape as a clip, as an image does.
         let boxed = gradient.is_some_and(|g| g.boxes != Some(false) && (f.shading.is_none() || f.whole.is_some_and(|w| w.rect))) || image.is_some() && f.whole.is_some_and(|w| w.rect);
         let rect = boxed.then(|| clip_rect(&path, width, height, clip)).flatten();
