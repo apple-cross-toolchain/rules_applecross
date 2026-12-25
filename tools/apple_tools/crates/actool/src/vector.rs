@@ -140,6 +140,24 @@ pub fn twins_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, p
     }
 }
 
+/// Whether a PDF paints a shape straight through a soft mask: such a one can be
+/// a level off in a few edge pixels, though it's right without the mask (2 of
+/// 513 random catalogs; why isn't known). One whose sides are all upright or
+/// level has no such edge.
+pub fn through_mask(kind: Kind, data: &[u8]) -> bool {
+    use crate::cgraster::Element;
+    fn any(fills: &[crate::pdf::Fill]) -> bool {
+        let upright = |f: &crate::pdf::Fill| {
+            f.stroke.is_none() && f.path.iter().all(|e| !matches!(e, Element::Cubic(..) | Element::Quadratic(..)))
+                && crate::cgraster::polygons(&f.path).iter().all(|p| (0..p.len()).all(|i| { let (a, b) = (p[i], p[(i + 1) % p.len()]); a.x == b.x || a.y == b.y }))
+        };
+        fills.iter().filter_map(|f| f.layer.as_ref()).any(|l| {
+            l.direct && l.mask.is_some() && !l.fills.iter().all(upright) || any(&l.fills) || l.mask.as_ref().is_some_and(|m| any(&m.fills))
+        })
+    }
+    matches!(kind, Kind::Pdf) && crate::pdf::fills(data).is_some_and(|(f, _)| any(&f))
+}
+
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to

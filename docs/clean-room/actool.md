@@ -1496,7 +1496,7 @@ and 3 of 767 wrong, and each led to a rule or a refusal here.
 **Real icons are harder than random shapes.** Each of the app survey's PDFs up to
 400 points a side was drawn at 1x, 2x and 3x and compared with CoreGraphics'
 drawing of the file: 11,118 bitmaps, of which strict mode is sure of 8,414.
-Of those 29, of 26 files, are a level (1/255) off in 1 to 7 edge pixels. They are
+Of those 29, of 24 files, are a level (1/255) off in 1 to 7 edge pixels. They are
 outlined strokes with several parts on or nearly on each other's edges. Strict
 mode warns about 24 of the 29 (a pixel that hangs on "edges on each other",
 below; it warns about 61 right ones too). The other 5 are off without a warning,
@@ -1504,8 +1504,7 @@ in one pixel each.
 
 So what holds is: **no silent difference in the survey's catalogs, but a PDF icon
 can differ from Xcode's by 1/255 in an edge pixel without a warning, in about 1 of
-1,700 bitmaps** (and through a soft mask in a few edge pixels,
-[below](#groups-and-soft-masks-in-pdfs)). That is open, and to be solved before strict mode is said to
+1,700 bitmaps.** That is open, and to be solved before strict mode is said to
 match Xcode for PDFs. Why isn't known: CoreGraphics takes two such edges as one low
 in a row and as two higher up in the same row, so what decides isn't in the pair
 alone. `data/known_pixels.txt` lists the 5 by hash and size, and the test
@@ -1722,10 +1721,13 @@ after the rules were pushed, and compared once:
 | 2,000 | 332 | 330 | a group through a clip in a mask: a rule; a group and a clip that don't meet but share pixels: refused |
 | 3,000 | 513 | 511 | open |
 
-**Open:** the last two are shapes painted through a soft mask, a level off in 1 to 8
-edge pixels at 2x and 3x, without a warning. Without the mask they are right. The
-canvas the mask cuts has to do with it, but none of six ways to place it explains
-them.
+**Open:** a shape painted through a soft mask can differ by 1/255 in a few edge
+pixels; strict mode warns. The last two are such shapes, off in 1 to 8 pixels at 2x
+and 3x, and right without the mask. The canvas the mask cuts has to do with it, but
+none of six ways to place it explains them. The warning names the file, and leaves
+out shapes whose sides are all upright or level, of which none of 387 bitmaps was
+off. It hits 725 right bitmaps of the random pages too, and none of the
+2,858 PDFs of the app survey that strict mode draws.
 
 - **A group** is drawn apart, from nothing, on a canvas cut to the pixels its
   clip's box and its mask's box both touch, so edges are cut there. Each byte

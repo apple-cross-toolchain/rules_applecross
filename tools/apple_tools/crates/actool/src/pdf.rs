@@ -2713,6 +2713,24 @@ mod tests {
         out
     }
 
+    /// A shape painted straight through a soft mask is warned of, but not one
+    /// of upright sides, one in a group that is masked, or one without a mask.
+    #[test]
+    fn shapes_through_masks_are_warned_of() {
+        let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>";
+        let warned = |content: &str| {
+            let resources = "/ExtGState << /M << /SMask << /S /Alpha /G 6 0 R >> >> >> /XObject << /F 7 0 R >>";
+            let page = pdf_of(content, resources, "", "", &[(group, "0 g 4 4 20 9 re f"), (group, "1 0 0 rg 4 4 m 28 6 l 9 27 l h f")]);
+            assert!(fills(&page).is_some(), "{content}");
+            crate::vector::through_mask(crate::vector::Kind::Pdf, &page)
+        };
+        assert!(warned("/M gs 1 0 0 rg 4 4 m 28 6 l 9 27 l h f"));
+        assert!(warned("/M gs 1 0 0 rg 4 4 m 9 9 20 9 28 4 c h f"));
+        assert!(!warned("/M gs 1 0 0 rg 4.5 4 20 20 re f"));
+        assert!(!warned("/M gs /F Do"));
+        assert!(!warned("1 0 0 rg 4 4 m 28 6 l 9 27 l h f"));
+    }
+
     /// Forms, groups and soft masks as CoreGraphics writes them, on macOS
     /// 27.2.
     #[test]
