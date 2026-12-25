@@ -407,7 +407,7 @@ fn cut_to_rect(polys: &[Vec<Point>], w: usize, h: usize) -> (Option<Vec<Vec<Poin
     let doubt = (0..4).any(|i| {
         let (a, b) = (rect[i], rect[(i + 1) % 4]);
         let (dx, dy) = ((a.x - b.x).abs() * UNIT as f64, (a.y - b.y).abs() * UNIT as f64);
-        if dy > dx { (dx * UNIT as f64 - dy).abs() <= 1.5 * UNIT as f64 } else { dy > 0.01 && dy < 1.5 }
+        if dy > dx { dx > 0.01 && (dx * UNIT as f64 - dy).abs() <= 1.5 * UNIT as f64 } else { dy > 0.01 && dy < 1.5 }
     });
     let rect = vec![rect];
     (rect_fast(&rect, w, h, None).map(|_| rect), doubt)
