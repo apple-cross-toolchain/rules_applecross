@@ -339,11 +339,15 @@ impl Linear {
             (self.stops[i].1.map(|c| h(h(c) * a)), a)
         };
         if let Some(light) = self.eased {
-            // the way down as the background's gradient has it, all halves; the smoothstep and the mix are floats, rounded once
+            // the way down as the background's gradient has it, all halves; the smoothstep is multiplied out, a + t t (3 d - 2 d t)
+            // in halves, fused where a product is added to: every value of four gradients of our own (250,000 pixels), in one of
+            // forty orders. The last colour is so up to a few units in the last place off the one asked for
             let t = h(h(t) * h(1.0 / 0.7) - if light { h(0.3 / 0.7) } else { 0.0 }).clamp(0.0, 1.0);
-            let l = t * t * (3.0 - 2.0 * t);
             let ((c0, a0), (c1, a1)) = (stop(0), stop(1));
-            let mix = |a: f64, b: f64| h(a + (b - a) * l);
+            let mix = |a: f64, b: f64| {
+                let d = h(b - a);
+                h(a + h(t * h(h(3.0 * d) - 2.0 * d * t)) * t)
+            };
             return ([0, 1, 2].map(|j| mix(c0[j], c1[j])), mix(a0, a1));
         }
         let last = self.stops.len() - 1;
