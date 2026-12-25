@@ -377,16 +377,16 @@ fn flow_layout(nib: &mut Nib, module: Option<&str>, cv: Node) -> Result<(Object,
         }
     }
     let mut values = Vec::new();
-    // Spacings of 10 are the default, left out; others are floats. tvOS
-    // leaves none out, and its default is 0 (five probes).
+    // Spacings of 10 are the default, left out; others are floats, a
+    // missing one 0. tvOS leaves out a line spacing of 100 only (70 probes).
     let tv = nib.platform == Platform::Tvos;
-    let spacing = |key: &str| -> Result<f64, String> { layout.attribute(key).map_or(Ok(if tv { 0.0 } else { 10.0 }), number) };
+    let spacing = |key: &str| -> Result<f64, String> { layout.attribute(key).map_or(Ok(0.0), number) };
     let interitem = spacing("minimumInteritemSpacing")?;
     if tv || interitem != 10.0 {
         values.push(("UIInteritemSpacing", Value::Float(interitem as f32)));
     }
     let line = spacing("minimumLineSpacing")?;
-    if tv || line != 10.0 {
+    if line != if tv { 100.0 } else { 10.0 } {
         values.push(("UILineSpacing", Value::Float(line as f32)));
     }
     // An item size of 50x50 is the default, left out.
@@ -527,12 +527,9 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
 
     let mut nib = Nib::new(settings);
     nib.xib = xib.is_some();
-    // A prototype's size classes' variations, as a table view cell's (a
-    // corpus storyboard's old-format cell).
-    let size_classes = cell.descendants().any(|d| d.has_tag_name("variation") && d.attribute("key") != Some("default") && d.children().any(|m| m.has_tag_name("mask")));
-    if size_classes && xib.is_none() {
-        nib.variations = Some(Vec::new());
-    }
+    // Its views' size class variations, as a table view cell's (a corpus
+    // storyboard's old-format cell, 30 random xibs).
+    nib.variations = Some(Vec::new());
     let owner = proxy(&mut nib, "IBFilesOwner", "owner");
     let responder = proxy(&mut nib, "IBFirstResponder", "responder");
     // A cell's segue is its placeholder's.
@@ -749,6 +746,9 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         objects.push(reference("upstream"));
     }
     objects.push(reference(cell_name.clone()));
+    if nib.xib && super::responder_last(cell) {
+        super::move_responder(&mut top, &mut objects, &cell_name);
+    }
     if !old {
         objects.push(reference(content_name.clone()));
     }
@@ -757,8 +757,22 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
     }
     // The old format's content view lists its subviews before its
     // constraints (two probes).
-    let mut queue: std::collections::VecDeque<&String> = [&content_name].into();
-    while let Some(v) = queue.pop_front() {
+    let mut lifted: Vec<&super::Pulled> = Vec::new();
+    let is_listed = |objects: &[Value], s: &String| objects.iter().any(|o| matches!(o, Value::Ref(r) if r == s));
+    let mut queue: std::collections::VecDeque<(&String, bool)> = [(&content_name, false)].into();
+    while let Some((v, held)) = queue.pop_front() {
+        // The deeper views its constraints name, as in a view's nib.
+        if held {
+            for p in super::pulled_by(&scene.held_pulled, v) {
+                let s = &p.view;
+                if !is_listed(&objects, s) {
+                    lifted.push(p);
+                    objects.push(reference(s.clone()));
+                    queue.push_back((s, false));
+                }
+            }
+            continue;
+        }
         let constraints = || scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| reference(c.1.clone()));
         let subviews_first = old && v == &content_name;
         for _ in scene.unused_guides.iter().filter(|g| *g == v) {
@@ -767,9 +781,17 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         if !subviews_first {
             objects.extend(constraints());
         }
+        if scene.held_pulled.iter().any(|p| &p.holder == v) {
+            if subviews_first {
+                return fail("an old-format collection view cell's constraints on views deeper than its subviews are not supported by this ibtool");
+            }
+            queue.push_back((v, true));
+        }
         for (_, s) in scene.subviews.iter().filter(|s| s.0.as_ref() == Some(v)) {
-            objects.push(reference(s.clone()));
-            queue.push_back(s);
+            if !is_listed(&objects, s) {
+                objects.push(reference(s.clone()));
+                queue.push_back((s, false));
+            }
         }
         if subviews_first {
             objects.extend(constraints());
@@ -840,7 +862,7 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
     // storage list, the cell its top-level object, as a table view cell's
     // (`table::cell_nib`).
     let holder = |name: &String| scene.own_constraints.iter().find(|c| &c.1 == name).map(|c| c.0.clone());
-    let keys = super::variation_keys(&nib, &objects, holder);
+    let keys = super::variation_keys(&nib, &objects, &lifted, holder);
     let mut objects = objects;
     for o in std::mem::take(&mut nib.withheld) {
         let name = o.name.clone().expect("named");
@@ -848,8 +870,11 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         objects[at] = Value::New(o);
     }
     let mut order = vec![cell_name.clone(), content_name.clone()];
-    order.extend(scene.subviews.iter().map(|s| s.1.clone()));
-    let traits = super::trait_storage_list(&mut nib, &cell_name, &order, &keys, &[], &[], if old { std::slice::from_ref(&content_name) } else { &[] })?;
+    if let Some(content) = cell.children().find(|c| c.attribute("key") == Some("contentView")) {
+        let own = usize::from(content.attribute("id").is_some());
+        order.extend(super::storage_walk(&keys, content, &mut Default::default()).into_iter().skip(own).map(view_name));
+    }
+    let traits = super::trait_storage_list(&mut nib, &cell_name, &order, &keys, &[], if old { std::slice::from_ref(&content_name) } else { &[] })?;
     let mut root = root_object_with_pairs(&mut nib, top, objects, connections, pairs);
     if let Some(list) = traits {
         let lists = nib.array("NSArray", vec![list]);
@@ -966,6 +991,9 @@ fn reusable_view_nib(settings: Settings, module: Option<&str>, v: Node) -> Resul
             ("UILayoutGuideAllowsNegativeDimensions", Value::Bool(false)),
         ])));
     }
+    if !scene.held_pulled.is_empty() {
+        return fail("a collection reusable view's constraints on views deeper than their holder's subviews are not supported by this ibtool");
+    }
     let mut queue: std::collections::VecDeque<String> = [name.clone()].into();
     while let Some(view) = queue.pop_front() {
         objects.extend(scene.own_constraints.iter().filter(|c| c.0 == view).map(|c| reference(c.1.clone())));
@@ -993,15 +1021,15 @@ fn reusable_view_nib(settings: Settings, module: Option<&str>, v: Node) -> Resul
     // Its excluded constraints where the objects list them, and its trait
     // storage list, as a cell's.
     let holder = |n: &String| scene.own_constraints.iter().find(|c| &c.1 == n).map(|c| c.0.clone());
-    let keys = super::variation_keys(&nib, &objects, holder);
+    let keys = super::variation_keys(&nib, &objects, &[], holder);
     for o in std::mem::take(&mut nib.withheld) {
         let n = o.name.clone().expect("named");
         let at = objects.iter().position(|x| matches!(x, Value::Ref(r) if *r == n)).ok_or("an excluded constraint a reusable view's objects don't list is not supported by this ibtool")?;
         objects[at] = Value::New(o);
     }
     let mut order = vec![name.clone()];
-    order.extend(scene.subviews.iter().map(|s| s.1.clone()));
-    let traits = super::trait_storage_list(&mut nib, &name, &order, &keys, &[], &[], &[])?;
+    order.extend(super::storage_walk(&keys, v, &mut Default::default()).into_iter().skip(1).map(view_name));
+    let traits = super::trait_storage_list(&mut nib, &name, &order, &keys, &[], &[])?;
     let mut root = root_object(&mut nib, top, objects, connections);
     if let Some(list) = traits {
         let lists = nib.array("NSArray", vec![list]);

@@ -290,6 +290,8 @@ struct Nib {
     /// them, where a storyboard's are rounded to 10 significant digits (one
     /// probe of each), and its views their masks (`document_mask`).
     xib: bool,
+    /// Whether it is a table view cell's nib (`variation_keys`).
+    cell: bool,
     /// A pre-iOS 8 xib's nib for one idiom (`Idiom`), else `None`.
     idiom: Option<Idiom>,
     /// The deployment target's major version (`Settings`).
@@ -472,6 +474,10 @@ fn device_withheld<'a>(nib: &Nib, n: Node<'a, '_>, excluded: &[&'a str]) -> Resu
     if left_out || holding.len() > 1 || holding.iter().any(|m| !m.subviews.is_empty()) {
         return fail("a size class's variation of subviews, or several, for the device's size classes is not supported by this ibtool");
     }
+    // Xcode puts them among the subviews then (a corpus storyboard).
+    if !holding.is_empty() && !default_excluded_subviews(n)?.is_empty() {
+        return fail("subviews the default variation leaves out, in a view with a variation for the device's size classes, are not supported by this ibtool");
+    }
     let placeholder = |c: &str| n.document().descendants().any(|d| d.has_tag_name("constraint") && d.attribute("id") == Some(c) && d.attribute("placeholder").is_some());
     for m in holding {
         withheld.retain(|c| !m.include.contains(c));
@@ -535,7 +541,7 @@ fn size_masks<'a>(n: Node<'a, '_>) -> Result<Vec<SizeMask<'a>>, String> {
 impl Nib {
     fn new(settings: Settings) -> Nib {
         let Settings { platform, color_matched, localizable, target } = settings;
-        Nib { platform, color_matched, localizable, shared: HashMap::new(), next: 0, variations: None, varied: Vec::new(), attribute_variations: Vec::new(), withheld: Vec::new(), xib: false, idiom: None, target, text_attributes: false, runtime: RUNTIME.with(|r| r.get()), named_colors: Vec::new() }
+        Nib { platform, color_matched, localizable, shared: HashMap::new(), next: 0, variations: None, varied: Vec::new(), attribute_variations: Vec::new(), withheld: Vec::new(), xib: false, cell: false, idiom: None, target, text_attributes: false, runtime: RUNTIME.with(|r| r.get()), named_colors: Vec::new() }
     }
 
     /// The settings it was made with, for another nib of the document.
@@ -2736,6 +2742,45 @@ fn constraint_name(c: Node) -> Result<String, String> {
     Ok(format!("constraint {}", attr(c, "id")?))
 }
 
+/// Whether a xib's first responder comes after its lone cell in the
+/// document, as the nib's top-level objects and its objects then list it
+/// (a corpus xib, 100 random ones).
+fn responder_last(cell: Node) -> bool {
+    cell.next_siblings().skip(1).any(|n| n.attribute("placeholderIdentifier") == Some("IBFirstResponder"))
+}
+
+/// Puts a lone cell's first responder after it among the nib's top-level
+/// objects and its objects (`responder_last`).
+fn move_responder(top: &mut [Value], objects: &mut [Value], cell: &str) {
+    for list in [top, objects] {
+        let is = |v: &Value, name: &str| match v {
+            Value::Ref(r) => r == name,
+            Value::New(o) => o.name.as_deref() == Some(name),
+            _ => false,
+        };
+        if let (Some(r), Some(c)) = (list.iter().position(|v| is(v, "responder")), list.iter().position(|v| is(v, cell))) {
+            if r < c {
+                list[r..=c].rotate_left(1);
+            }
+        }
+    }
+}
+
+/// A view a constraint names deeper than its holder's subviews.
+#[derive(Clone)]
+pub(crate) struct Pulled {
+    holder: String,
+    view: String,
+    /// The first of the holder's constraints naming it, all of them
+    /// excluded for the device; none when one is installed.
+    excluded: Option<String>,
+}
+
+/// The views `holder`'s constraints pull up the objects, in their order.
+fn pulled_by<'p>(pulled: &'p [Pulled], holder: &str) -> std::vec::IntoIter<&'p Pulled> {
+    pulled.iter().filter(|p| p.holder == holder).collect::<Vec<_>>().into_iter()
+}
+
 /// What compiling a scene's view collects besides the view itself.
 struct Scene<'a> {
     vc_id: &'a str,
@@ -2789,7 +2834,7 @@ struct Scene<'a> {
     /// Views deeper than a holder's subviews that its constraints name,
     /// (holder, view) in their constraints' order: the objects list them
     /// after the holder's level (see the view nib's objects).
-    held_pulled: Vec<(String, String)>,
+    held_pulled: Vec<Pulled>,
     /// Scroll views' content and frame layout guides: (id, identifier,
     /// scroll view), archived where a constraint first uses them.
     scroll_guides: Vec<(String, &'static str, String)>,
@@ -3285,8 +3330,9 @@ fn record_size_classes(nib: &mut Nib, n: Node, name: &str, excluded: &[&str], ca
 
 /// A run of constraints in the objects, (name, holding view), as excluded
 /// constraints are ranked: each view's in turn, its installed constraints
-/// before its excluded ones (`withheld`).
-fn ranked_run<'a>(run: &[(Option<&'a String>, Option<String>)], withheld: &[String]) -> Vec<Option<&'a String>> {
+/// before its excluded ones (`withheld`), with the views they lift
+/// (`variation_keys`) as nameless places.
+fn ranked_run<'a>(run: &[(Option<&'a String>, Option<String>)], withheld: &[String], lifted: &[&Pulled]) -> Vec<Option<&'a String>> {
     let mut holders: Vec<&Option<String>> = Vec::new();
     for (_, h) in run {
         if !holders.contains(&h) {
@@ -3296,8 +3342,12 @@ fn ranked_run<'a>(run: &[(Option<&'a String>, Option<String>)], withheld: &[Stri
     let mut out = Vec::new();
     for h in holders {
         for excluded in [false, true] {
-            out.extend(run.iter().filter(|(n, hh)| hh == h && n.is_some_and(|n| withheld.contains(n)) == excluded).map(|(n, _)| *n));
+            for (n, _) in run.iter().filter(|(n, hh)| hh == h && n.is_some_and(|n| withheld.contains(n)) == excluded) {
+                out.extend(lifted.iter().filter(|p| p.excluded.as_ref() == *n && n.is_some()).map(|_| None));
+                out.push(*n);
+            }
         }
+        out.extend(lifted.iter().filter(|p| Some(&p.holder) == h.as_ref() && p.excluded.is_none()).map(|_| None));
     }
     out
 }
@@ -3364,8 +3414,8 @@ fn symbol_configuration(nib: &mut Nib, c: Node) -> Result<Value, String> {
 /// 1 in the objects, with each run of constraints after the run of other
 /// objects that follows it, and each view's installed constraints in a run
 /// before its excluded ones (198 probes).
-fn encode_variations(nib: &mut Nib, objects: &mut [Value], holder: impl Fn(&String) -> Option<String>, root_name: &str, view: Node) -> Result<Vec<Value>, String> {
-    let keys = variation_keys(nib, objects, holder);
+fn encode_variations(nib: &mut Nib, objects: &mut [Value], lifted: &[&Pulled], holder: impl Fn(&String) -> Option<String>, root_name: &str, view: Node) -> Result<Vec<Value>, String> {
+    let keys = variation_keys(nib, objects, lifted, holder);
     // Excluded constraints are encoded where the objects list them.
     for o in std::mem::take(&mut nib.withheld) {
         let name = o.name.clone().expect("named");
@@ -3373,13 +3423,56 @@ fn encode_variations(nib: &mut Nib, objects: &mut [Value], holder: impl Fn(&Stri
         let at = at.ok_or("an excluded constraint the objects don't list is not supported by this ibtool")?;
         objects[at] = Value::New(o);
     }
+    let keys = VariationKeys { uncertain: uncertain_ranks(nib, view), ..keys };
     encode_variation_lists(nib, &keys, root_name, view)
+}
+
+/// What a nib's trait storage lists take from its objects: the keys its
+/// size class records order their objects by (`variation_keys`), its
+/// constraints' places and which of them are excluded for the device.
+pub(super) struct VariationKeys {
+    keys: HashMap<String, usize>,
+    places: HashMap<String, usize>,
+    withheld: HashSet<String>,
+    /// How far off the ranks may be (`uncertain_ranks`).
+    uncertain: usize,
+}
+
+/// The cells and views beside a xib's `view`, top-level in its document.
+fn beside_view<'a, 'i>(view: Node<'a, 'i>) -> Vec<Node<'a, 'i>> {
+    view.document()
+        .descendants()
+        .filter(|d| d.has_tag_name("tableViewCell") || crate::xib::BESIDE_VIEWS.contains(&d.tag_name().name()))
+        .filter(|d| !view.ancestors().any(|a| a == *d) && d.parent().is_some_and(|p| p.has_tag_name("objects")))
+        .collect()
+}
+
+/// How far off `variation_keys`' ranks may be in the nib of the root view
+/// `view`: with other views beside a xib's or in a static table's
+/// cells by up to seven (15 of 400 random sets), with visual effect views
+/// by one (one of 56). A record whose order that would change is refused.
+fn uncertain_ranks(nib: &Nib, view: Node) -> usize {
+    let beside = nib.xib && beside_view(view).iter().any(|v| !v.has_tag_name("tableViewCell"));
+    if beside || (view.has_tag_name("tableView") && children(view, "sections").next().is_some()) {
+        20
+    } else if view.descendants().any(is_effect_content) {
+        3
+    } else {
+        0
+    }
 }
 
 /// The keys a nib's size class records order their objects by
 /// (`encode_variations`), from its `objects` before its excluded
 /// constraints (`nib.withheld`) are encoded among them.
-pub(super) fn variation_keys(nib: &Nib, objects: &[Value], holder: impl Fn(&String) -> Option<String>) -> HashMap<String, usize> {
+///
+/// A view listed ahead of its superview's turn, in its constraint's
+/// holder's (`lifted`), counts elsewhere: right before the first constraint
+/// naming it when all that do are excluded, or else after the holder's
+/// constraints of that run (1,500 record sets in 720 random documents, all
+/// but those of `uncertain_ranks`; a table view cell's nib's ranks are
+/// sometimes higher, two of 270 sets).
+fn variation_keys(nib: &Nib, objects: &[Value], lifted: &[&Pulled], holder: impl Fn(&String) -> Option<String>) -> VariationKeys {
     let withheld: Vec<String> = nib.withheld.iter().map(|o| o.name.clone().expect("named")).collect();
     let listed: Vec<(Option<&String>, Option<String>)> = objects
         .iter()
@@ -3388,6 +3481,7 @@ pub(super) fn variation_keys(nib: &Nib, objects: &[Value], holder: impl Fn(&Stri
             _ => (None, None),
         })
         .collect();
+    let listed: Vec<_> = listed.into_iter().filter(|(n, _)| !n.is_some_and(|n| lifted.iter().any(|p| &p.view == n))).collect();
     let mut places: Vec<Option<&String>> = Vec::new();
     let mut pending: &[(Option<&String>, Option<String>)] = &[];
     for run in listed.chunk_by(|a, b| a.1.is_some() == b.1.is_some()) {
@@ -3396,10 +3490,10 @@ pub(super) fn variation_keys(nib: &Nib, objects: &[Value], holder: impl Fn(&Stri
             continue;
         }
         places.extend(run.iter().map(|_| None));
-        places.extend(ranked_run(pending, &withheld));
+        places.extend(ranked_run(pending, &withheld, lifted));
         pending = &[];
     }
-    places.extend(ranked_run(pending, &withheld));
+    places.extend(ranked_run(pending, &withheld, lifted));
     let ranks: HashMap<String, usize> = places.iter().enumerate().filter_map(|(i, n)| n.map(|n| (n.clone(), i + 1))).collect();
     // A record's constraints go by these keys as decimal strings: an excluded
     // one's rank, any other's place in the objects counted from 1 without
@@ -3417,76 +3511,172 @@ pub(super) fn variation_keys(nib: &Nib, objects: &[Value], holder: impl Fn(&Stri
             _ => place += 1,
         }
     }
-    keys
+    let places = objects.iter().enumerate().filter_map(|(i, o)| match o {
+        Value::Ref(r) => Some((r.clone(), i)),
+        _ => None,
+    });
+    VariationKeys { keys, places: places.collect(), withheld: withheld.into_iter().collect(), uncertain: if nib.cell { 3 } else { 0 } }
+}
+
+/// A visual effect view's content view.
+fn is_effect_content(n: Node) -> bool {
+    n.attribute("key") == Some("contentView") && n.parent().is_some_and(|p| p.has_tag_name("visualEffectView"))
+}
+
+/// The views right below `v` in a nib's tree: its subviews, and a visual
+/// effect view's or a table view cell's content view.
+fn views_below<'a, 'i>(v: Node<'a, 'i>) -> Vec<Node<'a, 'i>> {
+    let mut found = Vec::new();
+    for c in v.children().filter(|c| c.is_element()) {
+        if v.has_tag_name("subviews") || is_effect_content(c) || c.has_tag_name("tableViewCellContentView") {
+            found.push(c);
+        } else {
+            found.extend(views_below(c));
+        }
+    }
+    found
+}
+
+/// The views of the tree under `v` as Xcode lists their trait storages, by
+/// their ids, some of them several times: a view, then the views deeper
+/// than its subviews its constraints name (either item, constraints in the
+/// objects' order, each view once), again those that its installed
+/// constraints name, and then its subviews, each of these with everything
+/// under it. A view leaves out the ones already listed when its turn comes
+/// (`seen`). A table view cell's content view names only views deeper than
+/// its subviews' subviews, and lists everything under it a second time (240
+/// random documents: xibs' views, cells and both beside a view, prototypes
+/// and collection view cells).
+fn storage_walk<'a>(keys: &VariationKeys, v: Node<'a, '_>, seen: &mut HashSet<&'a str>) -> Vec<&'a str> {
+    let mut listed: Vec<&'a str> = Vec::new();
+    let below = views_below(v);
+    let cell = v.has_tag_name("tableViewCellContentView") || is_effect_content(v);
+    let mut near: Vec<Node> = below.clone();
+    if cell {
+        near.extend(below.iter().flat_map(|b| views_below(*b)));
+    }
+    // An old-format collection view cell holds its content view's.
+    let holders = [Some(v), v.parent().filter(|p| p.has_tag_name("collectionViewCell") && v.has_tag_name("view"))];
+    let mut held: Vec<(usize, bool, Node)> = holders
+        .into_iter()
+        .flatten()
+        .flat_map(|h| children(h, "constraints"))
+        .flat_map(|cs| children(cs, "constraint"))
+        .filter_map(|c| {
+            let name = constraint_name(c).ok()?;
+            Some((*keys.places.get(&name)?, keys.withheld.contains(&name), c))
+        })
+        .collect();
+    held.sort_by_key(|h| h.0);
+    let mut named: Vec<Node<'a, '_>> = Vec::new();
+    if !held.is_empty() {
+        let mut tree = Vec::new();
+        let mut rest = below.clone();
+        while let Some(b) = rest.pop() {
+            rest.extend(views_below(b));
+            tree.push(b);
+        }
+        let deep = |id: &str| tree.iter().find(|t| t.attribute("id") == Some(id)).copied().filter(|t| !near.contains(t));
+        for installed_only in [false, true] {
+            let from = named.len();
+            for (_, _, c) in held.iter().filter(|h| !installed_only || !h.1) {
+                for t in ["firstItem", "secondItem"].iter().filter_map(|k| c.attribute(*k)).filter(|i| !seen.contains(i)).filter_map(deep) {
+                    if !named[from..].contains(&t) {
+                        named.push(t);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(id) = v.attribute("id") {
+        listed.push(id);
+        seen.insert(id);
+    }
+    for n in named {
+        listed.extend(storage_walk(keys, n, seen));
+    }
+    if cell {
+        for mut seen in [seen.clone(), seen.clone()] {
+            for b in &below {
+                listed.extend(storage_walk(keys, *b, &mut seen));
+            }
+        }
+    } else {
+        for b in below {
+            listed.extend(storage_walk(keys, b, seen));
+        }
+    }
+    listed
 }
 
 /// `encode_variations`'s trait storage lists, by `keys`.
-fn encode_variation_lists(nib: &mut Nib, keys: &HashMap<String, usize>, root_name: &str, view: Node) -> Result<Vec<Value>, String> {
-    // The views in the document's order, depth first; a table's footer
-    // view and its views, then its header's, as the table lists its
-    // subviews (eight probes with both).
-    let mut preorder = vec![root_name.to_string()];
-    // A visual effect view's content view among them (a corpus xib).
-    let effect_content = |d: &Node| d.attribute("key") == Some("contentView") && d.parent().is_some_and(|p| p.has_tag_name("visualEffectView"));
-    let in_tree = |d: &Node| d.is_element() && (d.parent().is_some_and(|p| p.has_tag_name("subviews")) || effect_content(d));
-    let tops: Vec<Node> = if view.has_tag_name("tableView") {
-        ["tableFooterView", "tableHeaderView"].iter().filter_map(|k| view.children().find(|c| c.is_element() && c.attribute("key") == Some(*k))).collect()
-    } else {
-        vec![view]
-    };
-    for top in tops {
-        if top != view {
-            preorder.extend(top.attribute("id").map(view_name));
+fn encode_variation_lists(nib: &mut Nib, keys: &VariationKeys, root_name: &str, view: Node) -> Result<Vec<Value>, String> {
+    // The views as `storage_walk` lists them; a table's footer view and its
+    // views, then its header's, as the table lists its subviews (eight
+    // probes with both).
+    let mut order = Vec::new();
+    let mut seen = HashSet::new();
+    if view.has_tag_name("tableView") {
+        order.push(root_name.to_string());
+        let tops = ["tableFooterView", "tableHeaderView"].iter().filter_map(|k| view.children().find(|c| c.is_element() && c.attribute("key") == Some(*k)));
+        for top in tops {
+            order.extend(storage_walk(keys, top, &mut seen).into_iter().map(view_name));
         }
-        preorder.extend(top.descendants().filter(in_tree).filter_map(|d| d.attribute("id")).map(view_name));
+    } else {
+        order.extend(storage_walk(keys, view, &mut seen).into_iter().map(view_name));
+        // The root view's name isn't always its id's.
+        if let Some(first) = order.first_mut() {
+            *first = root_name.to_string();
+        }
     }
-    // A visual effect view's content's subviews (`trait_storage_list`).
-    let repeated: Vec<String> = view
-        .descendants()
-        .filter(|d| d.is_element() && d.parent().and_then(|p| p.parent()).is_some_and(|c| effect_content(&c)) && d.parent().is_some_and(|p| p.has_tag_name("subviews")))
-        .filter_map(|d| d.attribute("id"))
-        .map(view_name)
-        .collect();
     let footer = view.has_tag_name("tableView").then(|| view.children().find(|c| c.is_element() && c.attribute("key") == Some("tableFooterView"))).flatten().and_then(|f| f.attribute("id")).map(view_name);
     // A xib's cells beside its view have lists of their own, after the
-    // view's, each its cell's the top-level object, its views in the
-    // document's order, and its content view's subviews' storages twice,
-    // as a visual effect view's content's (a corpus xib's two cells).
+    // view's, each its cell's the top-level object (a corpus xib's two), and so
+    // have the views beside it (30 random xibs).
     let all = nib.variations.take().unwrap_or_default();
-    let cells: Vec<Node> = if nib.xib {
-        view.document().descendants().filter(|d| d.has_tag_name("tableViewCell") && d.parent().is_some_and(|p| p.has_tag_name("objects"))).collect()
+    let cells: Vec<Node> = if view.has_tag_name("tableView") {
+        // A static table's cells have theirs too (60 random storyboards).
+        children(view, "sections").flat_map(|s| s.descendants()).filter(|d| d.has_tag_name("tableViewCell")).collect()
+    } else if nib.xib {
+        beside_view(view)
     } else {
         Vec::new()
     };
     let mut cell_lists = Vec::new();
     let mut in_cells: Vec<String> = Vec::new();
     for cell in cells {
-        let Some(content) = cell.children().find(|c| c.has_tag_name("tableViewCellContentView")) else { continue };
-        let mut order = vec![view_name(attr(cell, "id")?), view_name(attr(content, "id")?)];
-        order.extend(content.descendants().filter(in_tree).filter_map(|d| d.attribute("id")).map(view_name));
-        let repeated: Vec<String> = children(content, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())).filter_map(|c| c.attribute("id")).map(view_name).collect();
+        let mut order = Vec::new();
+        if cell.has_tag_name("tableViewCell") {
+            let Some(content) = cell.children().find(|c| c.has_tag_name("tableViewCellContentView")) else { continue };
+            order.push(view_name(attr(cell, "id")?));
+            order.extend(storage_walk(keys, content, &mut HashSet::new()).into_iter().map(view_name));
+        } else if cell.attribute("id").is_some() {
+            order.extend(storage_walk(keys, cell, &mut HashSet::new()).into_iter().map(view_name));
+        } else {
+            continue;
+        }
         let mine: Vec<Variation> = all.iter().filter(|v| order.contains(&v.view)).cloned().collect();
         if nib.attribute_variations.iter().any(|a| order.contains(&a.view)) {
-            return fail("a size class variation of an attribute in a cell beside a xib's view is not supported by this ibtool");
+            return fail("a size class variation of an attribute in a static cell, or a cell or view beside a xib's view, is not supported by this ibtool");
         }
         in_cells.extend(order.iter().cloned());
         if !mine.is_empty() {
-            cell_lists.push((order[0].clone(), order, repeated, mine));
+            cell_lists.push((order[0].clone(), order, mine));
         }
     }
     nib.variations = Some(all.into_iter().filter(|v| !in_cells.contains(&v.view)).collect());
-    let mut lists: Vec<Value> = trait_storage_list(nib, root_name, &preorder, &keys, &repeated, &footer.into_iter().collect::<Vec<_>>(), &[])?.into_iter().collect();
-    for (cell, order, repeated, mine) in cell_lists {
+    let mut lists: Vec<Value> = trait_storage_list(nib, root_name, &order, keys, &footer.into_iter().collect::<Vec<_>>(), &[])?.into_iter().collect();
+    for (cell, order, mine) in cell_lists {
         nib.variations = Some(mine);
-        lists.extend(trait_storage_list(nib, &cell, &order, &keys, &repeated, &order, &[])?);
+        lists.extend(trait_storage_list(nib, &cell, &order, keys, &order, &[])?);
     }
     Ok(lists)
 }
 
 /// The trait storage list of the root view `root`, if its views' default
 /// variations exclude constraints (198 probes): a `_UITraitStorageList`
-/// of a `_UIRelationshipTraitStorage` per such view, in the document's
-/// order depth first (`order`), for `traitStorageConstraints`, with one record for the
+/// of a `_UIRelationshipTraitStorage` per such view, in `order`
+/// (`storage_walk`), for `traitStorageConstraints`, with one record for the
 /// default traits (an empty `UITraitCollection`, shared) whose removed
 /// objects are the excluded constraints by `ranks` compared as decimal
 /// strings, and as candidates all the view's constraints in the objects'
@@ -3502,8 +3692,8 @@ fn encode_variation_lists(nib: &mut Nib, keys: &HashMap<String, usize>, root_nam
 /// `unlisted`: views the nib's objects leave out (an old-format collection
 /// view cell's content view), never among the descendants (a corpus
 /// storyboard).
-fn trait_storage_list(nib: &mut Nib, root: &str, order: &[String], keys: &HashMap<String, usize>, repeated: &[String], unsure: &[String], unlisted: &[String]) -> Result<Option<Value>, String> {
-    let mut variations = nib.variations.take().unwrap_or_default();
+fn trait_storage_list(nib: &mut Nib, root: &str, order: &[String], keys: &VariationKeys, unsure: &[String], unlisted: &[String]) -> Result<Option<Value>, String> {
+    let variations = nib.variations.take().unwrap_or_default();
     let mut attributes = std::mem::take(&mut nib.attribute_variations);
     let named = std::mem::take(&mut nib.named_colors);
     // A runtime nib's named colour (`runtime_nibs`): a
@@ -3601,19 +3791,8 @@ fn trait_storage_list(nib: &mut Nib, root: &str, order: &[String], keys: &HashMa
     if variations.iter().any(|v| place(v).is_none()) {
         return fail("a variation of a view outside the root view is not supported by this ibtool");
     }
-    variations.sort_by_key(place);
     let mut storages = Vec::new();
     let mut descendants: Vec<String> = Vec::new();
-    // A visual effect view's content's subviews' storages come twice: in
-    // order, then again after them (a corpus xib's three); other views'
-    // after theirs aren't established.
-    let first_repeated = variations.iter().position(|v| repeated.contains(&v.view));
-    if let Some(at) = first_repeated {
-        if variations[at..].iter().any(|v| !repeated.contains(&v.view)) {
-            return fail("a variation after a visual effect view's content's subviews' is not supported by this ibtool");
-        }
-    }
-    let again: Vec<Variation> = first_repeated.map(|at| variations[at..].to_vec()).unwrap_or_default();
     // A record's traits: the default's shared, a size class's its own. Its
     // objects go by their keys as decimal strings, which is Xcode's order
     // mostly: it is the sets' hash order, which follows ids Interface
@@ -3625,7 +3804,18 @@ fn trait_storage_list(nib: &mut Nib, root: &str, order: &[String], keys: &HashMa
         };
         let sorted = |names: &[String]| -> Result<Vec<Value>, String> {
             let mut names: Vec<&String> = names.iter().collect();
-            names.sort_by_key(|c| keys.get(*c).map(usize::to_string));
+            if names.iter().any(|c| !keys.keys.contains_key(*c)) {
+                return fail("size class records of constraints whose holder isn't in the nib's objects are not supported by this ibtool");
+            }
+            let mut shifted = names.clone();
+            names.sort_by_key(|c| keys.keys.get(*c).map(usize::to_string));
+            for off in 0..=2 * keys.uncertain {
+                let key = |c: &String| keys.keys.get(c).map(|&k| if keys.withheld.contains(c) { (k + off).saturating_sub(keys.uncertain) } else { k }.to_string());
+                shifted.sort_by_key(|c| key(c));
+                if shifted != names {
+                    return fail("size class records whose constraints' order isn't certain (views beside a xib's view, a visual effect view, or in a table view cell) are not supported by this ibtool");
+                }
+            }
             Ok(names.into_iter().map(|c| reference(c.clone())).collect::<Vec<Value>>())
         };
         let (added, removed) = (sorted(added)?, sorted(removed)?);
@@ -3633,14 +3823,14 @@ fn trait_storage_list(nib: &mut Nib, root: &str, order: &[String], keys: &HashMa
         let removed = nib.set("NSSet", removed)?;
         Ok(Value::New(Object::new("_UIRelationshipTraitStorageRecord", vec![("UITraitCollection", traits), ("UIAddedObjects", added), ("UIRemovedObjects", removed)])))
     };
-    for v in variations.into_iter().chain(again) {
+    for v in order.iter().flat_map(|o| variations.iter().filter(move |v| v.view == *o)) {
         // A table footer's constraints' ranks, and those of a xib's cell
         // beside its view, are established only where their decimal strings
         // and numbers agree (100 probes of a header's and footer's
         // variations, 40 of xib cells': crossing ten, three differed).
         if unsure.contains(&v.view) {
             let crossing = |set: &[String]| {
-                let r: Vec<usize> = set.iter().filter_map(|c| keys.get(c).copied()).collect();
+                let r: Vec<usize> = set.iter().filter_map(|c| keys.keys.get(c).copied()).collect();
                 r.iter().any(|&a| a < 10) && r.iter().any(|&b| b >= 10)
             };
             if crossing(&v.excluded) || v.classes.iter().any(|(_, a, r)| crossing(a) || crossing(r)) {
@@ -3851,11 +4041,14 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
     // The views deeper than its subviews they name, either item, for the
     // objects' turn of its constraints.
     let deep = |item: &str| item != id && !direct.iter().any(|v| v.attribute("id") == Some(item)) && container.descendants().any(|d| d.is_element() && d.attribute("id") == Some(item) && d.parent().is_some_and(|p| p.has_tag_name("subviews")));
-    for (_, _, _, first, second) in &others {
+    for (_, _, c, first, second) in &others {
         for item in [*first, *second].into_iter().filter(|i| deep(i)) {
             let view = view_name(item);
-            if !scene.held_pulled.iter().any(|p| p.1 == view) {
-                scene.held_pulled.push((name.to_string(), view));
+            let excluded = if c.attribute("id").is_some_and(|c| withheld_ids.contains(&c)) { Some(constraint_name(*c)?) } else { None };
+            match scene.held_pulled.iter_mut().find(|p| p.holder == name && p.view == view) {
+                Some(p) if excluded.is_none() => p.excluded = None,
+                Some(_) => {}
+                None => scene.held_pulled.push(Pulled { holder: name.to_string(), view, excluded }),
             }
         }
     }
@@ -6441,6 +6634,12 @@ fn constraint_key<'a>(root: &str, first: &'a str, a1: &str, second: &'a str, a2:
         "centerXWithinMargins", "centerX", "rightMargin", "leftMargin", "right", "left", "trailingMargin", "leadingMargin", "trailing", "leading",
         "centerYWithinMargins", "centerY", "topMargin", "bottomMargin", "bottom", "top", "firstBaseline", "baseline", "width", "height",
     ];
+    // To a deeper view, the horizontal ones and then the vertical ones (100
+    // random xibs).
+    const DEEPER: [&str; 20] = [
+        "centerXWithinMargins", "centerX", "rightMargin", "leftMargin", "right", "left", "trailingMargin", "leadingMargin", "trailing", "leading", "width",
+        "centerYWithinMargins", "centerY", "topMargin", "bottomMargin", "bottom", "top", "firstBaseline", "baseline", "height",
+    ];
     let rank = |order: &[&str], a: &str| order.iter().position(|o| *o == a).ok_or_else(|| format!("constraints on {a} are not supported by this ibtool"));
     let axis = |a: &str| match a {
         "leading" | "trailing" | "centerX" | "left" | "right" | "leadingMargin" | "trailingMargin" | "leftMargin" | "rightMargin"
@@ -6465,7 +6664,7 @@ fn constraint_key<'a>(root: &str, first: &'a str, a1: &str, second: &'a str, a2:
         (if first == root { second } else { first }, 1, with_root_key(a1, a2, first == root)?)
     } else {
         match nested {
-            Some(depth) => (first, 0, [usize::MAX - depth, rank(&SIBLINGS, a1)?, rank(&SIBLINGS, a2)?, 0]),
+            Some(depth) => (first, 0, [usize::MAX - depth, rank(&DEEPER, a1)?, rank(&DEEPER, a2)?, 0]),
             None => (first, 2, [rank(&SIBLINGS, a1)?, rank(&SIBLINGS, a2)?, 0, 0]),
         }
     };
@@ -6563,6 +6762,7 @@ fn order_ties<'a, 'i, T>(v: &mut [T], of: impl Fn(&T) -> ((&'a str, u8, [usize; 
                 let constant = c.attribute("constant").map_or(Ok(0.0), str::parse::<f64>).map_err(|_| "a constraint's constant is not a number")?;
                 let (a1, a2) = (c.attribute("firstAttribute").unwrap_or(""), c.attribute("secondAttribute").unwrap_or(""));
                 let id = c.attribute("id").unwrap_or("");
+                let second = c.attribute("secondItem").unwrap_or("");
                 let (Some(f), Some(s)) = (item(c.attribute("firstItem"))?, item(c.attribute("secondItem"))?) else {
                     // The same two items again, either way round (the
                     // holding view an absent item): by id, whatever their
@@ -6579,7 +6779,7 @@ fn order_ties<'a, 'i, T>(v: &mut [T], of: impl Fn(&T) -> ((&'a str, u8, [usize; 
                     if !again {
                         return unstable();
                     }
-                    run.push(Tied { priority, relation, length: 0.0, line: None, across: false, id, frame: Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } });
+                    run.push(Tied { priority, relation, length: 0.0, line: None, across: false, id, second: "", frame: Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } });
                     continue;
                 };
                 // Equal widths or heights: drawn between the two views'
@@ -6587,7 +6787,7 @@ fn order_ties<'a, 'i, T>(v: &mut [T], of: impl Fn(&T) -> ((&'a str, u8, [usize; 
                 if a1 == a2 && (a1 == "width" || a1 == "height") && constant == 0.0 {
                     let centre = |f: &Frame| (f.x + f.w / 2.0, f.y + f.h / 2.0);
                     let ((x1, y1), (x2, y2)) = (centre(&f), centre(&s));
-                    run.push(Tied { priority, relation, length: ((x1 - x2).powi(2) + (y1 - y2).powi(2)).sqrt(), line: None, across: false, id, frame: s });
+                    run.push(Tied { priority, relation, length: ((x1 - x2).powi(2) + (y1 - y2).powi(2)).sqrt(), line: None, across: false, id, second, frame: s });
                     continue;
                 }
                 let (Some((axis, p1)), Some((axis2, p2))) = (edge(a1), edge(a2)) else { return unstable() };
@@ -6610,7 +6810,7 @@ fn order_ties<'a, 'i, T>(v: &mut [T], of: impl Fn(&T) -> ((&'a str, u8, [usize; 
                     return unstable();
                 };
                 // Lengths compare rounded up to a whole point (twelve probes).
-                run.push(Tied { priority, relation, length: length.ceil(), line, across, id, frame: s });
+                run.push(Tied { priority, relation, length: length.ceil(), line, across, id, second, frame: s });
             }
             let c = of(&v[start]).1;
             let centres = ["centerX", "centerY"].contains(&c.attribute("firstAttribute").unwrap_or("")) && c.attribute("firstAttribute") == c.attribute("secondAttribute");
@@ -6620,8 +6820,12 @@ fn order_ties<'a, 'i, T>(v: &mut [T], of: impl Fn(&T) -> ((&'a str, u8, [usize; 
                     let same = (fa.x, fa.y, fa.w, fa.h) == (fb.x, fb.y, fb.w, fb.h);
                     let level = (a.priority, a.relation) == (b.priority, b.relation);
                     // Lines of one kind, both placed or both not.
-                    let placed = !centres && a.across == b.across && a.line.is_some() == b.line.is_some();
-                    if level && a.length == b.length && !(same || placed || (centres && (fa.x, fa.y) != (fb.x, fb.y))) {
+                    // Two deeper views' that aren't placed are neither by id
+                    // nor by their frames (four of 160 random documents).
+                    let deeper = |id: &str| !siblings.iter().any(|s| s.attribute("id") == Some(id)) && !guides.iter().any(|g| g.0 == id);
+                    let unplaced = (centres || a.line.is_none() && b.line.is_none()) && (deeper(a.second) || deeper(b.second));
+                    let placed = !centres && !unplaced && a.across == b.across && a.line.is_some() == b.line.is_some();
+                    if level && a.length == b.length && !(same || placed || (centres && !unplaced && (fa.x, fa.y) != (fb.x, fb.y))) {
                         return unstable();
                     }
                 }
@@ -6656,6 +6860,8 @@ struct Tied<'a> {
     /// Drawn across a gap rather than along an edge.
     across: bool,
     id: &'a str,
+    /// Its second item's id.
+    second: &'a str,
     frame: Frame,
 }
 
@@ -7774,8 +7980,12 @@ fn button_configuration(nib: &mut Nib, c: Node, id: &str) -> Result<Value, Strin
         Some(k) => color(nib, k)?,
         None => Value::Nil,
     };
-    let title = nib.text(id, "configuration.title", c.attribute("title").unwrap_or(""));
-    let attributes = nib.shared("empty attributes".into(), || Object::new("NSDictionary", vec![("NSInlinedValue", Value::Bool(true))]));
+    // An empty title, or none, has no attributes (42 probes).
+    let text = c.attribute("title").unwrap_or("");
+    let mut title = vec![("NSString", nib.text(id, "configuration.title", text))];
+    if !text.is_empty() {
+        title.push(("NSAttributes", nib.shared("empty attributes".into(), || Object::new("NSDictionary", vec![("NSInlinedValue", Value::Bool(true))]))));
+    }
     let subtitle = nib.string("");
     Ok(Value::New(Object::new("UIButtonConfiguration", vec![
         ("UIButtonConfigurationButtonStyle", Value::Int(style)),
@@ -7789,7 +7999,7 @@ fn button_configuration(nib: &mut Nib, c: Node, id: &str) -> Result<Value, Strin
         ("UIButtonConfigurationPreferredSymbolConfigurationForImage", Value::Nil),
         ("UIButtonConfigurationSymbolContentTransition", Value::Nil),
         ("UIButtonConfigurationShowsActivityIndicator", Value::Bool(false)),
-        ("UIButtonConfigurationTitle", Value::New(Object::new("NSAttributedString", vec![("NSString", title), ("NSAttributes", attributes)]))),
+        ("UIButtonConfigurationTitle", Value::New(Object::new("NSAttributedString", title))),
         ("UIButtonConfigurationSubtitle", Value::New(Object::new("NSAttributedString", vec![("NSString", subtitle)]))),
         ("UIButtonConfigurationImagePlacement", Value::Int(2)),
         ("UIButtonConfigurationImagePadding", Value::Float(0.0)),
@@ -9310,7 +9520,13 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                         }
                     }
                     let nested = (second != view_id && Some(second) != safe_area_id && !legacy(second) && !direct.iter().any(|v| v.attribute("id") == Some(second))).then(|| view_depth(view, second));
-                    let key = constraint_key(view_id, first, attr(c, "firstAttribute")?, second, attr(c, "secondAttribute")?, nested)?;
+                    let mut key = constraint_key(view_id, first, attr(c, "firstAttribute")?, second, attr(c, "secondAttribute")?, nested)?;
+                    // A deeper view's to the safe-area guide come before its
+                    // own to the root view, a subview's after (50 random
+                    // xibs and a corpus xib).
+                    if Some(second) == safe_area_id && first != view_id && !direct.iter().any(|v| v.attribute("id") == Some(first)) {
+                        key.1 = 0;
+                    }
                     xml_constraints.push((place(key.0)?, key, c, first, Some(second)));
                 }
             }
@@ -9355,13 +9571,19 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             // Views deeper than the root's subviews that its constraints name,
             // in their order: the objects list them after the root's
             // subviews, not under their own superviews (six probes).
-            let mut pulled: Vec<String> = Vec::new();
-            for (_, _, _, first, second) in &xml_constraints {
+            let root_withheld = device_withheld(&nib, view, &excluded_constraints(view)?)?;
+            for (_, _, c, first, second) in &xml_constraints {
                 for id in std::iter::once(*first).chain(*second) {
                     let name = view_name(id);
                     let nested = scene.subviews.iter().any(|s| s.1 == name && s.0.is_some());
-                    if nested && !pulled.contains(&name) {
-                        pulled.push(name);
+                    if !nested {
+                        continue;
+                    }
+                    let excluded = if c.attribute("id").is_some_and(|c| root_withheld.contains(&c)) { Some(constraint_name(*c)?) } else { None };
+                    match scene.held_pulled.iter_mut().find(|p| p.holder == root_name && p.view == name) {
+                        Some(p) if excluded.is_none() => p.excluded = None,
+                        Some(_) => {}
+                        None => scene.held_pulled.push(Pulled { holder: root_name.clone(), view: name, excluded }),
                     }
                 }
             }
@@ -9528,49 +9750,111 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             }
             objects.extend(constraint_names.iter().map(|n| reference(n.clone())));
             objects.extend(scene.guides.iter().map(|g| reference(format!("guide {}", g.1))));
+            // A xib's cells and views beside its view: top-level after it in
+            // document order (the first responder in its place).
+            let mut roots: Vec<(String, Value)> = Vec::new();
+            // Their turns after the view's among the objects: a cell's lists
+            // its content view, its guide and the content's subviews, each
+            // given here; another view's is a view's, its guide first.
+            let mut root_turns: Vec<(String, Option<(String, Vec<Value>)>, bool)> = Vec::new();
+            // Their own names, for outlets to them.
+            let mut outside: Vec<String> = Vec::new();
+            if xib && !extra_roots.is_empty() {
+                if is_list || !scene.gestures.is_empty() || !referenced.is_empty() {
+                    return fail("cells or views beside a xib's table, collection view, gesture recognizers or custom objects are not supported by this ibtool");
+                }
+                for r in &extra_roots {
+                    // A custom object: its class swapped in for
+                    // UICustomObject, listing nothing, its outlets sorted
+                    // with the others (one probe).
+                    if r.has_tag_name("customObject") {
+                        only_attributes(*r, &[("id", None), ("customClass", None), ("customModule", None), ("customModuleProvider", None)])?;
+                        only_children(*r, &["connections"])?;
+                        let name = view_name(attr(*r, "id")?);
+                        let class = runtime_class_name(*r, module, "UICustomObject")?;
+                        let values = vec![("UIClassName", nib.string(&class)), ("UIOriginalClassName", nib.string("UICustomObject"))];
+                        view_connections(&mut scene, *r, &name)?;
+                        outside.push(name.clone());
+                        roots.push((name.clone(), Value::New(Object::new("UIClassSwapper", values).named(name))));
+                        continue;
+                    }
+                    let guide = layout.is_some_and(|l| l.cell_guides.iter().any(|g| Some(g.as_str()) == r.attribute("id")));
+                    if r.has_tag_name("tableViewCell") {
+                        let cell = table::xib_cell(&mut nib, module, *r, guide, vc_id)?;
+                        scene.control_outlets.extend(cell.control_outlets);
+                        scene.view_outlets.extend(cell.outlets);
+                        scene.own_constraints.extend(cell.own_constraints);
+                        scene.held_pulled.extend(cell.held_pulled);
+                        scene.actions.extend(cell.actions);
+                        scene.subviews.extend(cell.subviews);
+                        outside.extend([cell.name.clone(), cell.content.clone()]);
+                        root_turns.push((cell.name.clone(), Some((cell.content, cell.first)), false));
+                        roots.push((cell.name, cell.value));
+                        continue;
+                    }
+                    // Another view, compiled as a plain subview is, its
+                    // constraints those its subviews are on.
+                    scene.constrained.extend(constrained_views(*r));
+                    let saved = scene.parent.take();
+                    let value = match frame_node(*r) {
+                        Some(_) => placed_subview(&mut nib, &mut scene, *r, xib_frame(*r)?)?,
+                        None => subview(&mut nib, &mut scene, *r)?,
+                    };
+                    scene.parent = saved;
+                    let name = view_name(attr(*r, "id")?);
+                    outside.push(name.clone());
+                    // Its safe-area guide, unowned, after a collection
+                    // view's layout (one probe each).
+                    root_turns.push((name.clone(), None, guide));
+                    roots.push((name, value));
+                }
+            }
             // Then breadth first: each view in turn, from a queue, lists the
             // constraints it holds and then its subviews, which join the queue.
             // Its constraints take a turn of their own, between them and its
             // subviews, listing the views they name deeper than its subviews
             // that aren't listed yet, in their order: right before the turn of
-            // the holder's first subview, unless the root's constraints
-            // already listed that subview and so listed its own subviews
-            // first (twenty probes, two holders side by side among them, and
-            // four corpus storyboards); the root's come after its level's
-            // last turn (eight probes).
-            if scene.held_pulled.iter().any(|p| pulled.contains(&p.1)) {
-                return fail("a view both the root view's and a subview's constraints pull is not supported by this ibtool");
-            }
-            let held_pulled: Vec<(String, String)> = std::mem::take(&mut scene.held_pulled);
-            // (depth, view, whether it is the turn of the view's constraints)
-            let mut queue: std::collections::VecDeque<(usize, Option<&String>, bool)> = [(0, None, false)].into();
-            let mut root_turn_end = objects.len();
-            let mut level = 0;
-            let mut level_holders: Vec<&String> = Vec::new();
+            // the holder's first subview (twenty probes, two holders side by
+            // side among them, and four corpus storyboards). The views and
+            // cells beside a xib's view take their turns after the view's, in
+            // the same queue; a cell's lists its content view and the
+            // content's subviews, the content view's turn before theirs (150
+            // random xibs).
+            let held_pulled = std::mem::take(&mut scene.held_pulled);
+            let mut lifted: Vec<&Pulled> = Vec::new();
+            // (view, whether it is the turn of the view's constraints)
+            let mut queue: std::collections::VecDeque<(Option<&String>, bool)> = [(None, false)].into();
+            queue.extend(root_turns.iter().map(|r| (Some(&r.0), false)));
             // The views in the objects' order: the root, then breadth first.
             let mut order = vec![root_name.clone()];
-            loop {
-                if queue.front().map(|e| e.0) != Some(level) {
-                    level_holders.clear();
-                    match queue.front() {
-                        Some(e) => level = e.0,
-                        None => break,
-                    }
-                }
-                let Some((depth, v, held)) = queue.pop_front() else { break };
+            while let Some((v, held)) = queue.pop_front() {
                 if held {
-                    let holder = v.expect("a view's turn");
-                    for (_, view) in held_pulled.iter().filter(|p| &p.0 == holder) {
+                    for p in pulled_by(&held_pulled, v.unwrap_or(&root_name)) {
+                        let view = &p.view;
                         if !order.contains(view) {
+                            lifted.push(p);
                             objects.push(reference(view.clone()));
                             order.push(view.clone());
-                            queue.push_back((depth, Some(view), false));
+                            queue.push_back((Some(view), false));
                         }
                     }
                     continue;
                 }
-                if let Some(v) = v {
-                    level_holders.push(v);
+                let beside = v.and_then(|v| root_turns.iter().find(|r| &r.0 == v));
+                if let Some((_, Some((content, first)), _)) = beside {
+                    objects.extend(first.iter().map(|o| match o {
+                        Value::Ref(r) => reference(r.clone()),
+                        _ => table::cell_safe_area(&mut nib),
+                    }));
+                    queue.push_back((Some(content), false));
+                    for (_, s) in scene.subviews.iter().filter(|s| s.0.as_ref() == Some(content)) {
+                        order.push(s.clone());
+                        queue.push_back((Some(s), false));
+                    }
+                    continue;
+                }
+                if v.is_none() {
+                    queue.push_back((None, true));
                 }
                 let subviews_first = v.is_some_and(|v| scene.effect_contents.contains(v));
                 let constraints = |v: &String| scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| reference(c.1.clone())).collect::<Vec<_>>();
@@ -9589,28 +9873,31 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                     let s = &scene.subviews.iter().find(|s| s.1 == *l).expect("found above").1;
                     objects.push(reference(s.clone()));
                     order.push(s.clone());
-                    queue.push_back((depth + 1, Some(s), false));
+                    queue.push_back((Some(s), false));
                 }
-                let held_turn = v.filter(|v| held_pulled.iter().any(|p| &p.0 == *v));
+                if beside.is_some_and(|r| r.2) {
+                    objects.push(table::cell_safe_area(&mut nib));
+                }
+                let held_turn = v.filter(|v| held_pulled.iter().any(|p| &p.holder == *v));
                 if let Some(v) = v.filter(|_| !subviews_first) {
                     objects.extend(constraints(v));
                     if let Some(h) = held_turn {
-                        queue.push_back((depth + 1, Some(h), true));
+                        queue.push_back((Some(h), true));
                     }
                 }
                 if let Some((_, items)) = v.and_then(|v| scene.toolbar_items.iter().find(|t| &t.0 == v)) {
                     objects.extend(items.iter().map(|i| reference(i.clone())));
-                    queue.extend(items.iter().map(|i| (depth + 1, Some(i), false)));
+                    queue.extend(items.iter().map(|i| (Some(i), false)));
                 }
                 if let Some((_, view)) = v.and_then(|v| scene.item_views.iter().find(|t| &t.0 == v)) {
                     objects.push(reference(view.clone()));
                 }
                 let inlined = v.is_some_and(|v| scene.effect_content_views.contains(v));
-                let fresh: Vec<&String> = scene.subviews.iter().filter(|s| s.0.as_ref() == v && !inlined && !pulled.contains(&s.1) && !order.contains(&s.1) && Some(&s.1) != layout_child.as_ref()).map(|s| &s.1).collect();
+                let fresh: Vec<&String> = scene.subviews.iter().filter(|s| s.0.as_ref() == v && !inlined && !outside.contains(&s.1) && !order.contains(&s.1) && Some(&s.1) != layout_child.as_ref()).map(|s| &s.1).collect();
                 for s in fresh {
                     objects.push(reference(s.clone()));
                     order.push(s.clone());
-                    queue.push_back((depth + 1, Some(s), false));
+                    queue.push_back((Some(s), false));
                     // A visual effect view's content view's subviews follow
                     // it, before the effect view's own constraints (a
                     // corpus storyboard; a probe of one with the content's
@@ -9619,7 +9906,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                         for (_, c) in scene.subviews.iter().filter(|c| c.0.as_ref() == Some(s)) {
                             objects.push(reference(c.clone()));
                             order.push(c.clone());
-                            queue.push_back((depth + 2, Some(c), false));
+                            queue.push_back((Some(c), false));
                         }
                     }
                 }
@@ -9629,85 +9916,9 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                         return fail("a visual effect view's constraints on views deeper than its subviews are not supported by this ibtool");
                     }
                 }
-                if v.is_none() {
-                    for p in &pulled {
-                        objects.push(reference(p.clone()));
-                        order.push(p.clone());
-                        queue.push_back((depth + 1, Some(p), false));
-                    }
-                    root_turn_end = objects.len();
-                }
             }
-            // A xib's cells and views beside its view: top-level after it in
-            // document order (the first responder in its place), then in
-            // the objects each root's first listing in turn (the view's
-            // through its turn in the breadth-first order; a cell's content
-            // view, guide and content subviews; another view's constraints
-            // and subviews), then each root's rest in turn (five probes).
-            if xib && !extra_roots.is_empty() {
-                if is_list || !scene.gestures.is_empty() || !referenced.is_empty() {
-                    return fail("cells or views beside a xib's table, collection view, gesture recognizers or custom objects are not supported by this ibtool");
-                }
-                let mut roots = Vec::new();
-                for r in &extra_roots {
-                    // A custom object: its class swapped in for
-                    // UICustomObject, listing nothing, its outlets sorted
-                    // with the others (one probe).
-                    if r.has_tag_name("customObject") {
-                        only_attributes(*r, &[("id", None), ("customClass", None), ("customModule", None), ("customModuleProvider", None)])?;
-                        only_children(*r, &["connections"])?;
-                        let name = view_name(attr(*r, "id")?);
-                        let class = runtime_class_name(*r, module, "UICustomObject")?;
-                        let values = vec![("UIClassName", nib.string(&class)), ("UIOriginalClassName", nib.string("UICustomObject"))];
-                        view_connections(&mut scene, *r, &name)?;
-                        scene.subviews.push((None, name.clone()));
-                        roots.push((name.clone(), Value::New(Object::new("UIClassSwapper", values).named(name)), Vec::new(), Vec::new()));
-                        continue;
-                    }
-                    if r.has_tag_name("tableViewCell") {
-                        let guide = layout.is_some_and(|l| l.cell_guides.iter().any(|g| Some(g.as_str()) == r.attribute("id")));
-                        let cell = table::xib_cell(&mut nib, module, *r, guide, vc_id)?;
-                        scene.control_outlets.extend(cell.control_outlets);
-                        scene.view_outlets.extend(cell.outlets);
-                        scene.own_constraints.extend(cell.own_constraints);
-                        scene.actions.extend(cell.actions);
-                        roots.push((cell.names[0].clone(), cell.value, cell.first, cell.rest));
-                        scene.subviews.extend(cell.names.iter().map(|n| (None, n.clone())));
-                        continue;
-                    }
-                    // Another view, compiled as a plain subview is, its
-                    // constraints those its subviews are on.
-                    scene.constrained.extend(constrained_views(*r));
-                    let saved = scene.parent.take();
-                    let value = match frame_node(*r) {
-                        Some(_) => placed_subview(&mut nib, &mut scene, *r, xib_frame(*r)?)?,
-                        None => subview(&mut nib, &mut scene, *r)?,
-                    };
-                    scene.parent = saved;
-                    let name = view_name(attr(*r, "id")?);
-                    let held = |scene: &Scene, v: &String| scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| reference(c.1.clone())).collect::<Vec<_>>();
-                    let direct: Vec<String> = scene.subviews.iter().filter(|s| s.0.as_ref() == Some(&name)).map(|s| s.1.clone()).collect();
-                    // Its safe-area guide, unowned, first (one probe), after
-                    // a collection view's layout (one probe).
-                    let flow = format!("{name} layout");
-                    let (layouts, direct): (Vec<String>, Vec<String>) = direct.into_iter().partition(|d| *d == flow);
-                    let mut first: Vec<Value> = layouts.iter().map(|d| reference(d.clone())).collect();
-                    if layout.is_some_and(|l| l.cell_guides.iter().any(|g| Some(g.as_str()) == r.attribute("id"))) {
-                        first.push(table::cell_safe_area(&mut nib));
-                    }
-                    first.extend(held(&scene, &name));
-                    first.extend(direct.iter().map(|d| reference(d.clone())));
-                    let mut rest = Vec::new();
-                    let mut queue: std::collections::VecDeque<String> = direct.into_iter().collect();
-                    while let Some(v) = queue.pop_front() {
-                        rest.extend(held(&scene, &v));
-                        for (_, sv) in scene.subviews.iter().filter(|s| s.0.as_ref() == Some(&v)) {
-                            rest.push(reference(sv.clone()));
-                            queue.push_back(sv.clone());
-                        }
-                    }
-                    roots.push((name, value, first, rest));
-                }
+            scene.subviews.extend(outside.into_iter().map(|n| (None, n)));
+            if !roots.is_empty() {
                 let root_top = top.iter().position(|v| matches!(v, Value::New(o) if o.name.as_deref() == Some(root_name.as_str()))).ok_or("the xib's view among the nib's top-level objects")?;
                 let root_obj = objects.iter().position(|v| matches!(v, Value::Ref(r) if *r == root_name)).ok_or("the xib's view among the nib's objects")?;
                 if responder_at > roots.len() {
@@ -9719,28 +9930,20 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                 }
                 let mut top_after = Vec::new();
                 let mut objects_after = Vec::new();
-                let mut firsts = Vec::new();
-                let mut rests = Vec::new();
-                for (i, (name, value, first, rest)) in roots.into_iter().enumerate() {
+                for (i, (name, value)) in roots.into_iter().enumerate() {
                     if responder_last && i + 1 == responder_at {
                         top_after.extend(responder_top.take());
                         objects_after.push(reference("responder"));
                     }
                     top_after.push(value);
                     objects_after.push(reference(name));
-                    firsts.extend(first);
-                    rests.extend(rest);
                 }
                 if let Some(r) = responder_top.take() {
                     top_after.push(r);
                     objects_after.push(reference("responder"));
                 }
                 top.splice(root_top + 1..root_top + 1, top_after);
-                let shift = objects_after.len() - usize::from(responder_last);
                 objects.splice(root_obj + 1..root_obj + 1, objects_after);
-                let split = root_turn_end + shift;
-                objects.splice(split..split, firsts);
-                objects.extend(rests);
             }
             // The placeholder view of a lone view, or of an empty xib, leaves
             // the nib; nothing else refers to it.
@@ -9913,7 +10116,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                 }
                 scene.own_constraints.iter().find(|c| &c.1 == name).map(|c| c.0.clone())
             };
-            let lists = encode_variations(&mut nib, &mut objects, holder, &root_name, view)?;
+            let lists = encode_variations(&mut nib, &mut objects, &lifted, holder, &root_name, view)?;
             // An ARSCNView comes before the placeholders, top-level and in
             // the objects (a corpus storyboard, and as a SceneKit view it
             // doesn't: a probe).

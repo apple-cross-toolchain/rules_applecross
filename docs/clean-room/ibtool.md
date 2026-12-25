@@ -670,7 +670,8 @@ other values of the attributes these use, is refused. Observed:
   The nib's `UINibTraitStorageListsKey` holds a `_UITraitStorageList`:
   `UITopLevelObject` the root view; `UITraitStorages` an array of a
   `_UIRelationshipTraitStorage` per view with an exclusion, in the
-  document's order depth first (not the objects' breadth-first order):
+  document's order depth first (not the objects' breadth-first order; see
+  "Views named from further up" for constraints on deeper views):
   `UIObject` the view, `UIKeyPath` `traitStorageConstraints`, `UIRecords`
   a mutable array of one `_UIRelationshipTraitStorageRecord`
   (`UITraitCollection` an empty `UITraitCollection`, one for the nib;
@@ -3503,3 +3504,61 @@ for connections whether or not it has a class.
 Refused: other elements and attributes (primary boxes, collection
 views and other controls, scroll views Xcode tiles, bindings, other segues
 and controllers, other colours).
+
+## Views named from further up, and other silent differences
+
+A survey of 30 open-source apps found 14 storyboards and xibs this ibtool
+compiled differently from Xcode without refusing them. The causes were
+narrowed with documents of our own, and the rules below fitted to what
+Xcode 27.2 wrote for those: 1,381 random documents (xibs' views, table and
+collection view cells, both beside a view, prototypes, static cells,
+visual effect views), of which this ibtool compiles 1,088 as Xcode does
+and refuses 293. `tests/ibtool_xib` has 21 of our documents for them.
+
+**Defaults** (one or two cases each):
+
+- A button configuration whose title is absent or empty has no title
+  attributes.
+- A collection view flow layout's absent minimum spacing is 0.
+- A grouped or inset grouped table without a background colour gets
+  `systemGroupedBackgroundColor`.
+- A macOS view flagged `misplaced` is written with the frame its
+  constraints give, for the root view and its children. Where the document
+  has no flag and the frames disagree, it is refused.
+- A subview the default variation leaves out, in a view that also has a
+  variation for the document's device's size class, is refused: Xcode
+  places it in an order not established.
+
+**A constraint that names a view deeper than its holder's subviews** moves
+that view in three places.
+
+- *The objects list.* One breadth-first queue runs over all the roots (a
+  xib's view, the cells and views beside it). After a holder's constraints
+  and before its subviews, a turn lists the deeper views they name. In a
+  lone cell the content view's comes after its subviews' turns. Static
+  cells go by level in the same way.
+- *The trait storages.* A view, then the deeper views its constraints name
+  (constraints in the objects' order), those its installed constraints name
+  again, then its subviews, each with everything under it; views already
+  listed when a view's turn comes are left out. The content view of a table
+  view cell or a visual effect view only does so for views below its
+  subviews' subviews, and lists everything under it twice.
+- *The keys that order a record's set.* A view listed early counts right
+  before the first excluded constraint naming it if all that name it are
+  excluded, else after the holder's constraints of that run. This isn't
+  exact everywhere: beside a xib's view and in static cells the keys were
+  off by up to seven, and in visual effect views and lone table view cells
+  by one. There a set is refused if a shift of 20, or of 3, would change
+  its order.
+
+Each static cell, and each view beside a xib's view, has a trait storage
+list of its own. Static cells had none here before.
+
+Constraints on deeper views go by attribute in the order centerX,
+trailing, leading, width, centerY, bottom, top, height. A deeper view's
+constraints to the safe-area guide come before its own to the root view; a
+direct subview's come after. Ties between two deeper views without a line
+to place them are refused.
+
+A cell alone in a xib with its First Responder after it has the owner, the
+cell and then the responder, in the top-level objects and the objects list.

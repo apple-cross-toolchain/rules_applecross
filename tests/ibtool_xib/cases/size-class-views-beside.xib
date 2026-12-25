@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <objects>
+        <placeholder placeholderIdentifier="IBFilesOwner" id="-1" userLabel="File's Owner" customClass="Owner" customModule="App" customModuleProvider="target">
+            <connections>
+                <outlet property="view" destination="pSg-CV-4c0" id="tBY-ys-LE9"/>
+            </connections>
+        </placeholder>
+        <placeholder placeholderIdentifier="IBFirstResponder" id="-2" customClass="UIResponder"/>
+        <view contentMode="scaleToFill" id="pSg-CV-4c0">
+            <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+            <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+            <subviews>
+                <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="SdO-iO-h93">
+                    <rect key="frame" x="12" y="9" width="373" height="830"/>
+                    <color key="backgroundColor" white="0.002" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                </view>
+            </subviews>
+            <viewLayoutGuide key="safeArea" id="POo-g9-vJ7"/>
+            <color key="backgroundColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+            <constraints>
+                <constraint firstItem="SdO-iO-h93" firstAttribute="top" secondItem="pSg-CV-4c0" secondAttribute="top" constant="9" id="3W7-MI-fHh"/>
+                <constraint firstAttribute="trailing" secondItem="SdO-iO-h93" secondAttribute="trailing" constant="8" id="a5a-NE-cLa"/>
+                <constraint firstItem="SdO-iO-h93" firstAttribute="leading" secondItem="pSg-CV-4c0" secondAttribute="leading" constant="12" id="RfS-8N-thH"/>
+            </constraints>
+            <variation key="default">
+                <mask key="constraints">
+                    <exclude reference="a5a-NE-cLa"/>
+                </mask>
+            </variation>
+        </view>
+        <view contentMode="scaleToFill" id="EaX-jw-prd">
+            <rect key="frame" x="0.0" y="0.0" width="320" height="200"/>
+            <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+            <subviews>
+                <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="hiE-pa-UU6">
+                    <rect key="frame" x="13" y="11" width="143" height="177"/>
+                    <color key="backgroundColor" white="0.004" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                </view>
+                <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="43x-s2-AKX">
+                    <rect key="frame" x="167" y="6" width="139" height="175"/>
+                    <color key="backgroundColor" white="0.005" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                </view>
+            </subviews>
+            <viewLayoutGuide key="safeArea" id="gHW-bl-Iyx"/>
+            <color key="backgroundColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+            <constraints>
+                <constraint firstItem="hiE-pa-UU6" firstAttribute="leading" secondItem="EaX-jw-prd" secondAttribute="leading" constant="13" id="Oub-C0-5ud"/>
+                <constraint firstItem="43x-s2-AKX" firstAttribute="leading" secondItem="EaX-jw-prd" secondAttribute="leading" constant="167" id="c0S-11-jkH"/>
+                <constraint firstItem="43x-s2-AKX" firstAttribute="top" secondItem="EaX-jw-prd" secondAttribute="top" constant="6" id="0HK-KP-pyw"/>
+                <constraint firstItem="43x-s2-AKX" firstAttribute="leading" secondItem="hiE-pa-UU6" secondAttribute="trailing" constant="11" id="LZk-xe-Dfn"/>
+                <constraint firstAttribute="bottom" secondItem="hiE-pa-UU6" secondAttribute="bottom" constant="12" id="70e-NF-41e"/>
+                <constraint firstItem="hiE-pa-UU6" firstAttribute="top" secondItem="EaX-jw-prd" secondAttribute="top" constant="11" id="U9q-IG-0Ur"/>
+            </constraints>
+        </view>
+    </objects>
+</document>

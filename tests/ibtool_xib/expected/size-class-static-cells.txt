@@ -1,0 +1,3 @@
+size-class-static-cells.storyboardc/Info.plist 0567c044c3552d8346435c6d155ff691a7e112ef18b80fbd3fd516b9f4fb75b4
+size-class-static-cells.storyboardc/UITableViewController-s4U-fV-Qs8.nib b9e4182bde66a46fc57481a9eecb562308752086e968c8b9705de2a378abd555
+size-class-static-cells.storyboardc/s4U-fV-Qs8-view-lbu-6C-cpm.nib b9ef33e3c8fe29667d5ee7668367c3750867b7baa8d1747dde681139ac3ade40
