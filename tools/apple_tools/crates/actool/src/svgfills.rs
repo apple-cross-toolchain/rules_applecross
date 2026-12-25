@@ -269,6 +269,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     }
     let p = |x: f64, y: f64| to_pixels(&ctm, (x, y));
     let mut path = Vec::new();
+    let mut rounded = false;
     match tag {
         "svg" | "g" if paint.opacity != 1.0 => {
             // A group within one takes that one's opacity as well as its own.
@@ -371,6 +372,9 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 (Some(rx), Some(ry)) => (rx?, ry?),
             };
             let (rx, ry) = (rx.min(w / 2.0), ry.min(h / 2.0));
+            // A side with nothing between its corners: 5 of 15 such strokes,
+            // turned, differed.
+            rounded = rx >= w / 2.0 - 1e-6 || ry >= h / 2.0 - 1e-6;
             if rx == 0.0 || ry == 0.0 {
                 path.extend([Element::Move(p(x, y)), Element::Line(p(x + w, y)), Element::Line(p(x + w, y + h)), Element::Line(p(x, y + h)), Element::Close]);
             } else {
@@ -455,7 +459,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             // mirrored strokes).
             let across = if a * d - b * c < 0.0 { -1.0 } else { 1.0 };
             let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path, across), width, &paint.style, plain);
-            out.1 &= sure;
+            out.1 &= sure && !(rounded && (b != 0.0 || c != 0.0 || a < 0.0 || d < 0.0));
             // A gradient is clipped to the outline by the shape's own rule.
             let even_odd = paint.even_odd && matches!(source, Source::Url(_));
             Some(painted(source, mirrored(&outline, across), even_odd, paint.stroke_opacity, None, true)?)
@@ -466,8 +470,18 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     let mut fills = Vec::new();
     if let Some(source) = paint.fill.as_ref().filter(|_| tag != "line") {
         let boxes = match tag {
-            "path" => Some(true),
-            "rect" => Some(ctm[0] * ctm[3] - ctm[1] * ctm[2] < 0.0),
+            // 70 of 70 begun rightwards and then down are clip rectangles, but
+            // 2 of 4 begun downwards aren't; the other ways are too few.
+            "path" => match path[..] {
+                [Element::Move(a), Element::Line(b), Element::Line(c), ..] if b.x > a.x && b.y == a.y && c.y < b.y => Some(true),
+                _ => None,
+            },
+            "rect" if ctm[0] * ctm[3] - ctm[1] * ctm[2] < 0.0 => match path[..] {
+                // Mirrored left to right (8 of 8).
+                [Element::Move(a), Element::Line(b), Element::Line(c), ..] if b.x < a.x && b.y == a.y && c.y < b.y => Some(true),
+                _ => None,
+            },
+            "rect" => Some(false),
             _ => None,
         };
         fills.push(painted(source, path, paint.even_odd, paint.fill_opacity, boxes, false)?);

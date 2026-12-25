@@ -95,14 +95,17 @@ pub struct Gradient {
     /// Scales its dithered pixels.
     pub opacity: u8,
     /// Whether CoreGraphics may take its shape for a rectangle to clip to
-    /// (crate::cgraster::clip_rect): an SVG's `path`, but its `rect` only mirrored;
-    /// None where that isn't known.
+    /// (crate::cgraster::clip_rect): an SVG's `path`, but its `rect` only
+    /// mirrored; None where that isn't known, as for a path not drawn along
+    /// its top or bottom first, clockwise in the pixels.
     pub boxes: Option<bool>,
     /// Whether the table's size is sure: not where the axis is within the last
     /// bits of a length that starts a larger one, unless it is exactly that.
     sized: bool,
     circle: Option<Circle>,
-    /// How far from a threshold a value has to be to be sure, in levels.
+    /// How far from a threshold a value has to be to be sure, in levels: of
+    /// each entry, then of the colours beyond the ends.
+    margins: Vec<f64>,
     margin: f64,
 }
 
@@ -215,11 +218,28 @@ impl Gradient {
         let exact = [axis.start.0, axis.start.1, axis.along.0, axis.along.1, length].into_iter().all(short);
         let sized = exact || size(length - 1e-9) == size(length + 1e-9);
         let entries = (0..count).map(|i| out(between(&stops, (i as f64 + 0.5) / count as f64))).collect();
-        Gradient { entries, before: out(stops[0].colour), after: out(stops[stops.len() - 1].colour), axis, opacity: 255, boxes: None, sized, circle: None, margin }
+        // Offsets that aren't exact in single precision move a steep fade's
+        // colours by more than that (a stop at 0.48 did, by 0.00007 between
+        // two only 0.05 apart).
+        let exact = stops.iter().all(|s| s.at as f32 as f64 == s.at);
+        let margins = (0..count)
+            .map(|i| {
+                let at = |off: f64| out(between(&stops, (i as f64 + 0.5) / count as f64 + off));
+                let (low, high) = if exact { ([0.0; 4], [0.0; 4]) } else { (at(-1e-7), at(1e-7)) };
+                margin + low.iter().zip(high).map(|(l, h)| (h - l).abs()).fold(0.0, f64::max)
+            })
+            .collect();
+        Gradient { entries, before: out(stops[0].colour), after: out(stops[stops.len() - 1].colour), axis, opacity: 255, boxes: None, sized, circle: None, margins, margin }
     }
 
     pub fn radial(stops: &[Stop], length: f64, back: [f64; 6], focus: (f64, f64), centre: (f64, f64), r: f64) -> Gradient {
-        Gradient { circle: Some(Circle { back, focus, centre, r }), ..Gradient::new(stops, length, Axis::default()) }
+        let gradient = Gradient::new(stops, length, Axis::default());
+        // Unturned, a length is as exact as its digits; turned, its last bits
+        // may differ. With the focus off the centre the size isn't known (2
+        // of 7 accepted were drawn with another).
+        let size = |length: f64| ((length + 2.0) / 16.0).ceil();
+        let sized = gradient.sized && (back[1] == 0.0 && back[3] == 0.0 || size(length - 1e-9) == size(length + 1e-9)) && focus == centre;
+        Gradient { circle: Some(Circle { back, focus, centre, r }), sized, ..gradient }
     }
 
     /// The premultiplied bytes of `width` pixels of the row `y` from the top
@@ -267,20 +287,20 @@ impl Gradient {
                 let bytes = |c: &[f64; 4]| c.map(|v| (v as f32 + up as f32).floor() as u8);
                 let at = |t: f32| {
                     if t < 0.0 {
-                        return &self.before;
+                        return (&self.before, self.margin);
                     }
                     if t > 1.0 {
-                        return &self.after;
+                        return (&self.after, self.margin);
                     }
                     match table.entry(t) {
-                        0 => &self.before,
-                        i => &self.entries[i - 1],
+                        0 => (&self.before, self.margin),
+                        i => (&self.entries[i - 1], self.margins[i - 1]),
                     }
                 };
-                let colour = at(place);
+                let (colour, colour_margin) = at(place);
                 let pixel = bytes(colour);
-                let near = colour.iter().any(|v| *v != 0.0 && *v != 255.0 && ((v + up) - (v + up).round()).abs() < self.margin);
-                let sure = self.sized && !near && bytes(at(place - margin)) == pixel && bytes(at(place + margin)) == pixel;
+                let near = colour.iter().any(|v| *v != 0.0 && *v != 255.0 && ((v + up) - (v + up).round()).abs() < colour_margin);
+                let sure = self.sized && !near && bytes(at(place - margin).0) == pixel && bytes(at(place + margin).0) == pixel;
                 (pixel, sure)
             })
             .collect()
