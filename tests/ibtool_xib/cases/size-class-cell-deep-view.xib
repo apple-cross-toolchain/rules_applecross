@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <objects>
+        <placeholder placeholderIdentifier="IBFilesOwner" id="-1" userLabel="File's Owner"/>
+        <placeholder placeholderIdentifier="IBFirstResponder" id="-2" customClass="UIResponder"/>
+        <tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" indentationWidth="10" rowHeight="120" id="vke-7d-UQv">
+            <rect key="frame" x="0.0" y="0.0" width="320" height="120"/>
+            <autoresizingMask key="autoresizingMask"/>
+            <tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="vke-7d-UQv" id="PQj-23-MrN">
+                <rect key="frame" x="0.0" y="0.0" width="320" height="120"/>
+                <autoresizingMask key="autoresizingMask"/>
+                <subviews>
+                    <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="BhO-3A-0Xh">
+                        <rect key="frame" x="11" y="13" width="295" height="99"/>
+                        <subviews>
+                            <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="HRV-U7-SsD">
+                                <rect key="frame" x="12" y="8" width="270" height="72"/>
+                                <subviews>
+                                    <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="lqB-OK-td8">
+                                        <rect key="frame" x="11" y="5" width="114" height="48"/>
+                                        <color key="backgroundColor" white="0.004" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                        <constraints>
+                                            <constraint firstAttribute="height" constant="48" id="QFF-rs-pGN"/>
+                                        </constraints>
+                                    </view>
+                                    <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="siZ-SE-W7z">
+                                        <rect key="frame" x="143" y="5" width="115" height="48"/>
+                                        <color key="backgroundColor" white="0.005" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                        <constraints>
+                                            <constraint firstAttribute="width" constant="115" id="PWi-LJ-EO1"/>
+                                        </constraints>
+                                    </view>
+                                </subviews>
+                                <color key="backgroundColor" white="0.003" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                <constraints>
+                                    <constraint firstAttribute="trailing" secondItem="siZ-SE-W7z" secondAttribute="trailing" constant="12" id="HXT-sN-8AS"/>
+                                    <constraint firstAttribute="height" constant="72" id="gpA-oC-mCu"/>
+                                    <constraint firstItem="lqB-OK-td8" firstAttribute="top" secondItem="HRV-U7-SsD" secondAttribute="top" constant="5" id="apU-32-PHU"/>
+                                    <constraint firstItem="siZ-SE-W7z" firstAttribute="leading" secondItem="HRV-U7-SsD" secondAttribute="leading" constant="143" id="eCD-Xv-ZR7"/>
+                                    <constraint firstItem="siZ-SE-W7z" firstAttribute="leading" secondItem="lqB-OK-td8" secondAttribute="trailing" constant="18" id="dnd-m3-3Kf"/>
+                                    <constraint firstItem="siZ-SE-W7z" firstAttribute="top" secondItem="HRV-U7-SsD" secondAttribute="top" constant="5" id="gZo-4X-L3E"/>
+                                    <constraint firstItem="lqB-OK-td8" firstAttribute="leading" secondItem="HRV-U7-SsD" secondAttribute="leading" constant="11" id="nzN-Kx-Yid"/>
+                                </constraints>
+                            </view>
+                        </subviews>
+                        <color key="backgroundColor" white="0.002" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                        <constraints>
+                            <constraint firstItem="HRV-U7-SsD" firstAttribute="leading" secondItem="BhO-3A-0Xh" secondAttribute="leading" constant="12" id="Psx-n6-Nd9"/>
+                            <constraint firstAttribute="width" constant="295" id="9XB-kV-SlB"/>
+                            <constraint firstItem="HRV-U7-SsD" firstAttribute="top" secondItem="BhO-3A-0Xh" secondAttribute="top" constant="8" id="UZ2-OF-rky"/>
+                        </constraints>
+                        <variation key="default">
+                            <mask key="constraints">
+                                <exclude reference="Psx-n6-Nd9"/>
+                                <exclude reference="UZ2-OF-rky"/>
+                            </mask>
+                        </variation>
+                    </view>
+                </subviews>
+                <constraints>
+                    <constraint firstItem="siZ-SE-W7z" firstAttribute="centerY" secondItem="PQj-23-MrN" secondAttribute="centerY" constant="-10" id="lrw-Ts-znK"/>
+                    <constraint firstItem="BhO-3A-0Xh" firstAttribute="leading" secondItem="PQj-23-MrN" secondAttribute="leading" constant="11" id="cHm-fP-Fx4"/>
+                    <constraint firstItem="BhO-3A-0Xh" firstAttribute="top" secondItem="PQj-23-MrN" secondAttribute="top" constant="13" id="zx4-Zz-IOX"/>
+                    <constraint firstAttribute="trailing" secondItem="BhO-3A-0Xh" secondAttribute="trailing" constant="14" id="7F0-c7-ZrX"/>
+                </constraints>
+            </tableViewCellContentView>
+        </tableViewCell>
+    </objects>
+</document>

@@ -624,7 +624,14 @@ pub(super) fn table_view_nib(
     // After the table (and a static table's data source), breadth first
     // through the table's views and the data source's sections and cells,
     // level by level, the table's first in each: (level, object).
+    if !scene.held_pulled.is_empty() {
+        return fail("a table's header's or footer's constraints on views deeper than their holder's subviews are not supported by this ibtool");
+    }
     let mut levels: Vec<(usize, String)> = Vec::new();
+    // Its cells' views their constraints pull up, and their constraints
+    // with their holders (`encode_variations`).
+    let mut lifted: Vec<super::Pulled> = Vec::new();
+    let mut cell_constraints: Vec<(String, String)> = Vec::new();
     let mut queue: std::collections::VecDeque<(usize, &String)> = [(0, &root_name)].into();
     while let Some((depth, v)) = queue.pop_front() {
         levels.extend(scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| (depth + 1, c.1.clone())));
@@ -732,21 +739,37 @@ pub(super) fn table_view_nib(
         // its subviews, the content views' already listed.
         // The content views' subviews are walked with them, cell by cell, as
         // they are listed (one corpus storyboard).
-        let mut queue: std::collections::VecDeque<(usize, &CellParts, &String)> = std::collections::VecDeque::new();
+        // Views their constraints pull up take the holder's constraints'
+        // turn, as in a view's nib (60 random storyboards).
+        let mut queue: std::collections::VecDeque<(usize, &CellParts, &String, bool)> = std::collections::VecDeque::new();
         for p in &parts {
-            queue.push_back((3, p, &p.content));
-            queue.extend(p.scene.subviews.iter().filter(|sv| sv.0.as_ref() == Some(&p.content)).map(|sv| (3, p, &sv.1)));
+            queue.push_back((3, p, &p.content, false));
+            queue.extend(p.scene.subviews.iter().filter(|sv| sv.0.as_ref() == Some(&p.content)).map(|sv| (3, p, &sv.1, false)));
         }
-        while let Some((depth, p, v)) = queue.pop_front() {
+        while let Some((depth, p, v, held)) = queue.pop_front() {
+            if held {
+                for pulled in super::pulled_by(&p.scene.held_pulled, v) {
+                    if !levels.iter().any(|l| l.1 == pulled.view) {
+                        levels.push((depth + 1, pulled.view.clone()));
+                        queue.push_back((depth + 1, p, &pulled.view, false));
+                        lifted.push(pulled.clone());
+                    }
+                }
+                continue;
+            }
             levels.extend(p.scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| (depth + 1, c.1.clone())));
+            queue.push_back((depth + 1, p, v, true));
             if *v == p.content {
                 continue;
             }
             for (_, sv) in p.scene.subviews.iter().filter(|sv| sv.0.as_ref() == Some(v)) {
-                levels.push((depth + 1, sv.clone()));
-                queue.push_back((depth + 1, p, sv));
+                if !levels.iter().any(|l| l.1 == *sv) {
+                    levels.push((depth + 1, sv.clone()));
+                    queue.push_back((depth + 1, p, sv, false));
+                }
             }
         }
+        cell_constraints.extend(parts.iter().flat_map(|p| p.scene.own_constraints.iter().cloned()));
         connections.push(outlet(&mut nib, "staticDataSource", "owner", "static data source"));
         // Its cells' controls' actions on the controller and their switches'
         // frame pairs, cell by cell, are the table nib's (five probes).
@@ -838,8 +861,9 @@ pub(super) fn table_view_nib(
         }
         cell_pairs = header_pairs;
     }
-    let holder = |name: &String| scene.own_constraints.iter().find(|c| &c.1 == name).map(|c| c.0.clone());
-    let lists = encode_variations(&mut nib, &mut objects, holder, &root_name, table)?;
+    let holder = |name: &String| scene.own_constraints.iter().chain(&cell_constraints).find(|c| &c.1 == name).map(|c| c.0.clone());
+    let lifted: Vec<&super::Pulled> = lifted.iter().collect();
+    let lists = encode_variations(&mut nib, &mut objects, &lifted, holder, &root_name, table)?;
     let mut root = root_object_with_pairs(&mut nib, top, objects, connections, cell_pairs);
     if !lists.is_empty() {
         let lists = nib.array("NSArray", lists);
@@ -1195,14 +1219,10 @@ pub(super) fn cell_nib(settings: Settings, module: Option<&str>, cell: Node, has
 fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<bool>) -> Result<(Vec<u8>, Vec<String>), String> {
     let mut nib = Nib::new(settings);
     nib.xib = xib.is_some();
-    // A xib's cell's default variations, as a view nib's (three corpus
-    // xibs).
-    // A prototype's size classes' variations of its constraints and
-    // subviews too (a corpus storyboard).
-    let size_classes = cell.descendants().any(|d| d.has_tag_name("variation") && d.attribute("key") != Some("default") && d.children().any(|m| m.has_tag_name("mask")));
-    if xib.is_some() || size_classes {
-        nib.variations = Some(Vec::new());
-    }
+    nib.cell = true;
+    // Its views' size class variations, as a view nib's (three corpus xibs
+    // and a storyboard, 30 random prototypes).
+    nib.variations = Some(Vec::new());
     let safe_area = xib == Some(true);
     let owner = proxy(&mut nib, "IBFilesOwner", "owner");
     let responder = proxy(&mut nib, "IBFirstResponder", "responder");
@@ -1223,6 +1243,9 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         objects.push(reference("upstream"));
     }
     objects.extend([reference(cell_name.clone()), reference(content_name.clone())]);
+    if nib.xib && super::responder_last(cell) {
+        super::move_responder(&mut top, &mut objects, &cell_name);
+    }
     let content_parent = Some(content_name.clone());
     // Subviews its default variation leaves out come after its constraints
     // (a corpus storyboard's prototype).
@@ -1243,22 +1266,47 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         listed.insert(at, cell_safe_area(&mut nib));
     }
     objects.extend(listed);
-    let mut queue: std::collections::VecDeque<&String> = [&content_name].into();
-    while let Some(v) = queue.pop_front() {
+    let mut lifted: Vec<&super::Pulled> = Vec::new();
+    let is_listed = |objects: &[Value], s: &String| objects.iter().any(|o| matches!(o, Value::Ref(r) if r == s));
+    let mut queue: std::collections::VecDeque<(&String, bool)> = [(&content_name, false)].into();
+    while let Some((v, held)) = queue.pop_front() {
+        // The deeper views its constraints name, as in a view's nib.
+        if held {
+            for p in super::pulled_by(&scene.held_pulled, v) {
+                let s = &p.view;
+                if !is_listed(&objects, s) {
+                    lifted.push(p);
+                    objects.push(reference(s.clone()));
+                    queue.push_back((s, false));
+                }
+            }
+            continue;
+        }
         // A collection view's layout before its constraints, as in a view.
         let layout = format!("{v} layout");
         let (layouts, others): (Vec<_>, Vec<_>) = scene.subviews.iter().filter(|s| s.0.as_ref() == Some(v)).partition(|s| s.1 == layout);
         for (_, s) in &layouts {
             objects.push(reference(s.clone()));
-            queue.push_back(s);
+            queue.push_back((s, false));
         }
         // Its excluded constraints among them in their places (a probe).
         objects.extend(scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| reference(c.1.clone())));
+        // The content view's after its subviews' turns, which are listed
+        // before its own (twelve random probes).
+        if v != &content_name {
+            queue.push_back((v, true));
+        }
         for (_, s) in others {
             if *v != content_name || left_out.contains(s) {
+                if is_listed(&objects, s) {
+                    continue;
+                }
                 objects.push(reference(s.clone()));
             }
-            queue.push_back(s);
+            queue.push_back((s, false));
+        }
+        if v == &content_name {
+            queue.push_back((v, true));
         }
     }
 
@@ -1334,15 +1382,17 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
     // the cell, its views in the document's order.
     let mut objects = objects;
     let holder = |name: &String| scene.own_constraints.iter().find(|c| &c.1 == name).map(|c| c.0.clone());
-    let keys = variation_keys(&nib, &objects, holder);
+    let keys = variation_keys(&nib, &objects, &lifted, holder);
     for o in std::mem::take(&mut nib.withheld) {
         let name = o.name.clone().expect("named");
         let at = objects.iter().position(|v| matches!(v, Value::Ref(r) if *r == name)).ok_or("an excluded constraint a cell's objects don't list is not supported by this ibtool")?;
         objects[at] = Value::New(o);
     }
-    let mut order = vec![content_name.clone()];
-    order.extend(scene.subviews.iter().map(|s| s.1.clone()));
-    let traits = trait_storage_list(&mut nib, &cell_name, &order, &keys, &[], &[], &[])?;
+    let mut order = Vec::new();
+    if let Some(content) = cell.children().find(|c| c.has_tag_name("tableViewCellContentView")) {
+        order.extend(super::storage_walk(&keys, content, &mut Default::default()).into_iter().map(view_name));
+    }
+    let traits = trait_storage_list(&mut nib, &cell_name, &order, &keys, &[], &[])?;
     let mut root = root_object_full(&mut nib, top, objects, connections, accessibility, pairs);
     if let Some(list) = traits {
         let lists = nib.array("NSArray", vec![list]);
@@ -1353,23 +1403,26 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
 
 /// A table view cell beside a xib's view, in the view's nib: its object,
 /// what the objects list first for it (its content view, its safe-area
-/// guide when it has one, the content view's subviews) and then (the rest,
-/// breadth first, as `cell_nib` lists them), and the names of its views,
-/// for outlets to them; its controls' outlets and actions on the owner
-/// (`vc_id`, the xib's controller), sorted with the view's (one probe). Its
-/// own connections, runtime attributes and accessibility aren't established
+/// guide when it has one, the content view's subviews), and its views and
+/// what they hold, for the rest and for outlets to them; its controls'
+/// outlets and actions on the owner (`vc_id`, the xib's controller), sorted
+/// with the view's (one probe). Its own connections, runtime attributes and accessibility aren't established
 /// there and are refused.
 pub(super) struct XibCell {
     pub value: Value,
     pub first: Vec<Value>,
-    pub rest: Vec<Value>,
-    pub names: Vec<String>,
+    pub name: String,
+    pub content: String,
+    /// Its content's views, each with its superview.
+    pub subviews: Vec<(Option<String>, String)>,
     pub control_outlets: Vec<(String, String, String)>,
     pub actions: Vec<(String, String, i64, String)>,
     /// Its outlets to its own views, (label, cell, view).
     pub outlets: Vec<(String, String, String)>,
     /// Its views' constraints, (holder, constraint).
     pub own_constraints: Vec<(String, String)>,
+    /// `Scene::held_pulled`.
+    pub held_pulled: Vec<super::Pulled>,
 }
 
 pub(super) fn xib_cell(nib: &mut Nib, module: Option<&str>, cell: Node, safe_area: bool, vc_id: &str) -> Result<XibCell, String> {
@@ -1408,28 +1461,7 @@ pub(super) fn xib_cell(nib: &mut Nib, module: Option<&str>, cell: Node, safe_are
     }
     let mut first = vec![reference(content.clone())];
     first.extend(listed);
-    let mut rest = Vec::new();
-    let mut queue: std::collections::VecDeque<&String> = [&content].into();
-    while let Some(v) = queue.pop_front() {
-        // A collection view's layout before its constraints, as in a view.
-        let layout = format!("{v} layout");
-        let (layouts, others): (Vec<_>, Vec<_>) = scene.subviews.iter().filter(|s| s.0.as_ref() == Some(v)).partition(|s| s.1 == layout);
-        for (_, s) in &layouts {
-            rest.push(reference(s.clone()));
-            queue.push_back(s);
-        }
-        rest.extend(scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| reference(c.1.clone())));
-        for (_, s) in others {
-            if *v != content {
-                rest.push(reference(s.clone()));
-            }
-            queue.push_back(s);
-        }
-    }
-    let mut names = vec![name, content];
-    names.extend(scene.subviews.iter().map(|s| s.1.clone()));
-    let own_constraints = scene.own_constraints;
-    Ok(XibCell { value, first, rest, names, control_outlets, actions, outlets, own_constraints })
+    Ok(XibCell { value, first, name, content, control_outlets, actions, outlets, subviews: scene.subviews, own_constraints: scene.own_constraints, held_pulled: scene.held_pulled })
 }
 
 /// A xib's cell's safe-area guide: unowned and not archived.
