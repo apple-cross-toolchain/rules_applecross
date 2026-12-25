@@ -321,6 +321,7 @@ draw the icon from its layers:
 
 | Config | Variable (`=1`) | Accepts |
 | --- | --- | --- |
+| `strict_actool_vector` | `RULES_APPLECROSS_STRICT_ACTOOL_VECTOR` | less, not more: refuses the vector images and symbols that otherwise compile with a warning that they may differ from Xcode's |
 | `relax_actool_icon_composer` | `RULES_APPLECROSS_RELAX_ACTOOL_ICON_COMPOSER` | Icon Composer documents whose flattened images are this actool's (their layers are Xcode's) |
 | `relax_actool_tvos_radiosity` | `RULES_APPLECROSS_RELAX_ACTOOL_TVOS_RADIOSITY` | nothing any more: tvOS radiosity images are Xcode's byte for byte since 2026-12-07 (kept so existing configurations still parse) |
 | `relax_actool_vector` | `RULES_APPLECROSS_RELAX_ACTOOL_VECTOR` | vector images (PDF, SVG) and symbol sets holding more than this actool draws as CoreGraphics does (most gradients between colours, dashes and others), whose bitmaps are then its own drawing, and whose PDFs, where this actool can't write them as CoreGraphics does, are stored as they are |
@@ -352,7 +353,8 @@ build:ios26 --config=relax_actool_icon_composer
 ```
 
 `strict_actool_vector` has no effect together with `relax_actool_vector` or
-`relaxed`, which accept more than what it refuses.
+`relaxed`, which accept more than what it refuses. With `relax_actool_xcbuild`
+alone, a catalog it refuses goes to xcbuild's actool, as any other refused one.
 
 Info.plist's `BuildMachineOSBuild` records the Mac an app was built on, so
 it differs between Macs even with Xcode. On Linux it is the macOS SDK's build

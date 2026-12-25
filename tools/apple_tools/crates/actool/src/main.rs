@@ -1441,7 +1441,7 @@ fn main() -> ExitCode {
 fn refuse(args: &[String], reason: &str) -> ExitCode {
     if !relaxed("ACTOOL_XCBUILD") {
         eprintln!("error: {reason}");
-        eprintln!("note: strict output must be byte-identical to Xcode's; --config=relax_actool_xcbuild hands such input to xcbuild's actool");
+        eprintln!("note: strict mode refuses what this actool isn't known to compile as Xcode does; --config=relax_actool_xcbuild hands such input to xcbuild's actool");
         return ExitCode::FAILURE;
     }
     eprintln!("note: {reason}; compiling with xcbuild's actool instead");

@@ -1462,6 +1462,17 @@ Xcode's" and names the file: a rectangle's foot, edges on each other, a cut in
 doubt, a shape through a soft mask, and two kinds of symbols.
 `--config=strict_actool_vector` refuses all of these instead.
 
+The 229 asset catalogs of 30 open-source apps, compiled by Xcode 27.2 and by this
+actool (the survey of 2026-12-25), before and after a cut in doubt was warned of
+rather than refused:
+
+| | Refused | Compiled with a warning | of which differ | Compiled without one | of which differ silently |
+| --- | --- | --- | --- | --- | --- |
+| before | 133 | 4 | 0 | 92 | 0 |
+| after | 128 | 9 | 1 | 92 | 0 |
+
+An app counts as compiled strictly only without a refusal and without a warning.
+
 **What is compiled strictly.** A vector image compiles without a config when
 everything in it is of a kind measured against CoreGraphics' or Xcode's own
 drawing, and, for a PDF, when its page is one this actool writes again as
