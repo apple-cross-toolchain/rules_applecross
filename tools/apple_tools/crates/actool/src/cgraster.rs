@@ -650,13 +650,19 @@ fn through(fill: (i64, i64), clip: &[(i64, i64)]) -> Vec<i64> {
 /// The pixels the box of `polys` touches, as columns and rows: of what `clip`
 /// leaves of them (a clip's tip off the page would make the canvas of what it
 /// cuts larger, and an edge a level off).
-fn pixel_box(polys: &[Vec<Point>], w: usize, h: usize) -> ((usize, usize), (usize, usize)) {
+pub fn pixel_box(polys: &[Vec<Point>], w: usize, h: usize) -> ((usize, usize), (usize, usize)) {
     let points: Vec<Fixed> = polys.iter().flat_map(|p| clip(p, w as f64, h as f64)).collect();
     let span = |c: fn(&Fixed) -> i64| {
         let (lo, hi) = points.iter().map(c).fold((i64::MAX, 0), |(lo, hi), v| (lo.min(v), hi.max(v)));
         ((lo / UNIT) as usize, ((hi + UNIT - 1) / UNIT) as usize)
     };
     (span(|p| p.0), span(|p| p.1))
+}
+
+/// Whether CoreGraphics takes a shape on this canvas for a rectangle.
+pub fn is_rect(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    let (cut, _) = cut_to_rect(polys, w, h);
+    rect_spans(cut.as_deref().unwrap_or(polys), w, h).is_some()
 }
 
 /// The coverage of `polys` painted through a path, with its rule and whether

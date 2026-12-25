@@ -71,6 +71,24 @@
    ]
   }
  },
+ "exact-pdf-groups": {
+  "mac": {
+   "Assets.car": [
+    "01d4da803c02e6c84d0f38a51fbd77299e31ace0dffce64e9ed3480dd9fbf314"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "0433937201c44d1460fec2efd00255ef26cd6a00749d3d2aa0b8ad5e563f5b2c"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-rectangles": {
   "mac": {
    "Assets.car": [

@@ -509,7 +509,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
 
 /// `fills` drawn apart, then with this opacity.
 fn apart(fills: Vec<Fill>, opacity: f64) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], gradient: None, layer: Some((fills, (opacity * 255.0).round() as u8)) }
+    Fill { path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], gradient: None, layer: Some(crate::pdf::Layer { fills, opacity: (opacity * 255.0).round() as u8, mask: None, direct: false }) }
 }
 
 /// The gradient `id` for the shape `path` (in pixels; a stroke's
