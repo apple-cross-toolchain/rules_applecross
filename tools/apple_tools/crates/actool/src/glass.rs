@@ -547,7 +547,7 @@ pub struct Glass<'a> {
     pub shadow_opacity: f64,
     /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
     pub dark_takes_fill: bool,
-    /// Any over a dark fill: Xcode adds a fourth canvas-rim round drawing Dark's hairline in the pass, before the filter.
+    /// Any over a dark fill: Xcode adds a fourth canvas-rim round drawing Dark's hairline, before the filter.
     pub dark_fill: bool,
     /// The canvas size S (the icon body) and the render target's size (S on iOS, S + 4..16 on macOS).
     pub canvas: usize,
@@ -866,7 +866,9 @@ impl Glass<'_> {
             }
             CanvasRims::Ios => {}
         }
-        if self.dark_fill && self.appearance == Appearance::Any {
+        // the hairline comes before the filter in Dark too: Xcode's images are exact with it there, and off by one on half of the
+        // hairline's pixels with it after
+        if self.appearance == Appearance::Dark || self.dark_fill && self.appearance == Appearance::Any {
             match &self.canvas_rims {
                 CanvasRims::Fields(f) if f.hairline.is_some() => {
                     if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
@@ -888,27 +890,12 @@ impl Glass<'_> {
     /// The flattened canvas pixel: the composite through the colour filter (and, on iOS, the post-pass white rim).
     pub fn pixel(&self, x: usize, y: usize) -> Option<[f64; 3]> {
         let mut m = filter_any(self.composite(x, y)?);
-        match (&self.canvas_rims, self.appearance) {
-            (CanvasRims::Ios, Appearance::Any) => {
-                let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
-                if band > 0.0 {
-                    let al = 0.078 * band;
-                    m = m.map(|v| h(v + al * (1.0 - v)));
-                }
+        if let (CanvasRims::Ios, Appearance::Any) = (&self.canvas_rims, self.appearance) {
+            let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
+            if band > 0.0 {
+                let al = 0.078 * band;
+                m = m.map(|v| h(v + al * (1.0 - v)));
             }
-            (CanvasRims::Fields(f), Appearance::Dark) if f.hairline.is_some() => {
-                if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
-                    let one = h(1.0 - src[3]);
-                    m = [0, 1, 2].map(|j| h(one * m[j] + src[j]));
-                }
-            }
-            (CanvasRims::Ios | CanvasRims::Fields(_), Appearance::Dark) => {
-                let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
-                if al > 0.0 {
-                    m = m.map(|v| h(v + al * (1.0 - v)));
-                }
-            }
-            _ => {}
         }
         Some(m)
     }
