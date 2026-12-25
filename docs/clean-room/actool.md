@@ -1393,7 +1393,9 @@ Xcode's and 762 refused.
   packages it); without them the PDF is stored as it is. CMYK stays
   DeviceCMYK. An ICC-based space keeps its own profile where that has no ID
   (bytes 84 to 99). The common sRGB of 1998 and the Generic Gray are written as
-  the Mac's; the ICC's sRGB2014 is kept, with its ID; Display P3 is written
+  the Mac's; the ICC's sRGB2014 is kept, with its ID (its
+  colours draw as sRGB's, but not under the absolute intent, so only the default
+  one is drawn); Display P3 is written
   without one. Another profile with an ID is refused: CoreGraphics keeps a right
   one and drops a wrong one. `DefaultRGB` and `DefaultGray` take the place of
   the Device spaces.

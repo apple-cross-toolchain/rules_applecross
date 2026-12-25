@@ -638,7 +638,8 @@ impl Writer {
             Colour::Gray(g) => Some([byte(g); 3]),
             Colour::Rgb([r, g, b]) | Colour::Icc(SRGB, _, [r, g, b]) => Some([byte(r), byte(g), byte(b)]),
             Colour::Icc(GRAY, _, [g, ..]) => Some([byte(g); 3]),
-            Colour::Icc(i, _, [r, g, b]) if self.resources.profiles[i - 2].srgb => Some([byte(r), byte(g), byte(b)]),
+            // (Under the absolute intent its white point shifts it.)
+            Colour::Icc(i, _, [r, g, b]) if self.resources.profiles[i - 2].srgb && state.intent == INTENTS[0] => Some([byte(r), byte(g), byte(b)]),
             Colour::Icc(..) | Colour::Cmyk(_) => None,
         };
         // (The page's size comes in float32.)
