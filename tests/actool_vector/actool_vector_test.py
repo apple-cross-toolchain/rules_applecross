@@ -6,7 +6,8 @@ pixels of the bitmaps it draws and a PDF's stored bytes
 (tools/xcode_equivalence.py vector_car_digest), with
 --config=relax_actool_vector and --config=relax_actool_texture. Without
 them, byte for byte what Xcode writes (exact.json), or refused (REFUSED);
-strict runs of PDFs need Xcode's colour profile, in DEVELOPER_DIR.
+strict runs of PDFs need the Mac's colour profiles, in DEVELOPER_DIR, and
+are refused by the name of the one that's missing.
 
     python3 tests/actool_vector/actool_vector_test.py PATH/TO/actool
 """
@@ -16,7 +17,7 @@ import os
 import sys
 import tempfile
 
-from common import HERE, cases, compile_catalog, digests, exact, HAS_PROFILE, platforms
+from common import HERE, cases, compile_catalog, digests, exact, MISSING, platforms
 
 # The cases with something in them this actool doesn't write exactly.
 REFUSED = {"gradients-in-doubt", "rectangles-in-doubt", "texture", "texture-kinds"}
@@ -54,7 +55,7 @@ def main(argv):
             with tempfile.TemporaryDirectory() as out:
                 status, log = compile_catalog(tool, catalog, platform, out, strict)
                 files = exact(out)
-            if status and not HAS_PROFILE and "srgb.icc" in log:
+            if status and any(refusal in log for refusal in MISSING.values()):
                 unchecked.append(case)
             elif (status != 0) != (case in REFUSED):
                 failures.append("%s %s: %s strict:\n%s" % (case, platform, "refused" if status else "compiled", log))
@@ -67,7 +68,7 @@ def main(argv):
         print(f)
     print("%d of %d compiled as Xcode does" % (count - len([f for f in failures if "strict" not in f]), count))
     if unchecked:
-        print("not checked strict, without Xcode's colour profile: " + ", ".join(sorted(set(unchecked))))
+        print("not checked strict, refused without a colour profile of the Mac's: " + ", ".join(sorted(set(unchecked))))
     return 1 if failures else 0
 
 

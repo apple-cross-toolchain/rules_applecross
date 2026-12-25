@@ -1,0 +1,9 @@
+# Bitmaps of PDFs in public apps (docs/clean-room/actool.md, "Vector images'
+# bitmaps") that strict mode draws otherwise than CoreGraphics does without a
+# warning: the PDF's SHA-256 and size in bytes, the scale, the bitmap's width and
+# height, and each pixel: x, y from the top, our RGBA and CoreGraphics'.
+9efa8cc09cbf520fc7033ef585d4784d422f7adfc4643a90e157ba288c53cc78 7838 3 42 37 19,33:00000037:00000038
+fc17e6767c0b35a3837cbeae78b79fb98e775692f31d2d7600cbed567ed0b52c 1601 2 56 56 13,33:4c4d4e64:4c4c4d63
+52c77d1240a9df5d87a13a4082d489b2c7f43bc1d72f524089aa80c8baa4ec9c 6112 2 36 36 6,17:2020213a:2020223a
+e2d6fe0aea2b85bf2729b552878f5168add7a5b8189a913951dc044ac3e139f6 5141 1 24 24 6,6:000000e7:000000e6
+99468ff1c84b9ec8abd501c93f972247ca3d90b3b088fec1801aa2747f3e39ce 2662 1 14 10 0,4:00000097:00000098

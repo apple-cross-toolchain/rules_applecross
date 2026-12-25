@@ -17,15 +17,21 @@ _icon = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_icon)
 tool_env = _icon.tool_env
 
-# The colour profile a PDF is stored again with, Xcode's own: given our
-# actool when DEVELOPER_DIR has it; without it a strict run refuses PDFs.
-PROFILE = "Toolchains/XcodeDefault.xctoolchain/usr/share/colorsync/srgb.icc"
-_profile = os.path.join(os.environ.get("DEVELOPER_DIR", ""), PROFILE)
-HAS_PROFILE = os.path.exists(_profile)
-if HAS_PROFILE:
-    _copy = os.path.join(tool_env(["ours"])["DEVELOPER_DIR"], PROFILE)
-    os.makedirs(os.path.dirname(_copy), exist_ok=True)
-    os.symlink(os.path.abspath(_profile), _copy)
+# The colour profiles a PDF is stored again with, the Mac's own: given our
+# actool where DEVELOPER_DIR has them. Without the one it needs, a strict run
+# refuses a PDF and names it: an SDK archive older than the last of them has no
+# generic_rgb.icc.
+PROFILES = "Toolchains/XcodeDefault.xctoolchain/usr/share/colorsync"
+MISSING = {}
+for _file, _name in [("srgb.icc", "sRGB Profile.icc"), ("generic_gray_gamma_2_2.icc", "Generic Gray Gamma 2.2 Profile.icc"),
+                     ("generic_rgb.icc", "Generic RGB Profile.icc")]:
+    _profile = os.path.join(os.environ.get("DEVELOPER_DIR", ""), PROFILES, _file)
+    if os.path.exists(_profile):
+        _copy = os.path.join(tool_env(["ours"])["DEVELOPER_DIR"], PROFILES, _file)
+        os.makedirs(os.path.dirname(_copy), exist_ok=True)
+        os.symlink(os.path.abspath(_profile), _copy)
+    else:
+        MISSING[_name] = "needs the Mac's colour profile `%s`, which this SDK archive lacks" % _name
 
 # Each platform's arguments, as rules_apple passes them (minimum OS 26).
 PLATFORMS = {

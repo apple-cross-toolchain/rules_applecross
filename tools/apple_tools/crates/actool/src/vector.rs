@@ -87,8 +87,8 @@ pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -
     use crate::cgraster::Element;
     fn any(fills: &[crate::pdf::Fill], scale: f64) -> bool {
         fills.iter().any(|f| {
-            if let Some((fills, _)) = &f.layer {
-                return any(fills, scale);
+            if let Some(l) = &f.layer {
+                return any(&l.fills, scale) || l.mask.as_ref().is_some_and(|m| any(&m.fills, scale));
             }
             // The corners, each path apart; None at a curve.
             let mut shapes: Vec<Vec<(f64, f64)>> = Vec::new();
@@ -127,8 +127,8 @@ pub fn twins_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, p
     use crate::cgraster::{polygons, twins_in_doubt, Element, Rule};
     fn any(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32)) -> bool {
         fills.iter().any(|f| {
-            if let Some((fills, _)) = &f.layer {
-                return any(fills, scale, (w, h));
+            if let Some(l) = &f.layer {
+                return any(&l.fills, scale, (w, h)) || l.mask.as_ref().is_some_and(|m| any(&m.fills, scale, (w, h)));
             }
             let doubt = |path: &[Element], even_odd: bool| twins_in_doubt(&polygons(&scaled(path, scale)), w as usize, h as usize, if even_odd { Rule::EvenOdd } else { Rule::NonZero });
             doubt(&outline(f, scale).0, f.even_odd) || f.clip.as_ref().is_some_and(|c| doubt(&c.path, c.even_odd))
@@ -287,6 +287,23 @@ fn scaled(path: &[crate::cgraster::Element], scale: f64) -> Vec<crate::cgraster:
         .collect()
 }
 
+/// A path in the pixels of a canvas with its corner at `at`.
+fn moved(mut path: Vec<crate::cgraster::Element>, at: (usize, usize)) -> Vec<crate::cgraster::Element> {
+    use crate::cgraster::Element;
+    for p in path.iter_mut().filter(|_| at != (0, 0)).flat_map(|e| match e {
+        Element::Move(p) | Element::Line(p) => vec![p],
+        Element::Quadratic(a, p) => vec![a, p],
+        Element::Cubic(a, b, p) => vec![a, b, p],
+        Element::Close => Vec::new(),
+    }) {
+        // (In single precision first: the other way round one of some 1,700
+        // bitmaps of ours was a level off.)
+        p.x = f64::from(p.x as f32) - at.0 as f64;
+        p.y = f64::from(p.y as f32) - at.1 as f64;
+    }
+    path
+}
+
 /// A page's fills drawn as CoreGraphics draws them into an 8-bit
 /// premultiplied sRGB bitmap at `scale`: each one's coverage
 /// (crate::cgraster), each channel composited as `c · a / 255` plus
@@ -298,22 +315,112 @@ fn scaled(path: &[crate::cgraster::Element], scale: f64) -> Vec<crate::cgraster:
 /// rectangle of that size from the lower left corner, a glyph's `own` box or an
 /// SVG's size.
 fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
-    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, polygons, Rule};
+    draw_over(fills, scale, clip, own, width, height, (0, 0), false)
+}
+
+/// `draw_fills`, or a mask's fills: there what is painted is rounded up, and
+/// what is below shows through rounded down (62 sets of ours of a level, an
+/// alpha and an edge over each other, and every pair of levels, none off).
+/// The canvas has its lower left corner at `at` in the bitmap.
+fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, at: (usize, usize), in_mask: bool) -> (Vec<u8>, bool) {
+    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, is_rect, pixel_box, polygons, Rule};
+    // A path in this canvas' pixels.
+    let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
     // Premultiplied `c`, scaled by `a`, over `d`.
     let over = |c: [u8; 4], a: u8, d: &mut [u8]| {
-        let c = c.map(|c| (c as u32 * a as u32 + 127) / 255);
+        let c = c.map(|c| (c as u32 * a as u32 + if in_mask { 254 } else { 127 }) / 255);
         let alpha = c[3];
         for (c, d) in c.iter().zip(d) {
-            *d = (c + (*d as u32 * (255 - alpha) + 127) / 255) as u8;
+            *d = (c + (*d as u32 * (255 - alpha) + if in_mask { 0 } else { 127 }) / 255) as u8;
         }
     };
+    // A group's or a mask's fills on a canvas of their own, cut to the pixels
+    // of a box (which shows where the outline crosses itself or that box).
+    let apart = |fills: &[crate::pdf::Fill], ((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), in_mask: bool| {
+        if (x0, y0, x1, y1) == (0, 0, width, height) {
+            return draw_over(fills, scale, clip, own, width, height, at, in_mask);
+        }
+        let mut whole = vec![0u8; width * height * 4];
+        if x0 >= x1 || y0 >= y1 {
+            return (whole, true);
+        }
+        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, (at.0 + x0, at.1 + y0), in_mask);
+        for (row, from) in drawn.chunks_exact((x1 - x0) * 4).enumerate() {
+            let to = ((height - y1 + row) * width + x0) * 4;
+            whole[to..to + from.len()].copy_from_slice(from);
+        }
+        (whole, sure && clip.is_none())
+    };
     for f in fills {
-        if let Some((fills, opacity)) = &f.layer {
-            let (layer, known) = draw_fills(fills, scale, clip, own, width, height);
+        if let Some(l) = &f.layer {
+            // What it's painted through: its clip's coverage, or a painting's own
+            // straight through its mask, then the mask, rounded down where
+            // either is a rectangle's (measured in 45 sets of up to 4,096 pairs
+            // of levels, none off).
+            let mut through = vec![255u8; width * height];
+            let straight = l.fills.first().filter(|_| l.direct);
+            let rect = |p: &[crate::cgraster::Element]| is_rect(&polygons(&scaled(p, scale)), width, height);
+            let mut upright = false;
+            // It's all drawn on the pixels the clip's box touches that the
+            // mask's box does too: beside them nothing is painted.
+            let mut side = |v: f64, n: usize, up: bool| {
+                let whole = (v - v.round()).abs() < 1e-6;
+                sure &= !whole || v == v.round() || v < 0.5 || v > n as f64 - 0.5;
+                (if whole { v.round() } else if up { v.ceil() } else { v.floor() }).clamp(0.0, n as f64) as usize
+            };
+            let ((x0, x1), (y0, y1)) = l.mask.as_ref().map_or(((0, width), (0, height)), |m| {
+                let [a, b, c, d] = m.bounds.map(|v| v * scale);
+                let (x, y) = (at.0 as f64, at.1 as f64);
+                ((side(a - x, width, false), side(c - x, width, true)), (side(b - y, height, false), side(d - y, height, true)))
+            });
+            let ((a, c), (b, d)) = f.clip.as_ref().map_or(((0, width), (0, height)), |c| pixel_box(&polygons(&scaled(&c.path, scale)), width, height));
+            let canvas = ((x0.max(a), x1.min(c)), (y0.max(b), y1.min(d)));
+            let (layer, known) = match straight {
+                Some(f) => {
+                    let white = crate::pdf::Fill { colour: [255; 4], ..f.clone() };
+                    let (drawn, known) = apart(&[white], canvas, in_mask);
+                    through.iter_mut().zip(drawn.chunks_exact(4)).for_each(|(t, p)| *t = p[3]);
+                    upright = f.stroke.is_none() && rect(&f.path) || f.clip.as_ref().is_some_and(|c| rect(&c.path));
+                    (Vec::new(), known)
+                }
+                None => apart(&l.fills, canvas, in_mask),
+            };
             sure &= known;
-            for (c, d) in layer.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-                over([c[0], c[1], c[2], c[3]], *opacity, d);
+            if let Some(c) = &f.clip {
+                let path = scaled(&c.path, scale);
+                let (rows, known) = match c.rect.then(|| clip_rect(&path, width, height, None)).flatten() {
+                    Some((rows, _, known)) => (rows, known),
+                    None => coverage(&polygons(&path), width, height, if c.even_odd { Rule::EvenOdd } else { Rule::NonZero }),
+                };
+                sure &= known;
+                through.iter_mut().zip(rows.iter().rev().flatten()).for_each(|(t, c)| *t = *c);
+                upright = rect(&c.path);
+            }
+            if let Some(m) = &l.mask {
+                let (drawn, known) = apart(&m.fills, ((x0, x1), (y0, y1)), true);
+                sure &= known;
+                for (i, (t, p)) in through.iter_mut().zip(drawn.chunks_exact(4)).enumerate() {
+                    if !(x0..x1).contains(&(i % width)) || !(y0..y1).contains(&(height - 1 - i / width)) {
+                        *t = 0;
+                        continue;
+                    }
+                    let v = if m.luminosity { p[0] } else { p[3] };
+                    *t = ((*t as u32 * v as u32 + if upright { 0 } else { 127 }) / 255) as u8;
+                }
+            }
+            for (i, (t, d)) in through.iter().zip(out.chunks_exact_mut(4)).enumerate() {
+                let c = straight.map_or_else(|| std::array::from_fn(|k| ((layer[i * 4 + k] as u32 * l.opacity as u32 + if in_mask { 254 } else { 127 }) / 255) as u8), |f| f.colour);
+                // (In a mask it goes through a clip as through a mask, and what
+                // is below shows through as ever there.)
+                if in_mask && f.clip.is_some() {
+                    let c = c.map(|c| (c as u32 * *t as u32 + if upright { 0 } else { 127 }) / 255);
+                    for (k, d) in d.iter_mut().enumerate() {
+                        *d = (c[k] + *d as u32 * (255 - c[3]) / 255) as u8;
+                    }
+                    continue;
+                }
+                over(c, *t, d);
             }
             continue;
         }
@@ -419,7 +526,7 @@ pub fn csi(name: &str, kind: Kind, data: &[u8]) -> (Vec<u8>, Option<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{uneven_at_foot, Kind};
+    use super::{draw_fills, twins_in_doubt, uneven_at_foot, Kind};
 
     #[test]
     fn rectangles_uneven_at_the_foot() {
@@ -436,5 +543,48 @@ mod tests {
         assert!(!at("M4 4h8v30h-8z"));
         // Not rectangles.
         assert!(!at("M4 29L12 29L9 31L8 32z"));
+    }
+
+    /// The bitmaps strict mode draws a level off without a warning, in the
+    /// app survey's PDFs (docs/clean-room/actool.md), are those of
+    /// known_pixels.txt: no other, and those as they were. It needs the PDFs and
+    /// CoreGraphics' drawing of them, which stay out of the repository:
+    /// `ACTOOL_PDF_RASTERS` has directories of `<name>_<scale>.pdf`, each with a
+    /// `.raw`, its width and height (u32, little endian) and BGRA rows from the
+    /// top.
+    #[test]
+    #[ignore]
+    fn real_pdfs_differ_only_where_known() {
+        use sha2::{Digest, Sha256};
+        let root = std::env::var("ACTOOL_PDF_RASTERS").expect("ACTOOL_PDF_RASTERS");
+        let mut files: Vec<_> = std::fs::read_dir(root).unwrap().flat_map(|d| std::fs::read_dir(d.unwrap().path()).unwrap()).map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pdf")).collect();
+        files.sort();
+        // The line of known_pixels.txt for a file that differs silently.
+        let line = |path: &std::path::Path| -> Option<String> {
+            let scale: u32 = path.file_stem()?.to_str()?.rsplit('_').next()?.parse().unwrap();
+            let (pdf, raw) = (std::fs::read(path).unwrap(), std::fs::read(path.with_extension("raw")).unwrap());
+            let side = |i: usize| u32::from_le_bytes(raw[i..i + 4].try_into().unwrap()) as usize;
+            let (w, h, want) = (side(0), side(4), &raw[8..]);
+            let (fills, _) = crate::pdf::fills(&pdf)?;
+            let (ours, sure) = draw_fills(&fills, scale as f64, None, false, w, h);
+            let hex = |c: [u8; 4]| c.map(|b| format!("{b:02x}")).concat();
+            let off: Vec<String> = ours.chunks_exact(4).zip(want.chunks_exact(4)).enumerate().map(|(i, (a, b))| (i, [a[0], a[1], a[2], a[3]], [b[2], b[1], b[0], b[3]])).filter(|(_, a, b)| a != b).map(|(i, a, b)| format!("{},{}:{}:{}", i % w, i / w, hex(a), hex(b))).collect();
+            let points = (w as f64 / scale as f64, h as f64 / scale as f64);
+            if off.is_empty() || !sure || twins_in_doubt(Kind::Pdf, &pdf, points, scale as f64, (w as u32, h as u32)) {
+                return None;
+            }
+            let sha = Sha256::digest(&pdf).iter().map(|b| format!("{b:02x}")).collect::<String>();
+            Some(format!("{sha} {} {scale} {w} {h} {}", pdf.len(), off.join(" ")))
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let mut found: Vec<String> = std::thread::scope(|s| {
+            let parts: Vec<_> = (0..threads).map(|t| { let (files, line) = (&files, &line); s.spawn(move || files.iter().skip(t).step_by(threads).filter_map(|f| line(f)).collect::<Vec<_>>()) }).collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+        });
+        found.sort();
+        found.dedup();
+        let mut known: Vec<&str> = include_str!("../data/known_pixels.txt").lines().filter(|l| !l.starts_with('#')).collect();
+        known.sort_unstable();
+        assert_eq!(found, known, "of {} bitmaps", files.len());
     }
 }
