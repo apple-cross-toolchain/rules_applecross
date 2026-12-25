@@ -340,6 +340,15 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>)
         let (dx, dy) = ((fixed(b.x) - fixed(a.x)).abs(), (fixed(b.y) - fixed(a.y)).abs());
         dx == 0 || dy == 0 || dx * 4096 < dy
     });
+    // Not one with a side from one side of the canvas' left edge to the other,
+    // by however little: a path's own additions leave a symbol's left side 1e-16
+    // each way of it (all 18 such bitmaps of 3,124 of our own rectangles; the
+    // rest are drawn as this has it).
+    let crosses = (0..4).any(|i| {
+        let (a, b) = (p[i].x, p[(i + 1) % 4].x);
+        a.min(b) < 0.0 && a.max(b) > 0.0 && a.abs().max(b.abs()) < 1e-6
+    });
+    let axis = axis && !crosses;
     let (x0, x1) = p.iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q.x), hi.max(q.x)));
     let (y0, y1) = p.iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q.y), hi.max(q.y)));
     if !axis || x0 == x1 || y0 == y1 {
