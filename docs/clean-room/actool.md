@@ -1435,7 +1435,11 @@ the scan converter's:
 - gradients with a pixel too close to call ("Gradients" below), which is
   most of those between colours;
 - dashes, masks, text and images, and opacity and gradients in PDFs;
-- clips other than a rectangle over the whole view;
+- clips other than a rectangle over the whole view (`clip-rule`, of any value and
+  anywhere, changes nothing, and is ignored: 277 of our own SVGs, `SD009`. In a
+  `clipPath` it doesn't either: Xcode fills those by the nonzero rule whatever the
+  `clip-rule` or `fill-rule` on the path, the `clipPath` or around them, 18
+  probes);
 - strokes a pixel wide or less, strokes in PDFs, and strokes along curves
   outside the domain below;
 - shapes with a vertex beside the canvas (left or right of it, level with one
