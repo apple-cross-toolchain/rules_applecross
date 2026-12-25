@@ -442,13 +442,13 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 // channel times each hundredth).
                 let alpha = opacity as f32 * 255.0;
                 let colour = [*r, *g, *b, 255].map(|c| (c as f32 / 255.0 * alpha).round() as u8);
-                Fill { path, even_odd, colour, gradient: None, layer: None }
+                Fill { path, even_odd, clip: None, stroke: None, colour, gradient: None, layer: None }
             }
             Source::Url(id) => {
                 let mut gradient = gradient(n, id, &path, stroked, opacity, &ctm, scale, to_pixels)?;
                 gradient.opacity = (alone * 255.0).round() as u8;
                 gradient.boxes = boxes;
-                Fill { path, even_odd, colour: [0; 4], gradient: Some(gradient), layer: None }
+                Fill { path, even_odd, clip: None, stroke: None, colour: [0; 4], gradient: Some(gradient), layer: None }
             }
         })
     };
@@ -509,7 +509,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
 
 /// `fills` drawn apart, then with this opacity.
 fn apart(fills: Vec<Fill>, opacity: f64) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, colour: [0; 4], gradient: None, layer: Some((fills, (opacity * 255.0).round() as u8)) }
+    Fill { path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], gradient: None, layer: Some((fills, (opacity * 255.0).round() as u8)) }
 }
 
 /// The gradient `id` for the shape `path` (in pixels; a stroke's
@@ -717,7 +717,7 @@ pub fn arc(from: (f64, f64), radii: (f64, f64), rotation: f64, large: bool, swee
 }
 
 /// A path upside down, and its x times `across`.
-fn mirrored(path: &[Element], across: f64) -> Vec<Element> {
+pub fn mirrored(path: &[Element], across: f64) -> Vec<Element> {
     let mut at = Point { x: 0.0, y: 0.0 };
     let m = |p: Point| Point { x: p.x * across, y: -p.y };
     let mut out = Vec::new();

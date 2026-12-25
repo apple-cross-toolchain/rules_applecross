@@ -203,6 +203,10 @@ struct State {
     clip: Vec<Clip>,
     /// The rectangles clipped to, as their intersection.
     clip_rect: Option<[f64; 4]>,
+    /// Whether that was clipped again by a wider one with a side of its own: a
+    /// last bit decides whether CoreGraphics takes the two for one
+    /// (`clipped_twice`).
+    clip_doubt: bool,
     /// The overprint mode, `OPM`.
     overprint_mode: i64,
     /// The rendering intent.
@@ -240,6 +244,7 @@ impl State {
             dash: (Vec::new(), 0.0),
             clip: Vec::new(),
             clip_rect: None,
+            clip_doubt: false,
             overprint_mode: 0,
             intent: INTENTS[0],
             adjust: false,
@@ -470,7 +475,9 @@ impl Resources {
         Ok(self.profiles.len() + 1)
     }
 
+    /// The state that sets `key`: one for all the values written alike.
     fn alpha(&mut self, key: &'static str, value: f64) -> String {
+        let value = four_decimals(value);
         let n = match self.alphas.iter().position(|a| a.0 == key && a.1 == value) {
             Some(n) => n,
             None => {
@@ -484,10 +491,14 @@ impl Resources {
 
 /// A fill of a page this actool can draw as CoreGraphics does
 /// (crate::cgraster): its path in page space (the CTM applied), its rule
-/// and its colour as sRGB bytes, `floor(v · 255 + 0.5)`.
+/// and its colour as sRGB bytes, `floor(v · (alpha · 255) + 0.5)`.
 pub struct Fill {
     pub path: Vec<crate::cgraster::Element>,
     pub even_odd: bool,
+    /// The path it's painted through.
+    pub clip: Option<Through>,
+    /// The path is stroked so, instead of filled.
+    pub stroke: Option<Stroke>,
     /// Premultiplied.
     pub colour: [u8; 4],
     /// Painted with this instead of the colour, in pixels.
@@ -497,11 +508,36 @@ pub struct Fill {
     pub layer: Option<(Vec<Fill>, u8)>,
 }
 
+/// A clip, in page space.
+#[derive(Clone)]
+pub struct Through {
+    pub path: Vec<crate::cgraster::Element>,
+    pub even_odd: bool,
+    /// Whether CoreGraphics has it as a rectangle: a lone upright one, drawn
+    /// from any corner either way round, but not a `re` that a transform
+    /// mirrors (5,000 boxes).
+    pub rect: bool,
+}
+
+/// How a path is stroked.
+pub struct Stroke {
+    /// In page space.
+    pub width: f64,
+    pub style: crate::cgstroke::Style,
+    /// Whether the CTM mirrors, which the outline is made before.
+    pub mirrored: bool,
+    /// Whether there is no CTM, so that the path's numbers are its own.
+    pub plain: bool,
+}
+
 /// The content CoreGraphics writes, as tokens.
 struct Writer {
-    /// The page's paintings while they are all opaque fills of a grey or
-    /// RGB colour with no clip; None once one isn't.
+    /// The page's paintings while they are all of a kind this actool draws
+    /// (`record`); None once one isn't.
     fills: Option<Vec<Fill>>,
+    /// The rectangle last painted through, after those around it
+    /// (`clipped_twice`).
+    through: Vec<[f64; 4]>,
     /// The page's size.
     size: (f64, f64),
     out: Vec<String>,
@@ -633,40 +669,93 @@ impl Writer {
     /// Keeps a painting for drawing, while every one is an opaque fill of a
     /// grey or RGB colour without a clip inside the page.
     fn record(&mut self, state: &State, path: &[Segment], op: &str) {
-        let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.5).floor() as u8;
-        let colour = match state.fill.0 {
-            Colour::Gray(g) => Some([byte(g); 3]),
-            Colour::Rgb([r, g, b]) | Colour::Icc(SRGB, _, [r, g, b]) => Some([byte(r), byte(g), byte(b)]),
-            Colour::Icc(GRAY, _, [g, ..]) => Some([byte(g); 3]),
-            // (Under the absolute intent its white point shifts it.)
-            Colour::Icc(i, _, [r, g, b]) if self.resources.profiles[i - 2].srgb && state.intent == INTENTS[0] => Some([byte(r), byte(g), byte(b)]),
-            Colour::Icc(..) | Colour::Cmyk(_) => None,
+        let Some(mut fills) = self.fills.take() else { return };
+        // A clip to the whole page changes nothing, unless the page ends inside
+        // a pixel. (Its size comes in float32.)
+        let (w, h) = self.size;
+        let pixels = |v: f64| (v - v.round()).abs() < 1e-4;
+        let whole = |[x, y, across, up]: [f64; 4]| x <= 0.0 && y <= 0.0 && x + across >= w - 1e-4 && y + up >= h - 1e-4 && (pixels(w) || x + across > w.ceil()) && (pixels(h) || y + up > h.ceil());
+        // One clip at most.
+        let clip = match (state.clip.as_slice(), state.clip_rect.filter(|r| !whole(*r))) {
+            ([], None) => None,
+            ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true }),
+            ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false }),
+            _ => return,
         };
-        // (The page's size comes in float32.)
-        let whole = state.clip_rect.is_none_or(|[x, y, w, h]| x <= 0.0 && y <= 0.0 && x + w >= self.size.0 - 1e-4 && y + h >= self.size.1 - 1e-4);
-        let drawable = matches!(op, "f" | "f*") && state.fill.1 == 1.0 && state.stroke.1 == 1.0 && state.clip.is_empty() && whole;
-        let (Some(fills), Some(colour), true) = (self.fills.as_mut(), colour, drawable) else {
-            self.fills = None;
+        if self.clipped_twice(state) {
             return;
-        };
-        use crate::cgraster::{Element, Point};
-        let mut elements = Vec::new();
-        for s in transformed(path, &state.ctm) {
-            match s {
-                Segment::Move(x, y) => elements.push(Element::Move(Point { x, y })),
-                Segment::Line(x, y) => elements.push(Element::Line(Point { x, y })),
-                Segment::Curve(c) => elements.push(Element::Cubic(Point { x: c[0], y: c[1] }, Point { x: c[2], y: c[3] }, Point { x: c[4], y: c[5] })),
-                Segment::Close => elements.push(Element::Close),
-                Segment::Rect(x, y, w, h) => {
-                    elements.push(Element::Move(Point { x, y }));
-                    elements.push(Element::Line(Point { x: x + w, y }));
-                    elements.push(Element::Line(Point { x: x + w, y: y + h }));
-                    elements.push(Element::Line(Point { x, y: y + h }));
-                    elements.push(Element::Close);
-                }
-            }
         }
-        fills.push(Fill { path: elements, even_odd: op == "f*", colour: [colour[0], colour[1], colour[2], 255], gradient: None, layer: None });
+        let outline = elements(&transformed(path, &state.ctm));
+        if matches!(op, "f" | "f*" | "B" | "B*") {
+            let Some(colour) = self.bytes(state.fill, state.intent) else { return };
+            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, gradient: None, layer: None });
+        }
+        if matches!(op, "S" | "B" | "B*") {
+            let Some(colour) = self.bytes(state.stroke, state.intent) else { return };
+            // (Only a similarity keeps one width all round.)
+            let [a, b, c, d, ..] = state.ctm;
+            let similar = (a * a + b * b - c * c - d * d).abs() <= 1e-12 && (a * c + b * d).abs() <= 1e-12;
+            let both = op != "S" && (state.fill.1 != 1.0 || state.stroke.1 != 1.0);
+            if !similar || both || state.adjusted || !state.dash.0.is_empty() || pieces(path).len() > 1 {
+                return;
+            }
+            use crate::cgstroke::{Cap, Join, Style};
+            let style = Style { join: [Join::Miter, Join::Round, Join::Bevel][state.join as usize], cap: [Cap::Butt, Cap::Round, Cap::Square][state.cap as usize], miter_limit: state.miter };
+            let stroke = Stroke { width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY };
+            fills.push(Fill { path: outline, even_odd: false, clip, stroke: Some(stroke), colour, gradient: None, layer: None });
+        }
+        self.fills = Some(fills);
+    }
+
+    /// Whether the edge of an earlier clip counts too: painting through a
+    /// rectangle after a larger one around it, CoreGraphics multiplies the
+    /// two's coverage, though the first was restored away, which shows where it
+    /// ends inside a pixel the later one has too. After a painting without a
+    /// clip, or through a rectangle not within the first, it doesn't (4,000
+    /// pairs of ours, of rectangles and paths).
+    fn clipped_twice(&mut self, state: &State) -> bool {
+        let Some(now) = state.clip_rect else {
+            if state.clip.is_empty() {
+                self.through.clear();
+            }
+            return false;
+        };
+        if now == [0.0; 4] {
+            return false;
+        }
+        let sides = |[x, y, w, h]: [f64; 4]| [x, y, x + w, y + h];
+        // (Give or take the rounding of a side's place.)
+        let within = |[a, b, c, d]: [f64; 4], [e, f, g, h]: [f64; 4]| a > e - 1e-6 && b > f - 1e-6 && c < g + 1e-6 && d < h + 1e-6;
+        while self.through.last().is_some_and(|last| !within(sides(now), sides(*last))) {
+            self.through.pop();
+        }
+        if self.through.last() != Some(&now) {
+            self.through.push(now);
+        }
+        let inside = |v: f64| (v - v.round()).abs() > 1e-4;
+        let doubt = state.clip_doubt && sides(now).into_iter().any(inside);
+        let around = &self.through[..self.through.len() - 1];
+        doubt || around.iter().any(|r| sides(*r).into_iter().zip(sides(now)).any(|(first, now)| inside(first) && (first - now).abs() < 1.0))
+    }
+
+    /// A colour's premultiplied sRGB bytes, where they're known: in single
+    /// precision, of 3,000 RGB products near a half and 2,300 opaque ones none
+    /// is wrong. Greys go another way there, some a level down, so those are
+    /// left out, but for opaque tenths (`0.5 g`), which are right.
+    fn bytes(&self, (colour, alpha): (Colour, f64), intent: &str) -> Option<[u8; 4]> {
+        let scaled = |v: f64| f64::from(v.clamp(0.0, 1.0) as f32 * (alpha as f32 * 255.0));
+        let byte = |v: f64| (scaled(v) + 0.5).floor() as u8;
+        let clear = |v: f64| (scaled(v).fract() - 0.5).abs() > 1e-4 || alpha == 1.0 && (v * 10.0 - (v * 10.0).round()).abs() < 1e-9;
+        let [r, g, b] = match colour {
+            Colour::Rgb(c) | Colour::Icc(SRGB, _, c) => c.map(byte),
+            Colour::Gray(g) | Colour::Icc(GRAY, _, [g, ..]) if clear(g) => [byte(g); 3],
+            // (Under the absolute intent another white point shifts it.)
+            Colour::Icc(i, _, c) if i > SRGB.max(GRAY) && self.resources.profiles[i - 2].srgb && intent == INTENTS[0] && c.into_iter().all(clear) => c.map(byte),
+            // (Xcode stores two bitmaps of a page in Display P3, one of them
+            // in 16 bits: one of the app survey's.)
+            Colour::Gray(_) | Colour::Icc(..) | Colour::Cmyk(_) => return None,
+        };
+        Some([r, g, b, byte(1.0)])
     }
 
     fn paint(&mut self, state: &State, path: &[Segment], op: &str) {
@@ -755,6 +844,28 @@ impl Writer {
         }
         self.painted = true;
     }
+}
+
+/// A path in page space as the rasteriser takes it.
+fn elements(path: &[Segment]) -> Vec<crate::cgraster::Element> {
+    use crate::cgraster::{Element, Point};
+    let mut elements = Vec::new();
+    for s in path {
+        match *s {
+            Segment::Move(x, y) => elements.push(Element::Move(Point { x, y })),
+            Segment::Line(x, y) => elements.push(Element::Line(Point { x, y })),
+            Segment::Curve(c) => elements.push(Element::Cubic(Point { x: c[0], y: c[1] }, Point { x: c[2], y: c[3] }, Point { x: c[4], y: c[5] })),
+            Segment::Close => elements.push(Element::Close),
+            Segment::Rect(x, y, w, h) => {
+                elements.push(Element::Move(Point { x, y }));
+                elements.push(Element::Line(Point { x: x + w, y }));
+                elements.push(Element::Line(Point { x: x + w, y: y + h }));
+                elements.push(Element::Line(Point { x, y: y + h }));
+                elements.push(Element::Close);
+            }
+        }
+    }
+    elements
 }
 
 /// What CoreGraphics strokes one by one for a path: one subpath of lines
@@ -1205,7 +1316,7 @@ fn draw(data: &[u8]) -> Result<(String, Resources, (f64, f64), Option<Vec<Fill>>
     let content = page.page_stream().ok_or("a PDF page without content")?;
     let resources = page.resources();
 
-    let mut w = Writer { fills: Some(Vec::new()), size, out: vec!["q".into(), "Q".into()], written: State::initial(), open: false, painted: false, error: None, resources: Resources::default() };
+    let mut w = Writer { fills: Some(Vec::new()), through: Vec::new(), size, out: vec!["q".into(), "Q".into()], written: State::initial(), open: false, painted: false, error: None, resources: Resources::default() };
     // What the page has the Device spaces stand for.
     let mut default = |name: &[u8], components: usize| -> Result<Option<usize>, String> {
         let Some(space) = resources.get_color_space(&hayro::hayro_syntax::object::Name::new_unescaped(name)) else { return Ok(None) };
@@ -1352,11 +1463,11 @@ fn draw(data: &[u8]) -> Result<(String, Resources, (f64, f64), Option<Vec<Fill>>
                     match key.as_str() {
                         "Type" => {}
                         "ca" => {
-                            state.alphas.0 = short(dict.get(b"ca"))?;
+                            state.alphas.0 = opacity(dict.get(b"ca"))?;
                             state.fill.1 = state.alphas.0;
                         }
                         "CA" => {
-                            state.alphas.1 = short(dict.get(b"CA"))?;
+                            state.alphas.1 = opacity(dict.get(b"CA"))?;
                             state.stroke.1 = state.alphas.1;
                         }
                         "LW" => state.width = Some(short(dict.get(b"LW"))?).filter(|w| *w >= 0.0).ok_or("an ExtGState's LW isn't a width")?,
@@ -1636,6 +1747,30 @@ fn short(n: Option<f64>) -> Result<f64, String> {
     Ok(n)
 }
 
+/// An alpha as CoreGraphics writes it: to four decimals, halves up.
+fn four_decimals(v: f64) -> f64 {
+    ((v.abs() * 1e4 + 0.5 + 1e-7).floor() / 1e4).copysign(v)
+}
+
+/// An ExtGState's alpha, if how it's written is known. Of 3,000 alphas,
+/// half of them halves of the fourth decimal, CoreGraphics rounded each as
+/// `floor(x · 10⁴ + 0.5)` does, `x` its digits times a power of ten: that
+/// takes the halves up but for some with zeros after the fifth decimal,
+/// which the parsed number doesn't show.
+fn opacity(n: Option<f64>) -> Result<f64, String> {
+    let n = n.ok_or("an ExtGState's alpha isn't a number")?;
+    let units = n * 1e4;
+    if (units - units.round()).abs() < 1e-7 {
+        return Ok(n);
+    }
+    let half = (units - units.floor() - 0.5).abs();
+    let up = |k: i32| ((units.floor() * 10.0 + 5.0) * 10f64.powi(k - 5) * 10f64.powi(-k) * 1e4 + 0.5).floor() > units.floor();
+    if !(0.0..=1.0).contains(&n) || (half < 1e-4 && (half > 1e-7 || !(5..=9).all(up))) {
+        return fail(format!("the alpha {n} in an ExtGState of a PDF is not supported by this actool"));
+    }
+    Ok(n)
+}
+
 fn set_colour(state: &mut State, stroke: bool, colour: Colour) {
     if stroke {
         state.stroke = (colour, state.alphas.1);
@@ -1663,6 +1798,10 @@ fn add_clip(state: &mut State, path: &[Segment], even_odd: bool, number: usize) 
         if x1 == x0 || y1 == y0 || state.clip_rect == Some([0.0; 4]) {
             return fail("an empty clip in a PDF is not supported by this actool");
         }
+        state.clip_doubt |= state.clip_rect.is_some_and(|r| {
+            let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+            r != [*x, *y, *w, *h] && near(r[0], x0) && near(r[1], y0) && near(r[0] + r[2], x1) && near(r[1] + r[3], y1) && (near(x + w, x1) || near(y + h, y1) || near(*x, x0) || near(*y, y0))
+        });
         let all = match state.clip_rect {
             Some([a, b, c, d]) => (x0, y0, x1, y1) == (a, b, a + c, b + d),
             None => false,
@@ -1712,6 +1851,50 @@ mod tests {
     }
 
     const ALPHA: &str = "/ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /S << /CA 0.25 >> /D << /CA 0.25 /ca 0.75 >> >>";
+
+    /// Colours under an alpha near a half, as CoreGraphics draws them.
+    #[test]
+    fn colours_are_in_single_precision() {
+        for (red, alpha, byte) in [(0.5588235, 0.2, 29), (0.2124183, 0.6, 33), (0.2990196, 0.4, 31), (0.1495098, 0.8, 31)] {
+            let page = pdf(&format!("/A gs {red} 0 1 rg 0 0 4 4 re f"), &format!("/ExtGState << /A << /ca {alpha} >> >>"));
+            assert_eq!(fills(&page).unwrap().0[0].colour[0], byte);
+        }
+        assert!(fills(&pdf("0.5 g 0 0 4 4 re f", "")).is_some());
+        assert!(fills(&pdf("0.0450980 g 0 0 4 4 re f", "")).is_none());
+    }
+
+    /// A rectangle clipped to after one around it isn't drawn where that one's
+    /// side shows in it, and is after a painting without a clip or through a
+    /// rectangle beside it.
+    #[test]
+    fn clips_one_after_another() {
+        let drawn = |content: &str| fills(&pdf(content, "")).is_some();
+        let first = "q 2 2 9.25 9.25 re W n 0 0 20 20 re f Q ";
+        let within = "q 3 3 8 8.1 re W n 0 0 20 20 re f Q ";
+        assert!(drawn(first) && drawn(within) && drawn(&format!("{within}{first}")));
+        assert!(!drawn(&format!("{first}{within}")));
+        assert!(!drawn("q 2 2 9.25 9.25 re W n 0 0 20 20 re f 3 3 8 8.1 re W n 0 0 20 20 re f Q"));
+        assert!(drawn(&format!("{first}q 4 4 3 3 re W n 0 0 20 20 re f Q ")));
+        assert!(drawn(&format!("{first}20 20 2 2 re f {within}")));
+        assert!(drawn(&format!("{first}q 9 9 20 20 re W n 0 0 30 30 re f Q {within}")));
+        assert!(drawn(&format!("{first}{first}")));
+    }
+
+    /// Alphas as CoreGraphics' own redraw writes them.
+    #[test]
+    fn alphas_have_four_decimals() {
+        let cases = [(0.54324, 0.5432), (0.54321, 0.5432), (0.0123, 0.0123), (0.012345, 0.0123), (0.12355, 0.1236), (0.10005, 0.1001), (0.99995, 1.0), (0.00012345, 0.0001), (0.000012345, 0.0), (0.5, 0.5)];
+        for (alpha, written) in cases {
+            assert_eq!((four_decimals(alpha), opacity(Some(alpha))), (written, Ok(alpha)));
+        }
+        // Written 0.327 as `0.32695`, 0.3269 as `0.3269500`.
+        let halves = (0..10000).map(|n| f64::from(n * 10 + 5) / 1e5).filter(|&n| opacity(Some(n)).is_err()).count();
+        assert!((1..5000).contains(&halves), "{halves}");
+        assert!(opacity(Some(1.23456)).is_err() && opacity(None).is_err());
+        let two = "/ExtGState << /A << /ca 0.54321 >> /B << /ca 0.54324 >> >>";
+        let (_, resources, _, _) = draw(&pdf("/A gs 1 1 5 5 re f /B gs 2 2 5 5 re f", two)).unwrap();
+        assert_eq!(resources.alphas, [("ca", 0.5432)]);
+    }
 
     /// Xcode 27.2's content streams for these pages.
     #[test]

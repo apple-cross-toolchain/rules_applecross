@@ -92,7 +92,7 @@ pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -
             }
             // The corners, each path apart; None at a curve.
             let mut shapes: Vec<Vec<(f64, f64)>> = Vec::new();
-            for e in &f.path {
+            for e in f.clip.iter().flat_map(|c| &c.path).chain(outline(f, scale).0.iter()) {
                 match *e {
                     Element::Move(p) => shapes.push(vec![(p.x * scale, p.y * scale)]),
                     Element::Line(p) => match shapes.last_mut() {
@@ -124,25 +124,14 @@ pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -
 /// each other, or nearly, taken in a way not certain
 /// (cgraster::twins_in_doubt).
 pub fn twins_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> bool {
-    use crate::cgraster::{polygons, twins_in_doubt, Element, Point, Rule};
+    use crate::cgraster::{polygons, twins_in_doubt, Element, Rule};
     fn any(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32)) -> bool {
-        let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
         fills.iter().any(|f| {
             if let Some((fills, _)) = &f.layer {
                 return any(fills, scale, (w, h));
             }
-            let path: Vec<Element> = f
-                .path
-                .iter()
-                .map(|e| match *e {
-                    Element::Move(p) => Element::Move(px(p)),
-                    Element::Line(p) => Element::Line(px(p)),
-                    Element::Cubic(a, b, c) => Element::Cubic(px(a), px(b), px(c)),
-                    Element::Quadratic(a, b) => Element::Quadratic(px(a), px(b)),
-                    Element::Close => Element::Close,
-                })
-                .collect();
-            twins_in_doubt(&polygons(&path), w as usize, h as usize, if f.even_odd { Rule::EvenOdd } else { Rule::NonZero })
+            let doubt = |path: &[Element], even_odd: bool| twins_in_doubt(&polygons(&scaled(path, scale)), w as usize, h as usize, if even_odd { Rule::EvenOdd } else { Rule::NonZero });
+            doubt(&outline(f, scale).0, f.even_odd) || f.clip.as_ref().is_some_and(|c| doubt(&c.path, c.even_odd))
         })
     }
     match kind {
@@ -264,12 +253,38 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
                         PathSegment::QuadTo(..) => return None,
                     });
                 }
-                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, colour: [c.red, c.green, c.blue, 255], gradient: None, layer: None });
+                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], gradient: None, layer: None });
             }
             _ => return None,
         }
     }
     Some(out)
+}
+
+/// The path a fill or stroke fills, and whether a stroke's outline is of a
+/// kind that always matched, at `scale`: over a pixel wide (not by a
+/// rounding of the transform), and outlined before a CTM mirrors it.
+fn outline(f: &crate::pdf::Fill, scale: f64) -> (std::borrow::Cow<'_, [crate::cgraster::Element]>, bool) {
+    let Some(s) = &f.stroke else { return (f.path.as_slice().into(), true) };
+    let turned = |path: &[crate::cgraster::Element]| if s.mirrored { crate::svgfills::mirrored(path, 1.0) } else { path.to_vec() };
+    let width = s.width * scale;
+    let (path, sure) = crate::cgstroke::stroke(&turned(&scaled(&f.path, scale)), width, &s.style, s.plain);
+    (scaled(&turned(&path), 1.0 / scale).into(), sure && width > 1.0 + 1e-4)
+}
+
+/// A path at `scale`.
+fn scaled(path: &[crate::cgraster::Element], scale: f64) -> Vec<crate::cgraster::Element> {
+    use crate::cgraster::{Element, Point};
+    let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
+    path.iter()
+        .map(|e| match *e {
+            Element::Move(p) => Element::Move(px(p)),
+            Element::Line(p) => Element::Line(px(p)),
+            Element::Cubic(a, b, c) => Element::Cubic(px(a), px(b), px(c)),
+            Element::Quadratic(a, b) => Element::Quadratic(px(a), px(b)),
+            Element::Close => Element::Close,
+        })
+        .collect()
 }
 
 /// A page's fills drawn as CoreGraphics draws them into an 8-bit
@@ -283,9 +298,8 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
 /// rectangle of that size from the lower left corner, a glyph's `own` box or an
 /// SVG's size.
 fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
-    use crate::cgraster::{clip_rect, coverage, coverage_in, polygons, Element, Point, Rule};
+    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, polygons, Rule};
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
-    let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
     // Premultiplied `c`, scaled by `a`, over `d`.
     let over = |c: [u8; 4], a: u8, d: &mut [u8]| {
         let c = c.map(|c| (c as u32 * a as u32 + 127) / 255);
@@ -303,22 +317,19 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, 
             }
             continue;
         }
-        let path: Vec<Element> = f
-            .path
-            .iter()
-            .map(|e| match *e {
-                Element::Move(p) => Element::Move(px(p)),
-                Element::Line(p) => Element::Line(px(p)),
-                Element::Cubic(a, b, c) => Element::Cubic(px(a), px(b), px(c)),
-                Element::Quadratic(a, b) => Element::Quadratic(px(a), px(b)),
-                Element::Close => Element::Close,
-            })
-            .collect();
+        let (path, known) = outline(f, scale);
+        sure &= known;
+        let path = scaled(&path, scale);
         let rule = if f.even_odd { Rule::EvenOdd } else { Rule::NonZero };
         let polys = polygons(&path);
         // A gradient fills the canvas through its shape as a clip.
         let rect = f.gradient.as_ref().filter(|g| g.boxes != Some(false)).and_then(|_| clip_rect(&path, width, height, clip));
         let (rows, exact) = match (&rect, clip) {
+            _ if f.clip.is_some() => {
+                let c = f.clip.as_ref().unwrap();
+                let rule_of = if c.even_odd { Rule::EvenOdd } else { Rule::NonZero };
+                coverage_through((&scaled(&c.path, scale), rule_of, c.rect), &polys, rule, width, height)
+            }
             (Some((rows, _, sure)), _) => (rows.clone(), *sure && f.gradient.as_ref().is_some_and(|g| g.boxes.is_some())),
             (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip, own),
             (None, None) => coverage(&polys, width, height, rule),

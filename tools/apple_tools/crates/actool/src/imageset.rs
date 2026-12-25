@@ -1037,7 +1037,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             let pixels = (crate::vector::pixels(kind, drawn.0, scale as f64), crate::vector::pixels(kind, drawn.1, scale as f64));
             let (image, exact) = crate::vector::render(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels).map_err(|e| format!("{}: {e}", path.display()))?;
             if !exact && !relax {
-                return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (opaque fills and, in SVGs, plain strokes, not past its sides); --config=relax_actool_vector accepts its own drawing", path.display()));
+                return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (fills and plain strokes, in PDFs each through one clip at most); --config=relax_actool_vector accepts its own drawing", path.display()));
             }
             // Accepted without being sure of it.
             if !relax && !doubtful.contains(&name) && crate::vector::uneven_at_foot(kind, &data, points, scale as f64 * drawn.0 / points.0) {

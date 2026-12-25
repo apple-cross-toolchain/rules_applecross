@@ -578,6 +578,8 @@ pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> 
     // A line so short is what rounding left between two points meant to be one,
     // and whether CoreGraphics is left with one too isn't known.
     sure &= !subs.iter().flat_map(|s| &s.0).any(|s| matches!(s, Seg::Line(a, b) if (b.0 - a.0).hypot(b.1 - a.1) < 1e-3));
+    // One line and back: 7 in about 1,000 were a level off in a pixel.
+    sure &= !subs.iter().any(|(s, closed, _)| *closed && matches!(s[..], [Seg::Line(..), Seg::Line(..)]));
     if !to_the_bit {
         sure &= !subs.iter().flat_map(|s| &s.0).any(rounding_decides);
     }
