@@ -109,7 +109,7 @@ impl Default for Paint {
     }
 }
 
-const PROPERTIES: [&str; 13] = ["fill-opacity", "stroke-opacity", "opacity", "fill", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "display", "visibility"];
+const PROPERTIES: [&str; 14] = ["fill-opacity", "stroke-opacity", "opacity", "fill", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "display", "visibility", "clip-rule"];
 
 impl Paint {
     /// Sets one property; None for a value this can't draw.
@@ -151,6 +151,9 @@ impl Paint {
             ("opacity", v) => self.opacity = opacity(v)?,
             // CoreSVG draws hidden elements like others (nine probes).
             ("display" | "visibility", _) => {}
+            // Changes nothing, in a `clipPath` either (its paths are filled
+            // by the nonzero rule always; 18 probes).
+            ("clip-rule", _) => {}
             // About the whole document's backdrop, which filters alone use.
             ("enable-background", _) => {}
             _ => return None,
@@ -645,7 +648,7 @@ fn clips_nothing(n: roxmltree::Node, value: &str) -> bool {
         let clip = root.descendants().find(|c| c.tag_name().name() == "clipPath" && c.attribute("id") == Some(id))?;
         let mut children = clip.children().filter(|c| c.is_element());
         let rect = children.next().filter(|r| r.tag_name().name() == "rect")?;
-        let plain = clip.attributes().all(|a| a.name() == "id") && rect.attributes().all(|a| ["x", "y", "width", "height", "fill"].contains(&a.name()));
+        let plain = clip.attributes().all(|a| ["id", "clip-rule"].contains(&a.name())) && rect.attributes().all(|a| ["x", "y", "width", "height", "fill", "clip-rule"].contains(&a.name()));
         // In the root's own space.
         let moved = n.ancestors().any(|a| a.attribute("transform").is_some());
         let view: Vec<f64> = root.attribute("viewBox")?.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;

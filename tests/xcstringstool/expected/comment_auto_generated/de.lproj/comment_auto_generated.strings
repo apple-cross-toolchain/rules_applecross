@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>key 2 %@</key>
+	<string>de 2 %@</string>
+	<key>key 3 %@</key>
+	<string>de 3 %@</string>
+	<key>key 4 %@</key>
+	<string>de 4 %@</string>
+</dict>
+</plist>
