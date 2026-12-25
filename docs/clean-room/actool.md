@@ -1471,7 +1471,7 @@ doubt, and two kinds of symbols.
 
 The 229 asset catalogs of 30 open-source apps, compiled by Xcode 27.2 and by this
 actool (the survey of 2026-12-25), before and after a cut in doubt was warned of
-rather than refused, with gradients in PDFs, and with images in them:
+rather than refused, with gradients in PDFs, with images in them, and with clip paths in SVGs:
 
 | | Refused | Compiled with a warning | of which differ | Compiled without one | of which differ silently |
 | --- | --- | --- | --- | --- | --- |
@@ -1479,10 +1479,11 @@ rather than refused, with gradients in PDFs, and with images in them:
 | after | 128 | 9 | 1 | 92 | 0 |
 | gradients in PDFs | 125 | 9 | 1 | 95 | 0 |
 | images in PDFs | 122 | 10 | 1 | 97 | 0 |
+| clip paths in SVGs | 118 | 10 | 1 | 101 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
-Why the 122 are refused. A catalog compiles only when all its causes are gone, so
+Why the 122 before the last row are refused. A catalog compiles only when all its causes are gone, so
 "added" is how many more would compile if the causes were solved in the table's
 order. Those are estimates: a cause can hide another, and what then compiles can
 still differ from Xcode's.
@@ -1601,11 +1602,8 @@ the scan converter's:
   (Xcode stores a page in Display P3 as two bitmaps, one of them in 16 bits);
 - in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out,
   and gradients of those "Gradients in PDFs" does;
-- in SVGs, clips other than a rectangle over the whole view (`clip-rule`, of any value and
-  anywhere, changes nothing, and is ignored: 277 of our own SVGs, `SD009`. In a
-  `clipPath` it doesn't either: Xcode fills those by the nonzero rule whatever the
-  `clip-rule` or `fill-rule` on the path, the `clipPath` or around them, 18
-  probes);
+- in SVGs, what goes through a clip and has a gradient, an opacity of its own or
+  another clip around it, and a mask ("Clip paths in SVGs" below);
 - in PDFs, what goes through more than one clip that isn't a rectangle, or
   through a rectangle after another whose edge shows in it ("Clips" below);
 - strokes a pixel wide or less, strokes of one line closed onto itself (`m l
@@ -1922,6 +1920,32 @@ Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on 
 the same, 162 refused and 611 that differed without a warning, for the byte order above.
 The second, with the rules measured again and a new seed, had 2,048 the same (2 with a
 warning), 352 refused and none that differed.
+
+#### Clip paths in SVGs
+
+`crates/actool/src/svgfills.rs`, `through`. Found with SVGs of our own that we drew with
+AppKit's public `NSImage`, and with the same shapes in PDFs of ours drawn by CoreGraphics:
+
+- A shape goes through a clip as it does in a PDF, by the rules of "Clips".
+- The clip is placed in the space around the element that names it: neither that
+  element's `transform` nor the `clipPath`'s moves it. A shape in the clip keeps its own.
+- Several shapes in a clip are one outline. It is filled by the nonzero rule always:
+  `clip-rule`, of any value and anywhere, changes nothing (277 SVGs of ours, `SD009`), nor
+  does `fill-rule` in a `clipPath` (18 probes, and 420 with stars).
+- A clip that is `none`, isn't there or holds nothing clips nothing. One with a rectangle
+  around the whole canvas is drawn as if it weren't there.
+- **A lone upright box** is a clip of another kind for CoreGraphics. Where a view box that
+  scales, or a transform around the clip, places it, a last bit can decide whether it is one
+  (55 of 971 went against our numbers), so an image that comes out otherwise by the two is
+  refused. Where neither does, none of 1,259 was wrong.
+
+Of 24,000 new random SVGs, drawn once those rules were fixed, 21,970 are accepted and 3 of
+them have one pixel a level off, the known kind above.
+
+An untouched check: 3,000 new random SVGs, with colours, overlaps, several shapes and
+other canvas sizes, compiled by Xcode 27.2 once the rules were fixed, and compared once,
+byte for byte. Strict mode accepts 2,516 (178 with a warning) and refuses 484; none of
+those accepted differs.
 
 #### Opacity
 

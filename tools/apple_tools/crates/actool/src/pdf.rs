@@ -631,6 +631,8 @@ pub struct Through {
     /// from any corner either way round, but not a `re` that a transform
     /// mirrors (5,000 boxes).
     pub rect: bool,
+    /// Whether that hangs on a last bit.
+    pub doubt: bool,
 }
 
 /// How a path is stroked.
@@ -1240,8 +1242,8 @@ impl Drawer<'_> {
         // One clip at most.
         Some(match (state.clip.as_slice(), state.clip_rect.filter(|r| !whole(*r))) {
             ([], None) => None,
-            ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true }),
-            ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false }),
+            ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, doubt: false }),
+            ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false, doubt: false }),
             _ => return None,
         })
     }

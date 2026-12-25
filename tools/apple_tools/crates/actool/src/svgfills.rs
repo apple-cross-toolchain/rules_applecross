@@ -19,7 +19,7 @@
 use crate::cgraster::{Element, Point};
 use crate::cgstroke::{Cap, Join, Style};
 use crate::gradient::{Axis, Gradient, Stop};
-use crate::pdf::Fill;
+use crate::pdf::{Fill, Through};
 
 const KAPPA: f64 = 0.5522847498307936;
 
@@ -74,7 +74,7 @@ pub fn fills(data: &[u8], scale: f64, height: f64, glyph: bool) -> Option<(Vec<F
     };
     let sheet = sheet(root)?;
     let mut out = (Vec::new(), true);
-    walk(root, &base, &Paint::default(), &sheet, scale, &to_pixels, &mut out)?;
+    walk(root, &base, &Paint { canvas: (size.0 * scale, height * scale), ..Paint::default() }, &sheet, scale, &to_pixels, &mut out)?;
     Some(out)
 }
 
@@ -101,11 +101,15 @@ struct Paint {
     opacity: f64,
     /// The groups' around it, multiplied.
     around: f64,
+    /// What it's all painted through.
+    through: Option<Through>,
+    /// The canvas in pixels.
+    canvas: (f64, f64),
 }
 
 impl Default for Paint {
     fn default() -> Paint {
-        Paint { fill: Some(Source::Colour([0, 0, 0], 1.0)), even_odd: false, stroke: None, width: 1.0, style: Style { join: Join::Miter, cap: Cap::Butt, miter_limit: 4.0 }, fill_opacity: 1.0, stroke_opacity: 1.0, opacity: 1.0, around: 1.0 }
+        Paint { fill: Some(Source::Colour([0, 0, 0], 1.0)), even_odd: false, stroke: None, width: 1.0, style: Style { join: Join::Miter, cap: Cap::Butt, miter_limit: 4.0 }, fill_opacity: 1.0, stroke_opacity: 1.0, opacity: 1.0, around: 1.0, through: None, canvas: (0.0, 0.0) }
     }
 }
 
@@ -224,7 +228,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     let tag = n.tag_name().name();
     let geometry: &[&str] = match tag {
         "svg" if n.parent_element().is_none() => &["width", "height", "viewBox", "version", "x", "y"],
-        "g" if n.attribute("clip-path").is_none_or(|c| clips_nothing(n, c)) => &["clip-path"],
+        "g" => &[],
         "path" => &["d"],
         "rect" => &["x", "y", "width", "height", "rx", "ry"],
         "circle" => &["cx", "cy", "r"],
@@ -238,13 +242,14 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     };
     for a in n.attributes() {
         let name = a.name();
-        let allowed = geometry.contains(&name) || PROPERTIES.contains(&name) || ["transform", "id", "class", "style", "data-name"].contains(&name) || (tag == "g" && name == "filter");
+        let allowed = geometry.contains(&name) || PROPERTIES.contains(&name) || ["transform", "id", "class", "style", "data-name", "clip-path"].contains(&name) || (tag == "g" && name == "filter");
         // The root's namespace declarations come as attributes in no namespace.
         let namespace = a.namespace().is_some() || name == "xmlns";
         if !allowed && !namespace {
             return None;
         }
     }
+    let outside = *ctm;
     let ctm = match n.attribute("transform") {
         Some(t) => {
             let t: svgtypes::Transform = t.parse().ok()?;
@@ -255,9 +260,14 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     // The style sheets' classes, the last of its `class` winning; then its
     // attributes, over them; then `style` (eleven probes).
     let mut paint = Paint { opacity: 1.0, ..paint.clone() };
+    let mut clip = None;
     for class in n.attribute("class").unwrap_or("").split_whitespace() {
         for rule in sheet.iter().filter(|r| r.class == class && r.at < n.range().start) {
             for (name, value) in &rule.body {
+                if name == "clip-path" {
+                    clip = Some(value.clone());
+                    continue;
+                }
                 paint.set(name, value)?;
             }
         }
@@ -267,16 +277,34 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             paint.set(name, v.trim())?;
         }
     }
+    clip = n.attribute("clip-path").map(str::to_string).or(clip);
     for (name, value) in declarations(n.attribute("style").unwrap_or(""))? {
+        if name == "clip-path" {
+            clip = Some(value);
+            continue;
+        }
         // CoreSVG draws a group as if its filter weren't there (a shape's it
         // applies).
         if tag != "g" || name != "filter" {
             paint.set(&name, &value)?;
         }
     }
+    if let Some(t) = clip.map_or(Some(None), |c| through(n, &c, &outside, to_pixels))? {
+        // (A rectangle around the canvas clips nothing.)
+        if !(t.rect && around(&t.path, paint.canvas)) {
+            // A clip through another isn't looked at.
+            if paint.through.is_some() {
+                return None;
+            }
+            paint.through = Some(t);
+        }
+    }
+    // Nor how one goes with an opacity.
+    if paint.through.is_some() && paint.opacity * paint.around != 1.0 {
+        return None;
+    }
     let p = |x: f64, y: f64| to_pixels(&ctm, (x, y));
-    let mut path = Vec::new();
-    let mut rounded = false;
+    let (path, rounded);
     match tag {
         "svg" | "g" if paint.opacity != 1.0 => {
             // A group within one takes that one's opacity as well as its own.
@@ -295,6 +323,99 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             }
             return Some(());
         }
+        _ => (path, rounded) = outline(n, &p)?,
+    }
+    if path.is_empty() {
+        return Some(());
+    }
+    // One paint takes the element's opacity as its own; two are drawn apart.
+    // An opacity of its own takes the groups' around it as well, as a group's
+    // does (150 random nestings).
+    let own = if paint.opacity == 1.0 { 1.0 } else { paint.opacity * paint.around };
+    let layered = paint.opacity != 1.0 && paint.fill.is_some() && paint.stroke.is_some();
+    let painted = |source: &Source, path: Vec<Element>, even_odd: bool, opacity: f64, boxes: Option<bool>, stroked: bool| -> Option<Fill> {
+        let alone = if layered { 1.0 } else { own };
+        Some(match source {
+            Source::Colour([r, g, b], alpha) => {
+                let opacity = opacity * alpha * alone;
+                // In single precision, which decides halves (684 of them, each
+                // channel times each hundredth).
+                let alpha = opacity as f32 * 255.0;
+                let colour = [*r, *g, *b, 255].map(|c| (c as f32 / 255.0 * alpha).round() as u8);
+                Fill { path, even_odd, clip: paint.through.clone(), stroke: None, colour, gradient: None, shading: None, whole: None, image: None, layer: None }
+            }
+            // (Nor how a gradient does.)
+            Source::Url(_) if paint.through.is_some() => return None,
+            Source::Url(id) => {
+                let mut gradient = gradient(n, id, &path, stroked, opacity, &ctm, scale, to_pixels)?;
+                gradient.opacity = (alone * 255.0).round() as u8;
+                gradient.boxes = boxes;
+                Fill { path, even_odd, clip: None, stroke: None, colour: [0; 4], gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
+            }
+        })
+    };
+    let stroke = match &paint.stroke {
+        Some(source) if paint.width > 0.0 => {
+            // A similarity, so the stroke keeps one width, over a pixel.
+            let [a, b, c, d, ..] = ctm;
+            if (a * a + b * b - c * c - d * d).abs() > 1e-12 || (a * c + b * d).abs() > 1e-12 {
+                return None;
+            }
+            let width = paint.width * a.hypot(b) * scale;
+            if width <= 1.0 {
+                return None;
+            }
+            // Where the last bit matters, it's known without a transform only.
+            let plain = ctm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            // Outlined as the SVG is, y down, which isn't the outline's mirror
+            // image drawn y up.
+            // One the transform mirrors is outlined before that: the
+            // outline's order decides a level where edges meet (3 of 48
+            // mirrored strokes).
+            let across = if a * d - b * c < 0.0 { -1.0 } else { 1.0 };
+            let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path, across), width, &paint.style, plain);
+            out.1 &= sure && !rounded;
+            // A gradient is clipped to the outline by the shape's own rule.
+            let even_odd = paint.even_odd && matches!(source, Source::Url(_));
+            Some(painted(source, mirrored(&outline, across), even_odd, paint.stroke_opacity, None, true)?)
+        }
+        _ => None,
+    };
+    // A line has no inside.
+    let mut fills = Vec::new();
+    if let Some(source) = paint.fill.as_ref().filter(|_| tag != "line") {
+        let boxes = match tag {
+            // 70 of 70 begun rightwards and then down are clip rectangles, but
+            // 2 of 4 begun downwards aren't; the other ways are too few.
+            "path" => match path[..] {
+                [Element::Move(a), Element::Line(b), Element::Line(c), ..] if b.x > a.x && b.y == a.y && c.y < b.y => Some(true),
+                _ => None,
+            },
+            "rect" if ctm[0] * ctm[3] - ctm[1] * ctm[2] < 0.0 => match path[..] {
+                // Mirrored left to right (8 of 8).
+                [Element::Move(a), Element::Line(b), Element::Line(c), ..] if b.x < a.x && b.y == a.y && c.y < b.y => Some(true),
+                _ => None,
+            },
+            "rect" => Some(false),
+            _ => None,
+        };
+        fills.push(painted(source, path, paint.even_odd, paint.fill_opacity, boxes, false)?);
+    }
+    fills.extend(stroke);
+    if layered {
+        fills = vec![apart(fills, own)];
+    }
+    out.0.extend(fills);
+    Some(())
+}
+
+/// The outline of a shape's element in pixels (`p` places a point), none for one
+/// without an area, and whether it's a rectangle with a side all corners.
+fn outline(n: roxmltree::Node, p: &dyn Fn(f64, f64) -> Point) -> Option<(Vec<Element>, bool)> {
+    let tag = n.tag_name().name();
+    let mut path = Vec::new();
+    let mut rounded = false;
+    match tag {
         "path" => {
             let (mut cur, mut start, mut last_ctrl) = ((0.0, 0.0), (0.0, 0.0), None::<(f64, f64)>);
             let mut last_quad = None::<(f64, f64)>;
@@ -370,7 +491,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
         "rect" => {
             let (x, y, w, h) = (number(n, "x")?, number(n, "y")?, number(n, "width")?, number(n, "height")?);
             if w <= 0.0 || h <= 0.0 {
-                return Some(());
+                return Some((path, false));
             }
             let radius = |name: &str| n.attribute(name).map(|_| number(n, name).filter(|r| *r >= 0.0));
             let (rx, ry) = match (radius("rx"), radius("ry")) {
@@ -403,7 +524,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             let (cx, cy) = (number(n, "cx")?, number(n, "cy")?);
             let (rx, ry) = if tag == "circle" { (number(n, "r")?, number(n, "r")?) } else { (number(n, "rx")?, number(n, "ry")?) };
             if rx <= 0.0 || ry <= 0.0 {
-                return Some(());
+                return Some((path, false));
             }
             let (kx, ky) = (rx * KAPPA, ry * KAPPA);
             path.push(Element::Move(p(cx + rx, cy)));
@@ -426,85 +547,94 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 path.push(Element::Close);
             }
         }
-        _ => unreachable!(),
+        _ => return None,
     }
-    // One paint takes the element's opacity as its own; two are drawn apart.
-    // An opacity of its own takes the groups' around it as well, as a group's
-    // does (150 random nestings).
-    let own = if paint.opacity == 1.0 { 1.0 } else { paint.opacity * paint.around };
-    let layered = paint.opacity != 1.0 && paint.fill.is_some() && paint.stroke.is_some();
-    let painted = |source: &Source, path: Vec<Element>, even_odd: bool, opacity: f64, boxes: Option<bool>, stroked: bool| -> Option<Fill> {
-        let alone = if layered { 1.0 } else { own };
-        Some(match source {
-            Source::Colour([r, g, b], alpha) => {
-                let opacity = opacity * alpha * alone;
-                // In single precision, which decides halves (684 of them, each
-                // channel times each hundredth).
-                let alpha = opacity as f32 * 255.0;
-                let colour = [*r, *g, *b, 255].map(|c| (c as f32 / 255.0 * alpha).round() as u8);
-                Fill { path, even_odd, clip: None, stroke: None, colour, gradient: None, shading: None, whole: None, image: None, layer: None }
-            }
-            Source::Url(id) => {
-                let mut gradient = gradient(n, id, &path, stroked, opacity, &ctm, scale, to_pixels)?;
-                gradient.opacity = (alone * 255.0).round() as u8;
-                gradient.boxes = boxes;
-                Fill { path, even_odd, clip: None, stroke: None, colour: [0; 4], gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
-            }
-        })
-    };
-    let stroke = match &paint.stroke {
-        Some(source) if paint.width > 0.0 => {
-            // A similarity, so the stroke keeps one width, over a pixel.
-            let [a, b, c, d, ..] = ctm;
-            if (a * a + b * b - c * c - d * d).abs() > 1e-12 || (a * c + b * d).abs() > 1e-12 {
-                return None;
-            }
-            let width = paint.width * a.hypot(b) * scale;
-            if width <= 1.0 {
-                return None;
-            }
-            // Where the last bit matters, it's known without a transform only.
-            let plain = ctm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-            // Outlined as the SVG is, y down, which isn't the outline's mirror
-            // image drawn y up.
-            // One the transform mirrors is outlined before that: the
-            // outline's order decides a level where edges meet (3 of 48
-            // mirrored strokes).
-            let across = if a * d - b * c < 0.0 { -1.0 } else { 1.0 };
-            let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path, across), width, &paint.style, plain);
-            out.1 &= sure && !rounded;
-            // A gradient is clipped to the outline by the shape's own rule.
-            let even_odd = paint.even_odd && matches!(source, Source::Url(_));
-            Some(painted(source, mirrored(&outline, across), even_odd, paint.stroke_opacity, None, true)?)
-        }
-        _ => None,
-    };
-    // A line has no inside.
-    let mut fills = Vec::new();
-    if let Some(source) = paint.fill.as_ref().filter(|_| tag != "line") {
-        let boxes = match tag {
-            // 70 of 70 begun rightwards and then down are clip rectangles, but
-            // 2 of 4 begun downwards aren't; the other ways are too few.
-            "path" => match path[..] {
-                [Element::Move(a), Element::Line(b), Element::Line(c), ..] if b.x > a.x && b.y == a.y && c.y < b.y => Some(true),
-                _ => None,
-            },
-            "rect" if ctm[0] * ctm[3] - ctm[1] * ctm[2] < 0.0 => match path[..] {
-                // Mirrored left to right (8 of 8).
-                [Element::Move(a), Element::Line(b), Element::Line(c), ..] if b.x < a.x && b.y == a.y && c.y < b.y => Some(true),
-                _ => None,
-            },
-            "rect" => Some(false),
-            _ => None,
+    Some((path, rounded))
+}
+
+/// What a `clip-path` lets through, and None in it where that's everything: one
+/// that isn't there or is empty clips nothing. `ctm` is the space around the
+/// element that has it: CoreSVG places a clip as if neither the element nor the
+/// `clipPath` had a transform, but a shape in it keeps its own; several shapes
+/// are one outline, filled by the nonzero rule (4,000 probes).
+fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Matrix, (f64, f64)) -> Point) -> Option<Option<Through>> {
+    if value == "none" {
+        return Some(None);
+    }
+    let id = value.trim().strip_prefix("url(#")?.strip_suffix(')')?;
+    let root = n.document().root_element();
+    let Some(clip) = root.descendants().find(|c| c.attribute("id") == Some(id)) else { return Some(None) };
+    if clip.tag_name().name() != "clipPath" || !clip.attributes().all(|a| ["id", "clip-rule", "fill-rule", "transform", "class"].contains(&a.name())) {
+        return None;
+    }
+    // Whether it's a rectangle is known where no more than the clip's own
+    // transforms place it (none of 1,259 wrong), and of a `rect` that nothing
+    // turns (none of 703); else a last bit decides (55 of 971 wrong).
+    let straight = |m: &Matrix| m[1] == 0.0 && m[2] == 0.0;
+    let mut certain = *ctm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let (mut path, mut shapes) = (Vec::new(), 0);
+    for c in clip.children().filter(|c| c.is_element()) {
+        let tag = c.tag_name().name();
+        // (What it's painted with says nothing.)
+        let shape: &[&str] = match tag {
+            "path" => &["d"],
+            "rect" => &["x", "y", "width", "height", "rx", "ry"],
+            "circle" => &["cx", "cy", "r"],
+            "ellipse" => &["cx", "cy", "rx", "ry"],
+            "polygon" => &["points"],
+            _ => return None,
         };
-        fills.push(painted(source, path, paint.even_odd, paint.fill_opacity, boxes, false)?);
+        if !c.attributes().all(|a| shape.contains(&a.name()) || ["id", "class", "transform", "fill", "fill-rule", "clip-rule", "fill-opacity", "opacity"].contains(&a.name())) {
+            return None;
+        }
+        let own = match c.attribute("transform") {
+            Some(t) => {
+                let t: svgtypes::Transform = t.parse().ok()?;
+                multiply(&[t.a, t.b, t.c, t.d, t.e, t.f], ctm)
+            }
+            None => *ctm,
+        };
+        let (outline, _) = outline(c, &|x, y| to_pixels(&own, (x, y)))?;
+        certain |= tag == "rect" && straight(ctm) && straight(&own) && own[0] * ctm[0] > 0.0 && own[3] * ctm[3] > 0.0;
+        path.extend(outline);
+        shapes += 1;
     }
-    fills.extend(stroke);
-    if layered {
-        fills = vec![apart(fills, own)];
+    if shapes == 0 {
+        return Some(None);
     }
-    out.0.extend(fills);
-    Some(())
+    // One without an area lets nothing through, in a way not looked at.
+    if path.is_empty() {
+        return None;
+    }
+    let doubt = !certain && lone_box(&path, 1e-6);
+    // One that also draws its last side comes back beside where it began (4 of
+    // 1,300 were a level off along a side).
+    if doubt && path.len() > 5 {
+        return None;
+    }
+    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, path }))
+}
+
+/// Whether a path is a lone upright rectangle (within so many pixels), which is
+/// a clip of another kind.
+fn lone_box(path: &[Element], within: f64) -> bool {
+    let (Some(Element::Move(a)), Some(Element::Close)) = (path.first(), path.last()) else { return false };
+    let mut corners = vec![*a];
+    for e in &path[1..path.len() - 1] {
+        let Element::Line(b) = e else { return false };
+        corners.push(*b);
+    }
+    if corners.len() == 5 && (corners[4].x - a.x).abs() <= within && (corners[4].y - a.y).abs() <= within {
+        corners.pop();
+    }
+    let level = |i: usize| (corners[i].y - corners[(i + 1) % 4].y).abs() <= within;
+    let plumb = |i: usize| (corners[i].x - corners[(i + 1) % 4].x).abs() <= within;
+    corners.len() == 4 && ((0..4).all(|i| if i % 2 == 0 { level(i) } else { plumb(i) }) || (0..4).all(|i| if i % 2 == 0 { plumb(i) } else { level(i) }))
+}
+
+/// Whether a rectangle has all of a canvas in it.
+fn around(path: &[Element], (w, h): (f64, f64)) -> bool {
+    bounds(path, &|p| (p.x, p.y)).is_some_and(|[l, b, r, t]| l <= 0.0 && b <= 0.0 && r >= w && t >= h)
 }
 
 /// `fills` drawn apart, then with this opacity.
@@ -639,26 +769,6 @@ fn bounds(path: &[Element], back: &dyn Fn(Point) -> (f64, f64)) -> Option<[f64; 
     points.map(back).map(|p| [p.0, p.1, p.0, p.1]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
 }
 
-/// Whether the `clip-path` of `n` is a rectangle over the whole view box,
-/// as design tools write; CoreSVG draws as without it.
-fn clips_nothing(n: roxmltree::Node, value: &str) -> bool {
-    let root = n.document().root_element();
-    let inside = || {
-        let id = value.trim().strip_prefix("url(#")?.strip_suffix(')')?;
-        let clip = root.descendants().find(|c| c.tag_name().name() == "clipPath" && c.attribute("id") == Some(id))?;
-        let mut children = clip.children().filter(|c| c.is_element());
-        let rect = children.next().filter(|r| r.tag_name().name() == "rect")?;
-        let plain = clip.attributes().all(|a| ["id", "clip-rule"].contains(&a.name())) && rect.attributes().all(|a| ["x", "y", "width", "height", "fill", "clip-rule"].contains(&a.name()));
-        // In the root's own space.
-        let moved = n.ancestors().any(|a| a.attribute("transform").is_some());
-        let view: Vec<f64> = root.attribute("viewBox")?.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
-        let [vx, vy, vw, vh] = view[..] else { return None };
-        let (x, y, w, h) = (number(rect, "x")?, number(rect, "y")?, number(rect, "width")?, number(rect, "height")?);
-        Some(plain && !moved && children.next().is_none() && x <= vx && y <= vy && x + w >= vx + vw && y + h >= vy + vh)
-    };
-    inside().unwrap_or(false)
-}
-
 /// The cubics of an SVG arc from `from` to `to`, as CoreSVG has them (20
 /// arcs, their curves read from its drawing into a PDF): quarter turns from
 /// its start and one for the rest, SVG's own conversion from ends to centre
@@ -737,4 +847,43 @@ pub fn mirrored(path: &[Element], across: f64) -> Vec<Element> {
         at = e.1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    /// SVGs of ours through a clip path (data/svg_clips.txt), drawn as macOS 27.2 does.
+    #[test]
+    fn clips_are_coresvg_s() {
+        use sha2::{Digest, Sha256};
+        let mut wrong = Vec::new();
+        for line in include_str!("../data/svg_clips.txt").lines().filter(|l| !l.starts_with('#')) {
+            let [kind, scale, want, rest] = line.splitn(4, ' ').collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" {rest}"#);
+            let scale: f64 = scale.parse().unwrap();
+            let (fills, known) = super::fills(svg.as_bytes(), scale, 24.0, false).unwrap_or_else(|| panic!("{kind}: not drawn"));
+            let side = 24 * scale as usize;
+            let (drawn, sure) = crate::vector::draw_fills(&fills, 1.0, None, false, side, side);
+            if !(known && sure) || Sha256::digest(&drawn).iter().map(|b| format!("{b:02x}")).collect::<String>() != want {
+                wrong.push(kind);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// What isn't known of a clip isn't drawn: one in another, with an opacity
+    /// or a gradient, and a box a last bit decides about that draws its last side.
+    #[test]
+    fn other_clips_are_refused() {
+        let drawn = |view: &str, body: &str| {
+            let clip = r#"<clipPath id="a"><path d="M2 3h9v9z"/></clipPath><clipPath id="b"><path d="M4.02 -0.14h9.68v6.91h-9.68v-6.91z"/></clipPath><linearGradient id="g"><stop/><stop offset="1" stop-color="red"/></linearGradient>"#;
+            super::fills(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="{view}">{body}{clip}</svg>"#).as_bytes(), 1.0, 24.0, false).is_some()
+        };
+        let shape = r#"<path d="M1 1h9v9z"/>"#;
+        assert!(drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)">{shape}</g>"#)));
+        assert!(!drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)"><g clip-path="url(#b)">{shape}</g></g>"#)));
+        assert!(!drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)" opacity=".5">{shape}</g>"#)));
+        assert!(!drawn("0 0 24 24", r##"<g clip-path="url(#a)"><path fill="url(#g)" d="M1 1h9v9z"/></g>"##));
+        assert!(drawn("0 0 24 24", &format!(r#"<g clip-path="url(#b)">{shape}</g>"#)));
+        assert!(!drawn("2 3 20 20", &format!(r#"<g clip-path="url(#b)">{shape}</g>"#)));
+    }
 }

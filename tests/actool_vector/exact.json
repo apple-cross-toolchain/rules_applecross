@@ -179,6 +179,24 @@
    ]
   }
  },
+ "exact-svg-clips": {
+  "mac": {
+   "Assets.car": [
+    "db7cb3e20735fd0565d66c550c432e920da3052be23d8ffd9e85ee843058cb53"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "e86d070a7acbabd0c4da49e4a894bec3ffd9ba76d85d8efffdae82c76376c045"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-symbols": {
   "mac": {
    "Assets.car": [
