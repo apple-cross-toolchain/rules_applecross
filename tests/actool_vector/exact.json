@@ -17,6 +17,24 @@
    ]
   }
  },
+ "exact-gradients-turned": {
+  "mac": {
+   "Assets.car": [
+    "81c6adeec8ea4c0f18be3f510287f6d72828bd8503d1fade65843fe461cba5d2"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "0e6956cab3ea34c1a7adeed6c842b276f7794cd4b50696749d0cd0f9029ea04d"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-pdf": {
   "mac": {
    "Assets.car": [

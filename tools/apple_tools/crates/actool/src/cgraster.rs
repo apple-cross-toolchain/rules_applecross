@@ -367,6 +367,44 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>)
     Some(cy.iter().map(|&ay| cx.iter().map(|&ax| (ax * ay / 255) as u8).collect()).collect())
 }
 
+/// A path clipped to, as a gradient's shape is, inside a clip rectangle from
+/// the origin to `clip`, when CoreGraphics takes it for a rectangle: closed,
+/// of four corners (the first again at most) and exactly upright (2,500
+/// rectangles, each drawn from several paths; any other path's coverage is
+/// that of its fill). Its sides are rounded to 1/256 of a pixel, and what is
+/// left inside the clip covers each axis by 255/256 of itself, truncated,
+/// and both by their product over 255, truncated. Gives its lower left and
+/// upper right too, and whether it is sure to be one.
+pub fn clip_rect(path: &[Element], w: usize, h: usize, clip: Option<(f64, f64)>) -> Option<(Vec<Vec<u8>>, [f64; 4], bool)> {
+    let (Some(Element::Close), Some(Element::Move(first))) = (path.last(), path.first()) else { return None };
+    let mut p = vec![*first];
+    for e in &path[1..path.len() - 1] {
+        let Element::Line(q) = *e else { return None };
+        p.push(q);
+    }
+    if p.len() == 5 && (p[4].x, p[4].y) == (p[0].x, p[0].y) {
+        p.pop();
+    }
+    let [a, b, c, d] = p[..] else { return None };
+    let upright = |near: f64| {
+        let same = |a: f64, b: f64| (a - b).abs() <= near;
+        (same(a.x, b.x) && same(b.y, c.y) && same(c.x, d.x) && same(d.y, a.y)) || (same(a.y, b.y) && same(b.x, c.x) && same(c.y, d.y) && same(d.x, a.x))
+    };
+    if !upright(1e-6) {
+        return None;
+    }
+    let round = |v: f64| (v * 256.0).round();
+    let (x0, x1) = (round(a.x.min(c.x)).max(0.0), round(a.x.max(c.x)));
+    let (y0, y1) = (round(a.y.min(c.y)).max(0.0), round(a.y.max(c.y)));
+    let (x1, y1) = clip.map_or((x1, y1), |(x, y)| (x1.min(round(x)), y1.min(round(y))));
+    let axis = |from: f64, to: f64, n: usize| -> Vec<i64> {
+        (0..n).map(|i| ((to.min(i as f64 * 256.0 + 256.0) - from.max(i as f64 * 256.0)).max(0.0) as i64) * 255 / 256).collect()
+    };
+    let (cx, cy) = (axis(x0, x1, w), axis(y0, y1, h));
+    let rows = cy.iter().map(|&ay| cx.iter().map(|&ax| (ax * ay / 255) as u8).collect()).collect();
+    Some((rows, [x0, y0, x1, y1].map(|v| v / 256.0), upright(0.0)))
+}
+
 /// How much a clip rectangle from 0 to `edge` covers of pixel `at` along an
 /// axis, of 255: its edge rounded to 1/256 of a pixel, times 255/256,
 /// truncated.
@@ -720,6 +758,17 @@ mod tests {
         let path = [Element::Move(p(1.0, 1.0)), Element::Line(p(3.0, 1.0)), Element::Line(p(3.0, 3.0)), Element::Line(p(1.0, 3.0)), Element::Close];
         let (cov, _) = coverage(&polygons(&path), 4, 4, Rule::NonZero);
         assert_eq!(cov, vec![vec![0, 0, 0, 0], vec![0, 255, 255, 0], vec![0, 255, 255, 0], vec![0, 0, 0, 0]]);
+    }
+
+    /// As CoreGraphics covers a rectangle it clips to; a path left open is
+    /// covered as its fill.
+    #[test]
+    fn clip_rectangles_truncate() {
+        let mut path = vec![Element::Move(p(0.5, 0.5)), Element::Line(p(2.0, 0.5)), Element::Line(p(2.0, 2.0)), Element::Line(p(0.5, 2.0)), Element::Close];
+        let (rows, sides, sure) = clip_rect(&path, 3, 2, None).unwrap();
+        assert_eq!((rows, sides, sure), (vec![vec![63, 127, 0], vec![127, 255, 0]], [0.5, 0.5, 2.0, 2.0], true));
+        path.pop();
+        assert!(clip_rect(&path, 3, 2, None).is_none());
     }
 
     #[test]

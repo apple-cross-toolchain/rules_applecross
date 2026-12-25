@@ -100,6 +100,7 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             let own = (tree.size().width() as f64, tree.size().height() as f64);
             let fills = crate::svgfills::fills(data, scale, points.1).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
             if let Some((fills, known)) = fills {
+                let known = known && gradients_inside(&fills, (points.0 * scale, points.1 * scale));
                 let (drawn, exact) = draw_fills(&fills, 1.0, clip, width as usize, height as usize);
                 return Ok((straight(drawn, width, height), known && exact));
             }
@@ -206,7 +207,7 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
 /// whether every fill's coverage is of a kind measured exact. A `clip` is a
 /// rectangle of that size from the lower left corner.
 fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, width: usize, height: usize) -> (Vec<u8>, bool) {
-    use crate::cgraster::{coverage, coverage_in, polygons, Element, Point, Rule};
+    use crate::cgraster::{clip_rect, coverage, coverage_in, polygons, Element, Point, Rule};
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
     let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
     // Premultiplied `c`, scaled by `a`, over `d`.
@@ -239,13 +240,22 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, 
             .collect();
         let rule = if f.even_odd { Rule::EvenOdd } else { Rule::NonZero };
         let polys = polygons(&path);
-        let (rows, exact) = match clip {
-            Some(clip) => coverage_in(&polys, width, height, rule, clip),
-            None => coverage(&polys, width, height, rule),
+        // A gradient fills the canvas through its shape as a clip.
+        let rect = f.gradient.as_ref().filter(|g| g.boxes != Some(false)).and_then(|_| clip_rect(&path, width, height, clip));
+        let (rows, exact) = match (&rect, clip) {
+            (Some((rows, _, sure)), _) => (rows.clone(), *sure && f.gradient.as_ref().is_some_and(|g| g.boxes.is_some())),
+            (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip),
+            (None, None) => coverage(&polys, width, height, rule),
         };
-        // The pixel at the top left of the shape's box, in the bitmap.
-        let (left, right, top) = polys.iter().flatten().fold((f64::MAX, f64::MIN, f64::MIN), |b, p| (b.0.min(p.x), b.1.max(p.x), b.2.max(p.y)));
-        let corner = (left.max(0.0) as usize, height - (top.max(0.0).ceil() as usize).min(height));
+        // The pixel at the top left of the shape's box, in the bitmap, where
+        // the dither starts: the box of what the canvas' rows leave of the
+        // shape, to 1/4096 of a pixel (moving a corner over a pixel's edge,
+        // the dither moved 1/8192 past it).
+        let (left, right, top) = within(&polys, height as f64).iter().flatten().fold((f64::MAX, f64::MIN, f64::MIN), |b, p| (b.0.min(p.x), b.1.max(p.x), b.2.max(p.y)));
+        let (left, right, top) = rect.map_or((left, right, top), |(_, [x0, _, x1, y1], _)| (x0, x1, y1));
+        let corner_of = |off: f64| (((left + off) * 4096.0).round().max(0.0) as usize / 4096, height - (((top - off) * 4096.0).round().max(0.0) as usize).div_ceil(4096).min(height));
+        let corner = corner_of(0.0);
+        let exact = exact && (f.gradient.is_none() || corner_of(-4e-6) == corner && corner_of(4e-6) == corner);
         let across = (right.max(0.0).ceil() as usize).min(width).saturating_sub(corner.0);
         sure &= exact;
         for (y, row) in rows.iter().enumerate() {
@@ -253,7 +263,7 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, 
             let source = f.gradient.as_ref().map(|g| g.row(height - 1 - y, height, corner, across));
             for (x, &a) in row.iter().enumerate().filter(|(_, a)| **a != 0) {
                 // A gradient's own pixel, then the coverage.
-                let (colour, known) = source.as_ref().map_or((f.colour, true), |s| s[x - corner.0]);
+                let (colour, known) = source.as_ref().map_or((f.colour, true), |s| s.get(x.wrapping_sub(corner.0)).copied().unwrap_or(([0; 4], false)));
                 sure &= known;
                 let colour = f.gradient.as_ref().map_or(colour, |g| colour.map(|c| ((c as u32 * g.opacity as u32 + 127) / 255) as u8));
                 over(colour, a, &mut out[at + x * 4..at + x * 4 + 4]);
@@ -261,6 +271,46 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, 
         }
     }
     (out, sure)
+}
+
+/// Polygons cut to the rows from 0 to `height`.
+fn within(polys: &[Vec<crate::cgraster::Point>], height: f64) -> Vec<Vec<crate::cgraster::Point>> {
+    use crate::cgraster::Point;
+    let cut = |poly: &[Point], at: f64, side: f64| -> Vec<Point> {
+        let mut out = Vec::new();
+        for (i, q) in poly.iter().enumerate() {
+            let p = poly[(i + poly.len() - 1) % poly.len()];
+            let (from, to) = ((p.y - at) * side, (q.y - at) * side);
+            if (from < 0.0) != (to < 0.0) {
+                out.push(Point { x: p.x + (q.x - p.x) * (from / (from - to)), y: at });
+            }
+            if to >= 0.0 {
+                out.push(*q);
+            }
+        }
+        out
+    };
+    polys.iter().map(|p| cut(&cut(p, 0.0, 1.0), height, -1.0)).collect()
+}
+
+/// Whether no shape with a gradient crosses a side of a canvas that ends
+/// inside a pixel, which CoreGraphics draws in a way not known (9 of 16 such
+/// shapes differed).
+fn gradients_inside(fills: &[crate::pdf::Fill], canvas: (f64, f64)) -> bool {
+    use crate::cgraster::Element;
+    let inside = |p: &crate::cgraster::Point| p.x > -1e-6 && p.y > -1e-6 && p.x < canvas.0 + 1e-6 && p.y < canvas.1 + 1e-6;
+    let whole = canvas.0.fract() == 0.0 && canvas.1.fract() == 0.0;
+    whole
+        || fills.iter().all(|f| {
+            let shape = f.gradient.is_none()
+                || f.path.iter().all(|e| match e {
+                    Element::Move(p) | Element::Line(p) => inside(p),
+                    Element::Cubic(a, b, c) => inside(a) && inside(b) && inside(c),
+                    Element::Quadratic(a, b) => inside(a) && inside(b),
+                    Element::Close => true,
+                });
+            shape && f.layer.as_ref().is_none_or(|(l, _)| gradients_inside(l, canvas))
+        })
 }
 
 /// A Vector rendition (layout 9): flags 4, no size or scale, pixel format

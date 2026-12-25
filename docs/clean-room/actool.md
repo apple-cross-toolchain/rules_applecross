@@ -1463,36 +1463,66 @@ Xcode's actool.
   converted back. Both spaces are computed from the colorants and curves in
   their public ICC profiles.
 - **A table of colours:** the axis' length in pixels and two more, rounded up
-  to a multiple of 16, at most 4,096. The first and last entries are the
+  to a multiple of 16, at most 4,096, decided in double precision to its last
+  bits: a length that near to the next size is refused. The first and last entries are the
   colours beyond the ends; the `N` between hold the colours at `(i + ½) / N`.
-  A pixel whose centre is at `t` takes entry `(t·N + 1) / S · (S − 1/256)`,
-  rounded down, `S` the table's size.
-- **`t`** is stepped along a row in single precision for a linear gradient. A
-  radial one's is the circle through the pixel, from the focus (0) to the
-  outer circle (1); its axis is the radius and the way from the focus to the
-  centre, measured along the gradient's own x.
+  A pixel whose centre is at `t` takes entry
+  `(t + 1/N) · ((S − 1/256) / (1 + 2/N))`, rounded down, `S` the table's size,
+  each operation in single precision.
+- **`t`** of a linear gradient is linear in the pixel, counted from the top
+  left of the shape's box. The axis' start from there, the way to its end and
+  that way turned by a right angle in the gradient's own space are rounded to
+  single precision; the three factors found from them in double precision are
+  too; and `t` is stepped along each row in single precision from
+  `(x·½ + y·row) + constant`. A radial one's is the circle through the pixel,
+  from the focus (0) to the outer circle (1); its axis is the radius and the
+  way from the focus to the centre, measured along the gradient's own x.
 - **Dither:** each premultiplied channel becomes a byte by an ordered pattern
   of 16 by 16 thresholds, 256 different ones, from the top left pixel of the
-  shape's box. A row takes the pattern's columns one by one; in fours (0, 1,
+  shape's box: that of what the canvas' top and bottom leave of the shape, its
+  sides rounded to 1/4096 of a pixel. A row takes the pattern's columns one by one; in fours (0, 1,
   1, 2, then 1, 2, 2, 3) where the whole row is one colour, a linear
   gradient's down the page or beyond the circle; and in pairs (0, 1, 1, 2, 2)
-  for circles around one centre that aren't rotated.
+  for circles around one centre whose y doesn't change along a row.
+- **Coverage:** the gradient is drawn through its shape as a clip, by the
+  shape's own fill rule even for a stroke's outline. A closed `path` of four
+  corners, exactly upright, is a clip rectangle: its sides are rounded to 1/256
+  of a pixel, each axis covers 255/256 of what's inside, truncated, and both
+  their product over 255, truncated. A `rect` is one only when mirrored. Every
+  other path covers what its fill does.
 - **Painting:** the shape's opacity scales the pixel's bytes, then its
   coverage does.
 - **The SVG's side:** the box of `objectBoundingBox` is that of the control
-  points, and of a stroke's outline when it paints a stroke. Stops are sorted
+  points in pixels, its corners taken back to the user space and boxed again,
+  so it grows around a turned or skewed shape. For the fill of a `circle`, an
+  `ellipse` or a `rect` the points are the corners of its own box; for a stroke
+  they are the outline's. Stops are sorted
   by offset (SVG clamps them), `spreadMethod` is ignored, a percentage in the
   user space is its share of one, and an axis of no length runs one unit
   along x. A focus outside the circle is refused.
 
-What isn't known is the last bits: ColorSync's powers are approximate, so a
-channel may be 0.00024 of a level from ours, and `t` by a few units in its
-last place. A gradient is accepted without the config only when no pixel is
+The arithmetic of a linear gradient's `t` was found by moving the axis of a
+gradient of alternating black and white entries, through the public API, until
+one pixel took its next entry: each of 8,000 such places tells the rounding of
+one step. The images then agreed: 7,400 gradients of ours, scaled, turned,
+skewed and clipped, without one pixel off.
+
+What isn't known is the last bits of the colours: ColorSync's powers are
+approximate, so a channel may be 0.00024 of a level from ours, and a radial
+gradient's `t`. A gradient is accepted without the config only when no pixel is
 that close to a threshold or to the next entry. Black and white convert
-exactly, so of 52 linear fades of one of them 45 are accepted, all of them
-Xcode's bytes; of gradients between colours nearly none are, though with the
-config 46 of 55 catalogs are Xcode's bytes all the same, and the others a
-pixel or so off.
+exactly, up to single precision: a fade of one of them from opaque to clear has
+one table for each of the 256 sizes, and in all of them, each way, no entry
+fell on the wrong side of a threshold more than 0.0000229 of a level away, so
+0.000024 is kept clear there and 0.00004 in their other fades. Of our 269
+catalogs 116 are accepted, all of them Xcode's bytes. So are all 977 accepted
+of 1,500 random black and white fades (600, then 900 more; the rules above for
+boxes, clips and the dither's start came from the pixels that differed, and
+most of the rest are strokes the outline of which isn't sure, and pixels too
+near a threshold). A shape past a side of a canvas that ends inside a pixel is
+refused. Of gradients between
+colours nearly none are, though with the config 234 of the 269 are Xcode's
+bytes all the same, and most others a pixel or so off.
 
 #### Strokes
 

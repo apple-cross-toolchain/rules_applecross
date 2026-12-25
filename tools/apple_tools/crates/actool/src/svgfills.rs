@@ -18,7 +18,7 @@
 
 use crate::cgraster::{Element, Point};
 use crate::cgstroke::{Cap, Join, Style};
-use crate::gradient::{Gradient, Stop};
+use crate::gradient::{Axis, Gradient, Stop};
 use crate::pdf::Fill;
 
 const KAPPA: f64 = 0.5522847498307936;
@@ -419,7 +419,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
     }
     // One paint takes the element's opacity as its own; two are drawn apart.
     let layered = paint.opacity != 1.0 && paint.fill.is_some() && paint.stroke.is_some();
-    let painted = |source: &Source, path: Vec<Element>, even_odd: bool, opacity: f64| -> Option<Fill> {
+    let painted = |source: &Source, path: Vec<Element>, even_odd: bool, opacity: f64, boxes: Option<bool>, stroked: bool| -> Option<Fill> {
         let alone = if layered { 1.0 } else { paint.opacity };
         Some(match source {
             Source::Colour([r, g, b], own) => {
@@ -428,8 +428,9 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 Fill { path, even_odd, colour, gradient: None, layer: None }
             }
             Source::Url(id) => {
-                let mut gradient = gradient(n, id, &path, opacity, &ctm, scale, to_pixels)?;
+                let mut gradient = gradient(n, id, &path, stroked, opacity, &ctm, scale, to_pixels)?;
                 gradient.opacity = (alone * 255.0).round() as u8;
+                gradient.boxes = boxes;
                 Fill { path, even_odd, colour: [0; 4], gradient: Some(gradient), layer: None }
             }
         })
@@ -455,14 +456,21 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             let across = if a * d - b * c < 0.0 { -1.0 } else { 1.0 };
             let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path, across), width, &paint.style, plain);
             out.1 &= sure;
-            Some(painted(source, mirrored(&outline, across), false, paint.stroke_opacity)?)
+            // A gradient is clipped to the outline by the shape's own rule.
+            let even_odd = paint.even_odd && matches!(source, Source::Url(_));
+            Some(painted(source, mirrored(&outline, across), even_odd, paint.stroke_opacity, None, true)?)
         }
         _ => None,
     };
     // A line has no inside.
     let mut fills = Vec::new();
     if let Some(source) = paint.fill.as_ref().filter(|_| tag != "line") {
-        fills.push(painted(source, path, paint.even_odd, paint.fill_opacity)?);
+        let boxes = match tag {
+            "path" => Some(true),
+            "rect" => Some(ctm[0] * ctm[3] - ctm[1] * ctm[2] < 0.0),
+            _ => None,
+        };
+        fills.push(painted(source, path, paint.even_odd, paint.fill_opacity, boxes, false)?);
     }
     fills.extend(stroke);
     if layered {
@@ -478,9 +486,8 @@ fn apart(fills: Vec<Fill>, opacity: f64) -> Fill {
 }
 
 /// The gradient `id` for the shape `path` (in pixels; a stroke's
-/// outline) of the element
-/// `n`, whose user space `ctm` is from; None for one this can't draw.
-fn gradient(n: roxmltree::Node, id: &str, path: &[Element], opacity: f64, ctm: &Matrix, scale: f64, to_pixels: &dyn Fn(&Matrix, (f64, f64)) -> Point) -> Option<Gradient> {
+/// outline, when `stroked`) of the element `n`, whose user space `ctm` is from; None for one this can't draw.
+fn gradient(n: roxmltree::Node, id: &str, path: &[Element], stroked: bool, opacity: f64, ctm: &Matrix, scale: f64, to_pixels: &dyn Fn(&Matrix, (f64, f64)) -> Point) -> Option<Gradient> {
     let root = n.document().root_element();
     // CoreSVG ignores `spreadMethod` (a probe of each).
     let g = root.descendants().find(|c| c.attribute("id") == Some(id)).filter(|c| ["linearGradient", "radialGradient"].contains(&c.tag_name().name()))?;
@@ -547,7 +554,19 @@ fn gradient(n: roxmltree::Node, id: &str, path: &[Element], opacity: f64, ctm: &
             return None;
         }
         let back = |p: Point| (((p.x - origin.x) * d - (p.y - origin.y) * c) / det, ((p.y - origin.y) * a - (p.x - origin.x) * b) / det);
-        let [x0, y0, x1, y1] = bounds(path, &back)?;
+        // CoreGraphics' box of a path is that of its pixels, taken back; the
+        // pixels of a circle, an ellipse and a `rect` are those of the box
+        // around it here (a stroke's are its outline's).
+        let around = |[x0, y0, x1, y1]: [f64; 4]| [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
+        let pixels = match n.tag_name().name() {
+            "circle" | "ellipse" | "rect" if !stroked => {
+                let corners = around(bounds(path, &back)?).map(|(x, y)| Element::Line(Point { x: a * x + c * y + origin.x, y: b * x + d * y + origin.y }));
+                bounds(&corners, &|p| (p.x, p.y))?
+            }
+            _ => bounds(path, &|p| (p.x, p.y))?,
+        };
+        let corners = around(pixels).map(|(x, y)| Element::Line(Point { x, y }));
+        let [x0, y0, x1, y1] = bounds(&corners, &back)?;
         if x1 <= x0 || y1 <= y0 {
             return None;
         }
@@ -573,13 +592,12 @@ fn gradient(n: roxmltree::Node, id: &str, path: &[Element], opacity: f64, ctm: &
     let (start, end) = (to_pixels(&space, from), to_pixels(&space, to));
     // Unit steps of the gradient's space in pixels, and back.
     let (a, b, c, d) = (space[0] * scale, -space[1] * scale, space[2] * scale, -space[3] * scale);
-    let (det, size) = (a * d - b * c, dx * dx + dy * dy);
-    if det == 0.0 || size == 0.0 {
+    if a * d - b * c == 0.0 || (dx == 0.0 && dy == 0.0) {
         return None;
     }
-    let (tx, ty) = ((dx * d - dy * b) / det / size, (dy * a - dx * c) / det / size);
-    let length = (end.x - start.x).hypot(end.y - start.y);
-    Some(Gradient::new(&stops, length, [tx, ty, -(tx * start.x + ty * start.y)]))
+    let along = (end.x - start.x, end.y - start.y);
+    let axis = Axis { start: (start.x, start.y), along, across: (c * dx - a * dy, d * dx - b * dy) };
+    Some(Gradient::new(&stops, along.0.hypot(along.1), axis))
 }
 
 /// The box around a path's points, its curves' control points too, taken
