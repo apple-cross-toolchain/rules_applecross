@@ -248,6 +248,18 @@ fn tokens(data: &[u8]) -> Result<Vec<Token>, String> {
         if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit() || b"+-.".contains(&c)) {
             return None;
         }
+        // Up to eight significant digits are read as a whole number times a
+        // power of ten, which may be the double beside the nearest; more as
+        // the nearest (2,400 numbers half a last digit off, 8 to 26 digits).
+        let (sign, digits) = s.strip_prefix('-').map_or((1.0, s.strip_prefix('+').unwrap_or(s)), |d| (-1.0, d));
+        if let Some((whole, part)) = digits.split_once('.') {
+            let all = [whole, part].concat();
+            if !part.is_empty() && all.trim_start_matches('0').len() <= 8 {
+                if let (Ok(n), Ok(power)) = (all.parse::<f64>(), format!("1e-{}", part.len()).parse::<f64>()) {
+                    return Some(sign * (n * power));
+                }
+            }
+        }
         s.parse::<f64>().ok().or_else(|| if s.ends_with('.') { s.trim_end_matches('.').parse().ok() } else { None })
     };
     while i < data.len() {
@@ -1221,6 +1233,10 @@ mod tests {
              "q Q q 3 w /Cs1 CS 1 0 0 SC q 2 0 0 2 0 0 cm 2 2 m 10 10 l S Q /Cs2 CS 0 SC\n2 20 m 30 20 l S Q"),
             ("q 0 1 -1 0 32 0 cm 1 0 0 rg 2 2 10 10 re f Q", "", "q Q q /Cs1 cs 1 0 0 sc 20 2 10 10 re f Q"),
             ("q 1 0 0 -1 0 32 cm 1 0 0 rg 2 2 10 5 re f Q", "", "q Q q /Cs1 cs 1 0 0 sc 2 30 m 12 30 l 12 25 l 2 25 l h f Q"),
+            // Read as 42083195 times 1e-6, and so on; from nine digits on as
+            // the nearest double.
+            ("0 0 1 rg 42.083195 2.6751135 m 4068.1175 -04.95296550000 l 7755.2445 -2.854817500000000000 l h f", "",
+             "q Q q /Cs1 cs 0 0 1 sc 42.08319 2.675113 m 4068.118 -4.952966 l 7755.245 -2.854817\nl h f Q"),
             // Four lines that are a rectangle are written as one, mirrored
             // or not, and a `re` of negative size; not without its `h`, with a
             // fifth corner or a hair off.

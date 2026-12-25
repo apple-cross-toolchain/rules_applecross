@@ -1354,6 +1354,11 @@ values at a formatting threshold, which it refuses.
   (`0.0999999999` is `0.10`), else 7 significant digits, zeros kept
   (`0.6939910`). Values within 1% of a threshold are refused, as are
   rounding ties.
+- The page's own numbers of up to eight significant digits are read as a whole
+  number times a power of ten (`42.083195` as 42083195 times 1e-6), longer ones as
+  the nearest double. The two can lie on either side of a tie: of 1,200 numbers
+  half a last digit off, 346 were written otherwise than this actool had them, and
+  all 2,400 of 8 to 26 digits are right with this rule.
 - Marked content is dropped, as are the ExtGState entries with no effect
   here (`op false`, `SA`, `AIS`, `BM /Normal`, `SMask /None`). The overprint
   mode (`OPM`) is written last, in an ExtGState of its own.
@@ -1533,7 +1538,8 @@ How they are drawn:
 - **Shapes the canvas cuts to a rectangle** are drawn by CoreGraphics' rectangle
   path, as a rectangle of its own is: always where they go past the top or
   bottom, and past the left or right unless the outline crosses the top's or
-  bottom's height out there (`SD006`).
+  bottom's height out there (`SD006`). A side that leans by less
+  than 1/4096 of its height is upright, past the top and bottom.
 
 The rasteriser was also run over every plain path of the app survey's SVGs at 1x,
 2x and 3x, against CoreGraphics' own drawing of each: of 14,232 drawings 347 are

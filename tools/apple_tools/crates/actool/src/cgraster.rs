@@ -399,8 +399,22 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>)
 /// The rectangle a shape is once the canvas has cut it, if it is one that isn't
 /// already: CoreGraphics takes `rect_fast` for it too, but not where the
 /// outline goes over the top's or bottom's height beside the canvas (14,000
-/// shapes past each side of a canvas).
-fn cut_to_rect(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<Point>>> {
+/// shapes past each side of a canvas). And whether that is in doubt: where a
+/// side leans within a unit of what still counts as upright, or a level one by
+/// less than a unit (28 of 6,000 made to come near those were a level off).
+fn cut_to_rect(polys: &[Vec<Point>], w: usize, h: usize) -> (Option<Vec<Vec<Point>>>, bool) {
+    let Some(rect) = cut_to_corners(polys, w, h) else { return (None, false) };
+    let doubt = (0..4).any(|i| {
+        let (a, b) = (rect[i], rect[(i + 1) % 4]);
+        let (dx, dy) = ((a.x - b.x).abs() * UNIT as f64, (a.y - b.y).abs() * UNIT as f64);
+        if dy > dx { (dx * UNIT as f64 - dy).abs() <= 1.5 * UNIT as f64 } else { dy > 0.01 && dy < 1.5 }
+    });
+    let rect = vec![rect];
+    (rect_fast(&rect, w, h, None).map(|_| rect), doubt)
+}
+
+/// The corners of a shape cut to four by the canvas, two of its sides level.
+fn cut_to_corners(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Point>> {
     let inside = |p: &Point| (0.0..=w as f64).contains(&p.x) && (0.0..=h as f64).contains(&p.y);
     if polys.iter().flatten().all(inside) {
         return None;
@@ -416,20 +430,35 @@ fn cut_to_rect(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<Point
     }
     let mut cut = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| p.iter().any(|q| q.0 != p[0].0) && p.iter().any(|q| q.1 != p[0].1));
     let (rect, None) = (cut.next()?, cut.next()) else { return None };
-    // A side's own place, finer than the units it was cut in.
-    let own = |v: i64, of: fn(&Point) -> f64, end: usize| {
-        let v = if v == 0 || v == end as i64 * UNIT { return Some(v as f64 / UNIT as f64) } else { v };
-        polys.iter().flatten().map(of).find(|&o| fixed(o) == v)
+    // A corner's own place, finer than the units it was cut in: a vertex or
+    // where an edge meets a side of the canvas.
+    let own = |v: &Fixed| {
+        let mut places = Vec::new();
+        for p in polys {
+            for i in 0..p.len() {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                let at = |t: f64| Point { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+                places.push(a);
+                places.extend([0.0, h as f64].map(|y| Point { y, ..at((y - a.y) / (b.y - a.y)) }));
+                places.extend([0.0, w as f64].map(|x| Point { x, ..at((x - a.x) / (b.x - a.x)) }));
+            }
+        }
+        let off = |p: &Point| (p.x * UNIT as f64 - v.0 as f64).abs().max((p.y * UNIT as f64 - v.1 as f64).abs());
+        places.into_iter().filter(|p| p.x.is_finite() && p.y.is_finite()).min_by(|a, b| off(a).total_cmp(&off(b))).filter(|p| off(p) < 2.0)
     };
     let n = rect.len();
     let along = |i: usize| rect[(i + n - 1) % n].1 == rect[i].1 && rect[i].1 == rect[(i + 1) % n].1;
     let corners: Vec<Fixed> = (0..n).filter(|&i| !along(i)).map(|i| rect[i]).collect();
-    let [a, b, c, d] = corners[..] else { return None };
-    let upright = |a: Fixed, b: Fixed, c: Fixed, d: Fixed| a.0 == b.0 && b.1 == c.1 && c.0 == d.0 && d.1 == a.1;
-    if !upright(a, b, c, d) && !upright(b, c, d, a) {
+    if corners.len() != 4 {
         return None;
     }
-    Some(vec![corners.iter().map(|q| Some(Point { x: own(q.0, |p| p.x, w)?, y: own(q.1, |p| p.y, h)? })).collect::<Option<_>>()?])
+    // Whether its sides are upright enough is `rect_fast`'s to say, but one
+    // that leans isn't taken past the left or right (it was in none of 1,460).
+    let level = (0..4).filter(|&i| corners[i].1 == corners[(i + 1) % 4].1).count();
+    if level != 2 {
+        return None;
+    }
+    corners.iter().map(own).collect()
 }
 
 /// Whether a rectangle's sides are all within 1/128 of a pixel of a pixel's
@@ -539,7 +568,7 @@ pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
     }
-    let cut = cut_to_rect(polys, w, h);
+    let (cut, doubt) = cut_to_rect(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
     if let Some(r) = rect_fast(polys, w, h, Some(clip)) {
         // Not sure where a side is in the pixel the clip ends inside: the
@@ -548,7 +577,7 @@ pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (
         let on = if own { 1.0 / 512.0 } else { 0.0 };
         let beside = |v: f64, end: f64| end.fract() != 0.0 && v > end.floor() && v < end - on;
         let sure = !polys.iter().flatten().any(|p| beside(p.x, clip.0) || beside(p.y, clip.1));
-        return (r, sure && !nearly_aligned(polys, w, h));
+        return (r, sure && !doubt && !nearly_aligned(polys, w, h));
     }
     let (mut rows, known) = coverage(polys, w, h, rule);
     for (y, row) in rows.iter_mut().enumerate() {
@@ -692,15 +721,15 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
     }
-    let cut = cut_to_rect(polys, w, h);
+    let (cut, doubt) = cut_to_rect(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
     if let Some(r) = rect_fast(polys, w, h, None) {
-        return (r, !nearly_aligned(polys, w, h));
+        return (r, !doubt && !nearly_aligned(polys, w, h));
     }
     // About 1 shape in 100 with a vertex beside the canvas, level with one of
     // its rows, is a level off somewhere; past its top or bottom doesn't matter.
     let beside = |p: &Point| (fixed(p.x) < 0 || fixed(p.x) > w as i64 * UNIT) && p.y >= 0.0 && p.y <= h as f64;
-    let known = !polys.iter().flatten().any(beside) && !polys.iter().any(|p| nearly_aligned_outline(p, w, h));
+    let known = !doubt && !polys.iter().flatten().any(beside) && !polys.iter().any(|p| nearly_aligned_outline(p, w, h));
     let polys: Vec<Vec<Fixed>> = polys
         .iter()
         .map(|p| clip(p, w as f64, h as f64))
