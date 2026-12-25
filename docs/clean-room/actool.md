@@ -1482,6 +1482,27 @@ rather than refused, with gradients in PDFs, and with images in them:
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
+Why the 122 are refused. A catalog compiles only when all its causes are gone, so
+"added" is how many more would compile if the causes were solved in the table's
+order. Those are estimates: a cause can hide another, and what then compiles can
+still differ from Xcode's.
+
+| Cause | Catalogs with it | Added (estimate) |
+| --- | --- | --- |
+| watchOS as the platform | 13 | 13 |
+| a gradient with a pixel too close to call | 22 | 6 |
+| clip paths in SVGs | 20 | 7 |
+| PNGs with other colour profiles or sample depths | 12 | 6 |
+| symbols from another template than the SF Symbols app's | 5 | 5 |
+| JPEGs in PDFs | 18 | 2 |
+
+Left refused in PDFs, with the number of the survey's image sets that each stops from
+being stored: text (`BT` 63, `TL` 12), JPEGs (54), a group whose box is on a tie between
+two digits (33), blend modes (18), layer styles (7), and images' `ImageName` (4) and
+`Intent` (3). Drawing stops others, among them those in colours other than sRGB and grey
+(225 PDFs in 9 catalogs), groups in another colour space (122 in 12), and images cut so
+that rows are hidden by sixteens (the open question below).
+
 **What is compiled strictly.** A vector image compiles without a config when
 everything in it is of a kind measured against CoreGraphics' or Xcode's own
 drawing, and, for a PDF, when its page is one this actool writes again as
