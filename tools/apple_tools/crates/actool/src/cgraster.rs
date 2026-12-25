@@ -416,13 +416,18 @@ fn clipped(edge: f64, at: usize) -> i64 {
 /// pixel's coverage times the clip's (its two axes' product over 255,
 /// truncated), again over 255 and truncated (two pixels off of 1.7 million
 /// along the edges of random polygons' and curves' clips); a lone
-/// rectangle's as `rect_fast` has it.
+/// rectangle's as `rect_fast` has it. And whether it is of a kind measured
+/// exact.
 pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (f64, f64)) -> (Vec<Vec<u8>>, bool) {
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
     }
     if let Some(r) = rect_fast(polys, w, h, Some(clip)) {
-        return (r, true);
+        // Not sure where a side is in the pixel the clip ends inside: the
+        // rectangles a level off are of those.
+        let beside = |v: f64, end: f64| end.fract() != 0.0 && v > end.floor() && v < end;
+        let sure = !polys.iter().flatten().any(|p| beside(p.x, clip.0) || beside(p.y, clip.1));
+        return (r, sure);
     }
     let (mut rows, known) = coverage(polys, w, h, rule);
     for (y, row) in rows.iter_mut().enumerate() {

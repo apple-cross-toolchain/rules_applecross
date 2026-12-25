@@ -192,7 +192,8 @@ enum Pattern {
 /// How far off a place along the axis may be when its rounding isn't sure:
 /// three times single precision's last bit under 1.
 const PLACE_MARGIN: f32 = 1.8e-7;
-const RADIUS_MARGIN: f32 = 1e-6;
+/// A radial one's: 1.0e-6 from the next entry one of 72 was drawn with it.
+const RADIUS_MARGIN: f32 = 4e-6;
 
 impl Gradient {
     /// `stops` along an axis `length` pixels long.

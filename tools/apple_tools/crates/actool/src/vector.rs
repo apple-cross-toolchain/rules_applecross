@@ -96,11 +96,13 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             // draws the two the same: probes of a PDF and an SVG of one
             // drawing at 1x, 2x and 3x). Read in double precision where this
             // actool can (crate::svgfills), else from usvg's float32 paths.
-            let clip = glyph.then_some((points.0 * scale, points.1 * scale));
+            // Clipped to its size, which shows where that ends inside a pixel
+            // (a PDF's page isn't: 146 of 146 plain fills).
+            let size = (points.0 * scale, points.1 * scale);
+            let clip = (glyph || size.0.fract() != 0.0 || size.1.fract() != 0.0).then_some(size);
             let own = (tree.size().width() as f64, tree.size().height() as f64);
             let fills = crate::svgfills::fills(data, scale, points.1).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
             if let Some((fills, known)) = fills {
-                let known = known && gradients_inside(&fills, (points.0 * scale, points.1 * scale));
                 let (drawn, exact) = draw_fills(&fills, 1.0, clip, width as usize, height as usize);
                 return Ok((straight(drawn, width, height), known && exact));
             }
@@ -291,26 +293,6 @@ fn within(polys: &[Vec<crate::cgraster::Point>], height: f64) -> Vec<Vec<crate::
         out
     };
     polys.iter().map(|p| cut(&cut(p, 0.0, 1.0), height, -1.0)).collect()
-}
-
-/// Whether no shape with a gradient crosses a side of a canvas that ends
-/// inside a pixel, which CoreGraphics draws in a way not known (9 of 16 such
-/// shapes differed).
-fn gradients_inside(fills: &[crate::pdf::Fill], canvas: (f64, f64)) -> bool {
-    use crate::cgraster::Element;
-    let inside = |p: &crate::cgraster::Point| p.x > -1e-6 && p.y > -1e-6 && p.x < canvas.0 + 1e-6 && p.y < canvas.1 + 1e-6;
-    let whole = canvas.0.fract() == 0.0 && canvas.1.fract() == 0.0;
-    whole
-        || fills.iter().all(|f| {
-            let shape = f.gradient.is_none()
-                || f.path.iter().all(|e| match e {
-                    Element::Move(p) | Element::Line(p) => inside(p),
-                    Element::Cubic(a, b, c) => inside(a) && inside(b) && inside(c),
-                    Element::Quadratic(a, b) => inside(a) && inside(b),
-                    Element::Close => true,
-                });
-            shape && f.layer.as_ref().is_none_or(|(l, _)| gradients_inside(l, canvas))
-        })
 }
 
 /// A Vector rendition (layout 9): flags 4, no size or scale, pixel format
