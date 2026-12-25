@@ -191,14 +191,19 @@ fn q3(s: &str) -> f64 {
     f(if neg { -v } else { v })
 }
 
-fn srgb_decode(v: f64) -> f64 {
-    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+/// The parametric curve of the sRGB and Display P3 ICC profiles, with its s15Fixed16 parameters: g, a, b, c and d.
+fn icc_curve() -> [f64; 5] {
+    [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045].map(|v: f64| (v * 65536.0).round() / 65536.0)
 }
 
-/// The Display P3 ICC parametric curve's encode with its s15Fixed16 parameters.
+fn srgb_decode(v: f64) -> f64 {
+    let [g, a, b, c, dd] = icc_curve();
+    if v < dd { v * c } else { (a * v + b).powf(g) }
+}
+
+/// The curve's encode.
 fn p3_encode(y: f64) -> f64 {
-    let s15 = |v: f64| (v * 65536.0).round() / 65536.0;
-    let (g, a, b, c, dd) = (s15(2.4), s15(1.0 / 1.055), s15(0.055 / 1.055), s15(1.0 / 12.92), s15(0.04045));
+    let [g, a, b, c, dd] = icc_curve();
     if y < c * dd { y / c } else { (y.powf(1.0 / g) - b) / a }
 }
 
@@ -231,7 +236,9 @@ pub fn automatic_stops(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
 
 /// `automatic_stops` of a colour in encoded Display P3.
 fn automatic(p: [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
-    let y = luma(p);
+    // In single precision, which puts greys on a step of Y' (0.5, 0.75) at its lower side.
+    let p = p.map(f);
+    let y = f(f(f(f(0.2126) * p[0]) + f(f(0.7152) * p[1])) + f(f(0.0722) * p[2]));
     let s = p.map(|v| y + 1.2 * (v - y));
     let base = p3_stop(p);
     if y > 0.75 {
