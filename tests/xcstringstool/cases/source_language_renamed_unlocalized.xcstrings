@@ -1,0 +1,18 @@
+{
+  "sourceLanguage": "sr-Cyrl-RS",
+  "strings": {
+    "Open": {
+      "extractionState": "manual",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open ja"
+          }
+        }
+      }
+    },
+    "Close": {}
+  },
+  "version": "1.0"
+}

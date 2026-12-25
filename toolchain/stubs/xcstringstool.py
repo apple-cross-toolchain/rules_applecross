@@ -128,16 +128,16 @@ def positional(text):
 
 
 def numeric_positions(text):
-    """(position, value type) of each numeric specifier in `text`. One
-    without a position has its place among those without, whatever the
-    others' (300 random plurals)."""
+    """(position, value type, the specifier without its position) of each
+    numeric specifier in `text`. One without a position has its place among
+    those without, whatever the others' (300 random plurals)."""
     out = []
     index = 0
-    for position, _, value_type, numeric in specifiers(text):
+    for position, specifier, value_type, numeric in specifiers(text):
         if position is None:
             index += 1
         if numeric:
-            out.append((position or index, value_type))
+            out.append((position or index, value_type, re.sub(r"^%[0-9]+\$", "%", specifier)))
     return out
 
 
@@ -168,22 +168,17 @@ def plural_rule(ctx, forms, language, key, path, source_position=None):
             ctx.error("Plural case cannot be further varied", language, key, *path, "plural." + category)
             raise Failure()
         values[category] = string_unit(ctx, form["stringUnit"], language, key, *path, "plural." + category)
-    numeric = []  # (form, position, value type)
-    for category, value in values.items():
-        positions = numeric_positions(value)
-        types = {t for _, t in positions}
-        if len(types) > 1:
-            ctx.error("Cannot infer format specifier for string group because more than one numerical specifier was found", language, key, *path)
-            raise Failure()
-        numeric.extend(positions)
+    numeric = [n for value in values.values() for n in numeric_positions(value)]
+    # One specifier in every form, its flags, width and precision included
+    # (513 pairs: `%d` with `%5d` is two).
+    if len({specifier for _, _, specifier in numeric}) > 1:
+        ctx.error("Cannot infer format specifier for string group because more than one numerical specifier was found", language, key, *path)
+        raise Failure()
     if not numeric:
         ctx.error("Plural variation requires referencing the number in the string. To maintain grammatical correctness for strings that do not reference the number of items, use separate top-level strings for one and greater than one.", language, key, *path)
         raise Failure()
-    types = {t for _, t in numeric}
-    if len(types) > 1:
-        ctx.unestablished("A plural whose forms use different numeric specifiers", language, key, *path)
     value_type = numeric[0][1]
-    positions = {p for p, _ in numeric}
+    positions = {p for p, _, _ in numeric}
     if len(positions) > 1 and source_position is not None:
         position = source_position
     elif len(positions) > 1:
@@ -210,7 +205,7 @@ def source_plural_position(localizations, source):
     for form in forms.values():
         if set(form) != {"stringUnit"}:
             return None
-        positions.update(p for p, _ in numeric_positions(unnamed(form["stringUnit"].get("value", ""))))
+        positions.update(p for p, _, _ in numeric_positions(unnamed(form["stringUnit"].get("value", ""))))
     return positions.pop() if len(positions) == 1 else None
 
 
@@ -551,7 +546,7 @@ SCRIPTS = {
     "Armn": "hy",
     "Beng": "as bn",
     "Cyrl": "ab be bg kk ky mk mn ru sr tg uk",
-    "Deva": "hi mr ne sa",
+    "Deva": "hi kok mr ne sa",
     "Geor": "ka",
     "Grek": "el",
     "Guru": "pa",
@@ -559,31 +554,41 @@ SCRIPTS = {
     "Jpan": "ja",
     "Latn":
         "af ak ay az bm br bs ca cs cy da de ee en eo es et eu ff fi fil fo fr ga gd gl gn gv ha hr "
-        "hu id ig is it ki kl kw la lb lg ln lt lu lv mg ms mt nb nd nl nn ny om pl pt qu rm rn ro rw "
+        "hu id ig is it ki kl kw la lb lg ln lt lu luy lv mg mo ms mt nb nd nl nn ny om pl pt qu rm rn ro rw "
         "se sg sk sl sn so sq sv sw tk tn to tr uz vi wo xh yo zu",
     "Thai": "th",
 }
 
 
-def lproj(ctx, language):
-    """The directory of a language's strings, whose name Xcode brings to its
-    usual form (`kmr-TR` ku-TR, `pt-br` pt-BR, `sr-Cyrl-RS` sr-RS)."""
+def canonical(language):
+    """The name of the directory of a language's strings, which Xcode brings
+    to its usual form (`kmr-TR` ku-TR, `pt-br` pt-BR, `sr-Cyrl-RS` sr-RS),
+    or None where that isn't known."""
     if language in ("Base", "base"):
         return "base.lproj"
     m = re.fullmatch(r"([A-Za-z]{2,3})(?:-([A-Za-z]{4}))?(?:([-_])([A-Za-z]{2}|[0-9]{3}))?", language)
     if not m or (m.group(2) and m.group(3) == "_"):
-        ctx.unestablished("The directory of the language {}".format(language), language, "")
-        return language + ".lproj"
+        return None
     code, script, separator, region = m.groups()
+    # `no` is `nb` alone, and before some regions and scripts only.
+    if code.lower() == "no" and (script or (separator == "-" and region.isalpha() and region.upper() != "NO")):
+        return None
     code = LANGUAGES.get(code.lower(), code.lower())
     script = script and script.title()
     # What `hbs` is (`sr-Latn`) has a script of its own.
     if "-" in code and (script or region):
-        ctx.unestablished("The directory of the language {}".format(language), language, "")
+        return None
     if code in SCRIPTS.get(script, "").split():
         script = None
     region = region and REGIONS.get(region.upper(), region.upper())
     return code + ("-" + script if script else "") + ((separator + region) if region else "") + ".lproj"
+
+
+def lproj(ctx, language):
+    name = canonical(language)
+    if name is None:
+        ctx.unestablished("The directory of the language {}".format(language), language, "")
+    return name or language + ".lproj"
 
 
 def _without_trailing_commas(text):
@@ -636,6 +641,29 @@ def parse(data):
     return catalog if isinstance(catalog, dict) else None
 
 
+def directory_names(ctx, languages, catalog):
+    """{language: its directories}. The source language has the one it is
+    written as, and, once a string is localized into it, also the one it
+    would have as any other language, with the same files."""
+    source = catalog["sourceLanguage"]
+    out = {language: [lproj(ctx, language)] for language in languages if language != source}
+    if source in languages:
+        out[source] = [source + ".lproj"]
+        if any(source in entry.get("localizations", {}) for entry in catalog.get("strings", {}).values()):
+            name = lproj(ctx, source)
+            if name != out[source][0]:
+                out[source].append(name)
+        elif canonical(source) in [each[0] for language, each in out.items() if language != source]:
+            ctx.unestablished("The source language {} localized under another name".format(source), source, "")
+    names = [name.lower() for each in out.values() for name in each]
+    for language, each in out.items():
+        for name in each:
+            # Also one directory under two spellings, where the disk decides.
+            if names.count(name.lower()) > 1:
+                ctx.unestablished("A language written to another's directory ({})".format(name), language, "")
+    return out
+
+
 def compile_xcstrings(args):
     output_dir = None
     input_file = None
@@ -675,23 +703,21 @@ def compile_xcstrings(args):
 
     base_name = os.path.splitext(os.path.basename(input_file))[0]
     try:
-        directories = {language: lproj(ctx, language) for language in compiled}
-        for language, name in directories.items():
-            if sum(other.lower() == name.lower() for other in directories.values()) > 1:
-                ctx.unestablished("A language written to another's directory ({})".format(name), language, "")
+        directories = directory_names(ctx, compiled, catalog)
     except Failure:
         print(ctx.errors[-1], file=sys.stderr)
         return 1
     for language, (strings, stringsdict) in sorted(compiled.items()):
         # Every language with a localization gets its directory, even one
         # left empty, as Xcode's does.
-        directory = os.path.join(output_dir, directories[language])
-        os.makedirs(directory, exist_ok=True)
-        for table, suffix in ((strings, ".strings"), (stringsdict, ".stringsdict")):
-            if not table:
-                continue
-            with open(os.path.join(directory, base_name + suffix), "wb") as f:
-                f.write(plist(table))
+        for name in directories[language]:
+            directory = os.path.join(output_dir, name)
+            os.makedirs(directory, exist_ok=True)
+            for table, suffix in ((strings, ".strings"), (stringsdict, ".stringsdict")):
+                if not table:
+                    continue
+                with open(os.path.join(directory, base_name + suffix), "wb") as f:
+                    f.write(plist(table))
     return 0
 
 

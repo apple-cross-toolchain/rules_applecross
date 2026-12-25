@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>k00</key>
+	<string>D %@</string>
+	<key>k01</key>
+	<string>D Hi %1$@ and %2$lld</string>
+	<key>k02</key>
+	<string>D %@ %@</string>
+	<key>k03</key>
+	<string>D %2$@ %1$@</string>
+	<key>k04</key>
+	<string>D %%(who)@</string>
+	<key>k05</key>
+	<string>D %()@</string>
+	<key>k06</key>
+	<string>D %.2(p)f</string>
+	<key>k07</key>
+	<string>D %1$.2f</string>
+	<key>k08</key>
+	<string>D %-5d</string>
+	<key>k09</key>
+	<string>D %(p)y</string>
+	<key>k10</key>
+	<string>D %(who)</string>
+	<key>k11</key>
+	<string>D %(who) @</string>
+	<key>k12</key>
+	<string>D %((who))@</string>
+	<key>k13</key>
+	<string>D %01$(who)@</string>
+</dict>
+</plist>

@@ -820,7 +820,7 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     let phone_icons = iconset::DeviceIcons { files: vec![format!("{icon_name}60x60")], named: phone };
     let pad_icons = iconset::DeviceIcons { files: vec![format!("{icon_name}60x60"), format!("{icon_name}76x76")], named: pad };
 
-    let mut renditions = single_icon_renditions(&icon_name, &filename, &src, &variants, phone, pad, platform);
+    let mut renditions = single_icon_renditions(&icon_name, &filename, &src, &variants, phone, pad);
     if renditions.is_empty() {
         return Err("--target-device iphone and/or ipad is required".into());
     }
@@ -831,7 +831,7 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
         let Some(IconSource::Single(file, image, variants)) = app_icon_set(dir, true)? else {
             return Err(format!("{}: an alternate app icon other than a single-size one is not supported by this actool", dir.display()));
         };
-        renditions.extend(single_icon_renditions(alternate, &file, &image, &variants, phone, pad, platform));
+        renditions.extend(single_icon_renditions(alternate, &file, &image, &variants, phone, pad));
         images.facets.push(car::Facet {
             name: alternate.clone(),
             attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_ICON_IMAGE), (car::ATTR_IDENTIFIER, name_identifier(alternate))],
@@ -843,7 +843,7 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
 /// A single-size iOS app icon's renditions: per target idiom, the 1024 px
 /// image, the index of its sizes and its dark and tinted images.
 #[allow(clippy::too_many_arguments)]
-fn single_icon_renditions(icon_name: &str, filename: &str, src: &image::Rgba, variants: &[(u16, String, image::Rgba)], phone: bool, pad: bool, platform: &str) -> Vec<car::Rendition> {
+fn single_icon_renditions(icon_name: &str, filename: &str, src: &image::Rgba, variants: &[(u16, String, image::Rgba)], phone: bool, pad: bool) -> Vec<car::Rendition> {
     let bgra = src.to_bgra();
     // Assets.car: per idiom, the 1024 px image and the index of its sizes.
     let id = name_identifier(icon_name);

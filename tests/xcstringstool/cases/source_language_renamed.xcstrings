@@ -1,0 +1,24 @@
+{
+  "sourceLanguage": "kmr-TR",
+  "strings": {
+    "Open": {
+      "extractionState": "manual",
+      "localizations": {
+        "kmr-TR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open kmr-TR"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open ja"
+          }
+        }
+      }
+    },
+    "Close": {}
+  },
+  "version": "1.0"
+}
