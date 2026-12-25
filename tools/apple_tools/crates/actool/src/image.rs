@@ -366,7 +366,10 @@ pub fn cgbi_png(img: &Bgra) -> Vec<u8> {
     let parts = deflate_split(CGBI_ZLIB, &[&raw[..split], &raw[split..]]);
 
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    chunk(&mut out, b"CgBI", &0x5000_2006u32.to_be_bytes());
+    // Its alpha is to be read unless every pixel is opaque, as drawn (15
+    // icons).
+    let opaque = bgra.chunks_exact(4).all(|p| p[3] == 255);
+    chunk(&mut out, b"CgBI", &(if opaque { 0x5000_2006u32 } else { 0x5000_2002 }).to_be_bytes());
     chunk(&mut out, b"IHDR", &ihdr(w, h));
     chunk(&mut out, b"gAMA", &45455u32.to_be_bytes());
     chunk(&mut out, b"sRGB", &[0]);

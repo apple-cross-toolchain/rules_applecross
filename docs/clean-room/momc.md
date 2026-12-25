@@ -258,7 +258,11 @@ is a SHA-256 of:
 
 A single version's `VersionInfo.plist` is a binary property list of two
 CoreFoundation dictionaries, the hashes' and the checksums', each keyed by
-the version's name (a string of its own each time). The entities' table is
+the version's name: a string of its own each time, or one for both where the
+name is one Foundation holds in the reference itself: 8 to 11 characters of
+the 32 it has in five bits, 6 to 9 of the 64 in six, 4 to 7 of ASCII (77 names
+chosen for their lengths and characters; shorter ones are written twice). A
+name with other characters is refused: Xcode decomposes it. The entities' table is
 in the order of the `.mom`'s, filled again from it and copied twice (a table
 created from the last one's order each time): all 100 test models' orders,
 where filling once fits 98. A versioned model's tables share some names

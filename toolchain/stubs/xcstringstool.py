@@ -26,6 +26,9 @@ STRICT = not (os.environ.get("RULES_APPLECROSS_RELAX_XCSTRINGS") == "1"
 SPECIFIER = re.compile(r"%(?:(\d+)\$)?([-+0]*)(\d*)(?:\.(\d*))?(hh|h|ll|l|q|z|t|j|L)?([diouxXeEfFgGaADUO@scCSp])")
 NUMERIC = set("diouxXeEfFgGaADUO")
 SUBSTITUTION = re.compile(r"%(?:(\d+)\$)?#@([^@]*)@")
+# An argument's name in a specifier, `%(name)@` or `%1$(name)lld`: between
+# its position and all else, of anything but parentheses.
+NAMED = re.compile(r"(%(?:[1-9]\d*\$)?)\([^()]+\)(?=[-+0]*\d*(?:\.\d*)?(?:hh|h|ll|l|q|z|t|j|L)?[diouxXeEfFgGaADUO@scCSp])")
 PLURAL_CATEGORIES = ("zero", "one", "two", "few", "many", "other")
 
 
@@ -78,8 +81,29 @@ def specifiers(text):
             i += 1
 
 
+def unnamed(text):
+    """`text` without its specifiers' names, which Xcode leaves out of what
+    it writes (38 ways to write one)."""
+    pieces = []
+    i = last = 0
+    while True:
+        i = text.find("%", i)
+        if i < 0:
+            return "".join(pieces) + text[last:]
+        if text.startswith("%%", i):
+            i += 2
+            continue
+        m = NAMED.match(text, i)
+        if m:
+            pieces.append(text[last:i] + m.group(1))
+            i = last = m.end()
+        else:
+            i += 1
+
+
 def positional(text):
-    """`text` with each unpositioned specifier given its position."""
+    """`text` with each unpositioned specifier given its position: its place
+    among the unpositioned ones."""
     pieces = []
     i = last = 0
     index = 0
@@ -94,13 +118,27 @@ def positional(text):
         if not m:
             i += 1
             continue
-        index += 1
         if m.group(1) is None:
+            index += 1
             pieces.append(text[last:i + 1] + "{}$".format(index))
             last = i + 1
         i = m.end()
     pieces.append(text[last:])
     return "".join(pieces)
+
+
+def numeric_positions(text):
+    """(position, value type) of each numeric specifier in `text`. One
+    without a position has its place among those without, whatever the
+    others' (300 random plurals)."""
+    out = []
+    index = 0
+    for position, _, value_type, numeric in specifiers(text):
+        if position is None:
+            index += 1
+        if numeric:
+            out.append((position or index, value_type))
+    return out
 
 
 def string_unit(ctx, unit, language, key, *path):
@@ -114,7 +152,7 @@ def string_unit(ctx, unit, language, key, *path):
     extra = set(unit) - {"state", "value"}
     if extra:
         ctx.unestablished("A stringUnit with {}".format(", ".join(sorted(extra))), language, key, *path)
-    return unit["value"]
+    return unnamed(unit["value"])
 
 
 def plural_rule(ctx, forms, language, key, path, source_position=None):
@@ -131,19 +169,12 @@ def plural_rule(ctx, forms, language, key, path, source_position=None):
             raise Failure()
         values[category] = string_unit(ctx, form["stringUnit"], language, key, *path, "plural." + category)
     numeric = []  # (form, position, value type)
-    ambiguous = False
     for category, value in values.items():
-        found = [(p, t, n) for p, _, t, n in specifiers(value)]
-        positions = []
-        for index, (p, t, n) in enumerate(found, 1):
-            if n:
-                positions.append((p or index, t))
+        positions = numeric_positions(value)
         types = {t for _, t in positions}
         if len(types) > 1:
             ctx.error("Cannot infer format specifier for string group because more than one numerical specifier was found", language, key, *path)
             raise Failure()
-        if len(positions) > 1:
-            ambiguous = True
         numeric.extend(positions)
     if not numeric:
         ctx.error("Plural variation requires referencing the number in the string. To maintain grammatical correctness for strings that do not reference the number of items, use separate top-level strings for one and greater than one.", language, key, *path)
@@ -153,11 +184,11 @@ def plural_rule(ctx, forms, language, key, path, source_position=None):
         ctx.unestablished("A plural whose forms use different numeric specifiers", language, key, *path)
     value_type = numeric[0][1]
     positions = {p for p, _ in numeric}
-    if (ambiguous or len(positions) > 1) and source_position is not None:
+    if len(positions) > 1 and source_position is not None:
         position = source_position
-    elif ambiguous or len(positions) > 1:
+    elif len(positions) > 1:
         ctx.warning("Cannot reliably infer argument number for plural variation because %{} is used in multiple positions. Use an explicit substitution instead.".format(value_type), language, key, *path)
-        position = 1
+        position = min(positions)
     else:
         position = positions.pop()
     rule = {"NSStringFormatSpecTypeKey": "NSStringPluralRuleType", "NSStringFormatValueTypeKey": value_type}
@@ -179,11 +210,7 @@ def source_plural_position(localizations, source):
     for form in forms.values():
         if set(form) != {"stringUnit"}:
             return None
-        found = [(p or i, n) for i, (p, _, _, n) in enumerate(specifiers(form["stringUnit"].get("value", "")), 1)]
-        numeric = [p for p, n in found if n]
-        if len(numeric) > 1:
-            return None
-        positions.update(numeric)
+        positions.update(p for p, _ in numeric_positions(unnamed(form["stringUnit"].get("value", ""))))
     return positions.pop() if len(positions) == 1 else None
 
 
@@ -431,6 +458,14 @@ def compile_catalog(ctx, catalog):
                     ctx.unestablished("An empty localization", language, key)
             except Failure:
                 pass
+        # Whether Xcode falls back to a key, or because of a localization,
+        # with a named argument isn't established.
+        if keyed and any(text != unnamed(text) for text in [key] + [v for loc in localizations.values() for v in _values(loc)]) \
+                and languages != set(localizations):
+            try:
+                ctx.unestablished("Whether a string added by hand with a named argument falls back to its key", "", key)
+            except Failure:
+                continue
         if keyed and source not in localizations:
             tables(source)[0][key] = key
         # A string added by hand also falls back to its key in every language
@@ -480,8 +515,75 @@ def plist(value):
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def lproj(language):
-    return ("base" if language == "Base" else language) + ".lproj"
+# The languages Xcode's xcstringstool writes under another code: every code of
+# two and of three letters compiled, 18,278 of them, and these are the ones
+# whose directory is named otherwise.
+LANGUAGES = dict(pair.split(":") for pair in (
+    "Kmr:ku aar:aa abk:ab afr:af aju:jrb aka:ak alb:sq als:sq amh:am ara:ar arb:ar arg:an arm:hy "
+    "asm:as ava:av ave:ae aym:ay ayr:ay aze:az azj:az bak:ba bam:bm baq:eu bcc:bal bcl:bik bel:be "
+    "ben:bn bih:bh bis:bi bod:bo bos:bs bre:br bul:bg bur:my bxk:luy bxr:bua cat:ca ces:cs cha:ch "
+    "che:ce chi:zh chu:cu chv:cv cld:syr cmn:zh cor:kw cos:co cre:cr cym:cy cze:cs dan:da deu:de "
+    "dgo:doi dhd:mwr dik:din diq:zza div:dv dut:nl dzo:dz ekk:et ell:el emk:man eng:en epo:eo esk:ik "
+    "est:et eus:eu ewe:ee fao:fo fas:fa fat:ak fij:fj fin:fi fra:fr fre:fr fry:fy fuc:ff ful:ff "
+    "gaz:om gbo:grb geo:ka ger:de gla:gd gle:ga glg:gl glv:gv gno:gon gre:el grn:gn gug:gn guj:gu "
+    "gya:gba hat:ht hau:ha hbs:sr-Latn hdn:hai hea:hmn heb:he her:hz him:srx hin:hi hmo:ho hrv:hr "
+    "hun:hu hye:hy ibo:ig ice:is ido:io iii:ii ike:iu iku:iu ile:ie in:id ina:ia ind:id ipk:ik isl:is "
+    "ita:it iw:he jav:jv jaw:jv ji:yi jpn:ja jw:jv kal:kl kan:kn kas:ks kat:ka kau:kr kaz:kk khk:mn "
+    "khm:km kik:ki kin:rw kir:ky kmr:ku knc:kr kng:kg knn:kok kom:kv kon:kg kor:ko kpv:kv kua:kj "
+    "kur:ku lao:lo lat:la lav:lv lbk:bnc lim:li lin:ln lit:lt ltz:lb lub:lu lug:lg lvs:lv mac:mk "
+    "mal:ml mar:mr may:ms mhr:chm mkd:mk mlg:mg mlt:mt mol:mo mon:mn msa:ms mup:raj mya:my nau:na "
+    "nav:nv nbl:nr nde:nd ndo:ng nep:ne nld:nl nno:nn no:nb nob:nb nor:nb nya:ny oci:oc ojg:oj oji:oj "
+    "ori:or orm:om oss:os pan:pa pbu:ps per:fa pes:fa pli:pi plt:mg pnb:lah pol:pl por:pt pus:ps "
+    "que:qu qxp:qu rmy:rom roh:rm ron:ro rum:ro run:rn rus:ru sag:sg san:sa scc:sr scr:hr sin:si "
+    "slk:sk slo:sk slv:sl sme:se smo:sm sna:sn snd:sd som:so sot:st spa:es spy:kln sqi:sq src:sc "
+    "srd:sc srp:sr ssw:ss sun:su swa:sw swe:sv swh:sw tah:ty tam:ta tat:tt tel:te tgk:tg tgl:fil "
+    "tha:th tib:bo tir:ti tl:fil ton:to tsn:tn tso:ts ttq:tmh tuk:tk tur:tr tw:ak twi:ak uig:ug "
+    "ukr:uk umu:del urd:ur uzb:uz uzn:uz ven:ve vie:vi vol:vo wel:cy wln:wa wol:wo xho:xh xpe:kpe "
+    "xsl:den ydd:yi yid:yi yor:yo zai:zap zha:za zho:zh zsm:ms zul:zu zyb:za"
+).split())
+
+# The regions it writes under another code (every code of two letters, after
+# `en-`), and the scripts it leaves out for being the language's own (16
+# scripts with each of 184 languages, alone and before a region).
+REGIONS = {"CS": "RS", "TP": "TL", "UK": "GB", "YU": "RS"}
+SCRIPTS = {
+    "Arab": "ar fa ps",
+    "Armn": "hy",
+    "Beng": "as bn",
+    "Cyrl": "ab be bg kk ky mk mn ru sr tg uk",
+    "Deva": "hi mr ne sa",
+    "Geor": "ka",
+    "Grek": "el",
+    "Guru": "pa",
+    "Hebr": "he yi",
+    "Jpan": "ja",
+    "Latn":
+        "af ak ay az bm br bs ca cs cy da de ee en eo es et eu ff fi fil fo fr ga gd gl gn gv ha hr "
+        "hu id ig is it ki kl kw la lb lg ln lt lu lv mg ms mt nb nd nl nn ny om pl pt qu rm rn ro rw "
+        "se sg sk sl sn so sq sv sw tk tn to tr uz vi wo xh yo zu",
+    "Thai": "th",
+}
+
+
+def lproj(ctx, language):
+    """The directory of a language's strings, whose name Xcode brings to its
+    usual form (`kmr-TR` ku-TR, `pt-br` pt-BR, `sr-Cyrl-RS` sr-RS)."""
+    if language in ("Base", "base"):
+        return "base.lproj"
+    m = re.fullmatch(r"([A-Za-z]{2,3})(?:-([A-Za-z]{4}))?(?:([-_])([A-Za-z]{2}|[0-9]{3}))?", language)
+    if not m or (m.group(2) and m.group(3) == "_"):
+        ctx.unestablished("The directory of the language {}".format(language), language, "")
+        return language + ".lproj"
+    code, script, separator, region = m.groups()
+    code = LANGUAGES.get(code.lower(), code.lower())
+    script = script and script.title()
+    # What `hbs` is (`sr-Latn`) has a script of its own.
+    if "-" in code and (script or region):
+        ctx.unestablished("The directory of the language {}".format(language), language, "")
+    if code in SCRIPTS.get(script, "").split():
+        script = None
+    region = region and REGIONS.get(region.upper(), region.upper())
+    return code + ("-" + script if script else "") + ((separator + region) if region else "") + ".lproj"
 
 
 def _without_trailing_commas(text):
@@ -572,10 +674,18 @@ def compile_xcstrings(args):
         return 1
 
     base_name = os.path.splitext(os.path.basename(input_file))[0]
+    try:
+        directories = {language: lproj(ctx, language) for language in compiled}
+        for language, name in directories.items():
+            if sum(other.lower() == name.lower() for other in directories.values()) > 1:
+                ctx.unestablished("A language written to another's directory ({})".format(name), language, "")
+    except Failure:
+        print(ctx.errors[-1], file=sys.stderr)
+        return 1
     for language, (strings, stringsdict) in sorted(compiled.items()):
         # Every language with a localization gets its directory, even one
         # left empty, as Xcode's does.
-        directory = os.path.join(output_dir, lproj(language))
+        directory = os.path.join(output_dir, directories[language])
         os.makedirs(directory, exist_ok=True)
         for table, suffix in ((strings, ".strings"), (stringsdict, ".stringsdict")):
             if not table:

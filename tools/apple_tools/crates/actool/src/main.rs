@@ -849,11 +849,13 @@ fn single_icon_renditions(icon_name: &str, filename: &str, src: &image::Rgba, va
     let id = name_identifier(icon_name);
     // A grey image is stored as GA8, as its dark and tinted ones are (two
     // probes); its bundle PNGs are RGBA as any other's.
+    // Its MLEC version says whether it is opaque (15 icons).
+    let versions = car::MlecVersions::opacity(src.data.chunks_exact(4).all(|p| p[3] == 255));
     let image_csi = if src.is_gray() {
         let ga: Vec<u8> = src.premultiplied_bgra().chunks_exact(4).flat_map(|p| [p[0], p[3]]).collect();
-        car::icon_image_gray_csi(filename, 1024, 1024, 1, &ga, car::MlecVersions::for_platform(platform))
+        car::icon_image_gray_csi(filename, 1024, 1024, 1, &ga, versions)
     } else {
-        car::icon_image_csi(filename, 1024, 1024, 1, &bgra.data, car::MlecVersions::for_platform(platform))
+        car::icon_image_csi(filename, 1024, 1024, 1, &bgra.data, versions)
     };
     let multi_csi = car::multisized_csi(icon_name, &[(1024, 1024, 1)]);
     let rendition = |idiom: u16, part: u16, dim2: u16, csi: &Vec<u8>| car::Rendition {
