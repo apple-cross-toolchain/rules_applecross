@@ -40,9 +40,12 @@ with Xcode's output.
   `de`; every code of two and of three letters was compiled, and 272 are
   renamed), so four regions' (`UK` as `GB`), a script left out where it is
   the language's own (`sr-Cyrl-RS` as `sr-RS`, `zh-Hans` kept), and in
-  the usual case (`pt-br` as `pt-BR`; 272 renamed codes with each of 16
-  scripts, 9,125 names). `no` is `nb` alone, but keeps its name before most
-  scripts and regions: refused there. Any other shape of name is refused,
+  the usual case (`pt-br` as `pt-BR`; 674,000 names:
+  every code and region of two letters, and 223 languages with 40 scripts
+  and 23 regions). `no` is `nb` alone but not before most scripts and
+  regions, `sh` goes to `sr`, `hr` or itself by the region, and `CS` isn't
+  `RS` after `cs` and `sk`: refused. Any other shape of name is refused,
+  as is a script not among those 40 or with a language not among the 223,
   as are two languages that come to one directory.
 - The source language's directory is named as the catalog writes it
   (`kmr-TR`). Once a string is localized into it, the one it would have as

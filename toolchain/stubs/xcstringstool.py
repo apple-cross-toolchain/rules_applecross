@@ -538,26 +538,45 @@ LANGUAGES = dict(pair.split(":") for pair in (
 ).split())
 
 # The regions it writes under another code (every code of two letters, after
-# `en-`), and the scripts it leaves out for being the language's own (16
-# scripts with each of 184 languages, alone and before a region).
+# every language of two), and the scripts it leaves out for being the language's own (40
+# scripts with each of 223 languages, alone and before 23 regions).
 REGIONS = {"CS": "RS", "TP": "TL", "UK": "GB", "YU": "RS"}
 SCRIPTS = {
     "Arab": "ar fa ps",
     "Armn": "hy",
     "Beng": "as bn",
+    "Cher": "chr",
     "Cyrl": "ab be bg kk ky mk mn ru sr tg uk",
     "Deva": "hi kok mr ne sa",
+    "Ethi": "am ti",
     "Geor": "ka",
     "Grek": "el",
+    "Gujr": "gu",
     "Guru": "pa",
     "Hebr": "he yi",
     "Jpan": "ja",
+    "Khmr": "km",
+    "Knda": "kn",
+    "Laoo": "lo",
     "Latn":
         "af ak ay az bm br bs ca cs cy da de ee en eo es et eu ff fi fil fo fr ga gd gl gn gv ha hr "
-        "hu id ig is it ki kl kw la lb lg ln lt lu luy lv mg mo ms mt nb nd nl nn ny om pl pt qu rm rn ro rw "
-        "se sg sk sl sn so sq sv sw tk tn to tr uz vi wo xh yo zu",
+        "hu id ig is it ki kl kw la lb lg ln lt lu luy lv mg mo ms mt nb nd nl nn ny om pl pt qu rm "
+        "rn ro rw se sg shi sk sl sn so sq sv sw tk tn to tr uz vi wo xh yo zu",
+    "Mlym": "ml",
+    "Mymr": "my",
+    "Orya": "or",
+    "Sinh": "si",
+    "Taml": "ta",
+    "Telu": "te",
+    "Thaa": "dv",
     "Thai": "th",
+    "Tibt": "bo dz",
+    "Vaii": "vai",
+    "Yiii": "ii",
 }
+# The other languages tried with a script, and the other scripts.
+OTHER_LANGUAGES = "ckb cop got mni nqo sat yue zgh"
+OTHER_SCRIPTS = "Adlm Cans Hans Hant Hira Kore Mong Mtei Nkoo Olck Syrc Tfng"
 
 
 def canonical(language):
@@ -574,7 +593,14 @@ def canonical(language):
     if code.lower() == "no" and (script or (separator == "-" and region.isalpha() and region.upper() != "NO")):
         return None
     code = LANGUAGES.get(code.lower(), code.lower())
+    # `sh` is `sr`, `hr` or itself by its region, `sk-CS` sk-SK.
+    if code == "sh" and (script or region) or code in ("cs", "sk") and region and region.upper() == "CS":
+        return None
     script = script and script.title()
+    if script and not (script in SCRIPTS or script in OTHER_SCRIPTS.split()):
+        return None
+    if script and not (code in LANGUAGES.values() or code in OTHER_LANGUAGES.split() or any(code in own.split() for own in SCRIPTS.values())):
+        return None
     # What `hbs` is (`sr-Latn`) has a script of its own.
     if "-" in code and (script or region):
         return None
