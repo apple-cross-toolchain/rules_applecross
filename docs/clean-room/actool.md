@@ -1942,6 +1942,11 @@ AppKit's public `NSImage`, and with the same shapes in PDFs of ours drawn by Cor
 Of 24,000 new random SVGs, drawn once those rules were fixed, 21,970 are accepted and 3 of
 them have one pixel a level off, the known kind above.
 
+An untouched check: 3,000 new random SVGs, with colours, overlaps, several shapes and
+other canvas sizes, compiled by Xcode 27.2 once the rules were fixed, and compared once,
+byte for byte. Strict mode accepts 2,516 (178 with a warning) and refuses 484; none of
+those accepted differs.
+
 #### Opacity
 
 Sixteen of our own SVGs, all exact, and seven more with gradients in them:
