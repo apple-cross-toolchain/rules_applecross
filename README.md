@@ -299,8 +299,20 @@ everything remotely and can live with that.
 ## Byte-identical output
 
 The clean-room tools that bundle on Linux are strict by default: their
-output is byte-identical to Xcode's, or the build fails on the input, as
-tvOS app icons do for now (`docs/clean-room`). Each deviation from Xcode's
+output is Xcode's bytes, or comes with a warning that it may differ, or the
+build fails on the input, as tvOS app icons do for now (`docs/clean-room`).
+
+- **The warning** is for vector images and symbols of a few kinds this `actool`
+  draws nearly always as Xcode does. It names the file. Those that differ do so by
+  1/255 in a few edge pixels, as far as measured (a symbol's size or position by
+  its sixth digit). `--config=strict_actool_vector`
+  (`RULES_APPLECROSS_STRICT_ACTOOL_VECTOR=1`) makes it an error, for a build that
+  wants Xcode's bytes or nothing.
+- **One known exception** has no warning: about 1 in 1,700 bitmaps of PDF icons
+  differs by 1/255 in an edge pixel
+  ([docs/clean-room/actool.md](docs/clean-room/actool.md#vector-images)).
+
+Each deviation from Xcode's
 output can be accepted on its own, with an action environment variable that
 this repository's `.bazelrc` names as a config, so a project accepts just the
 ones it can live with. An app that only runs on iOS 26 and later, say, may
@@ -309,6 +321,7 @@ draw the icon from its layers:
 
 | Config | Variable (`=1`) | Accepts |
 | --- | --- | --- |
+| `strict_actool_vector` | `RULES_APPLECROSS_STRICT_ACTOOL_VECTOR` | less, not more: refuses the vector images and symbols that otherwise compile with a warning that they may differ from Xcode's |
 | `relax_actool_icon_composer` | `RULES_APPLECROSS_RELAX_ACTOOL_ICON_COMPOSER` | Icon Composer documents whose flattened images are this actool's (their layers are Xcode's) |
 | `relax_actool_tvos_radiosity` | `RULES_APPLECROSS_RELAX_ACTOOL_TVOS_RADIOSITY` | nothing any more: tvOS radiosity images are Xcode's byte for byte since 2026-12-07 (kept so existing configurations still parse) |
 | `relax_actool_vector` | `RULES_APPLECROSS_RELAX_ACTOOL_VECTOR` | vector images (PDF, SVG) and symbol sets holding more than this actool draws as CoreGraphics does (most gradients between colours, dashes and others), whose bitmaps are then its own drawing, and whose PDFs, where this actool can't write them as CoreGraphics does, are stored as they are |
@@ -338,6 +351,10 @@ example:
 build:relax_actool_icon_composer --action_env=RULES_APPLECROSS_RELAX_ACTOOL_ICON_COMPOSER=1
 build:ios26 --config=relax_actool_icon_composer
 ```
+
+`strict_actool_vector` has no effect together with `relax_actool_vector` or
+`relaxed`, which accept more than what it refuses. With `relax_actool_xcbuild`
+alone, a catalog it refuses goes to xcbuild's actool, as any other refused one.
 
 Info.plist's `BuildMachineOSBuild` records the Mac an app was built on, so
 it differs between Macs even with Xcode. On Linux it is the macOS SDK's build

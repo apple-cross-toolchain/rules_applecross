@@ -124,19 +124,36 @@ pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -
 /// each other, or nearly, taken in a way not certain
 /// (cgraster::twins_in_doubt).
 pub fn twins_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> bool {
-    use crate::cgraster::{polygons, twins_in_doubt, Element, Rule};
-    fn any(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32)) -> bool {
-        fills.iter().any(|f| {
-            if let Some(l) = &f.layer {
-                return any(&l.fills, scale, (w, h)) || l.mask.as_ref().is_some_and(|m| any(&m.fills, scale, (w, h)));
-            }
-            let doubt = |path: &[Element], even_odd: bool| twins_in_doubt(&polygons(&scaled(path, scale)), w as usize, h as usize, if even_odd { Rule::EvenOdd } else { Rule::NonZero });
-            doubt(&outline(f, scale).0, f.even_odd) || f.clip.as_ref().is_some_and(|c| doubt(&c.path, c.even_odd))
-        })
-    }
+    hangs(kind, data, points, scale, pixels, &crate::cgraster::twins_in_doubt)
+}
+
+/// Whether it has a pixel that hangs on a cut in doubt, where edges cross or
+/// touch at one place (cgraster::cuts_in_doubt).
+pub fn cuts_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> bool {
+    hangs(kind, data, points, scale, pixels, &crate::cgraster::cuts_in_doubt)
+}
+
+/// What tells of a shape, its canvas and rule, whether a pixel hangs on
+/// something not certain.
+type Doubt = dyn Fn(&[Vec<crate::cgraster::Point>], usize, usize, crate::cgraster::Rule) -> bool;
+
+/// Whether any shape of `fills` or clip they go through is in `doubt`.
+fn any_hangs(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32), doubt_of: &Doubt) -> bool {
+    use crate::cgraster::{polygons, Element, Rule};
+    fills.iter().any(|f| {
+        let doubt = |path: &[Element], even_odd: bool| doubt_of(&polygons(&scaled(path, scale)), w as usize, h as usize, if even_odd { Rule::EvenOdd } else { Rule::NonZero });
+        let clip = f.clip.as_ref().is_some_and(|c| doubt(&c.path, c.even_odd));
+        if let Some(l) = &f.layer {
+            return clip || any_hangs(&l.fills, scale, (w, h), doubt_of) || l.mask.as_ref().is_some_and(|m| any_hangs(&m.fills, scale, (w, h), doubt_of));
+        }
+        clip || doubt(&outline(f, scale).0, f.even_odd)
+    })
+}
+
+fn hangs(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), doubt: &Doubt) -> bool {
     match kind {
-        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any(&f, 1.0, pixels)),
-        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any(&f, scale, pixels)),
+        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any_hangs(&f, 1.0, pixels, doubt)),
+        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any_hangs(&f, scale, pixels, doubt)),
     }
 }
 
@@ -184,6 +201,8 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             let fills = crate::svgfills::fills(data, scale, points.1, glyph).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
             if let Some((fills, known)) = fills {
                 let (drawn, exact) = draw_fills(&fills, 1.0, clip, glyph, width as usize, height as usize);
+                // (A glyph with a cut in doubt isn't warned of, but refused.)
+                let exact = exact && !(glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt));
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
@@ -544,7 +563,7 @@ pub fn csi(name: &str, kind: Kind, data: &[u8]) -> (Vec<u8>, Option<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{draw_fills, twins_in_doubt, uneven_at_foot, Kind};
+    use super::{cuts_in_doubt, draw_fills, twins_in_doubt, uneven_at_foot, Kind};
 
     #[test]
     fn rectangles_uneven_at_the_foot() {
@@ -588,7 +607,7 @@ mod tests {
             let hex = |c: [u8; 4]| c.map(|b| format!("{b:02x}")).concat();
             let off: Vec<String> = ours.chunks_exact(4).zip(want.chunks_exact(4)).enumerate().map(|(i, (a, b))| (i, [a[0], a[1], a[2], a[3]], [b[2], b[1], b[0], b[3]])).filter(|(_, a, b)| a != b).map(|(i, a, b)| format!("{},{}:{}:{}", i % w, i / w, hex(a), hex(b))).collect();
             let points = (w as f64 / scale as f64, h as f64 / scale as f64);
-            if off.is_empty() || !sure || twins_in_doubt(Kind::Pdf, &pdf, points, scale as f64, (w as u32, h as u32)) {
+            if off.is_empty() || !sure || [twins_in_doubt, cuts_in_doubt].iter().any(|doubt| doubt(Kind::Pdf, &pdf, points, scale as f64, (w as u32, h as u32))) {
                 return None;
             }
             let sha = Sha256::digest(&pdf).iter().map(|b| format!("{b:02x}")).collect::<String>();

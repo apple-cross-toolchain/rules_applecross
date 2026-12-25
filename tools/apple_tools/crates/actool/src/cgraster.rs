@@ -42,10 +42,10 @@
 //! from: exact for 160,000 random triangles, polygons and rounded shapes, 1 of
 //! 180,000 polygons over the canvas' top and bottom wrong by a level, none of
 //! 6,000 curved ones there, and 8 of 160,000 strokes' outlines. A cut is in
-//! doubt where three edges or more all but meet; `coverage` then tries the
+//! doubt where three edges or more all but meet; `cuts_in_doubt` tries the
 //! drawing with and without it, and reports the shape if a pixel changes (1 in
-//! 200 random strokes, nearly all of them right). Strict mode refuses those,
-//! and warns where a pixel hangs on how two edges on or nearly on each other
+//! 200 random strokes, nearly all of them right). Strict mode warns of those,
+//! and where a pixel hangs on how two edges on or nearly on each other
 //! are taken (`twins_in_doubt`). Of 72,000 pages of polygons and boxes that go
 //! over the canvas' sides, or lie beside it, none is wrong, and none of 32,000
 //! of such polygons drawn through one another (`coverage_through`).
@@ -871,8 +871,8 @@ fn crossings(polys: &[Vec<Fixed>]) -> Cuts {
 
 /// The 8-bit coverage of `polys` filled by `rule` on a `w` x `h` canvas,
 /// rows bottom first, and whether it is of the kind measured exact (see the
-/// module's comment): a lone rectangle, or one with no pixel that hangs on a
-/// cut in doubt.
+/// module's comment). A pixel may still hang on a cut in doubt
+/// (`cuts_in_doubt`).
 pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Vec<u8>>, bool) {
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
@@ -890,19 +890,35 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
         .collect();
     let cuts = crossings(&polys);
     let (rows, _) = sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, Twins::Known, |_| true);
-    // A cut in doubt matters if a byte changes with it made or not made.
-    let sure = known
-        && cuts.doubtful.iter().all(|&y| {
-            let near = |row: usize| [floor_div(y - 1, UNIT), floor_div(y, UNIT)].contains(&(row as i64));
-            let made: Vec<i64> = cuts.ys.iter().copied().chain([y]).collect();
-            let left: Vec<i64> = cuts.ys.iter().copied().filter(|&v| v != y).collect();
-            let others: Vec<Swap> = cuts.swaps.iter().filter(|s| s.at != y).copied().collect();
-            [(made, &cuts.swaps), (left, &others)].iter().all(|(ys, swaps)| {
-                let (other, _) = sweep(&polys, w, h, rule, ys, swaps, Twins::Known, near);
-                (0..h).filter(|&row| near(row)).all(|row| other[row] == rows[row])
-            })
-        });
-    (rows, sure)
+    (rows, known)
+}
+
+/// Whether a pixel hangs on a cut in doubt: a byte changes with it made or not
+/// made. Which of the two CoreGraphics does there isn't certain, though it's
+/// nearly always what `coverage` has: of 5,456 shapes made to have edges cross
+/// or touch at one place, and such a pixel, 59 are a level off, none more.
+pub fn cuts_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
+    if sliver(polys) {
+        return false;
+    }
+    let (cut, _) = cut_to_rect(polys, w, h);
+    let polys = cut.as_deref().unwrap_or(polys);
+    if rect_fast(polys, w, h, None).is_some() {
+        return false;
+    }
+    let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
+    let cuts = crossings(&polys);
+    cuts.doubtful.iter().any(|&y| {
+        let near = |row: usize| [floor_div(y - 1, UNIT), floor_div(y, UNIT)].contains(&(row as i64));
+        let (rows, _) = sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, Twins::Known, near);
+        let made: Vec<i64> = cuts.ys.iter().copied().chain([y]).collect();
+        let left: Vec<i64> = cuts.ys.iter().copied().filter(|&v| v != y).collect();
+        let others: Vec<Swap> = cuts.swaps.iter().filter(|s| s.at != y).copied().collect();
+        [(made, &cuts.swaps), (left, &others)].iter().any(|(ys, swaps)| {
+            let (other, _) = sweep(&polys, w, h, rule, ys, swaps, Twins::Known, near);
+            (0..h).filter(|&row| near(row)).any(|row| other[row] != rows[row])
+        })
+    })
 }
 
 /// Whether CoreGraphics draws nothing of the path: at most 30/4096 of a pixel
@@ -1126,6 +1142,22 @@ mod tests {
 
     fn p(x: f64, y: f64) -> Point {
         Point { x, y }
+    }
+
+    /// A pixel that hangs on a vertex lying on another edge is in doubt (this
+    /// one of ours is a level off in CoreGraphics' drawing), but not the same
+    /// without the shape whose vertex it is, nor a plain one.
+    #[test]
+    fn edges_that_meet_at_one_place_are_in_doubt() {
+        let shape = |points: &[(f64, f64)]| points.iter().map(|&(x, y)| p(x, y)).collect::<Vec<_>>();
+        let whole = [
+            shape(&[(8.0, 6.0), (4.0, 11.0), (2.0, 7.0), (10.0, 2.0), (7.0, 14.0), (14.0, 12.0)]),
+            shape(&[(12.0, 9.0), (3.0, 7.0), (4.0, 8.0), (5.0, 4.0), (7.0, 15.0), (2.0, 5.0), (13.0, 4.0)]),
+            shape(&[(13.0, 3.0), (1.0, 10.0), (3.0, 9.0), (3.0, 1.0)]),
+        ];
+        assert!(cuts_in_doubt(&whole, 16, 16, Rule::NonZero));
+        assert!(!cuts_in_doubt(&whole[..1], 16, 16, Rule::NonZero));
+        assert!(!cuts_in_doubt(&whole[2..], 16, 16, Rule::NonZero));
     }
 
     #[test]
