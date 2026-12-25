@@ -367,6 +367,20 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>)
     Some(cy.iter().map(|&ay| cx.iter().map(|&ax| (ax * ay / 255) as u8).collect()).collect())
 }
 
+/// Whether a rectangle's sides are all within 1/128 of a pixel of a pixel's
+/// edge without all being on one, or what the canvas leaves of it is no
+/// thicker than that: CoreGraphics may then draw it as if it were on them (at
+/// 63/8192, but not always; `rect_fast` was right for each of 37,736 others).
+fn nearly_aligned(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    let bounds = |of: fn(&Point) -> f64, n: usize| {
+        let (lo, hi) = polys.iter().flatten().fold((f64::MAX, f64::MIN), |b, p| (b.0.min(of(p)), b.1.max(of(p))));
+        [lo, hi].map(|v| v.clamp(0.0, n as f64) * 8192.0)
+    };
+    let sides = [bounds(|p| p.x, w), bounds(|p| p.y, h)];
+    let off = sides.iter().flatten().map(|v| (v - (v / 8192.0).round() * 8192.0).abs()).fold(0.0, f64::max);
+    (off > 1.0 && off <= 64.0) || sides.iter().any(|[lo, hi]| hi > lo && hi - lo <= 64.0)
+}
+
 /// A path clipped to, as a gradient's shape is, inside a clip rectangle from
 /// the origin to `clip`, when CoreGraphics takes it for a rectangle: closed,
 /// of four corners (the first again at most) and exactly upright (2,500
@@ -427,7 +441,7 @@ pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (
         // rectangles a level off are of those.
         let beside = |v: f64, end: f64| end.fract() != 0.0 && v > end.floor() && v < end;
         let sure = !polys.iter().flatten().any(|p| beside(p.x, clip.0) || beside(p.y, clip.1));
-        return (r, sure);
+        return (r, sure && !nearly_aligned(polys, w, h));
     }
     let (mut rows, known) = coverage(polys, w, h, rule);
     for (y, row) in rows.iter_mut().enumerate() {
@@ -572,7 +586,7 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
         return (vec![vec![0; w]; h], true);
     }
     if let Some(r) = rect_fast(polys, w, h, None) {
-        return (r, true);
+        return (r, !nearly_aligned(polys, w, h));
     }
     // About 1 shape in 100 with a vertex beside the canvas, level with one of
     // its rows, is a level off somewhere; past its top or bottom doesn't matter.

@@ -428,7 +428,10 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
         Some(match source {
             Source::Colour([r, g, b], own) => {
                 let opacity = opacity * own * alone;
-                let colour = [*r, *g, *b, 255].map(|c| (c as f64 * opacity).round() as u8);
+                // In single precision, which decides halves (684 of them, each
+                // channel times each hundredth).
+                let alpha = opacity as f32 * 255.0;
+                let colour = [*r, *g, *b, 255].map(|c| (c as f32 / 255.0 * alpha).round() as u8);
                 Fill { path, even_odd, colour, gradient: None, layer: None }
             }
             Source::Url(id) => {

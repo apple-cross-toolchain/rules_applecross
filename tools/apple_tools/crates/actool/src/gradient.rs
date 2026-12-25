@@ -261,10 +261,15 @@ impl Gradient {
         // How the pattern's columns go along the row: by one; around one
         // centre, unrotated, 0, 1, 1, 2, 2 and so on; and in a row of one
         // colour 0, 1, 1, 2, then 1, 2, 2, 3 and so on by fours.
+        let mut settled = true;
         let pattern = match &self.circle {
             None if step == 0.0 => Pattern::Fours,
             Some(c) if c.focus == c.centre && c.back[3] == 0.0 => {
-                if (0..width).all(|x| c.place(corner.0 + x, height - 1 - y) > 1.0) {
+                // Beyond the circle as a line, not only at its pixels' middles
+                // (one row between the two); such a row is refused.
+                let beyond = (c.back[4] * (height as f64 - 0.5 - y as f64) + c.back[5] - c.centre.1).abs() > c.r;
+                settled = beyond == (0..width).all(|x| c.place(corner.0 + x, height - 1 - y) > 1.0);
+                if beyond {
                     Pattern::Fours
                 } else {
                     Pattern::Pairs
@@ -301,7 +306,7 @@ impl Gradient {
                 let (colour, colour_margin) = at(place);
                 let pixel = bytes(colour);
                 let near = colour.iter().any(|v| *v != 0.0 && *v != 255.0 && ((v + up) - (v + up).round()).abs() < colour_margin);
-                let sure = self.sized && !near && bytes(at(place - margin).0) == pixel && bytes(at(place + margin).0) == pixel;
+                let sure = self.sized && settled && !near && bytes(at(place - margin).0) == pixel && bytes(at(place + margin).0) == pixel;
                 (pixel, sure)
             })
             .collect()
