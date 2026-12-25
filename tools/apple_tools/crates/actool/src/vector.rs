@@ -78,6 +78,48 @@ pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (
     render_in(kind, data, points, scale, pixels, false)
 }
 
+/// Whether an image has a path of rectangles that touches its lower edge and
+/// also goes below it, or whose points on the edge aren't at one height (its
+/// last beside its first, say). Of 846 random images of rectangles 2 weren't
+/// Xcode's, both among the 16 such; the 92 with every point on the edge
+/// exactly on it, and none below, all were.
+pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -> bool {
+    use crate::cgraster::Element;
+    fn any(fills: &[crate::pdf::Fill], scale: f64) -> bool {
+        fills.iter().any(|f| {
+            if let Some((fills, _)) = &f.layer {
+                return any(fills, scale);
+            }
+            // The corners, each path apart; None at a curve.
+            let mut shapes: Vec<Vec<(f64, f64)>> = Vec::new();
+            for e in &f.path {
+                match *e {
+                    Element::Move(p) => shapes.push(vec![(p.x * scale, p.y * scale)]),
+                    Element::Line(p) => match shapes.last_mut() {
+                        Some(shape) => shape.push((p.x * scale, p.y * scale)),
+                        None => return false,
+                    },
+                    Element::Close => {}
+                    _ => return false,
+                }
+            }
+            shapes.retain(|s| s.len() > 1);
+            const NEAR: f64 = 1.0 / 64.0;
+            let upright = shapes.iter().all(|s| (0..s.len()).all(|i| {
+                let (a, b) = (s[i], s[(i + 1) % s.len()]);
+                (a.0 - b.0).abs() < NEAR || (a.1 - b.1).abs() < NEAR
+            }));
+            let heights = || shapes.iter().flatten().map(|p| p.1);
+            let foot: Vec<f64> = heights().filter(|y| y.abs() < NEAR).collect();
+            upright && foot.first().is_some_and(|first| foot.iter().any(|y| y != first) || heights().any(|y| y <= -NEAR))
+        })
+    }
+    match kind {
+        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any(&f, 1.0)),
+        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any(&f, scale)),
+    }
+}
+
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to
@@ -331,4 +373,26 @@ pub fn csi(name: &str, kind: Kind, data: &[u8]) -> (Vec<u8>, Option<String>) {
     tlv(&mut t, 0x3ec, &composition);
     tlv(&mut t, 0x3ee, &1u32.to_le_bytes());
     (data_csi(name, LAYOUT_VECTOR, 4, 0, 0, format, &t, &payload), error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{uneven_at_foot, Kind};
+
+    #[test]
+    fn rectangles_uneven_at_the_foot() {
+        let at = |d: &str| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="29" height="29" viewBox="0 0 29 29"><path d="{d}"/></svg>"#);
+            uneven_at_foot(Kind::Svg, svg.as_bytes(), (29.0, 29.0), 1.0)
+        };
+        // One goes on below the edge, one ends beside its start on it.
+        assert!(at("M6.5118 29h9.48v-8.89h-9.48v8.89zm3.85 3v2h4.11v-2h-4.11z"));
+        assert!(at("M4.7 29h8v-5.8177h-8v5.8177l0 0.00008z"));
+        // To the edge and no further, clear of it, and across it.
+        assert!(!at("M0 0h29v29h-29z"));
+        assert!(!at("M4 4h8v8h-8z"));
+        assert!(!at("M4 4h8v30h-8z"));
+        // Not rectangles.
+        assert!(!at("M4 29L12 29L9 31L8 32z"));
+    }
 }

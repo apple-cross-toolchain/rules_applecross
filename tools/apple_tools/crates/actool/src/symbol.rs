@@ -298,9 +298,9 @@ fn tied(v: f64) -> bool {
 }
 
 /// Whether a path is of upright rectangles alone, or all but upright ones, as
-/// CoreGraphics takes sides that lean by less than 1 in 4096 for upright. Where
-/// one draws its last side back to its start, a pixel at a corner or a side's
-/// pixels can be a level off Xcode's (18 of 138 compiles).
+/// CoreGraphics takes sides that lean by less than 1 in 4096 for upright. Of
+/// 1,465 accepted compiles of symbols with one, 13 had pixels a level off
+/// Xcode's, each with a point partway along an upright side.
 fn rectangles(d: &str) -> bool {
     use svgtypes::SimplePathSegment as S;
     let mut shapes: Vec<Vec<(f64, f64)>> = Vec::new();

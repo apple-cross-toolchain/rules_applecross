@@ -989,6 +989,8 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             out.renditions.push(Rendition { attrs: attrs_of(car::PART_IMAGE, None), csi: stored(&highest.1, kind, &data)? });
         }
         let one = files.iter().find(|f| f.0 == 1);
+        // The files warned of, once each.
+        let mut doubtful: Vec<&String> = Vec::new();
         for &scale in scales {
             if bitmaps.iter().any(|b| b.0 == scale) {
                 continue;
@@ -1009,6 +1011,11 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             let (image, exact) = crate::vector::render(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels).map_err(|e| format!("{}: {e}", path.display()))?;
             if !exact && !relax {
                 return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (opaque fills and, in SVGs, plain strokes, not past its sides); --config=relax_actool_vector accepts its own drawing", path.display()));
+            }
+            // Accepted without being sure of it.
+            if !relax && !doubtful.contains(&name) && crate::vector::uneven_at_foot(kind, &data, points, scale as f64 * drawn.0 / points.0) {
+                eprintln!("warning: {}: the image may differ from Xcode's in pixels of a rectangle on its lower edge, which its path also goes below or meets at uneven heights", path.display());
+                doubtful.push(name);
             }
             // The slice, where it is short of the bitmap: from its top-left
             // corner (y counting from the bottom).

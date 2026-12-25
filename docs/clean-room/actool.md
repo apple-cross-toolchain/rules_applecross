@@ -1379,8 +1379,8 @@ once the rules were fixed again, has all 1,205 accepted right: 762 strokes and
 443 fills, turned, mirrored and scaled, with capsules, round boxes drawn as
 paths and dots of `h.01` among them. Skewed strokes are nearly all refused.
 
-Symbols are drawn by the same rules, but have two gaps of their own, thin ones
-and ties ([Symbol sets](#symbol-sets)).
+Symbols are drawn by the same rules, but have two gaps of their own, some
+rectangles and ties ([Symbol sets](#symbol-sets)).
 
 Of 18 asset catalogs from real apps, 4 of them with vector images or symbols,
 all compile strictly: 17 to Xcode's bytes, and one to an order of its own of
@@ -1414,6 +1414,14 @@ the scan converter's:
 - strokes of a `rect` with a side that is all corners (5 of 15 turned ones
   differed, and 1 of 16 upright ones), and strokes with a line shorter than
   1/1000 of a pixel, which rounding may have left between two points.
+
+**Warned of, not refused:** a path of rectangles with a side on the view's lower
+edge that also goes below it, or whose points on the edge aren't all at one
+height, as a last point beside the first may not be. Of 846 accepted random
+images of rectangles written ten ways 2 weren't Xcode's, both of this kind, which
+16 of the 846 are; the 92 others with a side on that edge are right, a plain
+rectangle drawn to it among them. Strict mode prints one warning for each such
+file.
 
 How they are drawn:
 
@@ -1763,8 +1771,11 @@ symbols had such a number and one of them differed, 1 in 500 of all. The bitmaps
 are the same either way.
 
 **Rectangles are warned of.** In a symbol with a path of rectangles alone, a
-pixel at a corner, or those along a side, can be one step of 255 off Xcode's. Two
-causes are known:
+pixel at a corner, or those along a side, can be one step of 255 off Xcode's: in
+13 of 1,465 accepted compiles of the last set below. All 13 have a point partway
+along an upright side (13 of 55 lone rectangles written so; of 47 with one along
+level sides only, none), which makes the path no rectangle to CoreGraphics either; the rule
+for those isn't known. Two others are:
 
 - A path's own additions can leave the glyph's left side 1e-16 each way of the
   canvas' edge. Xcode doesn't draw such a rectangle as one, nor does this actool.
@@ -1772,14 +1783,17 @@ causes are known:
   matrix, `(unit · k) · x + left · k`. All 18 such bitmaps of 3,124 of random
   rectangles are Xcode's this way.
 - A path that draws its last side back to the start (`h30v-20.4h-30v20.4z`) can
-  end 1e-15 of a pixel off it. Xcode draws a rectangle, and this actool still
-  another shape: 18 of 138 accepted compiles written so are a level off.
+  end 1e-15 of a pixel off it. The two points are one where both round to the
+  same 1/4096 of a pixel, of those drawn, so after scaling; else the path is no
+  rectangle. The same goes for a corner given twice. CoreGraphics drew so each
+  of 270,714 rectangles with such a point in one place, and Xcode 27.2 all of 72
+  images with a last point 1e-7 to 1e-4 of a pixel off the first at 1x, 2x or 3x.
 
 These two are all strict mode compiles without being sure, as refusing them would
 refuse many symbols that are right. It prints one warning for each such symbol,
 naming it and what may differ.
 
-**Two untouched checks:** random symbols compiled by Xcode 27.2 for iOS and macOS
+**Three untouched checks:** random symbols compiled by Xcode 27.2 for iOS and macOS
 once the rules were fixed, and compared once, each set then used to find what was
 wrong in it.
 
@@ -1787,12 +1801,14 @@ wrong in it.
 |---|---|---|---|
 | 900, rectangles written seven ways, a third thin | 1,697 | 1 | 2 of 1,437 |
 | 900, rectangles' sides near pixels' edges | 1,628 | 18 | 33 of 1,658 |
+| 900, rectangles written ten ways, some of several | 1,465 | 13 | 71 of 1,347 |
 
 The one was a rectangle with three sides nearly on pixels' edges, refused since
-([vector images](#vector-images-bitmaps)); the 18 are the paths above that draw
-their last side. None of the 19 has a tie, and all 147 accepted compiles with one
-are right. The last column is this actool as it was, wrong of accepted: it
-refused glyphs under 1.1 points and knew neither rule for rectangles.
+([vector images](#vector-images-bitmaps)); the 18 were paths that draw their last
+side, right since; the 13 are those above. None of the 32 has a tie, and all 299
+accepted compiles with one are right. The last column is this actool as it was,
+wrong of accepted: it refused glyphs under 1.1 points and knew neither rule for
+rectangles.
 
 Refused, not established: a template whose guides are another distance
 apart, two glyphs of one weight and size, glyph elements other than paths
