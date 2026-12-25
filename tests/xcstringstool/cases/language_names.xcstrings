@@ -47,12 +47,6 @@
             "value": "pt-br"
           }
         },
-        "zh-hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "zh-hans"
-          }
-        },
         "ZH-Hant-hk": {
           "stringUnit": {
             "state": "translated",
@@ -63,12 +57,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "sr-Cyrl-RS"
-          }
-        },
-        "sr-Latn": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "sr-Latn"
           }
         },
         "uz-Latn": {
