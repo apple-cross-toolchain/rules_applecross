@@ -1175,6 +1175,11 @@ image, the 60 pt @3x image the iPhone XR's icon is made from, and the iPad
 bundle icon's; rules_apple's `app_icons_ios_with_bad_size`). Other idioms'
 are refused, as is a single-size icon's 1024 px image of another size.
 
+A colour set may share its name with an image set or a data set: both keep
+their renditions, and the name leads to the image or the data, whichever comes
+first (12 catalogs, `SD010`). An app that looks the image up by name finds it. Other
+kinds named alike are refused.
+
 Refused: vector images (SVG, PDF) with more in them than this actool is
 known to draw as Xcode does, unless relaxed ([Vector
 images](#vector-images)), other properties, and image sets on other
@@ -1337,41 +1342,73 @@ of packing, appearances and rendering intents beside PNG images:
 ### Exact PDFs
 
 Xcode doesn't store a vector set's PDF: it draws the page into a new one
-with CoreGraphics. `src/pdf.rs` replays a page of paths (`m l c v y h re`),
-fills, strokes, clips (`W W*`), colours (`g rg k`, their stroking forms
-and `cs sc` in Device spaces), line state (`w J j M d`), transforms
-(`cm q Q`) and constant alpha (`gs` with `ca` and `CA`), and writes what
-CoreGraphics writes for them; its doc comment lists the rules. Against
-Xcode 27.2, 495 pages compiled byte-identical: 180 random mixtures of all
-of these, 119 written for single rules, and 196 more (numbers near
-rounding thresholds, alpha changes, operand wrapping). The other 4 were
-values at a formatting threshold, which it refuses.
+with CoreGraphics. macOS does the same for a caller of its public API
+(`CGPDFContextCreate`, `CGContextDrawPDFPage`): its content, box and states
+were Xcode's for all 750 of our own pages compared, so the rules below are
+fitted to its output, and checked against Xcode's. `src/pdf.rs` replays a page
+of paths (`m l c v y h re`), fills, strokes, clips (`W W*`), colours (`g rg k`,
+their stroking forms and `cs sc` in Device and ICC spaces), line state (`w J j M
+d`, or an ExtGState's), transforms (`cm q Q`) and constant alpha (`gs` with `ca`
+and `CA`), and writes what CoreGraphics writes for them. On about 30,000 random
+pages of ours, crowded with the numbers that fall between two last digits, none
+differed; of 3,798 PDFs in 30 open-source apps 3,036 are stored byte for byte as
+Xcode's and 762 refused.
 
-- Numbers (961 probes): 0 under 1e-6; within 1e-6 of an integer, that
-  integer; from 1 up, 7 significant digits without trailing zeros; under
-  1, the fewest decimals, from the first significant digit's up to 8, at
-  which the value is within 1e-5 of a multiple of their unit, zeros kept
-  (`0.0999999999` is `0.10`), else 7 significant digits, zeros kept
-  (`0.6939910`). Values within 1% of a threshold are refused, as are
-  rounding ties.
-- The page's own numbers of up to eight significant digits are read as a whole
-  number times a power of ten (`42.083195` as 42083195 times 1e-6), longer ones as
-  the nearest double. The two can lie on either side of a tie: of 1,200 numbers
-  half a last digit off, 346 were written otherwise than this actool had them, and
-  all 2,400 of 8 to 26 digits are right with this rule.
-- Marked content is dropped, as are the ExtGState entries with no effect
-  here (`op false`, `SA`, `AIS`, `BM /Normal`, `SMask /None`). The overprint
-  mode (`OPM`) is written last, in an ExtGState of its own.
-- RGB and grey are written in ICC spaces, the Mac's sRGB and Generic Gray
-  Gamma 2.2 profiles, which the SDK archive carries
+- **Numbers written** (160,000 numbers): 0 under 1e-6; within 1e-6 of an
+  integer, that integer; from 1 up, 7 significant digits without trailing
+  zeros; under 1, the fewest decimals, from the first significant digit's up to
+  9, at which the value is within 1e-5 of a whole number of their unit, zeros
+  kept (`0.0999999999` is `0.10`), else 7 significant digits, zeros kept
+  (`0.6939910`). A tie goes by the double's exact value, then to the even digit.
+  1e8 and more is refused.
+- **Numbers read:** one of up to eight digits, zeros after the point counted,
+  that a space or the end of a line follows is a whole number times a power of ten
+  (`42.083195` is 42083195 times 1e-6); any other is the nearest double, so before
+  a tab, a `]`, a `%` or a `/` too (3,000 numbers for each). The two can lie on
+  either side of a tie. The media box is read the same way.
+- **Matrices and points** are multiplied in a set order, which shows in the
+  last digit of such numbers: `x' = fma(a, x, c·y) + e`. A lone rectangle keeps
+  a corner and two sides: the sides are scaled by themselves, not taken between
+  corners. So does the first of a path; the others are taken by their corners.
+  A stroke's path goes under the transform and back by its inverse
+  (`CGAffineTransformInvert`'s); a clip's goes back and under it once more; `v`
+  starts from the current point solved back. A transform that flattens is
+  refused.
+- **States:** a colour space chosen by `cs` alone is painted opaque, whatever
+  `ca` said, until a colour or an alpha is set. Whether strokes are adjusted (`SA`)
+  is written once a stroke has it. `ri` is written where it changes, an unknown
+  intent as the default. A colour's components are clamped to 0 to 1. An empty dash
+  is `[] 0 d`. The overprint mode (`OPM`) is written last. Marked content, `i`
+  and the ExtGState entries with no effect here (`op false`, `AIS`, `BM /Normal`,
+  `SMask /None`) are dropped.
+- **Clips:** one made again after a restore is written again, though equal.
+  Rectangles apart leave an empty one, `0 0 0 0 re`.
+- **Moves:** the last of several counts; a `re` takes the place of one before it,
+  but is then written as lines.
+- **A long stroke:** one subpath of lines alone, of more than 256 points, is
+  stroked 127 lines at a time.
+- **Colour spaces:** RGB and grey are written in ICC spaces, the Mac's sRGB and
+  Generic Gray Gamma 2.2 profiles, which the SDK archive carries
   (`usr/share/colorsync`, from `tools/package-sdks.sh` on the Mac that
   packages it); without them the PDF is stored as it is. CMYK stays
-  DeviceCMYK.
+  DeviceCMYK. An ICC-based space keeps its own profile where that has no ID
+  (bytes 84 to 99). The common sRGB of 1998 and the Generic Gray are written as
+  the Mac's; the ICC's sRGB2014 is kept, with its ID (its
+  colours draw as sRGB's, but not under the absolute intent, so only the default
+  one is drawn); Display P3 is written
+  without one. Another profile with an ID is refused: CoreGraphics keeps a right
+  one and drops a wrong one. `DefaultRGB` and `DefaultGray` take the place of
+  the Device spaces.
+- **The file's ID** is kept where it is two strings of 16 bytes and the file has
+  an Info, though an empty one; zeros are written otherwise. Only the last trailer
+  counts (234 files of ours; 2,800 of the apps' have shorter ones).
+- **The Info** keeps the producer and the creation date, in UTC, written as the
+  modification date too. An offset without its last `'`, as Cairo writes it,
+  doesn't count; a modification date alone is dropped.
 - Streams are zlib at level 1 (memLevel 8), as this actool's PNGs are.
-- Refused (stored as it is): text, images, shadings, patterns, other
-  colour spaces (ICC-based ones included), soft masks and blend modes, a
-  page not at the origin or with a crop box, rotation or user unit of its
-  own, and more than one page.
+- Refused (stored as it is): text, images, shadings, patterns, form groups,
+  soft masks and blend modes, a page not at the origin or with a crop box,
+  rotation or user unit of its own, and more than one page.
 - A closed path of four lines, with or without a fifth back to its start, is
   written as `x y w h re` when it is exactly an upright rectangle, begun at any
   corner either way round, under any upright transform, mirrored or not. So is a
