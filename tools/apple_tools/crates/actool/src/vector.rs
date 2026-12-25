@@ -120,6 +120,37 @@ pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -
     }
 }
 
+/// Whether an image drawn as `render` does has a pixel that hangs on edges on
+/// each other, or nearly, taken in a way not certain
+/// (cgraster::twins_in_doubt).
+pub fn twins_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> bool {
+    use crate::cgraster::{polygons, twins_in_doubt, Element, Point, Rule};
+    fn any(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32)) -> bool {
+        let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
+        fills.iter().any(|f| {
+            if let Some((fills, _)) = &f.layer {
+                return any(fills, scale, (w, h));
+            }
+            let path: Vec<Element> = f
+                .path
+                .iter()
+                .map(|e| match *e {
+                    Element::Move(p) => Element::Move(px(p)),
+                    Element::Line(p) => Element::Line(px(p)),
+                    Element::Cubic(a, b, c) => Element::Cubic(px(a), px(b), px(c)),
+                    Element::Quadratic(a, b) => Element::Quadratic(px(a), px(b)),
+                    Element::Close => Element::Close,
+                })
+                .collect();
+            twins_in_doubt(&polygons(&path), w as usize, h as usize, if f.even_odd { Rule::EvenOdd } else { Rule::NonZero })
+        })
+    }
+    match kind {
+        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any(&f, 1.0, pixels)),
+        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any(&f, scale, pixels)),
+    }
+}
+
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to

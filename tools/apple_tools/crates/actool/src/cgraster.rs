@@ -31,6 +31,9 @@
 //!   1/4096 px², unless the closing edge tops out in the same pixel. Then the
 //!   box between their tops is exact, and nothing (not less) if rounding put
 //!   them the wrong way round, over as many pixels as that spans. Alpha is floor(256 · area), at most 255.
+//! - Edges that start at one point and have the same stepped slope count as one
+//!   edge with the sum of their windings (`Twins` has when not), as an outline
+//!   that turns straight back has them, or two that share a side.
 //! - A lone axis-aligned rectangle takes a path of its own (`rect_fast`).
 //! - Cubics are halved at t = 1/2 until the largest second difference of
 //!   their control points, per coordinate, is at most 1/15 of a pixel (`FLAT`).
@@ -43,7 +46,8 @@
 //! drawing with and without it, and reports the shape if a pixel changes (1 in
 //! 200 random strokes, nearly all of them right). It reports too a vertex
 //! beside the canvas level with one of its rows: about 1 such shape in 100 is
-//! wrong. Strict mode refuses both.
+//! wrong. Strict mode refuses both, and warns where a pixel hangs on how two
+//! edges on or nearly on each other are taken (`twins_in_doubt`).
 
 use std::collections::HashMap;
 
@@ -392,6 +396,71 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(f64, f64)>)
     Some(cy.iter().map(|&ay| cx.iter().map(|&ax| (ax * ay / 255) as u8).collect()).collect())
 }
 
+/// The rectangle a shape is once the canvas has cut it, if it is one that isn't
+/// already: CoreGraphics takes `rect_fast` for it too, but not where the
+/// outline goes over the top's or bottom's height beside the canvas (14,000
+/// shapes past each side of a canvas). And whether that is in doubt: where a
+/// side leans within a unit of what still counts as upright, or a level one by
+/// less than a unit (28 of 6,000 made to come near those were a level off).
+fn cut_to_rect(polys: &[Vec<Point>], w: usize, h: usize) -> (Option<Vec<Vec<Point>>>, bool) {
+    let Some(rect) = cut_to_corners(polys, w, h) else { return (None, false) };
+    let doubt = (0..4).any(|i| {
+        let (a, b) = (rect[i], rect[(i + 1) % 4]);
+        let (dx, dy) = ((a.x - b.x).abs() * UNIT as f64, (a.y - b.y).abs() * UNIT as f64);
+        if dy > dx { dx > 0.01 && (dx * UNIT as f64 - dy).abs() <= 1.5 * UNIT as f64 } else { dy > 0.01 && dy < 1.5 }
+    });
+    let rect = vec![rect];
+    (rect_fast(&rect, w, h, None).map(|_| rect), doubt)
+}
+
+/// The corners of a shape cut to four by the canvas, two of its sides level.
+fn cut_to_corners(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Point>> {
+    let inside = |p: &Point| (0.0..=w as f64).contains(&p.x) && (0.0..=h as f64).contains(&p.y);
+    if polys.iter().flatten().all(inside) {
+        return None;
+    }
+    let over = |a: &Point, b: &Point| {
+        [0.0, h as f64].iter().any(|&y| {
+            let x = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y);
+            a.y.min(b.y) < y && y < a.y.max(b.y) && (x < 0.0 || x > w as f64)
+        })
+    };
+    if polys.iter().any(|p| (0..p.len()).any(|i| over(&p[i], &p[(i + 1) % p.len()]))) {
+        return None;
+    }
+    let mut cut = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| p.iter().any(|q| q.0 != p[0].0) && p.iter().any(|q| q.1 != p[0].1));
+    let (rect, None) = (cut.next()?, cut.next()) else { return None };
+    // A corner's own place, finer than the units it was cut in: a vertex or
+    // where an edge meets a side of the canvas.
+    let own = |v: &Fixed| {
+        let mut places = Vec::new();
+        for p in polys {
+            for i in 0..p.len() {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                let at = |t: f64| Point { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+                places.push(a);
+                places.extend([0.0, h as f64].map(|y| Point { y, ..at((y - a.y) / (b.y - a.y)) }));
+                places.extend([0.0, w as f64].map(|x| Point { x, ..at((x - a.x) / (b.x - a.x)) }));
+            }
+        }
+        let off = |p: &Point| (p.x * UNIT as f64 - v.0 as f64).abs().max((p.y * UNIT as f64 - v.1 as f64).abs());
+        places.into_iter().filter(|p| p.x.is_finite() && p.y.is_finite()).min_by(|a, b| off(a).total_cmp(&off(b))).filter(|p| off(p) < 2.0)
+    };
+    let n = rect.len();
+    let along = |i: usize| rect[(i + n - 1) % n].1 == rect[i].1 && rect[i].1 == rect[(i + 1) % n].1;
+    let corners: Vec<Fixed> = (0..n).filter(|&i| !along(i)).map(|i| rect[i]).collect();
+    if corners.len() != 4 {
+        return None;
+    }
+    // Whether its sides are upright enough is `rect_fast`'s to say, but one
+    // that leans isn't taken past the left or right (it was in none of 1,460).
+    let level = (0..4).filter(|&i| corners[i].1 == corners[(i + 1) % 4].1).count();
+    if level != 2 {
+        return None;
+    }
+    corners.iter().map(own).collect()
+}
+
 /// Whether a rectangle's sides are all within 1/128 of a pixel of a pixel's
 /// edge without all being on one, or what the canvas leaves of it is no
 /// thicker than that: CoreGraphics may then draw it as if it were on them (at
@@ -420,6 +489,28 @@ fn nearly_aligned(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
         upright.then_some(if next.y > start.y { high } else { low })
     });
     near(&[left, right, low, high]) || end.is_some_and(|end| near(&[left, right, end])) || sides.iter().any(|[lo, hi]| hi > lo && hi - lo <= 64.0)
+}
+
+/// Whether an outline of upright and level sides alone, of any number of
+/// corners, is that near pixels' edges (`nearly_aligned`): CoreGraphics may
+/// draw it too as if it were on them.
+fn nearly_aligned_outline(p: &[Point], w: usize, h: usize) -> bool {
+    let n = p.len();
+    if n < 4 || !(0..n).all(|i| p[i].x == p[(i + 1) % n].x || p[i].y == p[(i + 1) % n].y) {
+        return false;
+    }
+    let off = |v: f64, n: usize| {
+        let v = v.clamp(0.0, n as f64) * 8192.0;
+        (v - (v / 8192.0).round() * 8192.0).abs()
+    };
+    let start = p[0];
+    let upright = p.iter().find(|q| !same_place(q, &start)).is_some_and(|q| (q.y - start.y).abs() > (q.x - start.x).abs());
+    let near = |sides: &mut dyn Iterator<Item = f64>| {
+        let most = sides.fold(0.0, f64::max);
+        most > 1.0 && most <= 64.0
+    };
+    let xs = || p.iter().map(|q| off(q.x, w));
+    near(&mut xs().chain(p.iter().map(|q| off(q.y, h)))) || upright && near(&mut xs().chain(p.iter().filter(|q| q.y != start.y).map(|q| off(q.y, h))))
 }
 
 /// A path clipped to, as a gradient's shape is, inside a clip rectangle from
@@ -477,6 +568,8 @@ pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
     }
+    let (cut, doubt) = cut_to_rect(polys, w, h);
+    let polys = cut.as_deref().unwrap_or(polys);
     if let Some(r) = rect_fast(polys, w, h, Some(clip)) {
         // Not sure where a side is in the pixel the clip ends inside: the
         // rectangles a level off are of those. A glyph's outer sides are on
@@ -484,7 +577,7 @@ pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (
         let on = if own { 1.0 / 512.0 } else { 0.0 };
         let beside = |v: f64, end: f64| end.fract() != 0.0 && v > end.floor() && v < end - on;
         let sure = !polys.iter().flatten().any(|p| beside(p.x, clip.0) || beside(p.y, clip.1));
-        return (r, sure && !nearly_aligned(polys, w, h));
+        return (r, sure && !doubt && !nearly_aligned(polys, w, h));
     }
     let (mut rows, known) = coverage(polys, w, h, rule);
     for (y, row) in rows.iter_mut().enumerate() {
@@ -628,20 +721,22 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
     }
+    let (cut, doubt) = cut_to_rect(polys, w, h);
+    let polys = cut.as_deref().unwrap_or(polys);
     if let Some(r) = rect_fast(polys, w, h, None) {
-        return (r, !nearly_aligned(polys, w, h));
+        return (r, !doubt && !nearly_aligned(polys, w, h));
     }
     // About 1 shape in 100 with a vertex beside the canvas, level with one of
     // its rows, is a level off somewhere; past its top or bottom doesn't matter.
     let beside = |p: &Point| (fixed(p.x) < 0 || fixed(p.x) > w as i64 * UNIT) && p.y >= 0.0 && p.y <= h as f64;
-    let known = !polys.iter().flatten().any(beside);
+    let known = !doubt && !polys.iter().flatten().any(beside) && !polys.iter().any(|p| nearly_aligned_outline(p, w, h));
     let polys: Vec<Vec<Fixed>> = polys
         .iter()
         .map(|p| clip(p, w as f64, h as f64))
         .filter(|p| !p.is_empty())
         .collect();
     let cuts = crossings(&polys);
-    let rows = sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, |_| true);
+    let (rows, _) = sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, Twins::Known, |_| true);
     // A cut in doubt matters if a byte changes with it made or not made.
     let sure = known
         && cuts.doubtful.iter().all(|&y| {
@@ -650,7 +745,7 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
             let left: Vec<i64> = cuts.ys.iter().copied().filter(|&v| v != y).collect();
             let others: Vec<Swap> = cuts.swaps.iter().filter(|s| s.at != y).copied().collect();
             [(made, &cuts.swaps), (left, &others)].iter().all(|(ys, swaps)| {
-                let other = sweep(&polys, w, h, rule, ys, swaps, near);
+                let (other, _) = sweep(&polys, w, h, rule, ys, swaps, Twins::Known, near);
                 (0..h).filter(|&row| near(row)).all(|row| other[row] == rows[row])
             })
         });
@@ -667,8 +762,40 @@ fn sliver(polys: &[Vec<Point>]) -> bool {
     extent(|p| p.x) <= 30 || extent(|p| p.y) <= 30
 }
 
-/// The coverage of the rows `wanted`, cut at the vertices and at `cuts`.
-fn sweep(polys: &[Vec<Fixed>], w: usize, h: usize, rule: Rule, cuts: &[i64], swaps: &[Swap], wanted: impl Fn(usize) -> bool) -> Vec<Vec<u8>> {
+/// Whether a pixel hangs on two edges on each other, or nearly, where which
+/// way CoreGraphics takes them (`Twins`) isn't certain. Of 72,000 shapes drawn
+/// from such a pair 221 are a level off somewhere, and one drawn from none
+/// can't be for this.
+pub fn twins_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
+    let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
+    let cuts = crossings(&polys);
+    let drawn = |twins| sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, twins, |_| true);
+    let (rows, unsure) = drawn(Twins::Known);
+    unsure && [Twins::Near, Twins::Otherwise].into_iter().any(|t| drawn(t).0 != rows)
+}
+
+/// How edges on each other bound a span. CoreGraphics takes two from one point
+/// at one stepped slope as one edge with the sum of their windings (14,400
+/// shapes with the two next to each other in the path, none a level off).
+/// Where others from that point are read between them, it does when the first
+/// of those has them on its right or on it, and mostly doesn't when it has them
+/// on its left (1,300 shapes that tell; 1 in 6 are otherwise).
+#[derive(Clone, Copy, PartialEq)]
+enum Twins {
+    Known,
+    /// As one too when they are within 2/4096 of a pixel along the band.
+    Near,
+    /// The other way round where others come between them.
+    Otherwise,
+}
+
+/// The coverage of the rows `wanted`, cut at the vertices and at `cuts`, and
+/// whether `Twins`' other ways to take a pair may differ.
+#[allow(clippy::too_many_arguments)]
+fn sweep(polys: &[Vec<Fixed>], w: usize, h: usize, rule: Rule, cuts: &[i64], swaps: &[Swap], twins: Twins, wanted: impl Fn(usize) -> bool) -> (Vec<Vec<u8>>, bool) {
+    let mut unsure = false;
+    // The order edges are read in: the last block of them first (`block`).
+    let read = |i: usize| (std::cmp::Reverse(block(i)), i);
     let mut breaks: Vec<i64> = polys.iter().flatten().map(|p| p.1).collect();
     breaks.extend(cuts);
     breaks.sort_unstable();
@@ -731,14 +858,46 @@ fn sweep(polys: &[Vec<Fixed>], w: usize, h: usize, rule: Rule, cuts: &[i64], swa
             // The open span: the pixel its edge tops out in, its height in
             // the row and its top x.
             let mut span: Option<(usize, f64, f64)> = None;
+            // On one place, the last read first.
+            for on_one_place in active.chunk_by_mut(|a, b| a.0 == b.0) {
+                on_one_place.sort_by_key(|a| std::cmp::Reverse(read(a.1)));
+            }
+            // The edges with their windings, those that count as one as the
+            // first of them.
+            let mut bounds: Vec<(usize, i32)> = Vec::new();
+            let mut last = None;
             for &(_, i) in &active {
                 let e = &edges[i];
+                let one = last.replace(i).is_some_and(|j: usize| {
+                    let l = &edges[j];
+                    if l.bottom == e.bottom && l.slope == e.slope {
+                        let ends = (read(i).min(read(j)), read(i).max(read(j)));
+                        let between = (0..edges.len()).filter(|&b| edges[b].bottom == e.bottom && ends.0 < read(b) && read(b) < ends.1).min_by_key(|&b| read(b)).map(|b| &edges[b]);
+                        unsure |= between.is_some();
+                        return between.is_none_or(|b| (b.slope <= e.slope) != (twins == Twins::Otherwise));
+                    }
+                    let x = |e: &Edge, y: f64| e.bottom.0 + e.slope * (y - e.bottom.1);
+                    let near = [v0, v1].iter().all(|&y| (x(l, y) - x(e, y)).abs() <= 2.0 / u);
+                    unsure |= near;
+                    near && twins == Twins::Near
+                });
+                match bounds.last_mut() {
+                    Some(b) if one => b.1 += e.dir,
+                    _ => bounds.push((i, e.dir)),
+                }
+            }
+            for (i, dir) in bounds {
+                let e = &edges[i];
                 let before = winding;
-                winding += e.dir;
+                winding += dir;
+                if dir == 0 {
+                    continue;
+                }
                 let opens = match rule {
                     Rule::NonZero if before == 0 && winding != 0 => true,
                     Rule::NonZero if before != 0 && winding == 0 => false,
                     Rule::NonZero => continue,
+                    Rule::EvenOdd if dir % 2 == 0 => continue,
                     Rule::EvenOdd => before % 2 == 0,
                 };
                 let in_band = |r: i64, m: f64| r == y as i64 && v0 <= m && m < v1;
@@ -804,7 +963,8 @@ fn sweep(polys: &[Vec<Fixed>], w: usize, h: usize, rule: Rule, cuts: &[i64], swa
             }
         }
     }
-    acc.into_iter().map(|r| r.into_iter().map(|v| ((v.clamp(0.0, 1.0) * 256.0 + 1e-9).floor() as i64).min(255) as u8).collect()).collect()
+    let rows = acc.into_iter().map(|r| r.into_iter().map(|v| ((v.clamp(0.0, 1.0) * 256.0 + 1e-9).floor() as i64).min(255) as u8).collect()).collect();
+    (rows, unsure)
 }
 
 #[cfg(test)]
@@ -820,6 +980,39 @@ mod tests {
         let path = [Element::Move(p(1.0, 1.0)), Element::Line(p(3.0, 1.0)), Element::Line(p(3.0, 3.0)), Element::Line(p(1.0, 3.0)), Element::Close];
         let (cov, _) = coverage(&polygons(&path), 4, 4, Rule::NonZero);
         assert_eq!(cov, vec![vec![0, 0, 0, 0], vec![0, 255, 255, 0], vec![0, 255, 255, 0], vec![0, 0, 0, 0]]);
+    }
+
+    /// Two edges on each other, there and back, count as none (as
+    /// CoreGraphics' own drawing of these has it; each on its own is a level
+    /// off).
+    #[test]
+    fn edges_on_each_other_are_one() {
+        let at = |ps: &[(i32, i32)]| ps.iter().map(|&(x, y)| p(f64::from(x) / 4096.0 + 1.0, f64::from(y) / 4096.0 + 2.0)).collect::<Vec<_>>();
+        let one = at(&[(4545, 3574), (-4096, 2305), (-4096, 12), (1596, -5089)]);
+        let other = at(&[(1596, -5089), (5493, -4159), (-4384, -1814), (4545, 3574)]);
+        let (rows, _) = coverage(&[one, other], 4, 4, Rule::NonZero);
+        assert_eq!(rows, vec![vec![0, 34, 4, 0], vec![55, 45, 2, 0], vec![154, 71, 0, 0], vec![0, 0, 0, 0]]);
+    }
+
+    /// An outline of upright and level sides near pixels' edges, as a
+    /// rectangle's (a T of 24 points drawn at 24.004 has all of its sides so).
+    #[test]
+    fn outlines_near_pixel_edges_are_in_doubt() {
+        let t = |d: f64| [(1.0, 1.0), (4.0 + d, 1.0), (4.0 + d, 2.0), (3.0, 2.0), (3.0, 5.0 + d), (2.0, 5.0 + d), (2.0, 2.0), (1.0, 2.0)].map(|(x, y)| p(x, y));
+        assert!(coverage(&[t(0.0).to_vec()], 8, 8, Rule::NonZero).1);
+        assert!(!coverage(&[t(0.004).to_vec()], 8, 8, Rule::NonZero).1);
+        assert!(coverage(&[t(0.02).to_vec()], 8, 8, Rule::NonZero).1);
+    }
+
+    /// A shape the canvas' top cuts to a rectangle is drawn as one (63, where
+    /// its exact area is 64/256), as is one its left side does.
+    #[test]
+    fn cut_to_a_rectangle() {
+        let stem = vec![p(0.0, 5.0), p(1.0, 3.0), p(1.0, 1.0), p(2.25, 1.0), p(2.25, 3.0), p(4.0, 5.0)];
+        assert_eq!(coverage(&[stem.clone()], 4, 3, Rule::NonZero).0, vec![vec![0; 4], vec![0, 255, 63, 0], vec![0, 255, 63, 0]]);
+        assert_eq!(coverage(&[stem.clone()], 4, 4, Rule::NonZero).0[1], vec![0, 255, 64, 0]);
+        let house = vec![p(-1.0, 1.0), p(2.25, 1.0), p(2.25, 3.0), p(-1.0, 3.0), p(-2.0, 2.0)];
+        assert_eq!(coverage(&[house], 4, 3, Rule::NonZero).0[1], vec![255, 255, 63, 0]);
     }
 
     /// Three sides near pixels' edges are enough where the path starts up or

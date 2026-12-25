@@ -166,6 +166,8 @@ enum Segment {
     Curve([f64; 6]),
     Close,
     Rect(f64, f64, f64, f64),
+    /// A rectangle that stays one however its CTM mirrors it (`boxed`).
+    Box(f64, f64, f64, f64),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -245,6 +247,18 @@ fn tokens(data: &[u8]) -> Result<Vec<Token>, String> {
         let s = std::str::from_utf8(w).ok()?;
         if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit() || b"+-.".contains(&c)) {
             return None;
+        }
+        // Up to eight significant digits are read as a whole number times a
+        // power of ten, which may be the double beside the nearest; more as
+        // the nearest (2,400 numbers half a last digit off, 8 to 26 digits).
+        let (sign, digits) = s.strip_prefix('-').map_or((1.0, s.strip_prefix('+').unwrap_or(s)), |d| (-1.0, d));
+        if let Some((whole, part)) = digits.split_once('.') {
+            let all = [whole, part].concat();
+            if !part.is_empty() && all.trim_start_matches('0').len() <= 8 {
+                if let (Ok(n), Ok(power)) = (all.parse::<f64>(), format!("1e-{}", part.len()).parse::<f64>()) {
+                    return Some(sign * (n * power));
+                }
+            }
         }
         s.parse::<f64>().ok().or_else(|| if s.ends_with('.') { s.trim_end_matches('.').parse().ok() } else { None })
     };
@@ -433,8 +447,8 @@ impl Writer {
     /// `path` under `m`; a lone rectangle stays one where `drawn` (the CTM
     /// it's drawn with) keeps it upright.
     fn path(&mut self, path: &[Segment], m: &Matrix, drawn: &Matrix) {
-        if let [Segment::Rect(x, y, w, h)] = path {
-            if upright(drawn) && *w >= 0.0 && *h >= 0.0 {
+        if let [s @ (Segment::Rect(x, y, w, h) | Segment::Box(x, y, w, h))] = path {
+            if matches!(s, Segment::Box(..)) || upright(drawn) {
                 let (ax, ay) = apply(m, (*x, *y));
                 let (bx, by) = apply(m, (x + w, y + h));
                 self.rect(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs());
@@ -461,7 +475,7 @@ impl Writer {
                     self.push("c");
                 }
                 Segment::Close => self.push("h"),
-                Segment::Rect(x, y, w, h) => {
+                Segment::Rect(x, y, w, h) | Segment::Box(x, y, w, h) => {
                     for (px, py, op) in [(x, y, "m"), (x + w, y, "l"), (x + w, y + h, "l"), (x, y + h, "l")] {
                         let (px, py) = apply(m, (px, py));
                         self.numbers(&[px, py]);
@@ -522,7 +536,7 @@ impl Writer {
                 Segment::Line(x, y) => elements.push(Element::Line(Point { x, y })),
                 Segment::Curve(c) => elements.push(Element::Cubic(Point { x: c[0], y: c[1] }, Point { x: c[2], y: c[3] }, Point { x: c[4], y: c[5] })),
                 Segment::Close => elements.push(Element::Close),
-                Segment::Rect(x, y, w, h) => {
+                Segment::Rect(x, y, w, h) | Segment::Box(x, y, w, h) => {
                     elements.push(Element::Move(Point { x, y }));
                     elements.push(Element::Line(Point { x: x + w, y }));
                     elements.push(Element::Line(Point { x: x + w, y: y + h }));
@@ -544,6 +558,7 @@ impl Writer {
         }
         self.clip(&state.clips());
         self.record(state, path, op);
+        let path = &boxed(path, &state.ctm);
         let fills = matches!(op, "f" | "f*" | "B" | "B*");
         let strokes = matches!(op, "S" | "B" | "B*");
         if strokes {
@@ -610,10 +625,35 @@ fn upright(m: &Matrix) -> bool {
     ((m[1] == 0.0 && m[2] == 0.0) || (m[0] == 0.0 && m[3] == 0.0)) && m[0] * m[3] - m[1] * m[2] > 0.0
 }
 
+/// `path` as one `Segment::Box` where CoreGraphics writes it as a rectangle
+/// though it isn't a plain `re`: one of negative width or height, or four
+/// lines closed with `h`, begun at any corner either way round and with or
+/// without the last line, whose corners are exactly a rectangle's (300
+/// probes; not one with its fifth corner along a side, or of no area).
+fn boxed(path: &[Segment], m: &Matrix) -> Vec<Segment> {
+    let axes = (m[1] == 0.0 && m[2] == 0.0) || (m[0] == 0.0 && m[3] == 0.0);
+    let corners = match path {
+        [Segment::Rect(x, y, w, h)] if *w < 0.0 || *h < 0.0 => Some([(*x, *y), (x + w, *y), (x + w, y + h), (*x, y + h)]),
+        [Segment::Move(ax, ay), Segment::Line(bx, by), Segment::Line(cx, cy), Segment::Line(dx, dy), end @ .., Segment::Close]
+            if end.is_empty() || matches!(end, [Segment::Line(x, y)] if (x, y) == (ax, ay)) =>
+        {
+            Some([(*ax, *ay), (*bx, *by), (*cx, *cy), (*dx, *dy)])
+        }
+        _ => None,
+    };
+    let Some([a, b, c, d]) = corners.filter(|_| axes) else { return path.to_vec() };
+    let level = a.1 == b.1 && b.0 == c.0 && c.1 == d.1 && d.0 == a.0;
+    let upright = a.0 == b.0 && b.1 == c.1 && c.0 == d.0 && d.1 == a.1;
+    if !(level || upright) || a.0 == c.0 || a.1 == c.1 {
+        return path.to_vec();
+    }
+    vec![Segment::Box(a.0.min(c.0), a.1.min(c.1), (a.0 - c.0).abs(), (a.1 - c.1).abs())]
+}
+
 /// `path` transformed, for a clip: its one rectangle where it stays one.
 fn transformed(path: &[Segment], m: &Matrix) -> Vec<Segment> {
-    if let [Segment::Rect(x, y, w, h)] = path {
-        if upright(m) && *w >= 0.0 && *h >= 0.0 {
+    if let [s @ (Segment::Rect(x, y, w, h) | Segment::Box(x, y, w, h))] = path {
+        if matches!(s, Segment::Box(..)) || upright(m) {
             let (ax, ay) = apply(m, (*x, *y));
             let (bx, by) = apply(m, (x + w, y + h));
             return vec![Segment::Rect(ax.min(bx), ay.min(by), (bx - ax).abs(), (by - ay).abs())];
@@ -637,7 +677,7 @@ fn transformed(path: &[Segment], m: &Matrix) -> Vec<Segment> {
                 out.push(Segment::Curve([a.0, a.1, b.0, b.1, e.0, e.1]));
             }
             Segment::Close => out.push(Segment::Close),
-            Segment::Rect(x, y, w, h) => {
+            Segment::Rect(x, y, w, h) | Segment::Box(x, y, w, h) => {
                 for (i, (px, py)) in [(x, y), (x + w, y), (x + w, y + h), (x, y + h)].into_iter().enumerate() {
                     let (px, py) = apply(m, (px, py));
                     out.push(if i == 0 { Segment::Move(px, py) } else { Segment::Line(px, py) });
@@ -1127,13 +1167,7 @@ fn set_colour(state: &mut State, stroke: bool, colour: Colour) {
 /// with the clip's rectangle, which is written after its paths (two
 /// probes).
 fn add_clip(state: &mut State, path: &[Segment], even_odd: bool) -> Result<(), String> {
-    // A clip's rectangle may be given from any corner (an Illustrator page's
-    // and a probe's, from the top left).
-    let standard = match path {
-        [Segment::Rect(x, y, w, h)] => vec![Segment::Rect(x.min(x + w), y.min(y + h), w.abs(), h.abs())],
-        _ => path.to_vec(),
-    };
-    let path = transformed(&standard, &state.ctm);
+    let path = transformed(&boxed(path, &state.ctm), &state.ctm);
     if let [Segment::Rect(x, y, w, h)] = path.as_slice() {
         let (x0, y0, x1, y1) = match state.clip_rect {
             Some([a, b, c, d]) => (a.max(*x), b.max(*y), (a + c).min(x + w), (b + d).min(y + h)),
@@ -1199,6 +1233,21 @@ mod tests {
              "q Q q 3 w /Cs1 CS 1 0 0 SC q 2 0 0 2 0 0 cm 2 2 m 10 10 l S Q /Cs2 CS 0 SC\n2 20 m 30 20 l S Q"),
             ("q 0 1 -1 0 32 0 cm 1 0 0 rg 2 2 10 10 re f Q", "", "q Q q /Cs1 cs 1 0 0 sc 20 2 10 10 re f Q"),
             ("q 1 0 0 -1 0 32 cm 1 0 0 rg 2 2 10 5 re f Q", "", "q Q q /Cs1 cs 1 0 0 sc 2 30 m 12 30 l 12 25 l 2 25 l h f Q"),
+            // Read as 42083195 times 1e-6, and so on; from nine digits on as
+            // the nearest double.
+            ("0 0 1 rg 42.083195 2.6751135 m 4068.1175 -04.95296550000 l 7755.2445 -2.854817500000000000 l h f", "",
+             "q Q q /Cs1 cs 0 0 1 sc 42.08319 2.675113 m 4068.118 -4.952966 l 7755.245 -2.854817\nl h f Q"),
+            // Four lines that are a rectangle are written as one, mirrored
+            // or not, and a `re` of negative size; not without its `h`, with a
+            // fifth corner or a hair off.
+            (".2 .4 .6 rg 4 5 m 4 17 l 31 17 l 31 5 l h f", "", "q Q q /Cs1 cs 0.2 0.4 0.6 sc 4 5 27 12 re f Q"),
+            ("q 1 0 0 -1 0 30 cm .2 .4 .6 rg 4 5 m 31 5 l 31 17 l 4 17 l h f Q", "", "q Q q /Cs1 cs 0.2 0.4 0.6 sc 4 13 27 12 re f Q"),
+            ("q 1 0 0 -1 0 30 cm .2 .4 .6 rg 31 17 -27 -12 re f Q", "", "q Q q /Cs1 cs 0.2 0.4 0.6 sc 4 13 27 12 re f Q"),
+            ("q 0 1 -1 0 38 2 cm .2 .4 .6 rg 31 17 m 4 17 l 4 5 l 31 5 l 31 17 l h W n .2 .3 .4 rg 0 0 40 38 re f Q", "",
+             "q Q q 21 6 12 27 re W n /Cs1 cs 0.2 0.3 0.4 sc 0 2 38 40 re f Q"),
+            (".2 .4 .6 rg 4 5 m 4 17 l 31 17 l 31 5 l 4 5 l f", "", "q Q q /Cs1 cs 0.2 0.4 0.6 sc 4 5 m 4 17 l 31 17 l 31 5 l 4 5 l f Q"),
+            (".2 .4 .6 rg 4 5 m 4 11 l 4 17 l 31 17 l 31 5 l h f", "", "q Q q /Cs1 cs 0.2 0.4 0.6 sc 4 5 m 4 11 l 4 17 l 31 17 l 31 5 l h f Q"),
+            (".2 .4 .6 rg 4 5 m 4 17 l 31 17.0000001 l 31 5 l h f", "", "q Q q /Cs1 cs 0.2 0.4 0.6 sc 4 5 m 4 17 l 31 17 l 31 5 l h f Q"),
             ("q 0.8660254 0.5 -0.5 0.8660254 16 4 cm 1 0 0 rg 0 0 10 10 re f Q", "",
              "q Q q /Cs1 cs 1 0 0 sc 16 4 m 24.66025 9 l 19.66025 17.66025 l 11 12.66025\nl h f Q"),
             ("q 2 2 20 20 re W n q 4 4 20 20 re W n 1 0 0 rg 0 0 32 32 re f Q 0 0 1 rg 0 0 32 32 re f Q 0 1 0 rg 1 1 2 2 re f", "",

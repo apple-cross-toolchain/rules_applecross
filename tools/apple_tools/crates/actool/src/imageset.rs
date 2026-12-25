@@ -40,24 +40,6 @@ fn slot(dir: &std::path::Path, entry: &serde_json::Value) -> Result<(u32, u16), 
     Ok((scale, appearance))
 }
 
-/// `mac`: for macOS, where a `mac` image takes its scale and appearance from
-/// a universal one, and other idioms' are left out (eight probes).
-/// `reserved`: atlases (scale, count) indexed before the catalog's, as a
-/// macOS Icon Composer document's at 2x (one of the holdout's catalogs).
-/// watchOS keeps only images without an appearance (two probes).
-/// `relax_vector`: vector images (PDF, SVG) drawn by this actool rather
-/// than refused (crate::vector).
-pub fn compile(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platform: &str, reserved: &[(u32, usize)], relax_vector: bool, identifier: impl Fn(&str) -> u16) -> Result<Compiled, String> {
-    compile_with_icons(sets, phone_and_pad, platform, reserved, relax_vector, identifier, Vec::new())
-}
-
-/// [`compile`], with an app icon set's icons packed among the image sets'
-/// opaque colour images (crate::iconset::compile_deferring).
-#[allow(clippy::too_many_arguments)]
-pub fn compile_with_icons(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platform: &str, reserved: &[(u32, usize)], relax_vector: bool, identifier: impl Fn(&str) -> u16, icons: Vec<crate::iconset::DeferredIcon>) -> Result<Compiled, String> {
-    compile_all(sets, phone_and_pad, platform, reserved, relax_vector, identifier, icons, Vec::new())
-}
-
 /// A symbol's bitmap (crate::symbol), packed as image sets' images are but
 /// apart from them, keyed by its deployment attribute.
 #[derive(Clone)]
@@ -70,7 +52,21 @@ pub struct SymbolBitmap {
     pub image: image::Rgba,
 }
 
-/// [`compile_with_icons`], with symbols' bitmaps packed too.
+/// A data set's image: its identifier, its pixels and its 16-bit ones
+/// (crate::dataset::images).
+pub type DataImage = (u16, image::Rgba, Option<Vec<u16>>);
+
+/// Compiles image sets, with an app icon set's icons packed among their
+/// opaque colour images (crate::iconset::compile_deferring), symbols' bitmaps
+/// and data sets' images.
+///
+/// `mac`: for macOS, where a `mac` image takes its scale and appearance from
+/// a universal one, and other idioms' are left out (eight probes).
+/// `reserved`: atlases (scale, count) indexed before the catalog's, as a
+/// macOS Icon Composer document's at 2x (one of the holdout's catalogs).
+/// watchOS keeps only images without an appearance (two probes).
+/// `relax_vector`: vector images (PDF, SVG) drawn by this actool rather
+/// than refused (crate::vector).
 #[allow(clippy::too_many_arguments)]
 pub fn compile_all(
     sets: &[(String, std::path::PathBuf)],
@@ -81,16 +77,20 @@ pub fn compile_all(
     identifier: impl Fn(&str) -> u16,
     icons: Vec<crate::iconset::DeferredIcon>,
     symbols: Vec<SymbolBitmap>,
+    data: Vec<DataImage>,
 ) -> Result<Compiled, String> {
     let mut out = Compiled::default();
     let mut images: Vec<SetImage> = Vec::new();
     read_sets(sets, phone_and_pad, platform, relax_vector, &identifier, &mut out, &mut images)?;
     // Drawn from a vector glyph (flag 4), as a vector image's bitmaps.
     for s in symbols {
-        images.push(SetImage { scale: s.scale, appearance: 0, idiom: 0, identifier: s.identifier, flags: 4, filename: s.filename, image: s.image, extended: None, slicing: None, deployment: s.deployment, attrs: Some(s.attrs) });
+        images.push(SetImage { scale: s.scale, appearance: 0, idiom: 0, identifier: s.identifier, flags: 4, filename: s.filename, image: s.image, extended: None, slicing: None, deployment: s.deployment, attrs: Some(s.attrs), unlinked: false });
+    }
+    for (identifier, image, extended) in data {
+        images.push(SetImage { scale: 1, appearance: 0, idiom: 0, identifier, flags: 0, filename: String::new(), image, extended, slicing: None, deployment: 0, attrs: None, unlinked: true });
     }
     for icon in icons {
-        images.push(SetImage { scale: icon.scale, appearance: 0, idiom: icon.idiom, identifier: icon.identifier, flags: 0, filename: icon.filename, image: icon.image, extended: None, slicing: None, deployment: 0, attrs: Some(icon.attrs) });
+        images.push(SetImage { scale: icon.scale, appearance: 0, idiom: icon.idiom, identifier: icon.identifier, flags: 0, filename: icon.filename, image: icon.image, extended: None, slicing: None, deployment: 0, attrs: Some(icon.attrs), unlinked: false });
     }
     // Per scale, appearance and idiom (each with atlases of its own, keyed
     // by them),
@@ -154,23 +154,32 @@ pub fn compile_all(
             if standalone.iter().any(|i| i.attrs.is_some() && i.deployment == 0) {
                 return Err("an app icon packed with image sets but stored on its own is not supported by this actool".into());
             }
-            for i in standalone {
+            for i in standalone.into_iter().filter(|i| !i.unlinked) {
                 // A bitmap drawn from a vector image (flag 4) isn't Xcode's
                 // in relaxed mode: there the encoder may choose where Xcode's
                 // choice isn't known.
                 out.renditions.push(if gamut == 0 { crate::dmp2::tolerant(relax_vector && drawn(i), || standalone_rendition(i))? } else { standalone16(i)? });
             }
         }
-        // A scale's atlases (per gamut) take their dimension1 in the order
-        // of their indices as decimal strings: the 11th of 19 is 2, the
-        // 3rd is 11 (a catalog of 19, all else identical).
+        // A scale's atlases (per gamut) take their dimension1 group by
+        // group, each group's in the order of their indices in it as
+        // decimal strings: the 11th of 19 is 2, the 3rd is 11 (a catalog of
+        // 19 translucent ones), and grey ones come after all colour ones.
         for gamut in [0, 1] {
             let atlases: Vec<&(usize, bool, bool, Vec<&SetImage>)> = planned.iter().filter(|a| a.0 == gamut).collect();
-            let before = if gamut == 0 && appearance == 0 && idiom == 0 && deployment == 0 { reserved.iter().filter(|r| r.0 == scale).map(|r| r.1).sum() } else { 0 };
-            let mut names: Vec<String> = (0..before + atlases.len()).map(|k| k.to_string()).collect();
-            names.sort();
-            for (k, (_, opaque, gray, atlas)) in atlases.into_iter().enumerate() {
-                let index = names.iter().position(|n| *n == (before + k).to_string()).unwrap() as u16;
+            // An Icon Composer document's are translucent colour ones.
+            let before: usize = if gamut == 0 && appearance == 0 && idiom == 0 && deployment == 0 { reserved.iter().filter(|r| r.0 == scale).map(|r| r.1).sum() } else { 0 };
+            let mut indices: Vec<u16> = Vec::new();
+            let mut start = 0;
+            for (opaque, gray) in [(false, false), (false, true), (true, false), (true, true)] {
+                let first = if (opaque, gray) == (false, false) { before } else { 0 };
+                let count = first + atlases.iter().filter(|a| (a.1, a.2) == (opaque, gray)).count();
+                let mut names: Vec<String> = (0..count).map(|k| k.to_string()).collect();
+                names.sort();
+                indices.extend((first..count).map(|k| (start + names.iter().position(|n| *n == k.to_string()).unwrap()) as u16));
+                start += count;
+            }
+            for (index, (_, opaque, gray, atlas)) in indices.into_iter().zip(atlases) {
                 if gamut == 0 {
                     crate::dmp2::tolerant(relax_vector && atlas.iter().any(|i| drawn(i)), || pack(scale, (appearance, idiom, deployment), *opaque, *gray, index, atlas, &mut out.renditions))?;
                 } else {
@@ -398,6 +407,13 @@ fn xmp_date(v: &str) -> Option<Vec<u8>> {
     Some(format!("{}:{}:{} {}\0", &v[0..4], &v[5..7], &v[8..10], &v[11..19]).into_bytes())
 }
 
+/// The datasets of an IPTC record's second part that ImageIO writes back as
+/// they are, each alone (all 255 tried). It leaves out those it doesn't know,
+/// and turns the creation dates and times into Exif.
+const KEPT_DATASETS: [u8; 35] = [
+    4, 5, 7, 10, 12, 15, 20, 22, 25, 26, 27, 40, 42, 45, 47, 50, 65, 70, 80, 85, 90, 92, 95, 100, 101, 103, 105, 110, 115, 116, 120, 122, 130, 131, 135,
+];
+
 /// Photoshop image resources as ImageIO writes them back (about 15 probes,
 /// two of the corpus's JPEGs): the IPTC record (0x404) rewritten, its
 /// character set UTF-8 and record version 2 first, then the other datasets;
@@ -443,7 +459,7 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
     let mut ids: Vec<(u8, u8)> = others.iter().map(|d| d.0).collect();
     ids.sort();
     let order: Vec<(u8, u8)> = match ids.as_slice() {
-        [one] if header > 0 && one.0 == 2 => vec![*one],
+        [one] if header > 0 && one.0 == 2 && KEPT_DATASETS.contains(&one.1) => vec![*one],
         [(2, 40), (2, 103)] => vec![(2, 103), (2, 40)],
         [(2, 62), (2, 63)] => vec![(2, 62), (2, 63)],
         _ => return Err(unsupported("IPTC datasets whose order this actool hasn't established")),
@@ -463,15 +479,24 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
     let mut out = b"8BIM\x04\x04\0\0".to_vec();
     out.extend_from_slice(&(new.len() as u32).to_be_bytes());
     out.extend_from_slice(&new);
-    if new.len() % 2 == 1 {
-        out.push(0);
-    }
     if digest {
         out.extend_from_slice(b"8BIM\x04\x25\0\0\0\0\0\x10");
         out.extend_from_slice(&crate::md5::digest(&new));
     }
-    // Its date created and time created are DateTimeDigitized (two probes).
+    // An odd record's padding comes after the digest, not before it (76
+    // records of one and two datasets with one, 76 without).
+    if new.len() % 2 == 1 {
+        out.push(0);
+    }
     let mut needs = Vec::new();
+    // The byline, copyright and caption are the Exif's artist, copyright and
+    // description (a probe of each).
+    for (dataset, tag) in [(80, 0x13b), (116, 0x8298), (120, 0x10e)] {
+        if let Some((_, value)) = others.iter().find(|d| d.0 == (2, dataset)) {
+            needs.push((tag, [value, &b"\0"[..]].concat()));
+        }
+    }
+    // Its date created and time created are DateTimeDigitized (two probes).
     if ids.contains(&(2, 62)) {
         let date = others.iter().find(|d| d.0 == (2, 62)).unwrap().1;
         let time = others.iter().find(|d| d.0 == (2, 63)).unwrap().1;
@@ -804,6 +829,8 @@ struct SetImage {
     /// An app icon's own key, for an icon packed with image sets' images
     /// (crate::iconset::DeferredIcon).
     attrs: Option<Vec<(u16, u16)>>,
+    /// A data set's image: packed, without a rendition or link of its own.
+    unlinked: bool,
 }
 
 /// A Messages extension's sticker icon set (`.stickersiconset`) that
@@ -830,7 +857,7 @@ pub fn sticker_icon(name: &str, dir: &std::path::Path, id: u16) -> Result<Option
         return Err(format!("{}: a sticker icon with colours outside sRGB, or not 1024x768, is not supported by this actool", path.display()));
     }
     // No template rendering intent (flags 0), unlike an image set's.
-    let image = SetImage { scale: 1, appearance: 0, idiom: car::IDIOM_MARKETING, identifier: id, flags: 0, filename: filename.to_string(), image: img, extended: None, slicing: None, deployment: 0, attrs: None };
+    let image = SetImage { scale: 1, appearance: 0, idiom: car::IDIOM_MARKETING, identifier: id, flags: 0, filename: filename.to_string(), image: img, extended: None, slicing: None, deployment: 0, attrs: None, unlinked: false };
     Ok(Some(Compiled {
         facets: vec![Facet { name: name.to_string(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] }],
         renditions: vec![standalone_rendition(&image).map_err(|e| format!("{}: {e}", path.display()))?],
@@ -943,7 +970,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
         if extended.is_some() {
             return Err(format!("{}: a PNG with colours outside sRGB beside vector images is not supported by this actool", path.display()));
         }
-        images.push(SetImage { scale: *scale, appearance: 0, idiom: 0, identifier: id, flags, filename: name.clone(), image, extended: None, slicing: None, deployment: 0, attrs: None });
+        images.push(SetImage { scale: *scale, appearance: 0, idiom: 0, identifier: id, flags, filename: name.clone(), image, extended: None, slicing: None, deployment: 0, attrs: None, unlinked: false });
     }
     for ((appearance, idiom), files) in groups {
         // The platform's: a file without a scale is its 1x.
@@ -1017,11 +1044,15 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                 eprintln!("warning: {}: the image may differ from Xcode's in pixels of a rectangle on its lower edge, which its path also goes below or meets at uneven heights", path.display());
                 doubtful.push(name);
             }
+            if !relax && !doubtful.contains(&name) && crate::vector::twins_in_doubt(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels) {
+                eprintln!("warning: {}: the image may differ from Xcode's by a level in a pixel where a path's outline runs along itself", path.display());
+                doubtful.push(name);
+            }
             // The slice, where it is short of the bitmap: from its top-left
             // corner (y counting from the bottom).
             let slice = (crate::vector::slice_pixels(size.0, scale as f64), crate::vector::slice_pixels(size.1, scale as f64));
             let slicing = (slice != pixels).then(|| car::Slicing { layout: car::LAYOUT_ICON_IMAGE, slices: vec![[0, pixels.1 - slice.1, slice.0, slice.1]] });
-            images.push(SetImage { scale, appearance, idiom, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended: None, slicing, deployment: 0, attrs: None });
+            images.push(SetImage { scale, appearance, idiom, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended: None, slicing, deployment: 0, attrs: None, unlinked: false });
         }
     }
     Ok(())
@@ -1193,7 +1224,7 @@ fn read_sets(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platfor
                     (img, Some(slicing))
                 }
             };
-            images.push(SetImage { scale, appearance, idiom, identifier: id, flags, filename: filename.to_string(), image: img, extended, slicing, deployment: 0, attrs: None });
+            images.push(SetImage { scale, appearance, idiom, identifier: id, flags, filename: filename.to_string(), image: img, extended, slicing, deployment: 0, attrs: None, unlinked: false });
         }
         if !scales.is_empty() {
             out.facets.push(Facet { name: name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] });
@@ -1341,6 +1372,9 @@ fn pack(scale: u32, (appearance, idiom, deployment): (u16, u16, u16), opaque: bo
         let (w, h) = (i.image.width as u32, i.image.height as u32);
         crate::iconset::place(&mut pixels, stride, ah, &i.image.premultiplied_bgra(), *x, *y, w, h);
         let pixels = if gray { car::Pixels::Gray } else { car::Pixels::Bgra };
+        if i.unlinked {
+            continue;
+        }
         let own = if i.deployment != 0 { 0 } else { i.slicing.as_ref().map_or(car::LAYOUT_ICON_IMAGE, |s| s.layout) };
         renditions.push(Rendition { attrs: image_attrs(i), csi: car::link_csi_layout(&i.filename, (*x, *y, w, h), scale, i.flags, pixels, &key, i.slicing.as_ref(), own) });
     }
@@ -1404,6 +1438,9 @@ fn pack16(scale: u32, (appearance, idiom): (u16, u16), opaque: bool, index: u16,
         let source_alpha: Vec<u8> = i.image.data.chunks_exact(4).map(|p| p[3]).collect();
         crate::iconset::place_n(&mut halves, aw as usize, 4, ah, source, *x, *y, w as u32, h as u32);
         crate::iconset::place_n(&mut alpha, aw as usize, 1, ah, &source_alpha, *x, *y, w as u32, h as u32);
+        if i.unlinked {
+            continue;
+        }
         renditions.push(Rendition {
             attrs: image_attrs16(i),
             csi: car::link_csi_format(&i.filename, (*x, *y, w as u32, h as u32), scale, i.flags, car::Pixels::Half, &key, None),
