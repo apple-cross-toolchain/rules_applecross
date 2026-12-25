@@ -572,7 +572,11 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
                 let rule_of = if c.even_odd { Rule::EvenOdd } else { Rule::NonZero };
-                coverage_through((&scaled(&c.path, scale), rule_of, c.rect), veil.as_ref(), &polys, rule, width, height)
+                let drawn = |rect: bool| coverage_through((&scaled(&c.path, scale), rule_of, rect), veil.as_ref(), &polys, rule, width, height);
+                let (rows, known) = drawn(c.rect);
+                let settled = !c.doubt || drawn(!c.rect).0 == rows;
+                // (An SVG's canvas that ends inside a pixel is another clip.)
+                (rows, known && settled && clip.is_none())
             }
             // (Without a clip the mask's box is one, along the pixels' edges.)
             _ if veil.is_some() && f.whole.is_none() && f.stroke.is_none() => {
