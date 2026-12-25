@@ -77,6 +77,17 @@ fn relaxed(deviation: &str) -> bool {
         || std::env::var("RULES_APPLECROSS_RESOURCE_OUTPUT_MODE").is_ok_and(|v| v == "relaxed")
 }
 
+/// Says that `what` may differ from Xcode's, which this actool isn't sure of:
+/// a warning, or an error with `RULES_APPLECROSS_STRICT_ACTOOL_VECTOR=1`
+/// (`--config=strict_actool_vector`), for who wants Xcode's bytes or nothing.
+fn in_doubt(what: &str) -> Result<(), String> {
+    if std::env::var("RULES_APPLECROSS_STRICT_ACTOOL_VECTOR").is_ok_and(|v| v == "1") {
+        return Err(format!("{what}; without --config=strict_actool_vector it compiles with a warning"));
+    }
+    eprintln!("warning: {what}");
+    Ok(())
+}
+
 fn parse(args: Vec<String>) -> Result<Options, String> {
     let mut o = Options {
         output_format: "xml1".into(),

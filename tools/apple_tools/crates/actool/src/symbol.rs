@@ -146,7 +146,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         .filter_map(|(doubt, what)| doubt.then_some(what))
         .collect();
         if !doubts.is_empty() && !relax_vector {
-            eprintln!("warning: {}: the symbol {name:?} may differ from Xcode's in {}", path.display(), doubts.join(", and in "));
+            crate::in_doubt(&format!("{}: the symbol {name:?} may differ from Xcode's in {}", path.display(), doubts.join(", and in ")))?;
         }
     }
     Ok((facets, renditions, bitmaps))

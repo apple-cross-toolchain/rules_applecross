@@ -1040,21 +1040,23 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                 return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (fills and plain strokes, in PDFs each through one clip at most); --config=relax_actool_vector accepts its own drawing", path.display()));
             }
             // Accepted without being sure of it.
-            if !relax && !doubtful.contains(&name) && crate::vector::uneven_at_foot(kind, &data, points, scale as f64 * drawn.0 / points.0) {
-                eprintln!("warning: {}: the image may differ from Xcode's in pixels of a rectangle on its lower edge, which its path also goes below or meets at uneven heights", path.display());
-                doubtful.push(name);
-            }
-            if !relax && !doubtful.contains(&name) && crate::vector::twins_in_doubt(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels) {
-                eprintln!("warning: {}: the image may differ from Xcode's by a level in a pixel where a path's outline runs along itself", path.display());
-                doubtful.push(name);
-            }
-            if !relax && !doubtful.contains(&name) && crate::vector::cuts_in_doubt(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels) {
-                eprintln!("warning: {}: the image may differ from Xcode's by a level in a pixel where outlines cross or touch at one place", path.display());
-                doubtful.push(name);
-            }
-            if !relax && !doubtful.contains(&name) && crate::vector::through_mask(kind, &data) {
-                eprintln!("warning: {}: the image may differ from Xcode's by a level in a few pixels on the edge of a shape painted through a soft mask", path.display());
-                doubtful.push(name);
+            if !relax && !doubtful.contains(&name) {
+                let at = scale as f64 * drawn.0 / points.0;
+                let doubt = if crate::vector::uneven_at_foot(kind, &data, points, at) {
+                    Some("in pixels of a rectangle on its lower edge, which its path also goes below or meets at uneven heights")
+                } else if crate::vector::twins_in_doubt(kind, &data, points, at, pixels) {
+                    Some("by a level in a pixel where a path's outline runs along itself")
+                } else if crate::vector::cuts_in_doubt(kind, &data, points, at, pixels) {
+                    Some("by a level in a pixel where outlines cross or touch at one place")
+                } else if crate::vector::through_mask(kind, &data) {
+                    Some("by a level in a few pixels on the edge of a shape painted through a soft mask")
+                } else {
+                    None
+                };
+                if let Some(doubt) = doubt {
+                    crate::in_doubt(&format!("{}: the image may differ from Xcode's {doubt}", path.display()))?;
+                    doubtful.push(name);
+                }
             }
             // The slice, where it is short of the bitmap: from its top-left
             // corner (y counting from the bottom).

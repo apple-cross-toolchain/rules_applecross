@@ -1455,6 +1455,13 @@ byte as Xcode's and 528 refused.
 
 ### Vector images' bitmaps
 
+**What strict means here:** Xcode's bytes, or a warning, or refused. Known
+exceptions without a warning are 5 pixels in 8,414 bitmaps of real PDFs ("Real
+icons" below) and the rare ones in the table. Every warning says "may differ from
+Xcode's" and names the file: a rectangle's foot, edges on each other, a cut in
+doubt, a shape through a soft mask, and two kinds of symbols.
+`--config=strict_actool_vector` refuses all of these instead.
+
 **What is compiled strictly.** A vector image compiles without a config when
 everything in it is of a kind measured against CoreGraphics' or Xcode's own
 drawing, and, for a PDF, when its page is one this actool writes again as
@@ -1585,8 +1592,9 @@ edge that also goes below it, or whose points on the edge aren't all at one
 height, as a last point beside the first may not be. Of 846 accepted random
 images of rectangles written ten ways 2 weren't Xcode's, both of this kind, which
 16 of the 846 are; the 92 others with a side on that edge are right, a plain
-rectangle drawn to it among them. Strict mode prints one warning for each such
-file.
+rectangle drawn to it among them. Of 6,446 drawings made to be of this kind, 236
+aren't CoreGraphics', none by more than 1/255. Strict mode prints one warning for
+each such file.
 
 How they are drawn:
 

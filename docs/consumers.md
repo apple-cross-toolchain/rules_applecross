@@ -370,8 +370,9 @@ swift_deps.configure_package(
 ## Output
 
 The clean-room tools are strict by default (README, "Byte-identical
-output"): an input whose output can't be guaranteed to be Xcode's fails the
-build, an Icon Composer app icon among them unless its flattened images are
+output"): an input whose output isn't known to be Xcode's fails the
+build, or, for a few kinds of vector images and symbols, compiles with a warning
+that it may differ (`--config=strict_actool_vector` fails the build there too), an Icon Composer app icon among them unless its flattened images are
 pre-rendered beside it (`tools/icon_flattened.py DOC.icon` on a Mac with
 Xcode writes the document's `Flattened/` folder; list its files with the
 document's in the app's `app_icons`, and run it again whenever the document

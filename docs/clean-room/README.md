@@ -59,8 +59,11 @@ can see the evidence for what each tool writes.
 
 ## Deviations
 
-The tools are strict by default: their output is byte-identical to Xcode's,
-or the build fails on the input. Known gaps are on each page; the largest is
+The tools are strict by default: their output is Xcode's bytes, or comes with a
+warning that it may differ, or the build fails on the input. Only `actool` warns so,
+for a few kinds of vector images and symbols; `--config=strict_actool_vector`
+refuses those too. One known exception has no warning: an edge pixel of some PDF
+icons ([actool.md](actool.md#vector-images)). Known gaps are on each page; the largest is
 Icon Composer documents' flattened images ([actool.md](actool.md); the
 design for drawing them in actool: [icon-renderer.md](icon-renderer.md)).
 Each deviation from Xcode's output that a tool can make instead is accepted

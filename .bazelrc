@@ -26,7 +26,8 @@ build:remote --action_env=DEVELOPER_DIR=external/+apple_cross_toolchain+apple_cr
 build:remote --action_env=PATH=external/+apple_cross_toolchain+apple_cross_toolchain/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin:/bin:/usr/bin:/usr/local/bin
 
 # The clean-room Apple tools (actool, ibtool, ...) are strict by default: their
-# output is byte-identical to Xcode's, or the build fails. Each deviation from
+# output is Xcode's bytes, or comes with a warning that it may differ, or the
+# build fails. Each deviation from
 # Xcode's output can be accepted on its own; --config=relaxed accepts them all.
 # See docs/clean-room/README.md#deviations.
 #
@@ -40,6 +41,9 @@ build:relax_actool_tvos_radiosity --action_env=RULES_APPLECROSS_RELAX_ACTOOL_TVO
 # as CoreGraphics does (most gradients between colours, dashes): their bitmaps
 # its own drawing, and a PDF it can't write again stored as it is.
 build:relax_actool_vector --action_env=RULES_APPLECROSS_RELAX_ACTOOL_VECTOR=1
+# The other way: vector images and symbol sets that compile with a warning that
+# they may differ from Xcode's (by 1/255 in a few pixels) fail the build instead.
+build:strict_actool_vector --action_env=RULES_APPLECROSS_STRICT_ACTOOL_VECTOR=1
 build:relax_actool_texture --action_env=RULES_APPLECROSS_RELAX_ACTOOL_TEXTURE=1
 # Images stored as this actool chooses where Xcode's choice isn't established:
 # atlases split next-fit, dmp2 streams near a margin or tied, bitmap keys in
