@@ -27,6 +27,7 @@ mod pathraster;
 mod imageset;
 mod launchimage;
 mod pdf;
+mod pdfimage;
 mod qsort;
 mod shading;
 mod stack;

@@ -272,7 +272,7 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
                         PathSegment::QuadTo(..) => return None,
                     });
                 }
-                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], gradient: None, shading: None, whole: None, layer: None });
+                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], gradient: None, shading: None, whole: None, image: None, layer: None });
             }
             _ => return None,
         }
@@ -334,7 +334,7 @@ fn moved(mut path: Vec<crate::cgraster::Element>, at: (usize, usize)) -> Vec<cra
 /// rectangle of that size from the lower left corner, a glyph's `own` box or an
 /// SVG's size.
 pub(crate) fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
-    draw_over(fills, scale, clip, own, width, height, (0, 0), false, &Tables::of(fills))
+    draw_over(fills, scale, clip, own, width, height, ((0, 0), height), false, &Tables::of(fills))
 }
 
 /// The sizes of the tables of colours CoreGraphics has made of a page's
@@ -388,8 +388,9 @@ impl Tables {
 /// `draw_fills`, or a mask's fills: there what is painted is rounded up, and
 /// what is below shows through rounded down (62 sets of ours of a level, an
 /// alpha and an edge over each other, and every pair of levels, none off).
-/// The canvas has its lower left corner at `at` in the bitmap.
-fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, at: (usize, usize), in_mask: bool, tables: &Tables) -> (Vec<u8>, bool) {
+/// The canvas has its lower left corner at `at` in the bitmap, which is `tall`
+/// pixels high.
+fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, (at, tall): ((usize, usize), usize), in_mask: bool, tables: &Tables) -> (Vec<u8>, bool) {
     use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
     // A path in this canvas' pixels.
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
@@ -406,13 +407,13 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
     // of a box (which shows where the outline crosses itself or that box).
     let apart = |fills: &[crate::pdf::Fill], ((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), in_mask: bool| {
         if (x0, y0, x1, y1) == (0, 0, width, height) {
-            return draw_over(fills, scale, clip, own, width, height, at, in_mask, tables);
+            return draw_over(fills, scale, clip, own, width, height, (at, tall), in_mask, tables);
         }
         let mut whole = vec![0u8; width * height * 4];
         if x0 >= x1 || y0 >= y1 {
             return (whole, true);
         }
-        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, (at.0 + x0, at.1 + y0), in_mask, tables);
+        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, ((at.0 + x0, at.1 + y0), tall), in_mask, tables);
         for (row, from) in drawn.chunks_exact((x1 - x0) * 4).enumerate() {
             let to = ((height - y1 + row) * width + x0) * 4;
             whole[to..to + from.len()].copy_from_slice(from);
@@ -528,8 +529,20 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             let levels = (0..height).map(|y| (0..width).map(|x| if (x0..x1).contains(&x) && (y0..y1).contains(&y) { level(x, y) } else { 0 }).collect()).collect();
             Veil { levels, touched: everything }
         });
-        // A gradient fills the canvas through its shape as a clip.
-        let rect = gradient.filter(|g| g.boxes != Some(false) && (f.shading.is_none() || f.whole.is_some_and(|w| w.rect))).and_then(|_| clip_rect(&path, width, height, clip));
+        // An image's own pixels, through what clips it.
+        let image = f.image.as_ref().map(|(i, matrix)| {
+            let (across, up) = pixel_box(&polys, width, height);
+            let seen = if across.0 < across.1 && up.0 < up.1 { (across, up) } else { ((0, width), (0, height)) };
+            i.drawn(matrix, scale, (width, height), at, tall, seen)
+        });
+        if matches!(image, Some(None)) {
+            sure = false;
+            continue;
+        }
+        let image = image.flatten();
+        // A gradient fills the canvas through its shape as a clip, as an image does.
+        let boxed = gradient.is_some_and(|g| g.boxes != Some(false) && (f.shading.is_none() || f.whole.is_some_and(|w| w.rect))) || image.is_some() && f.whole.is_some_and(|w| w.rect);
+        let rect = boxed.then(|| clip_rect(&path, width, height, clip)).flatten();
         let (rows, exact) = match (&rect, clip) {
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
@@ -543,7 +556,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 let square = [Element::Move(Point { x: a, y: b }), Element::Line(Point { x: c, y: b }), Element::Line(Point { x: c, y: d }), Element::Line(Point { x: a, y: d }), Element::Close];
                 coverage_through((&square, Rule::NonZero, false), Some(v), &polys, rule, width, height)
             }
-            (Some((rows, _, sure)), _) => (rows.clone(), *sure && gradient.is_some_and(|g| g.boxes.is_some())),
+            (Some((rows, _, sure)), _) => (rows.clone(), *sure && gradient.is_none_or(|g| g.boxes.is_some())),
             (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip, own),
             (None, None) => coverage(&polys, width, height, rule),
         };
@@ -597,7 +610,11 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 // A gradient's own pixel, then the coverage.
                 let (colour, known) = source.as_ref().map_or((f.colour, true), |s| s.get(x.wrapping_sub(corner.0)).copied().unwrap_or(([0; 4], false)));
                 sure &= known;
-                let colour = gradient.map_or(colour, |g| colour.map(|c| ((c as u32 * g.opacity as u32 + if in_mask { 254 } else { 127 }) / 255) as u8));
+                let (colour, opacity) = match &image {
+                    Some(pixels) => (pixels[(height - 1 - y) * width + x], Some(f.colour[3])),
+                    None => (colour, gradient.map(|g| g.opacity)),
+                };
+                let colour = opacity.map_or(colour, |o| colour.map(|c| ((c as u32 * o as u32 + if in_mask { 254 } else { 127 }) / 255) as u8));
                 let to = &mut out[at + x * 4..at + x * 4 + 4];
                 // (A gradient over a clip at full opacity is mixed with what's
                 // below in one rounding, down in a mask: 47,000 and 196,000

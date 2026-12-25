@@ -1,0 +1,185 @@
+//! A PDF's images, drawn as CoreGraphics draws them.
+//!
+//! Every rule here was measured from what the public CGContextDrawPDFPage
+//! draws of images of our own, noise and single pixels, at 1x, 2x and 3x
+//! (docs/clean-room/actool.md, "Images in PDFs").
+
+/// An image of a page's: 8 bits a component, one or three of them, and maybe a
+/// mask of its own size.
+#[derive(PartialEq)]
+pub struct Image {
+    pub width: usize,
+    pub height: usize,
+    /// Its colour space's number in the page's resources.
+    pub space: usize,
+    pub components: usize,
+    pub data: Vec<u8>,
+    pub interpolate: bool,
+    pub mask: Option<Mask>,
+}
+
+#[derive(PartialEq)]
+pub struct Mask {
+    pub data: Vec<u8>,
+    pub interpolate: bool,
+}
+
+/// The pixels an output pixel takes along an axis: two next to each other, how
+/// many eighths of the way it is, and whether the second is the nearer.
+#[derive(Clone, Copy)]
+struct Tap {
+    first: usize,
+    second: usize,
+    eighths: u32,
+    nearer: bool,
+}
+
+/// How far down the farther pixel is shifted, by eighths.
+const SHIFTS: [u32; 8] = [0, 4, 3, 2, 1, 2, 3, 4];
+
+impl Tap {
+    fn of(self, (a, b): (u8, u8)) -> u8 {
+        if self.eighths == 0 {
+            return a;
+        }
+        if self.eighths == 8 {
+            return b;
+        }
+        let (near, far) = if self.nearer { (b, a) } else { (a, b) };
+        let k = SHIFTS[self.eighths as usize];
+        near - (near >> k) + (far >> k)
+    }
+}
+
+/// The taps of `n` pixels drawn from `edge` on, each of `size` output pixels
+/// (less than 0 for backwards) and `step` of them an output pixel, and the
+/// output pixel the first is of. The box is taken out to whole pixels, but for
+/// 1/256 of one. The walk is in 32 bits below the point, cut off there, from
+/// the middle of the first output pixel, which is worked out in the doubles
+/// written here: where the image is as large as a power of two of the bitmap's
+/// pixels each one lies on a tie, and the last bits decide it (4,700 images of
+/// that kind and of others, mirrored or not, 1 with a pixel wrong).
+///
+/// Only the `seen` output pixels are painted, and the walk starts at the first
+/// of them. Of its `rows` those far above and below aren't there: they go in
+/// sixteens, by the numbers found here (images of 40 to 161 rows, each cut at
+/// every row above and below), and what is left ends as an image does.
+fn taps(n: usize, edge: f64, size: f64, step: f64, seen: (i64, i64), rows: bool) -> Option<(i64, Vec<Tap>)> {
+    const ONE: i64 = 1 << 32;
+    let far = edge + n as f64 * size;
+    let (from, to) = ((edge.min(far) + 1.0 / 256.0).floor(), (edge.max(far) - 1.0 / 256.0).ceil());
+    if !(1e-4..1e4).contains(&size.abs()) || !(1e-4..1e4).contains(&step.abs()) || !(0.0..1048576.0).contains(&(to - from)) {
+        return None;
+    }
+    let off = (edge - from) as f32 as f64;
+    let begin = from.max(seen.0 as f64);
+    let start = (((begin + 0.5) * step - (from + off) * step) * ONE as f64) as i64 - ONE / 2;
+    let end = off + n as f64 * (size as f32 as f64);
+    // Exactly one or two pixels a step, or four and more.
+    let coarse = step.abs() == 1.0 || step.abs() == 2.0;
+    let nearest = step.abs() >= 4.0;
+    let (mut first, mut last) = (0, n as i64 - 1);
+    if rows {
+        let source = |v: i64| ((v as f64 - (from + off)) * step).clamp(0.0, n as f64);
+        let (a, b) = if step > 0.0 { (source(seen.0), source(seen.1)) } else { (source(seen.1), source(seen.0)) };
+        let (above, kept) = (a.floor() as i64, b.ceil() as i64);
+        let below = n as i64 - kept;
+        if above >= 48 || above >= 32 && below >= 17.max(16 + n as i64 % 16) {
+            first = above / 16 * 16;
+        }
+        if below >= 33 || below >= 17 && above >= 17 {
+            last = last.min((kept + 15) / 16 * 16 - 1);
+        }
+        if first > last {
+            (first, last) = (0, n as i64 - 1);
+        }
+    }
+    let step = (step * ONE as f64) as i64;
+    let pixel = |i: i64| i.clamp(first, last) as usize;
+    let one = |i: usize| Tap { first: i, second: i, eighths: 0, nearer: false };
+    let taps = (0..(to - begin).max(0.0) as i64)
+        .map(|k| {
+            let at = start + k * step;
+            // One that isn't wholly the image's takes its outermost pixel.
+            let from_first = k + (begin - from) as i64;
+            if at + ONE / 2 - step.abs() / 2 < first * ONE {
+                return one(first as usize);
+            }
+            if if step > 0 { (from_first + 1) as f64 > end } else { (from_first as f64) < end } {
+                return one(pixel(last));
+            }
+            if last + 1 < n as i64 && at + ONE / 2 + step.abs() / 2 > (last + 1) * ONE {
+                return one(last as usize);
+            }
+            if nearest {
+                return one(pixel((at + ONE / 2) >> 32));
+            }
+            let (i, f) = (at >> 32, at & (ONE - 1));
+            let eighths = match ((8 * f + ONE / 2) >> 32) as u32 {
+                1 if coarse => 0,
+                7 if coarse => 8,
+                e => e,
+            };
+            Tap { first: pixel(i), second: pixel(i + 1), eighths, nearer: 2 * f >= ONE }
+        })
+        .collect();
+    Some((begin as i64, taps))
+}
+
+impl Image {
+    /// Whether it's drawn with the pixels' means rather than from two of them
+    /// each way, which isn't known: where it says to and is made smaller.
+    pub fn averaged(&self, matrix: &[f64; 6]) -> bool {
+        let smaller = matrix[0].abs() < self.width as f64 || matrix[3].abs() < self.height as f64;
+        smaller && (self.interpolate || self.mask.as_ref().is_some_and(|m| m.interpolate))
+    }
+
+    /// A pixel's colour times its alpha, and that.
+    fn pixel(&self, i: usize) -> [u8; 4] {
+        let c = &self.data[i * self.components..];
+        let [r, g, b] = if self.components == 1 { [c[0]; 3] } else { [c[0], c[1], c[2]] };
+        match &self.mask {
+            None => [r, g, b, 255],
+            Some(m) => {
+                let a = m.data[i];
+                let by = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
+                [by(r), by(g), by(b), a]
+            }
+        }
+    }
+
+    /// It drawn on a canvas of so many pixels that has its lower left corner at
+    /// `at` in the bitmap, `tall` pixels high, where `matrix` takes a square of 1 to the page, at
+    /// `scale`: premultiplied, the top row first. What clips it touches the
+    /// canvas' `columns` and `rows`, these from the lowest on.
+    pub fn drawn(&self, matrix: &[f64; 6], scale: f64, (width, height): (usize, usize), at: (usize, usize), tall: usize, (columns, rows): ((usize, usize), (usize, usize))) -> Option<Vec<[u8; 4]>> {
+        let [a, b, c, d, e, f] = *matrix;
+        if b != 0.0 || c != 0.0 {
+            return None;
+        }
+        // A pixel's size each way, and in single precision turned over as the
+        // two of a matrix are.
+        let (wide, high) = (a * scale * (1.0 / self.width as f64), d * scale * (1.0 / self.height as f64));
+        let (x, y) = (wide as f32 as f64, high as f32 as f64);
+        let over = 1.0 / (x * y);
+        let (left, across) = taps(self.width, e * scale, wide, y * over, (at.0 as i64 + columns.0 as i64, at.0 as i64 + columns.1 as i64), false)?;
+        let seen = (tall as i64 - (at.1 + rows.1) as i64, tall as i64 - (at.1 + rows.0) as i64);
+        let (top, down) = taps(self.height, tall as f64 - (f * scale + self.height as f64 * high), high, x * over, seen, true)?;
+        let (left, top) = (left - at.0 as i64, top - (tall as i64 - at.1 as i64 - height as i64));
+        let mut out = vec![[0; 4]; width * height];
+        for (y, v) in down.iter().enumerate() {
+            let Some(row) = usize::try_from(top + y as i64).ok().filter(|r| *r < height) else { continue };
+            for (x, u) in across.iter().enumerate() {
+                let Some(column) = usize::try_from(left + x as i64).ok().filter(|c| *c < width) else { continue };
+                let two = |i: usize| {
+                    let (p, q) = (self.pixel(v.first * self.width + i), self.pixel(v.second * self.width + i));
+                    std::array::from_fn::<u8, 4, _>(|k| v.of((p[k], q[k])))
+                };
+                // Down first, then across.
+                let (p, q) = (two(u.first), two(u.second));
+                out[row * width + column] = std::array::from_fn(|k| u.of((p[k], q[k])));
+            }
+        }
+        Some(out)
+    }
+}

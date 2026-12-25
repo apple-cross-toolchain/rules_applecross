@@ -1,4 +1,4 @@
-# Pages of ours, and what CoreGraphics makes of them on macOS 27.2 (`tests::gradients_are_coregraphics_s` in pdf.rs).
+# Pages of ours, and what CoreGraphics makes of them on macOS 27.2 (`tests::pages_are_coregraphics_s` in pdf.rs).
 # A page is a line of its kind (drawn or written), its name, the scale it is drawn at and a SHA-256: of the RGBA rows
 # of the bitmap CoreGraphics draws through its public API, or of the objects (each on a line, streams inflated) it
 # writes for the page drawn into a new PDF, and the lines of its table without one. Then come its objects from the third on, a line each (\n and \xNN escaped).
