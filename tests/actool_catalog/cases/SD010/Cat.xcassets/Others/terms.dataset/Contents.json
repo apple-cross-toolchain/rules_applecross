@@ -1,0 +1,12 @@
+{
+  "data": [
+    {
+      "idiom": "universal",
+      "filename": "a.txt"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

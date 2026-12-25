@@ -237,6 +237,14 @@ impl Catalog {
         }
         let mut facets: Vec<&Facet> = self.facets.iter().collect();
         facets.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+        // Of a colour set and an image or data set named alike, the other's
+        // facet is written, whichever comes first (12 catalogs; `SD010`).
+        let colour = |f: &Facet| f.attrs.contains(&(ATTR_PART, PART_COLOR));
+        let other: std::collections::HashSet<&str> = facets.iter().filter(|f| !colour(f)).map(|f| f.name.as_str()).collect();
+        facets.retain(|f| !colour(f) || !other.contains(f.name.as_str()));
+        if let Some(two) = facets.windows(2).find(|w| w[0].name == w[1].name) {
+            return Err(format!("assets of different kinds named alike (\"{}\") are not supported by this actool", two[0].name));
+        }
         for f in facets {
             let k = bom.alloc(f.name.as_bytes().to_vec());
             let mut v = Vec::new();
