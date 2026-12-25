@@ -3324,6 +3324,26 @@ mod tests {
         out
     }
 
+    /// A gradient's function in parts that names itself, there or in an array, is
+    /// refused: hayro
+    /// follows no reference to an object it is inside of, so reading one ends.
+    #[test]
+    fn functions_that_name_themselves_are_refused() {
+        for parts in ["[5 0 R 5 0 R]", "[[5 0 R] [5 0 R]]"] {
+            let file = file_of(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>".into(),
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R /Resources << /Shading << /S << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 9 0] /Function 5 0 R >> >> >> >>".into(),
+                    "<< /Length 5 >>\nstream\n/S sh\nendstream".into(),
+                    format!("<< /FunctionType 3 /Domain [0 1] /Functions {parts} /Bounds [0.5] /Encode [0 1 0 1] >>").into_bytes(),
+                ],
+                "",
+            );
+            assert!(read(&file).is_err_and(|e| e.contains("a gradient's function of this kind")), "{parts}");
+        }
+    }
+
     /// Pages of ours with gradients, groups and masks (data/pdf_gradients.txt)
     /// and with images (data/pdf_images.txt), drawn and written as CoreGraphics does on macOS 27.2.
     #[test]
