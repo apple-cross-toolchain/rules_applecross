@@ -431,15 +431,17 @@ fn clipped(edge: f64, at: usize) -> i64 {
 /// truncated), again over 255 and truncated (two pixels off of 1.7 million
 /// along the edges of random polygons' and curves' clips); a lone
 /// rectangle's as `rect_fast` has it. And whether it is of a kind measured
-/// exact.
-pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (f64, f64)) -> (Vec<Vec<u8>>, bool) {
+/// exact. The clip is the shapes' `own` box where they're a glyph's.
+pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (f64, f64), own: bool) -> (Vec<Vec<u8>>, bool) {
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
     }
     if let Some(r) = rect_fast(polys, w, h, Some(clip)) {
         // Not sure where a side is in the pixel the clip ends inside: the
-        // rectangles a level off are of those.
-        let beside = |v: f64, end: f64| end.fract() != 0.0 && v > end.floor() && v < end;
+        // rectangles a level off are of those. A glyph's outer sides are on
+        // its end, but for rounding and a side a little off upright (0.001).
+        let on = if own { 1.0 / 512.0 } else { 0.0 };
+        let beside = |v: f64, end: f64| end.fract() != 0.0 && v > end.floor() && v < end - on;
         let sure = !polys.iter().flatten().any(|p| beside(p.x, clip.0) || beside(p.y, clip.1));
         return (r, sure && !nearly_aligned(polys, w, h));
     }

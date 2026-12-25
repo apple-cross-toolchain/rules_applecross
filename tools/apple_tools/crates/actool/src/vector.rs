@@ -103,7 +103,7 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             let own = (tree.size().width() as f64, tree.size().height() as f64);
             let fills = crate::svgfills::fills(data, scale, points.1).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
             if let Some((fills, known)) = fills {
-                let (drawn, exact) = draw_fills(&fills, 1.0, clip, width as usize, height as usize);
+                let (drawn, exact) = draw_fills(&fills, 1.0, clip, glyph, width as usize, height as usize);
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
@@ -119,7 +119,7 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
         // same).
         Kind::Pdf => {
             if let Some((fills, _)) = crate::pdf::fills(data) {
-                let (drawn, exact) = draw_fills(&fills, scale, None, width as usize, height as usize);
+                let (drawn, exact) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
                 return Ok((straight(drawn, width, height), exact));
             }
             use hayro::hayro_interpret::util::TransformExt;
@@ -207,8 +207,9 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
 /// (24,576 channels of an SVG's and a PDF's bitmaps, over clear and
 /// translucent pixels; opaque ones by whole catalogs). Rows top first; and
 /// whether every fill's coverage is of a kind measured exact. A `clip` is a
-/// rectangle of that size from the lower left corner.
-fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, width: usize, height: usize) -> (Vec<u8>, bool) {
+/// rectangle of that size from the lower left corner, a glyph's `own` box or an
+/// SVG's size.
+fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
     use crate::cgraster::{clip_rect, coverage, coverage_in, polygons, Element, Point, Rule};
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
     let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
@@ -222,7 +223,7 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, 
     };
     for f in fills {
         if let Some((fills, opacity)) = &f.layer {
-            let (layer, known) = draw_fills(fills, scale, clip, width, height);
+            let (layer, known) = draw_fills(fills, scale, clip, own, width, height);
             sure &= known;
             for (c, d) in layer.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
                 over([c[0], c[1], c[2], c[3]], *opacity, d);
@@ -246,7 +247,7 @@ fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, 
         let rect = f.gradient.as_ref().filter(|g| g.boxes != Some(false)).and_then(|_| clip_rect(&path, width, height, clip));
         let (rows, exact) = match (&rect, clip) {
             (Some((rows, _, sure)), _) => (rows.clone(), *sure && f.gradient.as_ref().is_some_and(|g| g.boxes.is_some())),
-            (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip),
+            (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip, own),
             (None, None) => coverage(&polys, width, height, rule),
         };
         // The pixel at the top left of the shape's box, in the bitmap, where
