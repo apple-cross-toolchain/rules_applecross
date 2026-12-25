@@ -1755,6 +1755,14 @@ are the same either way. This is the one case strict mode compiles without being
 sure, as refusing it would refuse real symbols that are right; it prints a
 warning that names the symbol.
 
+**An untouched check:** 900 more random symbols, half of them thin one way,
+compiled by Xcode 27.2 for iOS and macOS once these rules were fixed, and
+compared once. For iOS strict mode accepts 747, 64 of them with a tie, and 2 are
+wrong; for macOS 663, 57 with a tie, and 2 are wrong. No tie is among the wrong
+ones: all four are symbols of rectangles (557 of the 1,410 accepted), a level of
+255 off, seven of their eight wrong bitmaps in one corner pixel and the other
+along one side. The rule isn't known yet, and strict mode doesn't refuse them.
+
 Refused, not established: a template whose guides are another distance
 apart, two glyphs of one weight and size, glyph elements other than paths
 with only their data, attributes on the glyph group beyond a translation,
