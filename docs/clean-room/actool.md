@@ -1408,14 +1408,19 @@ the scan converter's:
   one level side is well off them, start the path along a level side (a `rect`
   does). In 1,200 random images made to come near this limit, strict mode
   accepts 1,043 and all are Xcode's; without the rule for three sides it took
-  98 more, of which 17 were a level off and 81 right. Not refused, and rarely
-  wrong: a path of rectangles that goes past the view's lower edge or ends a
-  little off its start on it (2 of 846 random images of rectangles written ten
-  ways, the only ones wrong);
+  98 more, of which 17 were a level off and 81 right;
 - a rectangle with a side in the part of a pixel a canvas ends in;
 - strokes of a `rect` with a side that is all corners (5 of 15 turned ones
   differed, and 1 of 16 upright ones), and strokes with a line shorter than
   1/1000 of a pixel, which rounding may have left between two points.
+
+**Warned of, not refused:** a path of rectangles with a side on the view's lower
+edge that also goes below it, or whose points on the edge aren't all at one
+height, as a last point beside the first may not be. Of 846 accepted random
+images of rectangles written ten ways 2 weren't Xcode's, both of this kind, which
+16 of the 846 are; the 92 others with a side on that edge are right, a plain
+rectangle drawn to it among them. Strict mode prints one warning for each such
+file.
 
 How they are drawn:
 
