@@ -1,0 +1,50 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 30] /Contents 4 0 R /Resources << /Shading << /S 6 0 R >> /XObject << /F 8 0 R >> /ExtGState << /OPM << /OPM 1 >> /ca << /ca 0.5 >> /SA << /SA true >> /M << /SMask << /S /Luminosity /G 7 0 R >> >> /OP << /OP true /op true >> /CA << /CA 0.4 >> /AIS << /AIS true >> /all << /OPM 1 /ca 0.5 /SA true /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+endobj
+4 0 obj
+<< /Length 13 >>
+stream
+/all gs /F Do
+endstream
+endobj
+5 0 obj
+<<  >>
+endobj
+6 0 obj
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 9 9] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>
+endobj
+7 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceGray >> /Resources << >> /Length 20 >>
+stream
+0.5 g 0 0 20 20 re f
+endstream
+endobj
+8 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << >> /Length 23 >>
+stream
+1 0 0 rg 0 0 20 20 re f
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000522 00000 n 
+0000000585 00000 n 
+0000000607 00000 n 
+0000000759 00000 n 
+0000000940 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+1123
+%%EOF

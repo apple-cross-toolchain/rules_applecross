@@ -44,10 +44,12 @@
 
 use std::rc::Rc;
 
+use crate::shading::Shading;
+
 use hayro::hayro_syntax::object::{Array, Dict, Name, Object, Stream};
 use hayro::hayro_syntax::Pdf;
 
-type Matrix = [f64; 6];
+pub type Matrix = [f64; 6];
 const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 fn fail<T>(msg: impl Into<String>) -> Result<T, String> {
@@ -102,7 +104,7 @@ fn turned(m: &Matrix) -> bool {
     m[0] * m[1] != 0.0 || m[2] * m[3] != 0.0
 }
 
-fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
+pub fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
     [
         a[0].mul_add(b[0], a[1] * b[2]),
         a[0].mul_add(b[1], a[1] * b[3]),
@@ -116,13 +118,13 @@ fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
 /// A point under `m`: one product rounded, the other fused into the sum
 /// (48,000 coordinates half a last digit off; seven other orders are wrong
 /// on 2 to 20 of them, this one on none).
-fn apply(m: &Matrix, (x, y): (f64, f64)) -> (f64, f64) {
+pub fn apply(m: &Matrix, (x, y): (f64, f64)) -> (f64, f64) {
     (m[0].mul_add(x, m[2] * y) + m[4], m[1].mul_add(x, m[3] * y) + m[5])
 }
 
 /// The order of the steps is the one of 21 tried whose last digits are
 /// CoreGraphics's (158,800 coordinates half a last digit off).
-fn invert(m: &Matrix) -> Matrix {
+pub fn invert(m: &Matrix) -> Matrix {
     let r = 1.0 / m[0].mul_add(m[3], -m[1] * m[2]);
     let [a, b, c, d] = [m[3] * r, -m[1] * r, -m[2] * r, m[0] * r];
     [a, b, c, d, -m[5].mul_add(c, m[4] * a), -m[4].mul_add(b, m[5] * d)]
@@ -176,6 +178,8 @@ enum Colour {
     /// In a colour space of the page's own, `Resources::profiles`' of that
     /// number: its components (one or three) and them.
     Icc(usize, usize, [f64; 3]),
+    /// A gradient, `Resources::patterns`' of that number.
+    Pattern(usize),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -240,10 +244,20 @@ struct State {
 #[derive(Clone)]
 enum Item {
     Paint(State, Vec<Segment>, &'static str),
+    /// `sh`: a gradient over all the clip leaves, `Resources::shadings`' of that
+    /// number.
+    Shade(State, usize),
     Group(State, Rc<Group>),
-    /// A group that isn't painted, being beside what's left of the canvas; it
-    /// counts for the box of one around it.
-    Beside(State, [f64; 4]),
+    /// What isn't painted, being beside what's left of the canvas; a group's box
+    /// counts for that of one around it.
+    Beside(State, Option<[f64; 4]>),
+}
+
+impl Item {
+    fn state(&self) -> &State {
+        let (Item::Paint(state, ..) | Item::Shade(state, _) | Item::Group(state, _) | Item::Beside(state, _)) = self;
+        state
+    }
 }
 
 /// A transparency group: a form with `Group`.
@@ -264,9 +278,8 @@ struct Mask {
     luminosity: Option<usize>,
     /// The colour around it then.
     backdrop: Vec<f64>,
+    /// Its form's own box, cut to the page's as if they shared a space.
     bounds: [f64; 4],
-    /// Its form's own box: a corner and a size.
-    bbox: [f64; 4],
     matrix: Matrix,
     /// The PostScript function its values go through.
     transfer: Option<Vec<u8>>,
@@ -462,6 +475,31 @@ const DEVICE_RGB: usize = usize::MAX - 3;
 #[derive(Default)]
 struct Resources {
     profiles: Vec<Profile>,
+    shadings: Vec<(Source, Rc<Shading>)>,
+    patterns: Vec<Pattern>,
+}
+
+/// What tells an object of the page's: where it lies. (hayro gives one inside
+/// another the other's number.)
+#[derive(Clone, Copy, PartialEq)]
+struct Source(usize, usize);
+
+impl Source {
+    fn of(dict: &Dict) -> Source {
+        Source(dict.data().as_ptr() as usize, dict.data().len())
+    }
+}
+
+/// A gradient painted with: one for each content stream that names it, and for
+/// each place it's painted from.
+struct Pattern {
+    source: Source,
+    stream: usize,
+    /// Its own matrix, then what `Reader::base` was; and to the page's space.
+    own: Matrix,
+    base: Matrix,
+    matrix: Matrix,
+    shading: usize,
 }
 
 /// An ICC profile of a page's.
@@ -524,6 +562,16 @@ impl Resources {
     }
 }
 
+/// How a gradient fills a clip.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Whole {
+    /// With an opacity of just 1 (0.9994, 255 too, mixes otherwise).
+    pub opaque: bool,
+    /// Whether the clip is kept as a rectangle (`Through::rect`): one that was
+    /// mirrored covers as a path does.
+    pub rect: bool,
+}
+
 /// A fill of a page this actool can draw as CoreGraphics does
 /// (crate::cgraster): its path in page space (the CTM applied), its rule
 /// and its colour as sRGB bytes, `floor(v · (alpha · 255) + 0.5)`.
@@ -539,6 +587,10 @@ pub struct Fill {
     pub colour: [u8; 4],
     /// Painted with this instead of the colour, in pixels.
     pub gradient: Option<crate::gradient::Gradient>,
+    /// Or with this, and what takes its space to the page's.
+    pub shading: Option<(Rc<Shading>, Matrix)>,
+    /// Where the path is a clip that a gradient fills whole (`sh`).
+    pub whole: Option<Whole>,
     /// Instead of the path.
     pub layer: Option<Layer>,
 }
@@ -607,11 +659,15 @@ struct Document<'a> {
     /// Each with its object, and whether that's written.
     spaces: Vec<(usize, Option<usize>, bool)>,
     states: Vec<(Setting, Option<usize>, bool)>,
+    /// The gradients by their numbers in the resources, likewise; those painted
+    /// with, which take a name in order, and the rest of theirs.
+    patterns: Vec<(usize, usize, bool)>,
+    shadings: Vec<(usize, usize, bool)>,
     /// How many forms there are, and whether one is a group.
     forms: usize,
     grouped: bool,
-    /// The masks' functions, written after the catalog.
-    transfers: Vec<(usize, Vec<u8>)>,
+    /// The gradients' and the masks' functions, written after the catalog.
+    transfers: Vec<(usize, String, Vec<u8>)>,
     queue: std::collections::VecDeque<Form>,
     resources: &'a Resources,
     profile: &'a dyn Fn(usize) -> Result<Vec<u8>, String>,
@@ -623,6 +679,8 @@ struct Document<'a> {
 struct Used {
     spaces: Vec<usize>,
     states: Vec<usize>,
+    patterns: Vec<usize>,
+    shadings: Vec<usize>,
     forms: Vec<Form>,
 }
 
@@ -648,6 +706,8 @@ struct Writer<'a, 'b> {
     open: bool,
     /// Whether anything is painted since the last `q`.
     painted: bool,
+    /// Whether that's a path.
+    drawn: bool,
     /// Whether a group's alpha has been set, which leaves the colour to be
     /// written again.
     recolour: bool,
@@ -659,8 +719,8 @@ struct Writer<'a, 'b> {
 struct Drawer<'a> {
     fills: Vec<Fill>,
     /// The rectangle last painted through, after those around it
-    /// (`clipped_twice`).
-    through: Vec<[f64; 4]>,
+    /// and whether without a mask (`clipped_twice`).
+    through: Vec<([f64; 4], bool)>,
     /// The page's size.
     size: (f64, f64),
     resources: &'a Resources,
@@ -699,13 +759,14 @@ impl Writer<'_, '_> {
     fn colour(&mut self, (colour, alpha): (Colour, f64), stroke: bool) {
         let (cs, sc, k, a) = if stroke { ("CS", "SC", "K", "CA") } else { ("cs", "sc", "k", "ca") };
         let before = if stroke { self.written.stroke.0 } else { self.written.fill.0 };
+        let mut early = false;
         match colour {
             Colour::Gray(_) | Colour::Rgb(_) | Colour::Icc(..) => {
                 let (space, values) = match colour {
                     Colour::Gray(g) => (GRAY, vec![g]),
                     Colour::Icc(space, n, c) => (space, c[..n].to_vec()),
                     Colour::Rgb(c) => (SRGB, c.to_vec()),
-                    Colour::Cmyk(_) => unreachable!(),
+                    Colour::Cmyk(_) | Colour::Pattern(_) => unreachable!(),
                 };
                 // The space is written again after a colour in a Device
                 // space, not after one in this space by its profile (72
@@ -722,17 +783,42 @@ impl Writer<'_, '_> {
                 self.numbers(&c);
                 self.push(k);
             }
+            Colour::Pattern(p) => {
+                if !matches!(before, Colour::Pattern(_)) {
+                    self.push("/Pattern");
+                    self.push(cs);
+                    // (Begun with in a form that is moved, the alpha comes
+                    // between, but after a path is painted there: 16
+                    // probes.)
+                    early = !self.drawn && self.document.resources.patterns[p].base != IDENTITY;
+                    if early {
+                        self.alpha(a, alpha, stroke);
+                    }
+                }
+                let i = self.document.pattern(p);
+                if !self.used.patterns.contains(&i) {
+                    self.used.patterns.push(i);
+                }
+                self.push(format!("/P{}", i + 1));
+                self.push(if stroke { "SCN" } else { "scn" });
+            }
         }
-        let written = if stroke { self.written.stroke.1 } else { self.written.fill.1 };
-        if alpha != written {
-            let name = self.number_state(a, alpha);
-            self.push(name);
-            self.push("gs");
+        if !early {
+            self.alpha(a, alpha, stroke);
         }
         if stroke {
             self.written.stroke = (colour, alpha);
         } else {
             self.written.fill = (colour, alpha);
+        }
+    }
+
+    /// The state of an alpha that's another than the written one.
+    fn alpha(&mut self, key: &'static str, alpha: f64, stroke: bool) {
+        if alpha != if stroke { self.written.stroke.1 } else { self.written.fill.1 } {
+            let name = self.number_state(key, alpha);
+            self.push(name);
+            self.push("gs");
         }
     }
 
@@ -791,7 +877,7 @@ impl Writer<'_, '_> {
             self.push("Q");
             self.push("q");
             self.written = State::initial();
-            self.painted = false;
+            (self.painted, self.drawn) = (false, false);
             self.recolour = false;
             0
         };
@@ -837,6 +923,16 @@ impl Writer<'_, '_> {
         self.state(Setting::Number(key, four_decimals(value)))
     }
 
+    /// The overprint mode, where it's another: after the alpha, before the mask.
+    fn overprint(&mut self, state: &State) {
+        if state.overprint_mode != self.written.overprint_mode {
+            let name = self.number_state("OPM", state.overprint_mode as f64);
+            self.push(name);
+            self.push("gs");
+            self.written.overprint_mode = state.overprint_mode;
+        }
+    }
+
     /// The soft mask, where it's another.
     fn mask(&mut self, state: &State) {
         let number = |s: &State| s.mask.as_ref().map(|m| m.0);
@@ -860,12 +956,52 @@ impl Writer<'_, '_> {
             self.written.fill.1 = state.fill.1;
             self.recolour = true;
         }
+        self.overprint(state);
         self.mask(state);
         let (number, resources, object) = self.document.form();
         self.document.grouped = true;
         self.used.forms.push(Form { number, resources, object, group: group.clone() });
         self.push(format!("/Fm{number}"));
         self.push("Do");
+        self.painted = true;
+    }
+
+    /// A gradient over the clip.
+    fn shade(&mut self, state: &State, shading: usize) {
+        self.begin();
+        self.clip(state, false);
+        // (In a group its colours are taken by perception where nothing is said.)
+        let intent = if self.grouped && state.intent == INTENTS[0] { INTENTS[1] } else { state.intent };
+        if intent != self.written.intent {
+            self.push(format!("/{intent}"));
+            self.push("ri");
+            self.written.intent = intent;
+        }
+        if state.fill.1 != self.written.fill.1 {
+            let name = self.number_state("ca", state.fill.1);
+            self.push(name);
+            self.push("gs");
+            self.written.fill.1 = state.fill.1;
+            self.recolour = true;
+        }
+        self.overprint(state);
+        self.mask(state);
+        let i = self.document.shading(shading);
+        if !self.used.shadings.contains(&i) {
+            self.used.shadings.push(i);
+        }
+        let name = format!("/Sh{}", i + 1);
+        if state.ctm != IDENTITY {
+            self.push("q");
+            let matrix = state.ctm.map(|v| self.num(v)).join(" ");
+            self.push(matrix);
+            self.push("cm");
+        }
+        self.push(name);
+        self.push("sh");
+        if state.ctm != IDENTITY {
+            self.push("Q");
+        }
         self.painted = true;
     }
 
@@ -936,12 +1072,7 @@ impl Writer<'_, '_> {
         if strokes && state.stroke != self.written.stroke {
             self.colour(state.stroke, true);
         }
-        if state.overprint_mode != self.written.overprint_mode {
-            let name = self.number_state("OPM", state.overprint_mode as f64);
-            self.push(name);
-            self.push("gs");
-            self.written.overprint_mode = state.overprint_mode;
-        }
+        self.overprint(state);
         self.mask(state);
         let split = if op == "S" { pieces(path) } else { vec![path.to_vec()] };
         for path in split.iter().map(|p| transformed(p, &state.ctm)) {
@@ -958,7 +1089,7 @@ impl Writer<'_, '_> {
                 self.push(op);
             }
         }
-        self.painted = true;
+        (self.painted, self.drawn) = (true, true);
     }
 }
 
@@ -971,9 +1102,13 @@ impl Drawer<'_> {
             return None;
         }
         let outline = elements(&transformed(path, &state.ctm));
-        if matches!(op, "f" | "f*" | "B" | "B*") {
+        if let (Colour::Pattern(p), "f" | "f*") = (state.fill.0, op) {
+            let pattern = &self.resources.patterns[p];
+            let shading = self.shading(pattern.shading, pattern.matrix, state)?;
+            fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: None, layer: None });
+        } else if matches!(op, "f" | "f*" | "B" | "B*") {
             let Some(colour) = self.bytes(state.fill, state.intent) else { return None };
-            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, gradient: None, layer: None });
+            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, gradient: None, shading: None, whole: None, layer: None });
         }
         if matches!(op, "S" | "B" | "B*") {
             let Some(colour) = self.bytes(state.stroke, state.intent) else { return None };
@@ -987,12 +1122,38 @@ impl Drawer<'_> {
             use crate::cgstroke::{Cap, Join, Style};
             let style = Style { join: [Join::Miter, Join::Round, Join::Bevel][state.join as usize], cap: [Cap::Butt, Cap::Round, Cap::Square][state.cap as usize], miter_limit: state.miter };
             let stroke = Stroke { width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY };
-            fills.push(Fill { path: outline, even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, gradient: None, layer: None });
+            fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, gradient: None, shading: None, whole: None, layer: None });
         }
+        self.masked(state, fills)
+    }
+
+    /// A gradient this actool draws: in sRGB or grey, or a space like it.
+    fn shading(&self, shading: usize, matrix: Matrix, state: &State) -> Option<(Rc<Shading>, Matrix)> {
+        let shading = &self.resources.shadings[shading].1;
+        let known = match shading.space {
+            GRAY | SRGB => true,
+            GENERIC => false,
+            own => state.intent == INTENTS[0] && self.resources.profiles[own - 2].srgb,
+        };
+        known.then(|| (shading.clone(), matrix))
+    }
+
+    /// A gradient over the clip.
+    fn shade(&mut self, state: &State, shading: usize) -> Option<()> {
+        let clip = self.clip(state)?;
+        if self.clipped_twice(state) {
+            return None;
+        }
+        let shading = self.shading(shading, state.ctm, state)?;
+        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0, self.size.1)]), false, true), |c| (c.path, c.even_odd, c.rect));
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), layer: None }])
+    }
+
+    /// Fills of a painting, through the state's mask.
+    fn masked(&mut self, state: &State, mut fills: Vec<Fill>) -> Option<()> {
         if state.mask.is_some() {
-            // (How a masked fill and stroke in one mix, or a mask and a clip,
-            // isn't known.)
-            if fills.len() > 1 || clip.is_some() {
+            // (How a masked fill and stroke in one mix isn't known.)
+            if fills.len() > 1 {
                 return None;
             }
             let mask = self.mask(state)?;
@@ -1030,7 +1191,7 @@ impl Drawer<'_> {
         let fills = drawn(&mask.placed, self.size, self.resources, if mask.luminosity.is_some() { &[GRAY] } else { &[GENERIC] })?;
         // (Other colours' luminosity isn't a mean of their bytes.)
         fn grey(fills: &[Fill]) -> bool {
-            fills.iter().all(|f| f.layer.as_ref().map_or(f.colour[0] == f.colour[1] && f.colour[1] == f.colour[2], |l| grey(&l.fills)))
+            fills.iter().all(|f| f.layer.as_ref().map_or(f.colour[0] == f.colour[1] && f.colour[1] == f.colour[2], |l| grey(&l.fills)) && f.shading.as_ref().is_none_or(|(s, _)| s.space == GRAY))
         }
         // (A group through a clip in one by luminosity, at an opacity or through
         // a mask of its own, rounds in a way not found.)
@@ -1043,7 +1204,8 @@ impl Drawer<'_> {
         if mask.luminosity.is_some() && !grey(&fills) || turned(&mask.matrix) {
             return None;
         }
-        let bounds = hull(&transformed(&[Segment::Rect(mask.bbox[0], mask.bbox[1], mask.bbox[2], mask.bbox[3])], &mask.matrix))?;
+        let [x0, y0, x1, y1] = mask.bounds;
+        let bounds = hull(&transformed(&[Segment::Rect(x0, y0, x1 - x0, y1 - y0)], &mask.matrix))?;
         Some(Some(LayerMask { fills, luminosity: mask.luminosity.is_some(), bounds }))
     }
 
@@ -1069,7 +1231,9 @@ impl Drawer<'_> {
     /// two's coverage, though the first was restored away, which shows where it
     /// ends inside a pixel the later one has too. After a painting without a
     /// clip, or through a rectangle not within the first, it doesn't (4,000
-    /// pairs of ours, of rectangles and paths).
+    /// pairs of ours, of rectangles and paths). Through a mask, the very same
+    /// rectangle counts again too where something was painted through it
+    /// without one (25 pages of ours).
     fn clipped_twice(&mut self, state: &State) -> bool {
         let Some(now) = state.clip_rect else {
             if state.clip.is_empty() {
@@ -1083,16 +1247,19 @@ impl Drawer<'_> {
         let sides = |[x, y, w, h]: [f64; 4]| [x, y, x + w, y + h];
         // (Give or take the rounding of a side's place.)
         let within = |[a, b, c, d]: [f64; 4], [e, f, g, h]: [f64; 4]| a > e - 1e-6 && b > f - 1e-6 && c < g + 1e-6 && d < h + 1e-6;
-        while self.through.last().is_some_and(|last| !within(sides(now), sides(*last))) {
+        while self.through.last().is_some_and(|(last, _)| !within(sides(now), sides(*last))) {
             self.through.pop();
         }
-        if self.through.last() != Some(&now) {
-            self.through.push(now);
+        if self.through.last().is_none_or(|(last, _)| *last != now) {
+            self.through.push((now, false));
         }
+        let last = self.through.last_mut().unwrap();
+        let again = state.mask.is_some() && last.1;
+        last.1 |= state.mask.is_none();
         let inside = |v: f64| (v - v.round()).abs() > 1e-4;
-        let doubt = state.clip_doubt && sides(now).into_iter().any(inside);
+        let doubt = (state.clip_doubt || again) && sides(now).into_iter().any(inside);
         let around = &self.through[..self.through.len() - 1];
-        doubt || around.iter().any(|r| sides(*r).into_iter().zip(sides(now)).any(|(first, now)| inside(first) && (first - now).abs() < 1.0))
+        doubt || around.iter().any(|(r, _)| sides(*r).into_iter().zip(sides(now)).any(|(first, now)| inside(first) && (first - now).abs() < 1.0))
     }
 
     /// A colour's premultiplied sRGB bytes, where they're known: in single
@@ -1110,7 +1277,7 @@ impl Drawer<'_> {
             Colour::Icc(i, _, c) if i > SRGB.max(GRAY) && self.resources.profiles[i - 2].srgb && intent == INTENTS[0] && c.into_iter().all(clear) => c.map(byte),
             // (Xcode stores two bitmaps of a page in Display P3, one of them
             // in 16 bits: one of the app survey's.)
-            Colour::Gray(_) | Colour::Icc(..) | Colour::Cmyk(_) => return None,
+            Colour::Gray(_) | Colour::Icc(..) | Colour::Cmyk(_) | Colour::Pattern(_) => return None,
         };
         Some([r, g, b, byte(1.0)])
     }
@@ -1118,7 +1285,7 @@ impl Drawer<'_> {
 
 /// `fills` as a layer.
 fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Through>) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], gradient: None, layer: Some(Layer { fills, opacity, mask, direct: false }) }
+    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], gradient: None, shading: None, whole: None, layer: Some(Layer { fills, opacity, mask, direct: false }) }
 }
 
 /// Items as fills, when every one is of a kind this actool draws.
@@ -1128,7 +1295,11 @@ fn drawn(items: &[Item], size: (f64, f64), resources: &Resources, spaces: &[usiz
         match item {
             Item::Paint(state, path, op) => drawer.paint(state, path, op)?,
             Item::Group(state, group) => drawer.group(state, group)?,
-            Item::Beside(..) => {}
+            Item::Shade(state, shading) => drawer.shade(state, *shading)?,
+            // (Painting nothing, its clip still counts for those after it.)
+            Item::Beside(state, _) => {
+                drawer.clipped_twice(state);
+            }
         }
     }
     Some(drawer.fills)
@@ -1257,6 +1428,15 @@ fn transformed(path: &[Segment], m: &Matrix) -> Vec<Segment> {
             let Sides { corner: (x, y), sides: [a, b] } = Sides::new(x, y, w, h).under(m);
             let (w, h) = (a.0 + b.0, a.1 + b.1);
             return vec![Segment::Rect(x.min(x + w), y.min(y + h), w.abs(), h.abs())];
+        }
+        // (One without an area does where what sides it has stay along the
+        // axes: 45 probes.)
+        [Segment::Rect(x, y, w, h)] if w >= 0.0 && h >= 0.0 && (w == 0.0 || h == 0.0) => {
+            let Sides { corner: (x, y), sides: [a, b] } = Sides::new(x, y, w, h).under(m);
+            if a.0 * a.1 == 0.0 && b.0 * b.1 == 0.0 {
+                let (w, h) = (a.0 + b.0, a.1 + b.1);
+                return vec![Segment::Rect(x.min(x + w), y.min(y + h), w.abs(), h.abs())];
+            }
         }
         _ => {}
     }
@@ -1629,7 +1809,7 @@ fn read(data: &[u8]) -> Result<Page, String> {
     let content = page.page_stream().ok_or("a PDF page without content")?;
     let resources = page.resources();
 
-    let mut reader = Reader { pdf: &pdf, resources: Resources::default(), numbers: 0, depth: 0, size, space: GENERIC, moved: false, inner: false, beside: false };
+    let mut reader = Reader { pdf: &pdf, resources: Resources::default(), numbers: 0, depth: 0, size, space: GENERIC, moved: false, inner: false, beside: false, base: IDENTITY, stream: 0, streams: 0, again: false };
     let items = reader.replay(content, resources, State::initial())?;
     Ok(Page { items, size, beside: reader.beside, resources: reader.resources })
 }
@@ -1646,7 +1826,7 @@ struct FormSource<'a> {
 }
 
 /// The numbers of a dictionary's array, read as the content's are.
-fn numbers_of(dict: &Dict, key: &[u8]) -> Option<Vec<f64>> {
+pub fn numbers_of(dict: &Dict, key: &[u8]) -> Option<Vec<f64>> {
     match tokens(dict.get::<Array>(key)?.data()).ok()?.as_slice() {
         [Token::Array(v)] => Some(v.clone()),
         all => all.iter().map(|t| if let Token::Number(n) = t { Some(*n) } else { None }).collect(),
@@ -1671,6 +1851,15 @@ struct Reader<'a> {
     beside: bool,
     /// Whether this is in a group or a mask, which know no page.
     inner: bool,
+    /// What takes the gradients painted with to the page's space: the CTM the
+    /// page, a form that isn't a group, or a mask began with.
+    base: Matrix,
+    /// Which content stream this is in, another each time a form is painted,
+    /// and how many there have been.
+    stream: usize,
+    streams: usize,
+    /// Whether this reads a soft mask again, for its place on the page.
+    again: bool,
 }
 
 impl Reader<'_> {
@@ -1690,6 +1879,83 @@ impl Reader<'_> {
             }
         }
         Ok(found)
+    }
+
+    /// The number of a shading.
+    fn shading(&mut self, dict: &Dict) -> Result<usize, String> {
+        let source = Source::of(dict);
+        if let Some(i) = self.resources.shadings.iter().position(|(s, _)| *s == source) {
+            return Ok(i);
+        }
+        let space = match dict.get::<Object>(b"ColorSpace") {
+            Some(Object::Name(n)) if n.as_ref() == b"DeviceGray" => (GRAY, 1),
+            Some(Object::Name(n)) if n.as_ref() == b"DeviceRGB" => (SRGB, 3),
+            space => {
+                let (profile, n) = space.and_then(own_space).ok_or("a gradient in this colour space in a PDF is not supported by this actool")?;
+                (self.resources.profile(&profile, n)?, n)
+            }
+        };
+        self.resources.shadings.push((source, Rc::new(Shading::read(dict, space)?)));
+        Ok(self.resources.shadings.len() - 1)
+    }
+
+    /// A state to paint with: a gradient set outside the form it's painted in
+    /// has its place from that form.
+    fn placed(&mut self, state: &State) -> Result<State, String> {
+        let mut state = state.clone();
+        for colour in [&mut state.fill.0, &mut state.stroke.0] {
+            let Colour::Pattern(i) = colour else { continue };
+            let Some(p) = self.resources.patterns.get(*i).filter(|p| p.base != self.base) else { continue };
+            let (source, stream, own, shading) = (p.source, p.stream, p.own, p.shading);
+            *i = self.based(source, stream, own, shading)?;
+        }
+        Ok(state)
+    }
+
+    /// The number of a pattern, of the content stream `stream`, painted here.
+    /// (One that several streams name, or a form run again, is mostly written
+    /// anew for each, but not always: 27 of 2,000 pages of ours had it another
+    /// way, and which ones wasn't found.)
+    fn based(&mut self, source: Source, stream: usize, own: Matrix, shading: usize) -> Result<usize, String> {
+        let patterns = &mut self.resources.patterns;
+        // (A soft mask's second reading, for its place on the page, isn't one
+        // more use.)
+        let stream = if self.again { usize::MAX } else { stream };
+        if self.again || patterns.iter().any(|p| p.source == source && p.stream == usize::MAX) {
+            if let Some(i) = patterns.iter().position(|p| p.source == source && p.stream == stream && p.base == self.base) {
+                return Ok(i);
+            }
+        }
+        if let Some(i) = patterns.iter().position(|p| !self.again && p.source == source && p.stream != usize::MAX) {
+            if patterns[i].stream != stream || patterns[i].base != self.base {
+                return fail("a gradient several forms of a PDF use is not supported by this actool");
+            }
+            return Ok(i);
+        }
+        patterns.push(Pattern { source, stream, own, base: self.base, matrix: multiply(&own, &self.base), shading });
+        Ok(patterns.len() - 1)
+    }
+
+    /// The number of a pattern the content names.
+    fn pattern(&mut self, object: Object) -> Result<usize, String> {
+        let tiles = "a PDF with a tiling pattern is not supported by this actool";
+        let Object::Dict(dict) = object else { return fail(tiles) };
+        if dict.get::<i64>(b"PatternType") != Some(2) || dict.keys().any(|k| !["Type", "PatternType", "Matrix", "Shading"].contains(&k.as_str())) {
+            return fail(tiles);
+        }
+        let source = Source::of(&dict);
+        let odd = "a gradient of this kind in a PDF is not supported by this actool";
+        let own: Matrix = if dict.contains_key(b"Matrix") { numbers_of(&dict, b"Matrix").and_then(|m| m.try_into().ok()).ok_or(odd)? } else { IDENTITY };
+        let matrix = multiply(&own, &self.base);
+        let [a, b, c, d, ..] = matrix;
+        if !((a * d - b * c).abs() > 1e-9 * a.hypot(b) * c.hypot(d)) {
+            return fail(odd);
+        }
+        let shading = match dict.get::<Object>(b"Shading") {
+            Some(Object::Dict(s)) => self.shading(&s)?,
+            _ => return fail(odd),
+        };
+        self.based(source, self.stream, own, shading)
     }
 
     /// A form, and the space of its group.
@@ -1744,7 +2010,11 @@ impl Reader<'_> {
             clip_to_box(&mut state, form.bounds, self.number())?;
         }
         self.depth += 1;
+        self.streams += 1;
+        let base = if form.group.is_none() { state.ctm } else { self.base };
+        let outer = (std::mem::replace(&mut self.base, base), std::mem::replace(&mut self.stream, self.streams));
         let items = self.replay(&form.content, &form.resources, state);
+        (self.base, self.stream) = outer;
         self.depth -= 1;
         self.moved = moved;
         items
@@ -1798,15 +2068,19 @@ impl Reader<'_> {
         (self.space, self.inner) = outer;
         let mut items = items?;
         // What's wholly beside its box and the clips in it isn't kept.
-        items.retain(|i| bounds(std::slice::from_ref(i)).is_some());
+        for item in &mut items {
+            if bounds(std::slice::from_ref(item)).is_none() {
+                *item = Item::Beside(item.state().clone(), None);
+            }
+        }
         Ok(match bounds(&items) {
             // (One wholly beside what's left isn't painted.)
             Some(b) if { let c = common(b, left); c[0] >= c[2] || c[1] >= c[3] } => {
                 self.beside |= shared(common(b, left));
-                vec![Item::Beside(state.clone(), b)]
+                vec![Item::Beside(state.clone(), Some(b))]
             }
             Some(bounds) => vec![Item::Group(state.clone(), Rc::new(Group { items, space, bounds }))],
-            None => Vec::new(),
+            None => vec![Item::Beside(state.clone(), None)],
         })
     }
 
@@ -1839,10 +2113,12 @@ impl Reader<'_> {
             return fail("a soft mask in a form with a transform around it is not supported by this actool");
         }
         let matrix = multiply(&form.matrix, &state.ctm);
-        let own = FormSource { matrix: IDENTITY, content: form.content, resources: form.resources, ..form };
+        let own = FormSource { matrix: IDENTITY, content: form.content, resources: form.resources, group: None, ..form };
         let outer = (std::mem::replace(&mut self.space, GENERIC), std::mem::replace(&mut self.inner, true));
         let items = self.inside(&own, State::initial(), false);
+        let again = std::mem::replace(&mut self.again, true);
         let placed = self.inside(&own, State { ctm: matrix, ..State::initial() }, false);
+        self.again = again;
         (self.space, self.inner) = outer;
         let (items, placed) = (items?, placed?);
         // (Its box is cut to the page's, whatever its matrix.)
@@ -1851,7 +2127,7 @@ impl Reader<'_> {
         if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
             return fail(odd);
         }
-        Ok(Mask { items, placed, luminosity, backdrop, bounds, bbox: own.bounds, matrix, transfer })
+        Ok(Mask { items, placed, luminosity, backdrop, bounds, matrix, transfer })
     }
 
     /// What a content stream paints, from `state` on.
@@ -1953,6 +2229,12 @@ impl Reader<'_> {
                         "DeviceGray" => default_gray.map_or(Colour::Gray(0.0), |s| Colour::Icc(s, 1, [0.0; 3])),
                         "DeviceRGB" => default_rgb.map_or(Colour::Rgb([0.0; 3]), |s| Colour::Icc(s, 3, [0.0; 3])),
                         "DeviceCMYK" => Colour::Cmyk([0.0, 0.0, 0.0, 1.0]),
+                        // (Nothing is painted until one is named; one there is
+                        // stays.)
+                        "Pattern" => match if op == "CS" { state.stroke.0 } else { state.fill.0 } {
+                            Colour::Pattern(now) => Colour::Pattern(now),
+                            _ => Colour::Pattern(usize::MAX),
+                        },
                         other => {
                             let n = Name::new_unescaped(other.as_bytes());
                             match resources.get_color_space(&n).and_then(own_space) {
@@ -1971,17 +2253,31 @@ impl Reader<'_> {
                 "sc" | "SC" | "scn" | "SCN" => {
                     let stroke = op.starts_with('S');
                     let current = if stroke { state.stroke.0 } else { state.fill.0 };
-                    let colour = match (current, nums.len()) {
-                        (Colour::Gray(_), 1) => Colour::Gray(unit(nums[0])),
-                        (Colour::Rgb(_), 3) => Colour::Rgb([nums[0], nums[1], nums[2]].map(unit)),
-                        (Colour::Cmyk(_), 4) => Colour::Cmyk([nums[0], nums[1], nums[2], nums[3]].map(unit)),
-                        (Colour::Icc(space, 1, _), 1) => Colour::Icc(space, 1, [unit(nums[0]), 0.0, 0.0]),
-                        (Colour::Icc(space, 3, _), 3) => Colour::Icc(space, 3, [nums[0], nums[1], nums[2]].map(unit)),
-                        _ => return fail(format!("{op} with these operands is not supported by this actool")),
-                    };
+                    if let (Colour::Pattern(_), [Token::Name(name)]) = (current, operands.as_slice()) {
+                        let pattern = resources.get_pattern(&Name::new_unescaped(name.as_bytes())).ok_or_else(|| format!("pattern {name} isn't in the PDF's resources"))?;
+                        let pattern = self.pattern(pattern)?;
+                        set_colour(&mut state, stroke, Colour::Pattern(pattern));
+                        operands.clear();
+                        continue;
+                    }
                     if operands.len() != nums.len() {
                         return fail(format!("{op} with a pattern is not supported by this actool"));
                     }
+                    // (The last ones count, of more than the space takes: a
+                    // soft mask starts in grey, whatever its colours are
+                    // written for.)
+                    let last = |n: usize| nums.len().checked_sub(n).map(|from| &nums[from..]);
+                    let colour = match current {
+                        Colour::Gray(_) => last(1).map(|n| Colour::Gray(unit(n[0]))),
+                        Colour::Rgb(_) => last(3).map(|n| Colour::Rgb([n[0], n[1], n[2]].map(unit))),
+                        Colour::Cmyk(_) => last(4).map(|n| Colour::Cmyk([n[0], n[1], n[2], n[3]].map(unit))),
+                        Colour::Icc(space, 1, _) => last(1).map(|n| Colour::Icc(space, 1, [unit(n[0]), 0.0, 0.0])),
+                        Colour::Icc(space, 3, _) => last(3).map(|n| Colour::Icc(space, 3, [n[0], n[1], n[2]].map(unit))),
+                        _ => None,
+                    };
+                    let Some(colour) = colour else {
+                        return fail(format!("{op} with these operands is not supported by this actool"));
+                    };
                     set_colour(&mut state, stroke, colour);
                 }
                 "gs" => {
@@ -2021,6 +2317,19 @@ impl Reader<'_> {
                             other => return fail(format!("ExtGState key {other} in a PDF is not supported by this actool")),
                         }
                     }
+                }
+                "sh" => {
+                    let [Token::Name(name)] = operands.as_slice() else {
+                        return fail("sh with these operands is not supported by this actool");
+                    };
+                    let shading = match resources.get_shading(&Name::new_unescaped(name.as_bytes())) {
+                        Some(Object::Dict(d)) => self.shading(&d)?,
+                        _ => return fail("a gradient of this kind in a PDF is not supported by this actool"),
+                    };
+                    if state.clip_rect == Some([0.0; 4]) {
+                        return fail("a gradient through an empty clip in a PDF is not supported by this actool");
+                    }
+                    items.push(Item::Shade(state.clone(), shading));
                 }
                 "Do" => {
                     let [Token::Name(name)] = operands.as_slice() else {
@@ -2123,8 +2432,12 @@ impl Reader<'_> {
                         if matches!(paint, "S" | "B" | "B*") && !path.is_empty() {
                             state.adjusted = state.adjust;
                         }
+                        let unnamed = |c: (Colour, f64)| c.0 == Colour::Pattern(usize::MAX);
+                        if paint != "S" && unnamed(state.fill) || !paint.starts_with('f') && unnamed(state.stroke) {
+                            return fail("a PDF that paints with no pattern named is not supported by this actool");
+                        }
                         if !path.is_empty() {
-                            items.push(Item::Paint(state.clone(), path.clone(), paint));
+                            items.push(Item::Paint(self.placed(&state)?, path.clone(), paint));
                         }
                     }
                     if let Some(even_odd) = pending_clip.take() {
@@ -2226,7 +2539,8 @@ fn put_together(items: &[Item], sized: &dyn Fn([f64; 4]) -> [f64; 4]) -> Option<
     for item in items {
         let (state, own) = match item {
             Item::Group(state, group) => (state, put_together(&group.items, sized)),
-            Item::Beside(state, bounds) => (state, Some(*bounds)),
+            Item::Beside(state, bounds) => (state, *bounds),
+            Item::Shade(state, _) => (state, Some([-1e9, -1e9, 1e9, 1e9])),
             Item::Paint(state, path, op) => {
                 let mut b = sides_of(&transformed(path, &state.ctm));
                 if op.starts_with(['S', 'B']) {
@@ -2263,7 +2577,7 @@ fn joined(numbers: &[f64]) -> Result<String, String> {
 impl Page {
     /// The file CoreGraphics writes for it, with `profile`'s ICC profiles.
     fn write(&self, info: &[String], id: &[String; 2], profile: &dyn Fn(usize) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
-        let mut d = Document { file: b"%PDF-1.3\n%\xc4\xe5\xf2\xe5\xeb\xa7\xf3\xa0\xd0\xc4\xc6\n".to_vec(), offsets: Vec::new(), next: 5, spaces: Vec::new(), states: Vec::new(), forms: 0, grouped: false, transfers: Vec::new(), queue: Default::default(), resources: &self.resources, profile };
+        let mut d = Document { file: b"%PDF-1.3\n%\xc4\xe5\xf2\xe5\xeb\xa7\xf3\xa0\xd0\xc4\xc6\n".to_vec(), offsets: Vec::new(), next: 5, spaces: Vec::new(), states: Vec::new(), patterns: Vec::new(), shadings: Vec::new(), forms: 0, grouped: false, transfers: Vec::new(), queue: Default::default(), resources: &self.resources, profile };
         let (content, used) = d.content(&self.items, false)?;
         d.stream(4, "", content.as_bytes());
         d.object(1, b"<< /Type /Page /Parent 2 0 R /Resources 3 0 R /Contents 4 0 R >>");
@@ -2275,8 +2589,8 @@ impl Page {
         // (A mask alone isn't enough: 78 files of the app survey's.)
         let version = if d.grouped { " /Version /1.4" } else { "" };
         d.text(catalog, &format!("<< /Type /Catalog /Pages {}{version} >>", reference(2)));
-        for (n, function) in std::mem::take(&mut d.transfers).into_iter().rev() {
-            d.stream(n, "/FunctionType 4 /Domain [ 0 1 ] /Range [ 0 1 ] ", &function);
+        for (n, dict, function) in std::mem::take(&mut d.transfers).into_iter().rev() {
+            d.stream(n, &dict, &function);
         }
         let mut entries = vec!["<<".to_string()];
         entries.extend_from_slice(info);
@@ -2287,7 +2601,10 @@ impl Page {
         offsets.sort();
         let xref = file.len();
         file.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
-        for (_, at) in offsets {
+        // (A number kept for an object that was then not written has a line too.)
+        let mut offsets = offsets.into_iter().peekable();
+        for n in 1..size {
+            let at = offsets.next_if(|(written, _)| *written == n).map_or(0, |(_, at)| at);
             file.extend_from_slice(format!("{at:010} 00000 n \n").as_bytes());
         }
         let trailer = format!("<< /Size {size} /Root {} /Info {} /ID [ <{}> <{}> ] >>", reference(catalog), reference(catalog + 1), id[0], id[1]);
@@ -2331,6 +2648,61 @@ impl Document<'_> {
         })
     }
 
+    /// The place of a pattern: it takes an object's number that isn't written
+    /// before its own.
+    fn pattern(&mut self, pattern: usize) -> usize {
+        self.patterns.iter().position(|p| p.0 == pattern).unwrap_or_else(|| {
+            self.take();
+            let object = self.take();
+            self.patterns.push((pattern, object, false));
+            self.patterns.len() - 1
+        })
+    }
+
+    fn shading(&mut self, shading: usize) -> usize {
+        self.shadings.iter().position(|s| s.0 == shading).unwrap_or_else(|| {
+            let object = self.take();
+            self.shadings.push((shading, object, false));
+            self.shadings.len() - 1
+        })
+    }
+
+    /// The patterns still to be written, then the shadings; gives the functions
+    /// that are tables of values, which follow the spaces.
+    fn write_gradients(&mut self) -> Result<Vec<(usize, String, Vec<u8>)>, String> {
+        let mut tables = Vec::new();
+        for i in 0..self.patterns.len() {
+            let (pattern, object, false) = self.patterns[i] else { continue };
+            self.patterns[i].2 = true;
+            let resources = self.resources;
+            let p = &resources.patterns[pattern];
+            let shading = self.shading(p.shading);
+            let matrix = if p.matrix == IDENTITY { String::new() } else { format!("/Matrix{JOINED}{} ", joined(&p.matrix)?) };
+            // (A line with a matrix goes on for a character more here too.)
+            let text = format!("<< /Type /Pattern /PatternType 2 {matrix}/Shading {} >>", reference(self.shadings[shading].1));
+            let most = if matrix.is_empty() { 73 } else { 74 };
+            self.object(object, lines_from(&text.split(' ').collect::<Vec<_>>(), most).as_bytes());
+        }
+        for i in 0..self.shadings.len() {
+            let (shading, object, false) = self.shadings[i] else { continue };
+            self.shadings[i].2 = true;
+            let resources = self.resources;
+            let s = &resources.shadings[shading].1;
+            let space = self.group_space(s.space);
+            let function = self.take();
+            let coords = s.coords.iter().map(|v| number(*v)).collect::<Result<Vec<_>, _>>()?.join(" ");
+            let kind = if s.coords.len() == 4 { 2 } else { 3 };
+            self.text(object, &format!("<< /ColorSpace {space} /ShadingType {kind} /Coords [ {coords} ] /Domain [ 0 1 ] /Extend [ {} {} ] /Function {} >>", s.extend[0], s.extend[1], reference(function)));
+            let (dict, data) = s.function.write()?;
+            if s.function.tabled() {
+                tables.push((function, dict, data));
+            } else {
+                self.transfers.push((function, dict, data));
+            }
+        }
+        Ok(tables)
+    }
+
     /// A space as a group names it.
     fn group_space(&mut self, space: usize) -> String {
         let i = self.space(space);
@@ -2345,11 +2717,12 @@ impl Document<'_> {
 
     /// The content stream of items.
     fn content(&mut self, items: &[Item], grouped: bool) -> Result<(String, Used), String> {
-        let mut w = Writer { grouped, written_paths: Vec::new(), document: self, used: Used::default(), out: vec!["q".into(), "Q".into()], written: State::initial(), open: false, painted: false, recolour: false, error: None };
+        let mut w = Writer { grouped, written_paths: Vec::new(), document: self, used: Used::default(), out: vec!["q".into(), "Q".into()], written: State::initial(), open: false, painted: false, drawn: false, recolour: false, error: None };
         for item in items {
             match item {
                 Item::Paint(state, path, op) => w.paint(state, path, op),
                 Item::Group(state, group) => w.group(state, group),
+                Item::Shade(state, shading) => w.shade(state, *shading),
                 Item::Beside(..) => {}
             }
         }
@@ -2388,6 +2761,12 @@ impl Document<'_> {
             }
             dict.push_str(">> ");
         }
+        for (key, name, used, all) in [("Pattern", "P", &used.patterns, &self.patterns), ("Shading", "Sh", &used.shadings, &self.shadings)] {
+            if !used.is_empty() {
+                let each: String = used.iter().map(|&i| format!("/{name}{} {} ", i + 1, reference(all[i].1))).collect();
+                dict.push_str(&format!("/{key} << {each}>> "));
+            }
+        }
         dict.push_str(">>");
         self.text(n, &dict);
         self.queue.extend(used.forms);
@@ -2421,6 +2800,7 @@ impl Document<'_> {
     fn finish(&mut self) -> Result<(), String> {
         loop {
             self.write_forms()?;
+            let tables = self.write_gradients()?;
             let mut masks = Vec::new();
             for i in 0..self.states.len() {
                 let (setting, Some(object), false) = self.states[i].clone() else { continue };
@@ -2448,9 +2828,7 @@ impl Document<'_> {
                 self.text(object, &format!("<< /Type /ExtGState {body} >>"));
             }
             let spaces: Vec<usize> = (0..self.spaces.len()).filter(|i| !self.spaces[*i].2).collect();
-            if spaces.is_empty() && masks.is_empty() {
-                return Ok(());
-            }
+            let done = spaces.is_empty() && masks.is_empty();
             for i in spaces {
                 let (space, object, _) = self.spaces[i];
                 self.spaces[i].2 = true;
@@ -2464,6 +2842,12 @@ impl Document<'_> {
                 // (The alternate takes a name too.)
                 self.space(if gray { DEVICE_GRAY } else { DEVICE_RGB });
             }
+            for (n, dict, data) in tables {
+                self.stream(n, &dict, &data);
+            }
+            if done {
+                return Ok(());
+            }
             for (mask, resources, form, transfer) in masks {
                 let space = mask.luminosity.map_or("/DeviceGray".into(), |own| self.group_space(own));
                 let (content, used) = self.content(&mask.items, false)?;
@@ -2471,7 +2855,7 @@ impl Document<'_> {
                 let dict = format!("/Type /XObject /Subtype /Form /FormType 1 /Resources {} /BBox {} {matrix}/Group << /S /Transparency /CS {space} /I true /K false >> ", reference(resources), joined(&mask.bounds)?);
                 self.stream(form, &dict, content.as_bytes());
                 self.write_resources(resources, used)?;
-                self.transfers.extend(transfer.zip(mask.transfer.clone()));
+                self.transfers.extend(transfer.zip(mask.transfer.clone()).map(|(n, f)| (n, "/FunctionType 4 /Domain [ 0 1 ] /Range [ 0 1 ] ".to_string(), f)));
             }
         }
     }
@@ -2487,8 +2871,13 @@ fn wrap(text: &str) -> String {
 /// matrix goes on for a character more (16,000 forms and masks of ours, their
 /// lines as long as can be).
 fn lines<T: AsRef<str>>(tokens: &[T]) -> String {
+    lines_from(tokens, 73)
+}
+
+/// `lines`, the first of up to `most` characters.
+fn lines_from<T: AsRef<str>>(tokens: &[T], mut most: usize) -> String {
     let mut out = String::new();
-    let (mut column, mut most) = (0, 73);
+    let mut column = 0;
     for (i, t) in tokens.iter().map(AsRef::as_ref).enumerate() {
         let t = t.replace(JOINED, " ");
         if i > 0 {
@@ -2581,6 +2970,9 @@ fn set_colour(state: &mut State, stroke: bool, colour: Colour) {
 /// with the clip's rectangle, which is written after its paths (two
 /// probes).
 fn add_clip(state: &mut State, path: &[Segment], even_odd: bool, number: usize) -> Result<(), String> {
+    if matches!(*path, [Segment::Rect(_, _, w, h)] if w == 0.0 || h == 0.0) && !upright(&state.ctm) {
+        return fail("an empty clip in a PDF is not supported by this actool");
+    }
     add_clipped(state, clipped(path, &state.ctm), even_odd, number)
 }
 
@@ -2643,7 +3035,7 @@ mod tests {
     /// The content written for a page.
     fn content_of(data: &[u8]) -> Result<String, String> {
         let page = read(data)?;
-        let mut d = Document { file: Vec::new(), offsets: Vec::new(), next: 5, spaces: Vec::new(), states: Vec::new(), forms: 0, grouped: false, transfers: Vec::new(), queue: Default::default(), resources: &page.resources, profile: &|_| Ok(Vec::new()) };
+        let mut d = Document { file: Vec::new(), offsets: Vec::new(), next: 5, spaces: Vec::new(), states: Vec::new(), patterns: Vec::new(), shadings: Vec::new(), forms: 0, grouped: false, transfers: Vec::new(), queue: Default::default(), resources: &page.resources, profile: &|_| Ok(Vec::new()) };
         d.content(&page.items, false).map(|c| c.0)
     }
 
@@ -2662,11 +3054,15 @@ mod tests {
             format!("<< {info} >>"),
         ];
         objects.extend(forms.iter().map(|(entries, content)| format!("<< /Type /XObject /Subtype /Form {entries} /Length {} >>\nstream\n{content}\nendstream", content.len())));
+        file_of(&objects.into_iter().map(String::into_bytes).collect::<Vec<_>>(), trailer)
+    }
+
+    fn file_of(objects: &[Vec<u8>], trailer: &str) -> Vec<u8> {
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (i, o) in objects.iter().enumerate() {
             offsets.push(out.len());
-            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+            out.extend_from_slice(&[format!("{} 0 obj\n", i + 1).as_bytes(), o, b"\nendobj\n"].concat());
         }
         let xref = out.len();
         out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
@@ -2679,9 +3075,14 @@ mod tests {
 
     const ALPHA: &str = "/ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /S << /CA 0.25 >> /D << /CA 0.25 /ca 0.75 >> >>";
 
+    /// `objects_in`, as text.
+    fn objects_of(file: &[u8]) -> Vec<String> {
+        objects_in(file).into_iter().map(|(dict, stream)| dict + &String::from_utf8_lossy(&stream).replace('\n', " ")).collect()
+    }
+
     /// A file's objects but the catalog, the pages and the Info, streams
     /// inflated, without their lengths and the profiles' data.
-    fn objects_of(file: &[u8]) -> Vec<String> {
+    fn objects_in(file: &[u8]) -> Vec<(String, Vec<u8>)> {
         let find = |from: usize, what: &[u8]| file[from..].windows(what.len()).position(|w| w == what).map(|i| from + i);
         let mut out = Vec::new();
         let mut at = 0;
@@ -2698,37 +3099,91 @@ mod tests {
             let words: Vec<&str> = dict.split_whitespace().collect();
             let skip = words.iter().position(|w| *w == "/Length").unwrap_or(words.len());
             let dict = words.iter().enumerate().filter(|(i, _)| *i != skip && *i != skip + 1).map(|(_, w)| *w).collect::<Vec<_>>().join(" ");
-            let stream = split.map_or(String::new(), |i| {
+            let stream = split.map_or(Vec::new(), |i| {
                 if dict.contains("/N ") {
-                    return " [icc]".into();
+                    return b" [icc]".to_vec();
                 }
                 let (packed, mut plain) = (&body[i + 8..], vec![0u8; 1 << 16]);
                 let mut n = plain.len() as libz_sys::uLongf;
                 // SAFETY: both buffers have the lengths given.
                 assert_eq!(unsafe { libz_sys::uncompress(plain.as_mut_ptr(), &mut n, packed.as_ptr(), packed.len() as libz_sys::uLong) }, libz_sys::Z_OK);
-                format!(" [{}]", String::from_utf8_lossy(&plain[..n as usize]).replace('\n', " "))
+                [b" [", &plain[..n as usize], b"]"].concat()
             });
-            out.push(format!("{} {dict}{stream}", String::from_utf8_lossy(&file[number..start])));
+            out.push((format!("{} {dict}", String::from_utf8_lossy(&file[number..start])), stream));
         }
         out
     }
 
-    /// A shape painted straight through a soft mask is warned of, but not one
-    /// of upright sides, one in a group that is masked, or one without a mask.
+    /// Pages of ours with gradients, groups and masks (data/pdf_gradients.txt),
+    /// drawn and written as CoreGraphics does on macOS 27.2.
     #[test]
-    fn shapes_through_masks_are_warned_of() {
-        let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>";
-        let warned = |content: &str| {
-            let resources = "/ExtGState << /M << /SMask << /S /Alpha /G 6 0 R >> >> >> /XObject << /F 7 0 R >>";
-            let page = pdf_of(content, resources, "", "", &[(group, "0 g 4 4 20 9 re f"), (group, "1 0 0 rg 4 4 m 28 6 l 9 27 l h f")]);
-            assert!(fills(&page).is_some(), "{content}");
-            crate::vector::through_mask(crate::vector::Kind::Pdf, &page)
+    fn gradients_are_coregraphics_s() {
+        use sha2::{Digest, Sha256};
+        let bytes = |line: &str| {
+            let mut parts = line.split('\\');
+            let mut out = parts.next().unwrap().as_bytes().to_vec();
+            for part in parts {
+                let (byte, rest) = match part.strip_prefix('n') {
+                    Some(rest) => (b'\n', rest),
+                    None => (u8::from_str_radix(&part[1..3], 16).unwrap(), &part[3..]),
+                };
+                out.push(byte);
+                out.extend_from_slice(rest.as_bytes());
+            }
+            out
         };
-        assert!(warned("/M gs 1 0 0 rg 4 4 m 28 6 l 9 27 l h f"));
-        assert!(warned("/M gs 1 0 0 rg 4 4 m 9 9 20 9 28 4 c h f"));
-        assert!(!warned("/M gs 1 0 0 rg 4.5 4 20 20 re f"));
-        assert!(!warned("/M gs /F Do"));
-        assert!(!warned("1 0 0 rg 4 4 m 28 6 l 9 27 l h f"));
+        let mut wrong = Vec::new();
+        let pages: Vec<&str> = include_str!("../data/pdf_gradients.txt").split("\n\n").skip(1).collect();
+        for page in &pages {
+            let mut lines = page.lines();
+            let name = lines.next().unwrap();
+            let &[kind, _, scale, want] = &name.split(' ').collect::<Vec<_>>()[..] else { panic!("{name}") };
+            let first = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"];
+            let file = file_of(&first.into_iter().chain(lines).map(bytes).collect::<Vec<_>>(), "");
+            let read = read(&file).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let digest = if kind == "drawn" {
+                let scale: f64 = scale.parse().unwrap();
+                let pixels = |points: f64| crate::vector::pixels(crate::vector::Kind::Pdf, points, scale) as usize;
+                let fills = fills(&file).unwrap_or_else(|| panic!("{name}: not drawn")).0;
+                let (drawn, sure) = crate::vector::draw_fills(&fills, scale, None, false, pixels(read.size.0), pixels(read.size.1));
+                assert!(sure, "{name}");
+                Sha256::digest(&drawn)
+            } else {
+                let written = read.write(&[], &Default::default(), &|_| Ok(Vec::new())).unwrap_or_else(|e| panic!("{name}: {e}"));
+                let mut lines: Vec<_> = objects_in(&written).into_iter().map(|(dict, stream)| [dict.into_bytes(), stream].concat()).collect();
+                // The table's lines, and which are of no object.
+                let table = String::from_utf8_lossy(&written[written.windows(6).rposition(|w| w == b"\nxref\n").unwrap() + 1..]).into_owned();
+                let table: Vec<&str> = table[..table.find("trailer").unwrap()].lines().skip(1).collect();
+                lines.push(format!("{} {:?}", table.len(), (0..table.len()).filter(|i| table[*i].starts_with("0000000000 00000")).collect::<Vec<_>>()).into_bytes());
+                Sha256::digest(lines.join(&b'\n'))
+            };
+            if digest.iter().map(|b| format!("{b:02x}")).collect::<String>() != want {
+                wrong.push(name);
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {}: {wrong:#?}", wrong.len(), pages.len());
+    }
+
+    /// What is painted through a mask and the very rectangle something went
+    /// through before without one isn't drawn, as the clip counts again then;
+    /// so too after something beside the page.
+    #[test]
+    fn a_clip_counts_again_through_a_mask() {
+        let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>";
+        let drawn = |content: &str| {
+            let resources = "/ExtGState << /M << /SMask << /S /Alpha /G 6 0 R >> >> /N << /SMask /None >> >> /XObject << /F 7 0 R /B 8 0 R >>";
+            fills(&pdf_of(content, resources, "", "", &[(group, "0 g 4 4 20 9 re f"), (group, "1 0 0 rg 4 4 m 28 6 l 9 27 l h f"), (group, "1 0 0 rg 40 4 9 9 re f")])).is_some()
+        };
+        let clip = |c: &str, what: &str| format!("q {c} re W n {what} Q ");
+        let (part, whole, masked) = ("2.3 3.7 20.6 19.9", "2 3 20 19", "/M gs 1 0 0 rg 4 4 m 28 6 l 9 27 l h f");
+        for before in ["/F Do", "/B Do", "0 g 0 0 9 9 re f", "/N gs /F Do"] {
+            for after in [masked, "/M gs /F Do"] {
+                assert!(!drawn(&(clip(part, before) + &clip(part, after))), "{before}, {after}");
+                assert!(drawn(&(clip(whole, before) + &clip(whole, after))), "{before}, {after}");
+                assert!(drawn(&(clip(part, before) + "0 g 0 0 2 2 re f " + &clip(part, after))), "{before}, {after}");
+            }
+        }
+        assert!(drawn(&(clip(part, "/M gs /F Do") + &clip(part, masked))));
     }
 
     /// Forms, groups and soft masks as CoreGraphics writes them, on macOS

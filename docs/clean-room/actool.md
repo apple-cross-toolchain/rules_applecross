@@ -1349,13 +1349,14 @@ fitted to its output, and checked against Xcode's. `src/pdf.rs` replays a page
 of paths (`m l c v y h re`), fills, strokes, clips (`W W*`), colours (`g rg k`,
 their stroking forms and `cs sc` in Device and ICC spaces), line state (`w J j M
 d`, or an ExtGState's), transforms (`cm q Q`) and constant alpha (`gs` with `ca`
-and `CA`), forms, transparency groups and soft masks, and writes what
-CoreGraphics writes for them. On about 30,000 random pages of ours without
+and `CA`), forms, transparency groups, soft masks and gradients
+([below](#gradients-in-pdfs)), and writes what CoreGraphics writes for them. On about 30,000 random pages of ours without
 groups, crowded with the numbers that fall between two last digits, none
 differed; nor did one of the 43,619 accepted of 49,000 pages with nested forms,
 groups and masks, once Xcode had shown a rule for line breaks that the first
-comparison had passed over ([below](#groups-and-soft-masks-in-pdfs)). Of 3,798 PDFs in 30 open-source apps 3,270 are stored byte for
-byte as Xcode's and 528 refused.
+comparison had passed over ([below](#groups-and-soft-masks-in-pdfs)). Of the 4,697 PDFs
+in the image sets of 30 open-source apps 4,353 are stored and 344 refused, 191 of them
+for an image and 83 for text.
 
 - **Numbers written** (160,000 numbers): 0 under 1e-6; within 1e-6 of an
   integer, that integer; from 1 up, 7 significant digits without trailing
@@ -1381,7 +1382,8 @@ byte as Xcode's and 528 refused.
   `ca` said, until a colour or an alpha is set. Whether strokes are adjusted (`SA`)
   is written once a stroke has it. `ri` is written where it changes, an unknown
   intent as the default. A colour's components are clamped to 0 to 1. An empty dash
-  is `[] 0 d`. The overprint mode (`OPM`) is written last. Marked content, `i`
+  is `[] 0 d`. The overprint mode (`OPM`) is written last, but before a soft mask,
+  and before a group or an `sh` the order is the alpha, the mode, the mask. Marked content, `i`
   and the ExtGState entries with no effect here (`op false`, `AIS`, `BM /Normal`,
   `SMask /None`) are dropped.
 - **Alphas** are written to four decimals, `floor(x · 10⁴ + 0.5)`, where `x` is
@@ -1434,13 +1436,14 @@ byte as Xcode's and 528 refused.
   before the break (all of 15,974 random dictionaries).
 - **The objects' order:** the content, page and resources; each form with its
   resources, those in it last; then the states and colour spaces the page's streams
-  use, in the order they were first used; then the masks, and theirs.
+  use, in the order they were first used; then the masks, and theirs. A number kept
+  for an object that isn't written then has a line of its own in the file's table, at 0.
 - **Generic RGB** comes from the SDK archive like the other two profiles
   (`generic_rgb.icc`). An archive packaged before `tools/package-sdks.sh` copied it
   lacks it: such a PDF is then refused with an error that names the profile, and
   everything else compiles as before.
-- Refused (stored as it is): text, images, shadings, patterns and blend modes, a
-  page not at the origin or with a crop box, rotation or user unit of its own, and
+- Refused (stored as it is): text, images, tiling patterns, other shadings than
+  axial and radial ones, and blend modes, a page not at the origin or with a crop box, rotation or user unit of its own, and
   more than one page. Of forms and masks: a mask in a form that is itself moved; a
   group whose box has a digit that hangs on a double's last bit, or ends all but on
   a whole point under a turn; and in a group, `Q` back from a clip that cut nothing
@@ -1457,19 +1460,24 @@ byte as Xcode's and 528 refused.
 
 **What strict means here:** Xcode's bytes, or a warning, or refused. Known
 exceptions without a warning are 5 pixels in 8,414 bitmaps of real PDFs ("Real
-icons" below) and the rare ones in the table. Every warning says "may differ from
+icons" below), the rare ones in the table, and single pixels a level off where a shape
+goes through a clip or a soft mask in a PDF: 7 of 5,236 bitmaps of random pages made of
+clips one after another, 3 of 5,640 of shapes and gradients through masks, and 3 of
+15,037 of gradients without a mask, each compared with CoreGraphics' own drawing of the
+page through its public API. Every warning says "may differ from
 Xcode's" and names the file: a rectangle's foot, edges on each other, a cut in
-doubt, a shape through a soft mask, and two kinds of symbols.
+doubt, and two kinds of symbols.
 `--config=strict_actool_vector` refuses all of these instead.
 
 The 229 asset catalogs of 30 open-source apps, compiled by Xcode 27.2 and by this
 actool (the survey of 2026-12-25), before and after a cut in doubt was warned of
-rather than refused:
+rather than refused, and with gradients in PDFs:
 
 | | Refused | Compiled with a warning | of which differ | Compiled without one | of which differ silently |
 | --- | --- | --- | --- | --- | --- |
 | before | 133 | 4 | 0 | 92 | 0 |
 | after | 128 | 9 | 1 | 92 | 0 |
+| gradients in PDFs | 125 | 9 | 1 | 95 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
@@ -1567,9 +1575,10 @@ the scan converter's:
 
 - gradients with a pixel too close to call ("Gradients" below), which is
   most of those between colours;
-- dashes, text and images, and gradients and colours in Display P3 in PDFs
+- dashes, text and images, and colours and gradients in Display P3 or CMYK in PDFs
   (Xcode stores a page in Display P3 as two bitmaps, one of them in 16 bits);
-- in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out;
+- in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out,
+  and gradients of those "Gradients in PDFs" does;
 - in SVGs, clips other than a rectangle over the whole view (`clip-rule`, of any value and
   anywhere, changes nothing, and is ignored: 277 of our own SVGs, `SD009`. In a
   `clipPath` it doesn't either: Xcode fills those by the nonzero rule whatever the
@@ -1723,8 +1732,13 @@ round opaque colours otherwise).
   once something is painted through a rectangle, a later one within it is laid
   over it. That lasts until something is painted without a clip or through a
   rectangle not within the first, and shows where the first ends inside a
-  pixel the later one has too (4,000 pairs of rectangles and paths). Such
-  pages are refused.
+  pixel the later one has too (4,000 pairs of rectangles and paths). Through a
+  soft mask the very same rectangle counts again too: its edge is then there three
+  times over (62 of 255 becomes 3). What was painted first can lie beside the
+  page. Such pages are refused; of 5,236 drawn of 6,000 made to come near it, 7 are off.
+- **Open:** a shape through a clip or a mask can be a level off in a single pixel, as
+  those 7 are, and right without the clip: about 1 in 1,000 of such random pages. How
+  the shape is cut to the clip's canvas must differ in something.
 - **A clip over the whole page counts** where the page's size ends inside a
   pixel.
 - **A stroke** is outlined in the user's space before a transform mirrors it,
@@ -1746,13 +1760,10 @@ after the rules were pushed, and compared once:
 | 2,000 | 332 | 330 | a group through a clip in a mask: a rule; a group and a clip that don't meet but share pixels: refused |
 | 3,000 | 513 | 511 | open |
 
-**Open:** a shape painted through a soft mask can differ by 1/255 in a few edge
-pixels; strict mode warns. The last two are such shapes, off in 1 to 8 pixels at 2x
-and 3x, and right without the mask. The canvas the mask cuts has to do with it, but
-none of six ways to place it explains them. The warning names the file, and leaves
-out shapes whose sides are all upright or level, of which none of 387 bitmaps was
-off. It hits 725 right bitmaps of the random pages too, and none of the
-2,858 PDFs of the app survey that strict mode draws.
+The last two were shapes straight through a soft mask, off in 1 to 8 pixels at 2x
+and 3x, and strict mode warned of such shapes for a while. The cause was the mask's
+box, below: with it both are right. Of 5,640 bitmaps drawn of shapes and gradients
+through masks with boxes and matrices of all kinds, 3 are off, in 1 or 2 pixels.
 
 - **A group** is drawn apart, from nothing, on a canvas cut to the pixels its
   clip's box and its mask's box both touch, so edges are cut there. Each byte
@@ -1764,15 +1775,74 @@ off. It hits 725 right bitmaps of the random pages too, and none of the
 - **Inside a mask** what is painted rounds up, and what is below shows through
   rounded down. A group through a clip there is truncated where the clip is a
   rectangle and rounded otherwise (360 bitmaps of ours, none off). The mask's value is its alpha, or its grey for luminosity.
-- **The mask's box** isn't antialiased: it is the pixels it touches. Beside it
-  nothing is painted, whatever the backdrop.
+- **The mask's box** is its form's `BBox` cut to `0 0 width height` of the page *in
+  the form's own space*, before the form's matrix moves it, so a mask scaled down can
+  end short of the page's edge. It isn't antialiased: it is the pixels it touches.
+  Beside it nothing is painted, whatever the backdrop.
 - **Not drawn, so refused:** a group or a mask in a colour space other than sRGB's or the
-  one it takes over (its colours go there and back); luminosity in RGB; a painting
-  through both a clip and a mask, or a fill and stroke in one through a mask;
-  a turned mask; a mask with a transfer function (CoreGraphics leaves parts of some
-  blank, for a reason not found); in a mask, a group through a clip that is also
-  translucent, masked or in a mask by luminosity; a group that doesn't meet what the
-  clip leaves but shares pixels with it (CoreGraphics leaves a trace there).
+  one it takes over (its colours go there and back); luminosity in RGB; a fill and
+  stroke in one through a mask; a turned mask; a mask with a transfer function
+  (CoreGraphics leaves parts of some blank, for a reason not found); in a mask, a group
+  through a clip that is also translucent, masked or in a mask by luminosity; a group
+  that doesn't meet what the clip leaves but shares pixels with it (CoreGraphics leaves
+  a trace there).
+
+#### Gradients in PDFs
+
+`crates/actool/src/shading.rs`. Axial and radial shadings, as a pattern painted with
+(`/Pattern cs /P scn`) and over a clip (`sh`), with exponential functions of exponent
+1, stitched ones, sampled ones, and the PostScript calculators that design tools write
+(steps of straight lines). Found by passing our own pages through CoreGraphics' public
+API, both drawn into bitmaps and drawn into new PDFs.
+
+How they are written:
+
+- **Functions** become tables of 1,365 samples of 8 bits, except calculators and
+  sampled ones, which are kept, and come after the catalog in reverse order. The
+  objects go: forms, patterns, shadings, states, colour spaces, tables, masks.
+- **A sample**, of `i` in `n`: `t = i · (1 / (n − 1))`; between a stitch's bounds
+  `u = (t − lo) / (hi − lo)`; the value `fma(u, C1 − C0, C0)`; the level
+  `floor((v − min) / (max − min) · 255 + 0.5)`. Fitted to 2,321 values at a tie, then
+  none of 9,000 new pages has another table. One number is written otherwise
+  (`0.0000175885458` as `0.0000175885`), for a reason not found.
+- **Numbers in dictionaries** are read as those in content are ("Numbers read").
+- **`sh`** is written as `q`, the clip, `m cm /Sh1 sh Q`. A pattern goes by the page's
+  own space, whatever transform it's named under.
+
+How they are drawn, where it differs from "Gradients" below:
+
+- **An `sh`** covers as its clip does: a rectangle is one at 1/256 of a pixel, but one
+  that a transform mirrored covers as a path. At an opacity of just 1 it is mixed
+  with what is below in one rounding, `(g · a + d · (255 − a) + 127) / 255`, and in a
+  mask the same without the 127; 0.9994, whose byte is 255 too, takes two steps.
+- **The dither starts** at the top left pixel of what the canvas leaves of the shape;
+  through a clip, of what the shape's box and the clip's share; through a mask, of
+  what lies in the mask's box; and of a gradient that isn't extended, of the part it
+  paints. The shape is cut to the canvas' rows, then its columns, and a point it starts
+  from still counts though the second cut takes it away.
+- **In a mask** the opacity's product with the colour is rounded up.
+- **A shading object painted with again** in a bitmap keeps the table of colours it
+  has, where the axis' length is at most the table's size, and else gets a new one by
+  "Gradients" below. It does so by `sh` or as a pattern, in forms and groups and at any
+  opacity; not where nothing of it is in the canvas, and an equal object has a table of
+  its own. Measured with pairs of lengths (2 to 260 pixels and then one of nine), and
+  of 9,000 random pages of ours that paint with one shading 2 to 7 times over, none
+  accepted differs. A shading that a mask and something else both paint with is refused.
+- **Not drawn, so refused:** where the start is within 1/250,000 of a pixel of
+  another, would be another with the cuts the other way round (3 of 9,000 pages), or
+  hangs on where a curve passes the canvas' top or foot beside it (lines always count
+  there, and only some curves, by a rule not found); a piece of a shape without an area,
+  or beside the canvas where there's a clip or a mask too; strokes with a gradient; a
+  group whose box hangs on a double's last bit; and every pixel too close to call, as in
+  SVGs.
+
+Two untouched checks, each of new random pages compiled by Xcode 27.2 (on macOS 27.0.1)
+after the rules were fixed, and compared once, byte for byte. The first, 4,000 pages,
+had 2,435 the same (77 with a warning), 1,553 refused and 12 that differed without a
+warning: 10 for the table a shading keeps, not known then, and 2 with one pixel a level
+off. With that rule, a new seed's 4,000 had 2,431 the same (79 with a warning), 1,568
+refused and 1 that differed, by a pixel a level off through a clip; and of 900 that paint
+with one shading several times 400 were the same, 500 refused and none differed.
 
 #### Opacity
 

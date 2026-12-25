@@ -1,0 +1,84 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P0 8 0 R >> /Shading << /S0 7 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >> /M0 << /SMask << /S /Luminosity /G 15 0 R >> >> >> /XObject << /F0 9 0 R /F1 10 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 39 >>
+stream
+/B gs /M0 gs 74.532 0 1.6 1.648 re W n 
+endstream
+endobj
+5 0 obj
+<<  >>
+endobj
+6 0 obj
+<< /FunctionType 2 /Domain [0 1] /C0 [0.596078 1 1] /C1 [0.996078 0 0.690196] /N 1 >>
+endobj
+7 0 obj
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-38 17.1 -30.2 23.295] /Domain [0 1]  /Function 6 0 R >>
+endobj
+8 0 obj
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 3.7 -4.865205] /Shading 7 0 R >>
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30] /Matrix [0.118 0.1 0.2 -0.039 69.1 12.855] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P0 8 0 R >> /Shading << /S0 7 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> /Length 97 >>
+stream
+q /Pattern cs /P0 scn 74 28.5 m 10.826 15.92 l 187 20.042 l 22 0.2 l h f 29.006 2.76 26 5 re f Q 
+endstream
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]   /Resources << /Pattern << /P0 8 0 R >> /Shading << /S0 7 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> /Length 106 >>
+stream
+/Pattern cs /P0 scn 83.2 8.617 10.794 5.4 re f 1 0 0 1 -3.581 2.182 cm 65.757 2.335 95 12.6 re W n /S0 sh 
+endstream
+endobj
+11 0 obj
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 256 >>
+stream
+{ 0.72549 exch dup 0 gt { exch pop dup 0 sub 0.450352 mul 0.72549 add exch } if dup 0.609545 gt { exch pop dup 0.609545 sub 0 mul 1 add exch } if dup 0.82 gt { exch pop dup 0.82 sub -1.328978 mul 1 add exch } if dup 1 gt { exch pop 0.760784 exch } if pop }
+endstream
+endobj
+12 0 obj
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [170.329 28.24 -39 35] /Domain [0 1]  /Function 11 0 R >> >>
+endobj
+13 0 obj
+<< /FunctionType 2 /Domain [0 1] /C0 [0.25098] /C1 [0.466667] /N 1 >>
+endobj
+14 0 obj
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [97.4 -3.467 9 -2] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+endobj
+15 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30] /Matrix [1 0 0 1 -2.052445 2.566] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 94 >>
+stream
+/S sh /Pattern cs /P scn 56.4 12.449 17 14.8 re 40.358 12.765 m 185 24.105 l 83.1 19.146 l h f
+endstream
+endobj
+xref
+0 16
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000419 00000 n 
+0000000508 00000 n 
+0000000530 00000 n 
+0000000631 00000 n 
+0000000753 00000 n 
+0000000851 00000 n 
+0000001270 00000 n 
+0000001614 00000 n 
+0000001965 00000 n 
+0000002135 00000 n 
+0000002221 00000 n 
+0000002360 00000 n 
+trailer
+<< /Size 16 /Root 1 0 R >>
+startxref
+2701
+%%EOF

@@ -1037,7 +1037,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             let pixels = (crate::vector::pixels(kind, drawn.0, scale as f64), crate::vector::pixels(kind, drawn.1, scale as f64));
             let (image, exact) = crate::vector::render(kind, &data, points, scale as f64 * drawn.0 / points.0, pixels).map_err(|e| format!("{}: {e}", path.display()))?;
             if !exact && !relax {
-                return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (fills and plain strokes, in PDFs each through one clip at most); --config=relax_actool_vector accepts its own drawing", path.display()));
+                return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (fills, plain strokes and most gradients, in PDFs each through one clip at most); --config=relax_actool_vector accepts its own drawing", path.display()));
             }
             // Accepted without being sure of it.
             if !relax && !doubtful.contains(&name) {
@@ -1048,8 +1048,6 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                     Some("by a level in a pixel where a path's outline runs along itself")
                 } else if crate::vector::cuts_in_doubt(kind, &data, points, at, pixels) {
                     Some("by a level in a pixel where outlines cross or touch at one place")
-                } else if crate::vector::through_mask(kind, &data) {
-                    Some("by a level in a few pixels on the edge of a shape painted through a soft mask")
                 } else {
                     None
                 };

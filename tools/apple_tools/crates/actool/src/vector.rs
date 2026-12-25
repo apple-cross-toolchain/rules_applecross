@@ -157,24 +157,6 @@ fn hangs(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, 
     }
 }
 
-/// Whether a PDF paints a shape straight through a soft mask: such a one can be
-/// a level off in a few edge pixels, though it's right without the mask (2 of
-/// 513 random catalogs; why isn't known). One whose sides are all upright or
-/// level has no such edge.
-pub fn through_mask(kind: Kind, data: &[u8]) -> bool {
-    use crate::cgraster::Element;
-    fn any(fills: &[crate::pdf::Fill]) -> bool {
-        let upright = |f: &crate::pdf::Fill| {
-            f.stroke.is_none() && f.path.iter().all(|e| !matches!(e, Element::Cubic(..) | Element::Quadratic(..)))
-                && crate::cgraster::polygons(&f.path).iter().all(|p| (0..p.len()).all(|i| { let (a, b) = (p[i], p[(i + 1) % p.len()]); a.x == b.x || a.y == b.y }))
-        };
-        fills.iter().filter_map(|f| f.layer.as_ref()).any(|l| {
-            l.direct && l.mask.is_some() && !l.fills.iter().all(upright) || any(&l.fills) || l.mask.as_ref().is_some_and(|m| any(&m.fills))
-        })
-    }
-    matches!(kind, Kind::Pdf) && crate::pdf::fills(data).is_some_and(|(f, _)| any(&f))
-}
-
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to
@@ -290,7 +272,7 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
                         PathSegment::QuadTo(..) => return None,
                     });
                 }
-                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], gradient: None, layer: None });
+                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], gradient: None, shading: None, whole: None, layer: None });
             }
             _ => return None,
         }
@@ -351,16 +333,64 @@ fn moved(mut path: Vec<crate::cgraster::Element>, at: (usize, usize)) -> Vec<cra
 /// whether every fill's coverage is of a kind measured exact. A `clip` is a
 /// rectangle of that size from the lower left corner, a glyph's `own` box or an
 /// SVG's size.
-fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
-    draw_over(fills, scale, clip, own, width, height, (0, 0), false)
+pub(crate) fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
+    draw_over(fills, scale, clip, own, width, height, (0, 0), false, &Tables::of(fills))
+}
+
+/// The sizes of the tables of colours CoreGraphics has made of a page's
+/// shadings while it draws a bitmap: a shading object that's painted with
+/// again keeps its table, but where it's to be larger it's made anew. Another
+/// object that says the same has its own (120 pairs of lengths of ours).
+struct Tables {
+    kept: std::cell::RefCell<Vec<(*const crate::shading::Shading, usize)>>,
+    /// Those a mask paints with that something else does too, whose tables
+    /// aren't known.
+    shared: Vec<*const crate::shading::Shading>,
+}
+
+impl Tables {
+    fn of(fills: &[crate::pdf::Fill]) -> Tables {
+        // Each place a shading is painted in, and whether that's a mask.
+        fn places(fills: &[crate::pdf::Fill], in_mask: bool, out: &mut Vec<(*const crate::shading::Shading, bool)>) {
+            for f in fills {
+                out.extend(f.shading.iter().map(|(s, _)| (std::rc::Rc::as_ptr(s), in_mask)));
+                if let Some(l) = &f.layer {
+                    places(&l.fills, in_mask, out);
+                    l.mask.iter().for_each(|m| places(&m.fills, true, out));
+                }
+            }
+        }
+        let mut all = Vec::new();
+        places(fills, false, &mut all);
+        let shared = all.iter().filter(|(s, m)| *m && all.iter().filter(|(t, _)| s == t).count() > 1).map(|(s, _)| *s).collect();
+        Tables { kept: Default::default(), shared }
+    }
+
+    /// A shading's gradient with the table it has when it's painted with now,
+    /// where any of it is `seen`.
+    fn gradient(&self, shading: &std::rc::Rc<crate::shading::Shading>, matrix: &crate::pdf::Matrix, scale: f64, at: (usize, usize), seen: bool) -> Option<crate::gradient::Gradient> {
+        let id = std::rc::Rc::as_ptr(shading);
+        if self.shared.contains(&id) {
+            return None;
+        }
+        let mut kept = self.kept.borrow_mut();
+        let before = kept.iter().position(|k| k.0 == id);
+        let drawn = shading.gradient(matrix, scale, at, before.map(|i| kept[i].1))?;
+        match before {
+            _ if !seen => {}
+            Some(i) => kept[i].1 = drawn.table(),
+            None => kept.push((id, drawn.table())),
+        }
+        Some(drawn)
+    }
 }
 
 /// `draw_fills`, or a mask's fills: there what is painted is rounded up, and
 /// what is below shows through rounded down (62 sets of ours of a level, an
 /// alpha and an edge over each other, and every pair of levels, none off).
 /// The canvas has its lower left corner at `at` in the bitmap.
-fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, at: (usize, usize), in_mask: bool) -> (Vec<u8>, bool) {
-    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, is_rect, pixel_box, polygons, Rule};
+fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, at: (usize, usize), in_mask: bool, tables: &Tables) -> (Vec<u8>, bool) {
+    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
     // A path in this canvas' pixels.
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
@@ -376,53 +406,52 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
     // of a box (which shows where the outline crosses itself or that box).
     let apart = |fills: &[crate::pdf::Fill], ((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), in_mask: bool| {
         if (x0, y0, x1, y1) == (0, 0, width, height) {
-            return draw_over(fills, scale, clip, own, width, height, at, in_mask);
+            return draw_over(fills, scale, clip, own, width, height, at, in_mask, tables);
         }
         let mut whole = vec![0u8; width * height * 4];
         if x0 >= x1 || y0 >= y1 {
             return (whole, true);
         }
-        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, (at.0 + x0, at.1 + y0), in_mask);
+        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, (at.0 + x0, at.1 + y0), in_mask, tables);
         for (row, from) in drawn.chunks_exact((x1 - x0) * 4).enumerate() {
             let to = ((height - y1 + row) * width + x0) * 4;
             whole[to..to + from.len()].copy_from_slice(from);
         }
         (whole, sure && clip.is_none())
     };
+    // The pixels a mask's box touches.
+    let touched = |m: &crate::pdf::LayerMask, sure: &mut bool| {
+        let mut side = |v: f64, n: usize, up: bool| {
+            let whole = (v - v.round()).abs() < 1e-6;
+            *sure &= !whole || v == v.round() || v < 0.5 || v > n as f64 - 0.5;
+            (if whole { v.round() } else if up { v.ceil() } else { v.floor() }).clamp(0.0, n as f64) as usize
+        };
+        let [a, b, c, d] = m.bounds.map(|v| v * scale);
+        let (x, y) = (at.0 as f64, at.1 as f64);
+        ((side(a - x, width, false), side(c - x, width, true)), (side(b - y, height, false), side(d - y, height, true)))
+    };
     for f in fills {
+        // One straight through a mask is painted as without it, but that its
+        // coverage goes through the mask, and the mask's box is a clip.
+        let (f, veil) = match &f.layer {
+            Some(crate::pdf::Layer { direct: true, fills, mask: Some(m), .. }) => (&fills[0], Some(m)),
+            _ => (f, None),
+        };
         if let Some(l) = &f.layer {
-            // What it's painted through: its clip's coverage, or a painting's own
-            // straight through its mask, then the mask, rounded down where
-            // either is a rectangle's (measured in 45 sets of up to 4,096 pairs
-            // of levels, none off).
+            // What it's painted through: its clip's coverage, then the mask,
+            // rounded down where the clip is a rectangle's (measured in 45 sets
+            // of up to 4,096 pairs of levels, none off).
             let mut through = vec![255u8; width * height];
-            let straight = l.fills.first().filter(|_| l.direct);
             let rect = |p: &[crate::cgraster::Element]| is_rect(&polygons(&scaled(p, scale)), width, height);
             let mut upright = false;
             // It's all drawn on the pixels the clip's box touches that the
             // mask's box does too: beside them nothing is painted.
-            let mut side = |v: f64, n: usize, up: bool| {
-                let whole = (v - v.round()).abs() < 1e-6;
-                sure &= !whole || v == v.round() || v < 0.5 || v > n as f64 - 0.5;
-                (if whole { v.round() } else if up { v.ceil() } else { v.floor() }).clamp(0.0, n as f64) as usize
-            };
-            let ((x0, x1), (y0, y1)) = l.mask.as_ref().map_or(((0, width), (0, height)), |m| {
-                let [a, b, c, d] = m.bounds.map(|v| v * scale);
-                let (x, y) = (at.0 as f64, at.1 as f64);
-                ((side(a - x, width, false), side(c - x, width, true)), (side(b - y, height, false), side(d - y, height, true)))
-            });
+            let ((x0, x1), (y0, y1)) = l.mask.as_ref().map_or(((0, width), (0, height)), |m| touched(m, &mut sure));
             let ((a, c), (b, d)) = f.clip.as_ref().map_or(((0, width), (0, height)), |c| pixel_box(&polygons(&scaled(&c.path, scale)), width, height));
             let canvas = ((x0.max(a), x1.min(c)), (y0.max(b), y1.min(d)));
-            let (layer, known) = match straight {
-                Some(f) => {
-                    let white = crate::pdf::Fill { colour: [255; 4], ..f.clone() };
-                    let (drawn, known) = apart(&[white], canvas, in_mask);
-                    through.iter_mut().zip(drawn.chunks_exact(4)).for_each(|(t, p)| *t = p[3]);
-                    upright = f.stroke.is_none() && rect(&f.path) || f.clip.as_ref().is_some_and(|c| rect(&c.path));
-                    (Vec::new(), known)
-                }
-                None => apart(&l.fills, canvas, in_mask),
-            };
+            // (The mask as well, which shows where its own gradients' dither
+            // starts.)
+            let (layer, known) = apart(&l.fills, canvas, in_mask);
             sure &= known;
             if let Some(c) = &f.clip {
                 let path = scaled(&c.path, scale);
@@ -435,7 +464,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 upright = rect(&c.path);
             }
             if let Some(m) = &l.mask {
-                let (drawn, known) = apart(&m.fills, ((x0, x1), (y0, y1)), true);
+                let (drawn, known) = apart(&m.fills, canvas, true);
                 sure &= known;
                 for (i, (t, p)) in through.iter_mut().zip(drawn.chunks_exact(4)).enumerate() {
                     if !(x0..x1).contains(&(i % width)) || !(y0..y1).contains(&(height - 1 - i / width)) {
@@ -447,7 +476,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 }
             }
             for (i, (t, d)) in through.iter().zip(out.chunks_exact_mut(4)).enumerate() {
-                let c = straight.map_or_else(|| std::array::from_fn(|k| ((layer[i * 4 + k] as u32 * l.opacity as u32 + if in_mask { 254 } else { 127 }) / 255) as u8), |f| f.colour);
+                let c: [u8; 4] = std::array::from_fn(|k| ((layer[i * 4 + k] as u32 * l.opacity as u32 + if in_mask { 254 } else { 127 }) / 255) as u8);
                 // (In a mask it goes through a clip as through a mask, and what
                 // is below shows through as ever there.)
                 if in_mask && f.clip.is_some() {
@@ -466,54 +495,148 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         let path = scaled(&path, scale);
         let rule = if f.even_odd { Rule::EvenOdd } else { Rule::NonZero };
         let polys = polygons(&path);
+        // (Beside the canvas nothing is painted, and no table made.)
+        let seen = || {
+            let ((a, c), (b, d)) = pixel_box(&polys, width, height);
+            let ((e, g), (f, h)) = f.clip.as_ref().map_or(((0, width), (0, height)), |c| pixel_box(&polygons(&scaled(&c.path, scale)), width, height));
+            a.max(e) < c.min(g) && b.max(f) < d.min(h)
+        };
+        let shaded = f.shading.as_ref().map(|(s, matrix)| tables.gradient(s, matrix, scale, at, seen()));
+        if matches!(shaded, Some(None)) {
+            sure = false;
+            continue;
+        }
+        let mut shaded = shaded.flatten();
+        shaded.iter_mut().for_each(|g| g.opacity = f.colour[3]);
+        let gradient = f.gradient.as_ref().or(shaded.as_ref());
+        // The pixels it's painted on: under a mask, those the mask's box and
+        // the clip's both touch, where the mask is drawn alone.
+        let page = ((0, width), (0, height));
+        let mut everything = page;
+        let veil = veil.map(|m| {
+            let ((a, c), (b, d)) = match &f.clip {
+                Some(c) => pixel_box(&polygons(&scaled(&c.path, scale)), width, height),
+                None if f.whole.is_some() => pixel_box(&polys, width, height),
+                None => page,
+            };
+            let ((x0, x1), (y0, y1)) = touched(m, &mut sure);
+            everything = ((x0.max(a), x1.min(c)), (y0.max(b), y1.min(d)));
+            let (drawn, known) = apart(&m.fills, everything, true);
+            sure &= known;
+            let ((x0, x1), (y0, y1)) = everything;
+            let level = |x: usize, y: usize| drawn[((height - 1 - y) * width + x) * 4 + if m.luminosity { 0 } else { 3 }];
+            let levels = (0..height).map(|y| (0..width).map(|x| if (x0..x1).contains(&x) && (y0..y1).contains(&y) { level(x, y) } else { 0 }).collect()).collect();
+            Veil { levels, touched: everything }
+        });
         // A gradient fills the canvas through its shape as a clip.
-        let rect = f.gradient.as_ref().filter(|g| g.boxes != Some(false)).and_then(|_| clip_rect(&path, width, height, clip));
+        let rect = gradient.filter(|g| g.boxes != Some(false) && (f.shading.is_none() || f.whole.is_some_and(|w| w.rect))).and_then(|_| clip_rect(&path, width, height, clip));
         let (rows, exact) = match (&rect, clip) {
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
                 let rule_of = if c.even_odd { Rule::EvenOdd } else { Rule::NonZero };
-                coverage_through((&scaled(&c.path, scale), rule_of, c.rect), &polys, rule, width, height)
+                coverage_through((&scaled(&c.path, scale), rule_of, c.rect), veil.as_ref(), &polys, rule, width, height)
             }
-            (Some((rows, _, sure)), _) => (rows.clone(), *sure && f.gradient.as_ref().is_some_and(|g| g.boxes.is_some())),
+            // (Without a clip the mask's box is one, along the pixels' edges.)
+            _ if veil.is_some() && f.whole.is_none() && f.stroke.is_none() => {
+                let v = veil.as_ref().unwrap();
+                let [a, b, c, d] = [v.touched.0 .0, v.touched.1 .0, v.touched.0 .1, v.touched.1 .1].map(|v| v as f64);
+                let square = [Element::Move(Point { x: a, y: b }), Element::Line(Point { x: c, y: b }), Element::Line(Point { x: c, y: d }), Element::Line(Point { x: a, y: d }), Element::Close];
+                coverage_through((&square, Rule::NonZero, false), Some(v), &polys, rule, width, height)
+            }
+            (Some((rows, _, sure)), _) => (rows.clone(), *sure && gradient.is_some_and(|g| g.boxes.is_some())),
             (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip, own),
             (None, None) => coverage(&polys, width, height, rule),
         };
+        let mut rows = rows;
+        if let Some(veil) = veil.as_ref().filter(|_| f.clip.is_none() && (f.whole.is_some() || f.stroke.is_some())) {
+            let upright = f.stroke.is_none() && is_rect(&polys, width, height);
+            through_veil(&mut rows, &veil.levels, upright);
+        }
         // The pixel at the top left of the shape's box, in the bitmap, where
         // the dither starts: the box of what the canvas' rows leave of the
         // shape, to 1/4096 of a pixel (moving a corner over a pixel's edge,
         // the dither moved 1/8192 past it).
-        let (left, right, top) = within(&polys, height as f64).iter().flatten().fold((f64::MAX, f64::MIN, f64::MIN), |b, p| (b.0.min(p.x), b.1.max(p.x), b.2.max(p.y)));
-        let (left, right, top) = rect.map_or((left, right, top), |(_, [x0, _, x1, y1], _)| (x0, x1, y1));
+        // (Through a clip, of what the pixels its box touches leave of the
+        // shape, then of what the two boxes share.)
+        let through = f.clip.as_ref().filter(|_| gradient.is_some()).map(|c| polygons(&scaled(&c.path, scale)));
+        let (mut painted, [beside, flat, sliver, beyond]) = extent(&polys, through.as_ref().filter(|_| veil.is_none()).map_or(if f.whole.is_some() { page } else { everything }, |c| pixel_box(c, width, height)));
+        if let Some((_, [x0, _, x1, y1], _)) = rect {
+            (painted[0], painted[2], painted[3]) = (x0, x1, y1);
+        }
+        if veil.is_some() {
+            let ((x0, x1), (y0, y1)) = everything;
+            let [l, b, r, t] = [x0, y0, x1, y1].map(|v| v as f64);
+            painted = [painted[0].max(l), painted[1].max(b), painted[2].min(r), painted[3].min(t)];
+        }
+        if let Some([l, b, r, t]) = through.map(|c| extent(&c, page).0) {
+            painted = [painted[0].max(l), painted[1].max(b), painted[2].min(r), painted[3].min(t)];
+        }
+        // (And of what a gradient that ends paints of the pixels that touches.)
+        let pixels = [painted[0].floor(), painted[1].floor(), painted[2].ceil(), painted[3].ceil()];
+        if let Some(corners) = f.shading.as_ref().filter(|_| painted[0] < painted[2]).and_then(|(s, matrix)| s.corners(matrix, scale, at, pixels)) {
+            let [l, b, r, t] = corners.into_iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]);
+            painted = [painted[0].max(l), painted[1].max(b), painted[2].min(r), painted[3].min(t)];
+        }
+        let [left, _, right, top] = painted;
         let corner_of = |off: f64| (((left + off) * 4096.0).round().max(0.0) as usize / 4096, height - (((top - off) * 4096.0).round().max(0.0) as usize).div_ceil(4096).min(height));
         let corner = corner_of(0.0);
-        let exact = exact && (f.gradient.is_none() || corner_of(-4e-6) == corner && corner_of(4e-6) == corner);
+        // (Through a clip or in a mask some 1 of 40 with a piece beside it is
+        // off, and one in some with a piece without an area, for reasons not
+        // found, and a clip a thousandth of a pixel over a row was as if it
+        // weren't.)
+        let just = |v: f64| f.clip.is_some() && (1e-5..4e-3).contains(&(v - v.round()).abs());
+        let curved = path.iter().any(|e| matches!(e, Element::Cubic(..) | Element::Quadratic(..)));
+        let doubt = flat || sliver || beyond && curved || beside && (f.clip.is_some() || in_mask || veil.is_some()) || just(left) || just(top) || corner_of(-4e-6) != corner || corner_of(4e-6) != corner;
+        let exact = exact && (gradient.is_none() || !doubt);
         let across = (right.max(0.0).ceil() as usize).min(width).saturating_sub(corner.0);
         sure &= exact;
         for (y, row) in rows.iter().enumerate() {
             let at = (height - 1 - y) * width * 4;
-            let source = f.gradient.as_ref().map(|g| g.row(height - 1 - y, height, corner, across));
+            let source = gradient.map(|g| g.row(height - 1 - y, height, corner, across));
             for (x, &a) in row.iter().enumerate().filter(|(_, a)| **a != 0) {
                 // A gradient's own pixel, then the coverage.
                 let (colour, known) = source.as_ref().map_or((f.colour, true), |s| s.get(x.wrapping_sub(corner.0)).copied().unwrap_or(([0; 4], false)));
                 sure &= known;
-                let colour = f.gradient.as_ref().map_or(colour, |g| colour.map(|c| ((c as u32 * g.opacity as u32 + 127) / 255) as u8));
-                over(colour, a, &mut out[at + x * 4..at + x * 4 + 4]);
+                let colour = gradient.map_or(colour, |g| colour.map(|c| ((c as u32 * g.opacity as u32 + if in_mask { 254 } else { 127 }) / 255) as u8));
+                let to = &mut out[at + x * 4..at + x * 4 + 4];
+                // (A gradient over a clip at full opacity is mixed with what's
+                // below in one rounding, down in a mask: 47,000 and 196,000
+                // pixels of ours.)
+                if f.whole.is_some_and(|w| w.opaque) && colour[3] == 255 {
+                    for (c, d) in colour.iter().zip(to) {
+                        *d = ((*c as u32 * a as u32 + *d as u32 * (255 - a as u32) + if in_mask { 0 } else { 127 }) / 255) as u8;
+                    }
+                    continue;
+                }
+                over(colour, a, to);
             }
         }
     }
     (out, sure)
 }
 
-/// Polygons cut to the rows from 0 to `height`.
-fn within(polys: &[Vec<crate::cgraster::Point>], height: f64) -> Vec<Vec<crate::cgraster::Point>> {
+/// The box (left, bottom, right, top) of what some columns and rows of pixels
+/// leave of polygons, as CoreGraphics takes it for a gradient. It seems to cut
+/// them to the rows, then to the columns, and to count the point each piece
+/// starts at after the first cut though the second takes it away: one that
+/// starts beside the columns, or comes back over the top or the foot there,
+/// reaches as high or low as that point. One without a pixel in the columns
+/// isn't counted, nor one without an area: whether there was either too (5,000 shapes of ours, a third of
+/// them reaching past the canvas). Cut to the columns first, some start at
+/// another: 3 of 9,000 were right with that and 2 with this, so such a one is
+/// told too. And whether a point the second cut takes away is the highest, which
+/// lines always count, but not all curves (where both their control points are
+/// over the top too, it seems).
+fn extent(polys: &[Vec<crate::cgraster::Point>], ((x0, x1), (y0, y1)): ((usize, usize), (usize, usize))) -> ([f64; 4], [bool; 4]) {
     use crate::cgraster::Point;
-    let cut = |poly: &[Point], at: f64, side: f64| -> Vec<Point> {
+    let cut = |poly: &[Point], inside: &dyn Fn(Point) -> f64| -> Vec<Point> {
         let mut out = Vec::new();
         for (i, q) in poly.iter().enumerate() {
             let p = poly[(i + poly.len() - 1) % poly.len()];
-            let (from, to) = ((p.y - at) * side, (q.y - at) * side);
+            let (from, to) = (inside(p), inside(*q));
             if (from < 0.0) != (to < 0.0) {
-                out.push(Point { x: p.x + (q.x - p.x) * (from / (from - to)), y: at });
+                let t = from / (from - to);
+                out.push(Point { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
             }
             if to >= 0.0 {
                 out.push(*q);
@@ -521,7 +644,38 @@ fn within(polys: &[Vec<crate::cgraster::Point>], height: f64) -> Vec<Vec<crate::
         }
         out
     };
-    polys.iter().map(|p| cut(&cut(p, 0.0, 1.0), height, -1.0)).collect()
+    let [x0, x1, y0, y1] = [x0, x1, y0, y1].map(|v| v as f64);
+    let (mut out, mut beside, mut flat) = ([f64::MAX, f64::MAX, f64::MIN, f64::MIN], false, false);
+    let (mut one, mut other) = (f64::MAX, f64::MAX);
+    let (mut top, mut beyond) = (f64::MIN, f64::MIN);
+    let add = |to: &mut [f64; 4], p: &Point| *to = [to[0].min(p.x), to[1].min(p.y), to[2].max(p.x), to[3].max(p.y)];
+    for poly in polys {
+        let mut own = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        poly.iter().for_each(|p| add(&mut own, p));
+        let rows = cut(&cut(poly, &|p| p.y - y0), &|p| y1 - p.y);
+        let left = cut(&cut(&rows, &|p| p.x - x0), &|p| x1 - p.x);
+        if own[0] == own[2] || own[1] == own[3] {
+            flat = true;
+            continue;
+        }
+        if left.is_empty() {
+            beside = true;
+            continue;
+        }
+        left.iter().for_each(|p| {
+            add(&mut out, p);
+            one = one.min(p.x);
+            top = top.max(p.y);
+        });
+        cut(&cut(&cut(&cut(poly, &|p| p.x - x0), &|p| x1 - p.x), &|p| p.y - y0), &|p| y1 - p.y).iter().for_each(|p| other = other.min(p.x));
+        let first = poly.first().filter(|p| (y0..=y1).contains(&p.y)).copied();
+        let edges = [y0, y1].into_iter().filter(|y| (own[1]..own[3]).contains(y)).filter_map(|y| rows.iter().find(|p| (p.y - y).abs() < 1e-9).copied());
+        for p in first.into_iter().chain(edges) {
+            add(&mut out, &Point { x: p.x.clamp(x0, x1), y: p.y });
+            beyond = beyond.max(p.y);
+        }
+    }
+    (out, [beside, flat, (one + 1e-6).floor() != (other + 1e-6).floor(), (top - 1e-6).ceil() < (beyond - 1e-6).ceil()])
 }
 
 /// A Vector rendition (layout 9): flags 4, no size or scale, pixel format
