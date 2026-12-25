@@ -159,13 +159,18 @@ by its version in the SDK's `version.plist` (which gives the Xcode name and
 build too): Xcode 27.0's CoreUI 1010, ImageIO 2851, CMPhoto 219 for iOS and
 218 for the others; Xcode 27.2's CoreUI 1011 (`CoreUI-1011.4`), ImageIO
 2851.1.8 for iOS and macOS and 2851.1.7 for watchOS, tvOS and visionOS,
-CMPhoto 222 for all. Both write storage 17 and CoreThemeDefinition 664. Any
-other Xcode is refused, whose versions would be recorded wrongly, unless
-`--config=relax_xcode_version` records the nearest one's (27.0's before 27.2,
-27.2's after). Those
-versions are all that differs between the two Xcodes' catalogs: every
-golden case, recorded again from Xcode 27.2 (2026-11-01), matched once they
-were Xcode 27.2's.
+CMPhoto 222 for all; Xcode 27.3's CoreUI 1011 (`CoreUI-1011.5`), ImageIO
+2851.2.5 and CMPhoto 225 for all. Each writes storage 17 and
+CoreThemeDefinition 664. Any other Xcode is refused, whose versions would be
+recorded wrongly, unless `--config=relax_xcode_version` records the nearest
+one's (27.0's before 27.2, 27.3's after 27.3). Those versions are all that
+differs between these Xcodes' catalogs: every golden case, recorded again from
+Xcode 27.2 (2026-11-01), matched once they were Xcode 27.2's. So did all but 7
+of 1,478 compiles by Xcode 27.3 (27C47, 2026-12-24) beside 27.2's on one Mac,
+for iOS, macOS, tvOS, watchOS and visionOS (the golden cases, 1,796 random SVGs,
+and vector images, PDFs and symbols), up to the orders two runs of one Xcode
+vary in; the 7 hold bitmaps of thousands of colours, whose dmp2 stream two
+runs of 27.2 choose differently too.
 
 Image payloads under 16 KiB (stride times height) are one LZFSE stream
 (`MLEC` version 2, method 4, the stream's length); larger ones are `KCBC`
@@ -1389,8 +1394,14 @@ How they are drawn:
   give byte-identical bitmaps.
   - Rows are cut at the vertices and where edges change places. Which of two
     edges from one vertex comes first follows their order in the path, in
-    blocks of 39, 78, 156 and so on, the newest block first (a million
-    observations, with the places of the edges varied). Where three edges or
+    blocks of 39, 78, 156 and so on, the newest block first. The sizes are the
+    edge counts where the order flips in our own shapes: two edges from one
+    vertex were put at varied places in a path, with 3 to 300 edges in all, and
+    drawn through the public API; the pixel over the vertex tells which came
+    first. The answer changes only as one of the two passes the 39th, 117th or
+    273rd edge, which are the ends of blocks of 39, 78 and 156 (a million
+    drawings, all as this order has it; the sizes past 156 are the doubling
+    carried on, not measured). Where three edges or
     more all but meet, such a rule isn't certain: there the shape is drawn with
     the cut and without it, and strict mode refuses it if a pixel differs.
   - The canvas cuts each edge on its own, from its own ends, before they are

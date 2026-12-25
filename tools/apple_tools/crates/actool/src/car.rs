@@ -73,6 +73,13 @@ pub fn library_versions(version: &str) -> Option<LibraryVersions> {
             imageio: |platform| if platform == "ios" || platform == "macosx" { "2851.1.8" } else { "2851.1.7" },
             cmphoto: |_| 222,
         }),
+        // Xcode 27.3 (27C47): the same for every platform.
+        "27.3" => Some(LibraryVersions {
+            coreui: 1011,
+            coreui_project: "1011.5",
+            imageio: |_| "2851.2.5",
+            cmphoto: |_| 225,
+        }),
         _ => None,
     }
 }
@@ -95,13 +102,17 @@ impl LibraryVersions {
 
 /// The library versions of the known Xcode nearest `version`: its own, or
 /// for an Xcode not known here (accepted by main only when relaxed), 27.0's
-/// for one before 27.2 and 27.2's for any later.
+/// for one before 27.2, 27.2's for one before 27.3 and 27.3's for any later.
 pub fn nearest_library_versions(version: &str) -> LibraryVersions {
     library_versions(version).unwrap_or_else(|| {
         let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
         let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-        let nearest = if (major, minor) < (27, 2) { "27.0" } else { "27.2" };
-        library_versions(nearest).expect("27.0 and 27.2 are known")
+        let nearest = match (major, minor) {
+            v if v < (27, 2) => "27.0",
+            v if v < (27, 3) => "27.2",
+            _ => "27.3",
+        };
+        library_versions(nearest).expect("27.0, 27.2 and 27.3 are known")
     })
 }
 
@@ -1137,16 +1148,31 @@ mod tests {
     use super::*;
 
     /// An Xcode not known here takes the nearest known one's versions:
-    /// 27.0's before 27.2, 27.2's from it on.
+    /// 27.0's before 27.2, 27.3's from it on.
     #[test]
     fn nearest_library_versions_by_xcode() {
         assert_eq!(nearest_library_versions("27.2").coreui, 1011);
         assert_eq!(nearest_library_versions("27.0").coreui, 1010);
         assert_eq!(nearest_library_versions("26.6").coreui, 1010);
         assert_eq!(nearest_library_versions("27.1").coreui, 1010);
-        assert_eq!(nearest_library_versions("27.3").coreui, 1011);
-        assert_eq!(nearest_library_versions("28.0").coreui, 1011);
+        assert_eq!(nearest_library_versions("27.2").coreui_project, "1011.4");
+        assert_eq!(nearest_library_versions("27.2.1").coreui_project, "1011.4");
+        assert_eq!(nearest_library_versions("27.3").coreui_project, "1011.5");
+        assert_eq!(nearest_library_versions("28.0").coreui_project, "1011.5");
         assert!(library_versions("26.6").is_none());
+    }
+
+    /// What Xcode 27.3's catalogs record, on every platform.
+    #[test]
+    fn xcode_27_3_versions() {
+        let v = library_versions("27.3").unwrap();
+        assert_eq!(v.main_version(), "@(#)PROGRAM:CoreUI  PROJECT:CoreUI-1011.5 [LAR]");
+        for platform in ["ios", "macosx", "atv", "watch", "vision"] {
+            assert_eq!(
+                v.authoring_tool(platform),
+                "@(#)PROGRAM:CoreThemeDefinition  PROJECT:CoreThemeDefinition-664 [LAR] [IIO-2851.2.5][LAR] AppleJPEG[1][32]  CMPhoto[1][225]] [IR-120(hw)]"
+            );
+        }
     }
 }
 
