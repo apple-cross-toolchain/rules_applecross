@@ -1,0 +1,1007 @@
+# Pages of ours, and what CoreGraphics makes of them on macOS 27.2 (`tests::gradients_are_coregraphics_s` in pdf.rs).
+# A page is a line of its kind (drawn or written), its name, the scale it is drawn at and a SHA-256: of the RGBA rows
+# of the bitmap CoreGraphics draws through its public API, or of the objects (each on a line, streams inflated) it
+# writes for the page drawn into a new PDF, and the lines of its table without one. Then come its objects from the third on, a line each (\n and \xNN escaped).
+
+drawn nocurve 2 f47d1fbcb54331eb94a3f32607bbc24482fb59d10449de69b019e7c77e126ca7
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 47.5 30.25] /Contents 4 0 R /Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+<< /Length 24 >>\nstream\n/M gs 0 g 0 0 48 31 re f\nendstream
+<<  >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [30.97 27.1 49 20.3] /Domain [0 1] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [-0.9334 -2.7794 57.5038 30.125] /Matrix [1.115 0 0 -1.59 20.658 7.6] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 6 0 R >> >> /Length 49 >>\nstream\n0 g 0 0 1 1 re f 6.585 3.7 35 36.494 re W n /G sh\nendstream
+
+drawn sh 2 d839382a4ba58d0b97916259ce800e70b9e110488dd4fb41e9895aa8a847a2d0
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 47.5 30.25] /Contents 4 0 R /Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+<< /Length 24 >>\nstream\n/M gs 0 g 0 0 48 31 re f\nendstream
+<<  >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [30.97 27.1 49 20.3] /Domain [0 1] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [0.823529] /C1 [0.007843] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [-0.9334 -2.7794 57.5038 30.125] /Matrix [1.115 0 0 -1.59 20.658 7.6] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 6 0 R >> >> /Length 32 >>\nstream\n6.585 3.7 35 36.494 re W n /G sh\nendstream
+
+drawn cover 2 9f07c9e0908de3f99c1019ea728583026f46c1521cadaf46c6fc208610b3facc
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 26.3 24] /Contents 4 0 R /Resources << /ExtGState << /E0 << /SMask << /Type /Mask /S /Alpha /G 6 0 R >> >> >> >> >>
+<< /Length 122 >>\nstream\n/E0 gs 0.34 0.96698 0.38527 rg 10.62940 -1.16119 m 26.134087 15.3 l 19 16.86378 l 17 21.23 l 15 18.271 6 28 3 19.522 c h f\nendstream
+<<  >>
+<< /Type /XObject /Subtype /Form /BBox [3.290828 -1 25.466692 38.1] /Group << /S /Transparency  >> /Resources << >> /Matrix [1.131 0 0 0.75113 -1.2 -3.730] /Length 26 >>\nstream\n0.8 g -50 -50 200 200 re f\nendstream
+
+drawn nomx 3 34ee124ac52ce30fe99b98f893fc9a20f28278b52d5337e8e1b5e68aab28409f
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 26.3 24] /Contents 4 0 R /Resources << /ExtGState << /E0 << /SMask << /Type /Mask /S /Alpha /G 6 0 R >> >> >> >> >>
+<< /Length 122 >>\nstream\n/E0 gs 0.34 0.96698 0.38527 rg 10.62940 -1.16119 m 26.134087 15.3 l 19 16.86378 l 17 21.23 l 15 18.271 6 28 3 19.522 c h f\nendstream
+<<  >>
+<< /Type /XObject /Subtype /Form /BBox [3.290828 -1 25.466692 38.1] /Group << /S /Transparency  >> /Resources << >> /Matrix [1 0 0 1 0 0] /Length 51 >>\nstream\n1 0 0 -1 0 24 cm 0.83887 g 14.577 10 8 20.5728 re f\nendstream
+
+drawn Anomask0 1 b56f4546354a35f28e4172a63fe1da006d6dd40de0ae0b5adc97d4bf65edf897
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 40] /Contents 4 0 R /Resources << /XObject <<  >> /ExtGState << /E0 << /SMask << /Type /Mask /S /Luminosity /G 5 0 R >> >> /E1 << /SMask << /Type /Mask /S /Alpha /G 8 0 R >> >> >> >> >>
+<<  /Length 142 >>\nstream\n1 0 0 1        -2.959 3.278225 cm /E1 gs 0.44 0.47 0.6 rg 7 13.3490 m 4.425 2.29 l 5.0 7.661020 -1 19.344 23 14 c 22 17 l 3.23973 18.245 l  f \nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 40] /Resources << /XObject << /X0 6 0 R >> /ExtGState <<  >> >> /Group << /S /Transparency /CS /DeviceGray >> /Matrix [0 1 -1 0 13.988 3.5 ] /Length 168 >>\nstream\nq 1 0 0 -1 0 40 cm /X0 Do Q 0.9 0.348 0.2 rg 25.6 18 m 24.37 17.461 32.18568 24.335308 17 31.61073 c 3 31.4990 l -0.5 21.071 32 15 22.713 -2.595103 c 12.559 29.40 l  f \nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 40] /Resources << /XObject << /X0 7 0 R >> /ExtGState <<  >> >> /Group << /S /Transparency >>  /Length 226 >>\nstream\n/X0 Do 0.0 0.2 0.041 rg 17 19.442 m 7 15.61846 30.8 14 28 0 c 23.1 25.40 -0.8 33 18.892 25 c 28.1 16 31 28.55 13.823 0.574 c  f 0.2989 g 1.40891 25.5313 11.729 2.25 re f 3 M 0.073 0.59521 0.7 rg 18.4642 5.97 12.434 9.102 re f \nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 40] /Resources << /XObject <<  >> /ExtGState <<  >> >> /Group << /S /Transparency /CS /DeviceRGB /I true >>  /Length 169 >>\nstream\n0.4706 0.21 0.42 rg 10.651517 12.008 m 6 3.383 l 15 28.217 l 0.677 20.717149 3.801 13.382501 9.877 -1.164 c 14 27 l h f 0.533 0.5934 0.106 rg 18.4085 22 23 24.3206 re f \nendstream
+<< /Type /XObject /Subtype /Form /BBox [-4 -3 17.5476 36.614] /Resources << /XObject <<  >> /ExtGState << /E0 << /ca 1 >> >> >> /Group << /S /Transparency >>  /Length 199 >>\nstream\n1 0 0 1 -2.2 1.554561 cm 0.3 0.4500 0.99414 rg 0.49292 0.26931 0.16 0.114 K 27.03966 16 3.1 19 re f /E0 gs 0.2107 0.51607 0.8 rg 24 10 m 22.5 32.50089 19.48853 20.18164 13.0444 -2.76 c 0.428 28 l  f \nendstream
+
+drawn Bwhole 2 cbd9716ce39c7a2938104f7bb3c809f06c9f70fc9abf27d6ed226c4c6a7dd4f3
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 26.3 24] /Contents 4 0 R /Resources << /XObject <<  >> /ExtGState << /E0 << /SMask << /Type /Mask /S /Alpha /G 5 0 R >> >> >> >> >>
+<<  /Length 223 >>\nstream\n/E0 gs 0.74307 g 21.7 -0.9733 m 11.5944 12 24.75 9 27.79 14 c 9.086 -2 13.7010 1 21 10.806798 c 9 18 l  f* 0.34 0.96698 0.38527 rg 10.62940 -1.16119 m 26.134087 15.3 l 19 16.86378 l 17 21.23 l 15 18.271 6 28 3 19.522 c h f \nendstream
+<< /Type /XObject /Subtype /Form /BBox [3.290828 -1 25.466692 38.1] /Resources << /XObject <<  >> /ExtGState << /E0 << /SMask /None >> >> >> /Group << /S /Transparency >> /Matrix [1.131 0 0 0.75113 -1.2 -3.730 ] /Length 63 >>\nstream\n1 0 0 -1 0 24 cm /E0 gs q Q 0.83887 g 14.577 10 8 20.5728 re f \nendstream
+
+drawn Ca 3 594cb8a527160abe0909512213bd47935c5b6bf4a79a86dfbbcb3ec789cd7ebb
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Alpha /G 12 0 R >> >> >> >> >>
+<< /Length 46 >>\nstream\n/M gs 0.070588 0.5 0.2 rg 19 11.373 12 43 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0.521569] /C1 [0 1 0.156863] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [11 36 -3 34.2] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [1 0 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-1 36.356 27 14.9] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.329412] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [8.655 -5 10.527 31.081] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0.453 -2.5031 44.462 50.5037] /Matrix [1.028 0 0 1.099448 0.2 5.518] /Group << /S /Transparency  >> /Resources << /Shading << /G 11 0 R >> >> /Length 66 >>\nstream\n0.286275 g 34.452 21.694 m -1.442 0 l 31.385 25.453 l 31.7 6 l h f\nendstream
+
+drawn Cac 2 d5dae53a914f95d95294b9f70823c4db8043085879ec7e964cb860d09434895b
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Alpha /G 12 0 R >> >> >> >> >>
+<< /Length 108 >>\nstream\n/M gs 33.874 68.5 m -39 93.705 l 69.114 -20.6 l 107.088 53 l h W n 0.415686 0.5 0.2 rg 50 0.9 101 106.2 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0.972549 0.321569] /C1 [0 0 0.145098] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [84.266 82.2 20.3 -6] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.776471 1 1] /C1 [0.627451 0 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-4 67 56 49.2] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.752941] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [107.318 33.4 34.111 83] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Matrix [1 0 0 1 3.722169 1.8] /Group << /S /Transparency  >> /Resources << /Shading << /G 11 0 R >> >> /Length 54 >>\nstream\n0.807843 g -16.5 -5.297 m 7.775 81.8 l 87.322 42 l h f\nendstream
+
+drawn Cl 1 77c1e32926f5cd513b7defef30aa20e0145c9056c0b63859793d6d690adb03ad
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 79 >>\nstream\n/M gs 0.729412 0.5 0.2 rg -11.667 -12.7 m 24 7.2 l 16.772 25 l -5.846 -10 l h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0.643137 0] /C1 [1 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [29.7 19.3 29 5.198] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.831373 1 0] /C1 [0.254902 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [29.2 11.385 13.814 21.4] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [16.18 35.3 14.6 30.9] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [8.7033 -0.8296 44.1807 50.3273] /Matrix [1 0 0 1 0 0] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 11 0 R >> >> /Length 53 >>\nstream\n0.211765 g 30.5 17.626 m 6.632 40.4 l -12.8 -12 l h f\nendstream
+
+drawn Clg 1 9a4f1aa49d99138308655ad438e3751a2c58936e48580d40354cea38fac1a4f1
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 110 >>\nstream\n/M gs 0.607843 0.5 0.2 rg 34 6.128 m 16.774 14.506 -1.378 28.825 20.502 42 c 3.5 34 39.6 21 -11.124 26.4 c h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.780392 0 0] /C1 [0 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [29 -2.404 3.5 11] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.6 0 0] /C1 [1 0.941176 0.345098] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-4 17.2 -2.782 -6.287] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [5 38 -0.8 6.937] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [-6.8168 11.1746 29.4087 30.831] /Matrix [1 0 0 1 4.3 -2.775] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 11 0 R >> >> /Length 29 >>\nstream\n-0.1 9 42 36.238 re W n /G sh\nendstream
+
+drawn Clgc 1 0643e612a6bec7f2ca96dd6f3d67fcc934f671420229e2099762f52575a80114
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 140 >>\nstream\n/M gs 6.705 -5 m 42.803 36 l 29.245 25 l 8.252 23.781 l -11 7.411 l h W n 0.847059 0.5 0.2 rg 34.695 8.095 m 23.284 24.835 l -8.3 22.6 l h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [0 0.090196 0.219608] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [21 17 5.8 28] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0.745098 0] /C1 [0 0 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [13.6 11 19.5 16] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [33.87 5 18.1 8.5] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 32 32] /Matrix [1 0 0 1 0 0] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 11 0 R >> >> /Length 99 >>\nstream\n0.972549 g 24 33 m 34.6 26.731 l -8.286 -5 l -1 -5.8 l h f 16 39 m 10 3.009 l 34 33.5 l h W n /G sh\nendstream
+
+drawn Pa 2 874640e6cb294c97b06f4d149169bf26bfb9ac5a37809c6e26aa33b54851c896
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Alpha /G 12 0 R >> >> >> >> >>
+<< /Length 67 >>\nstream\n/M gs /Pattern cs /P scn 63.905 33 m 13.715 -11.317 l -6.8 33 l h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [0.007843 0 0.309804] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [28 32.1 54 19.135] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [1 1 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [5 9 5 10.2] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.780392] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [4.4 20.452 18.575 -1] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [6.3981 -3.3631 78.1156 32.8911] /Matrix [1 0 0 1 -3.215 3.918] /Group << /S /Transparency  >> /Resources << /Shading << /G 11 0 R >> >> /Length 35 >>\nstream\n0.698039 g 35.9 14.6 15.972 55 re f\nendstream
+
+drawn Pl 2 227b28e14fec1535eebe0c42f1bff82f180fa6278f74fb6bc2dc55b0636c824f
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 91 >>\nstream\n/M gs /Pattern cs /P scn -7.451 7 m 29 10.262 1.911 33 8.9 17.3 c 8 29 31 29 2.552 -0 c h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0.588235] /C1 [0 1 0.403922] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-4.019 7 6 6.512] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.070588 0.243137 0] /C1 [0 0 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [17.1 8.1 17.9 5] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [-1 26 6.001 21.3] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [4.2809 2.2068 36.0996 33.4763] /Matrix [1 0 0 1 0 0] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 11 0 R >> >> /Length 30 >>\nstream\n0.290196 g 7 23 17 -8.646 re f\nendstream
+
+drawn Placg 2 2e3c349d5b263809f43f37588850462b29409fbf3b57b28dcbb01e3d6ca1e67b
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 47.5 30.25] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 132 >>\nstream\n/M gs -6.814 20.5 62 17.1 re W n /Pattern cs /P scn 37.091 21.2 m -11 37.5 -4 39.6 4.58 2.1 c 16.277 29 1.611 18.965 17.864 -2 c h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.792157 0 0] /C1 [0.113725 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [38.9 21 42 22.369] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 1] /C1 [0 0 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [50 28 33 32.98] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [19 -4.117 9.75 31.2] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [-6.3953 3.3083 74.2285 33.6625] /Matrix [1 0 0 1 -2.902 -0.386] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 11 0 R >> >> /Length 157 >>\nstream\n0.509804 g -14 16.981 m 12.6 38 l -17.501 21.114 l -3.118 29.822 l h f 56 17.807 m 40 -6.6 44.8 33 31.4 36.498 c 57.5 28 23.322 25.3 1.9 10.634 c h W n /G sh\nendstream
+
+drawn Plg 3 6f79b2ea31eb8125d4878b4ce208941ad1ec24ea042518097c04b58b37d52371
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 52 >>\nstream\n/M gs /Pattern cs /P scn 25.338 43.526 25.7 108 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0] /C1 [1 1 1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [31 43 104.7 71] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [0 0 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [25.3 56.176 46.89 38.685] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [4.1 89.406 43 73] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [15.3971 39.0419 111.7898 123.3947] /Matrix [1 0 0 1 0 0] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 11 0 R >> >> /Length 36 >>\nstream\n-20 93.959 93.058 -21.9 re W n /G sh\nendstream
+
+drawn Sa 3 a66cd7b20578e4a12464357508c7c65311923a0130a171b5bb686dc0b03b2876
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Alpha /G 12 0 R >> >> >> >> >>
+<< /Length 62 >>\nstream\n/M gs 73 -16 m 1.1 42.5 l 81 6.7 l 29.751 33.519 l h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0.968627] /C1 [0.172549 0.972549 0.262745] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-6.718 16 26.04 -4.1] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0.709804] /C1 [0.082353 1 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [21 11 41.134 36.057] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.94902] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [71.211 14 -1 10.3] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40] /Matrix [1 0 0 1 0 0] /Group << /S /Transparency  >> /Resources << /Shading << /G 11 0 R >> >> /Length 71 >>\nstream\n0.721569 g 18 45 m 27 35.482 l 20.485 25.025 l 23 4.1 l 10 20.862 l h f\nendstream
+
+drawn Slg 1 f1331b53991b34ee70d06caaef03edd6f9a68c46b185f3114ae796ca958861ae
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 47.5 30.25] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /M << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 29 >>\nstream\n/M gs 19 22 57 9 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.937255 0.784314 0.521569] /C1 [0.705882 0.6 1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [22 -3 51.091 0.7] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.294118 0 0] /C1 [0.823529 0 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [54.324 18 23.918 27.7] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.490196] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [27.748 14 20 6] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 47.5 30.25] /Matrix [1 0 0 1 -4.709 -1.148351] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /G 11 0 R >> >> /Length 64 >>\nstream\n17.4 25.392 m 55.7 23 l 36.363 23.13 l 38.464 28.7 l h W n /G sh\nendstream
+
+drawn L 3 3bc3d48f7394351de0e07668eec1584c0feda5cb023afe0b0cab2c70dcd62d7c
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 43 >>\nstream\n/Pattern cs /P scn 36.353 14.4 30 47.1 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0 0.066667 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-15 -10.3 9 52] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn LGM 2 c4872919be66f1f4ddc833865320dd283843a14e2a001900daf10b752f5b0e36
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 8 0 R >> >> >> >> >>
+<< /Length 51 >>\nstream\n/M gs 0.921569 0.756863 0.741176 rg 0 0 200 30 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.901961] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [151.5 28 127.34 10.571] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 7 0 R >> >> /Length 50 >>\nstream\n/Pattern cs /P scn 58.245 6.402 72.387 12.011 re f\nendstream
+
+drawn LGMS 3 c78b8d056b6af46a56516df0b54f4e6a75ae1ed3b9a518a8d1ec96cf502252c7
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 10 0 R >> >> >> >> >>
+<< /Length 50 >>\nstream\n/M gs 0.721569 0.611765 0.780392 rg 0 0 24 24 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.027451] /C1 [0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.596331 -0.5 0.758277 -0.296 5.2 1.056] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [21.949 -2 26 20.4] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [20 26 5 -4] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> >> /Length 27 >>\nstream\n10 8.2 11 10.7 re W n /S sh\nendstream
+
+drawn LGMc 3 711ea6bfe2107c1e6148d9ec72075f5a199bb2f1a93ff351ffdf41886eda7c9b
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 8 0 R >> >> >> >> >>
+<< /Length 49 >>\nstream\n/M gs 0.258824 0.952941 0.27451 rg 0 0 60 40 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.490196] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [55 3 5 14] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 7 0 R >> >> /Length 99 >>\nstream\n6.894 38.812 m 36.593 13.6 l 51.3 27 l 18.95 3.003 l h W* n /Pattern cs /P scn 19 16.094 6 12 re f*\nendstream
+
+drawn LGMx 3 4e4d69ff61bc679a35c77524aa7ba2774ca911c260ed7d43232302b2aed1246e
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 8 0 R >> >> >> >> >>
+<< /Length 65 >>\nstream\n1 0 0 1 0 0 cm /M gs 0.376471 0.168627 0.937255 rg 0 0 60 40 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.431373] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [-4 46 28 22] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40] /Matrix [1.4 0 0 0.1 24.226 4.9] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 7 0 R >> >> /Length 32 >>\nstream\n/Pattern cs /P scn 9 9 9 18 re f\nendstream
+
+drawn LS 2 4f926a4f49f9ca57be70aad599a90e85cafaa6bba54c7b1245ce513baf7e19f6
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> >> >>
+<< /Length 45 >>\nstream\n52.682 25.3 m 49 19.7 l 3 5.025 l h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0 0.823529 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [44.8 27.1 48.9 15.395] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0] /C1 [0 1 0.364706] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [37.777 43 62 45] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+
+drawn La 3 035b2fd65cac3b697bebc292a301be4a3aca7e8ac08ac00b4e48024d9ee508a4
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /A << /ca 0.59 >> >> >> >>
+<< /Length 39 >>\nstream\n/A gs /Pattern cs /P scn 68 4 38 4 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.34902 1 1] /C1 [1 0 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [46.329 -4.4 172.123 14.421] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn Lc 1 79268ecb03aa7fde208c92680f13ec734e8a1443ab7c5aea9279699c7b4fa1e9
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 61 >>\nstream\n29 40 31.1 16 re W n /Pattern cs /P scn 27 15 36.6 44.4 re f*\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 1] /C1 [1 0.905882 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-13.105 3.7 -0 93.7] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn Le 1 d1e4e943d9ffa56b4cb6e14a68cb25a2b1c72d6215405ba35747302a3dca367b
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 39 >>\nstream\n/Pattern cs /P scn 9.2 1.775 27 6 re f*\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 1] /C1 [0.447059 0 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [20 32 53.398 2.03] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn Lf 1 a4b60df3edf2ac39351b8c9488fa95650ca84031a1d741ae176a10379e51165c
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /XObject << /F 8 0 R >> >> >>
+<< /Length 5 >>\nstream\n/F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0.435294 0.117647 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [43 9.7 145.8 -2] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]   /Resources << /Pattern << /P 7 0 R >> >> /Length 39 >>\nstream\n/Pattern cs /P scn 34 0.5 30 6.778 re f\nendstream
+
+drawn Lfx 1 6c7f5ca40017229eee4bd6450749b44f1d1d4984e8f1a96f7ea47dbbe1509454
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /XObject << /F 8 0 R >> >> >>
+<< /Length 44 >>\nstream\n1.529 0 0 0.307763 39.348094 26.953 cm /F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 1] /C1 [0.666667 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [120 59 54.796 101] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]   /Resources << /Pattern << /P 7 0 R >> >> /Length 39 >>\nstream\n/Pattern cs /P scn 24 45 31.635 24 re f\nendstream
+
+drawn Lg 3 2fbc07ae1bad17e33eecf124bbf5ddc8596519354585692183028669f93db3bb
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /XObject << /F 8 0 R >> >> >>
+<< /Length 5 >>\nstream\n/F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [79.466 26 67.9 9] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]  /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P 7 0 R >> >> /Length 40 >>\nstream\n/Pattern cs /P scn 37.3 36 15.5 14 re f*\nendstream
+
+drawn Lgx 3 3081c3f2b5019a9eb1bba9e90ed85d9d723c221b9b24ef900c483587ee10262d
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /XObject << /F 8 0 R >> >> >>
+<< /Length 20 >>\nstream\n1 0 0 1 0 0 cm /F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0.435294] /C1 [0 0 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [41 -3.5 31.489 46] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]  /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P 7 0 R >> >> /Length 42 >>\nstream\n/Pattern cs /P scn 43.665 1.455 12 3 re f*\nendstream
+
+drawn Lm 2 542799b1d4d1db554db7036d398e07e20a3e3484304348234049e5b609ffc628
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 55 >>\nstream\n1 0 0 1 0 0 cm /Pattern cs /P scn 6.513 16 2 7.454 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.635294 1 0] /C1 [1 0 0.145098] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [34.685 34.653 20.2 9.961] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn R 2 fad159c5b43b1ec271f55396df720877b7ccc15f886b22c43a35e6a05e1accb6
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 38 >>\nstream\n/Pattern cs /P scn 5.9 6 14.1 15 re f*\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [1 1 0.984314] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 2.7 -2.4] /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-3.6 23.234 61.6 26] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn RGM 1 81c7b720a6a0077bd9ae116fdccb1fb593e181d32cc784094803aba147fd3a72
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 8 0 R >> >> >> >> >>
+<< /Length 52 >>\nstream\n/M gs 0.509804 0.960784 0.945098 rg 0 0 100 100 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.741176] /C1 [0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [59.1 56.102 42.5 10.635] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 7 0 R >> >> /Length 58 >>\nstream\n/Pattern cs /P scn 89 72 m 60.61 73.729 l 86.201 8.5 l h f\nendstream
+
+drawn RS 3 505d24d609ab8f214adf6125bea8c629ff9c63be1658baa33dbc0cf0ca0e3854
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> >> >>
+<< /Length 25 >>\nstream\n11 15 9.9 14 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [1 0 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [24 19 0 24 19 16.12] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.764706 0 0] /C1 [0 0 0] /N 1 >>
+<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [18.7 38.151 0 18.7 38.151 16.35] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+
+drawn Re 3 885bdf1e02585c1564064092e29d72b365d16b2b02cb302a77e4624b7539fd0a
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 45 >>\nstream\n/Pattern cs /P scn 64.647 3 34.265 4.805 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.047059 0.972549 1] /C1 [0 0.647059 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [144 13 -38 -5] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn Rm 1 c6e626fa5404560f1f5bdfc6f61e51184d32a15092ed52d9eb7c1a7480494764
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 73 >>\nstream\n1 0 0 1 0 0 cm /Pattern cs /P scn 69.997 12 m 68.8 89.5 l 90.301 76 l h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0 0 0.94902] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [71.1 -6.7 106.183 -0.075] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn Cckrb 1 affd8d03a7a143a17cfd9cd99b1964d0818f1018f91547b87cbe9aeca7fa3be8
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 13 0 R >> >> >> >> >>
+<< /Length 126 >>\nstream\n/K gs 83 7.9 54.505 1.9 re 9.3 8.866 m 94.4 17.2 l 164.5 12.006 l h W* n 0.913725 0.803922 0.74902 rg 74.7 12 43.204 11.8 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0.854902 0.109804 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [29.01 0.4 123.548 -3.155] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.5 0.498 -0.498 0.5 40.2 5.449] /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 3 /ColorSpace /DeviceGray /Coords [78.1 36 0 78.1 36 74.22] /Domain [0 1] /Extend [true true] /Function 9 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.803922] /N 1 >>
+<< /ShadingType 3 /ColorSpace /DeviceGray /Coords [220 4.9 0 220 4.9 87.66] /Domain [0 1] /Extend [true true] /Function 11 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [33 9 138 18]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 10 0 R >> /Shading << /S 12 0 R >> >> /Length 90 >>\nstream\n/Pattern cs /P scn 5.328 25 m 162.2 0.036 l 31.72 24.139 l 141.548 6.24 l 14.613 6.2 l h f\nendstream
+
+drawn Ccks 3 236012b3710b7d896df491d95169def981cf0c32bca69da82c3f4674659068b8
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 127 >>\nstream\n/K gs 35.719 51.6 m 80 84.1 l 52.978 81 l h W* n 0.768627 0.92549 0.470588 rg 42.796 62.5 m 27 11 l 19.2 51.4 l 46.2 62.9 l h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.858824 0 0] /C1 [1 0.647059 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [67.174 39.015 109.356 -4] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.029 -0.078011 -0.105507 -0.276757 21.9 10.5] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [9.4 -15.6 67 74] /Domain [0 1] /Extend [true true] /Function 8 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [43 28.3 11.2 23.2] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 9 0 R >> /Shading << /S 11 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn Ccrks 2 0e58f7864010beb96e9f1fe1ff1a2ad1c9d6e9039a79dbcc3e9fa98e7b025779
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 13 0 R >> >> >> >> >>
+<< /Length 126 >>\nstream\n/K gs 20 13.999 8 2.648 re W n 0.007843 0.729412 0.658824 rg 25 11 15.3 3.1 re 20 20 m 13.378 4.208 l 32.72 20.2 l 29 14 l h f\nendstream
+<<  >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [16] /Domain [0 1] /Range [0 1 0 1 0 1] /Length 48 >>\nstream\n\x5c\x1f\x8b\x5c(\x8c[1\x8e[:\x8f[C\x90ZL\x91ZU\x93Z^\x94Yf\x95Yo\x96Yx\x98X\x81\x99X\x8a\x9aX\x93\x9bW\x9c\x9dW\xa5\x9e\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [9 -2 -8.112 23.7] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.803922] /C1 [0.556863] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 3 /ColorSpace /DeviceGray /Coords [-2.2 33 0 -2.2 33 8.58] /Domain [0 1] /Extend [true true] /Function 9 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /ShadingType 3 /ColorSpace /DeviceGray /Coords [46 17.2 0 46 17.2 52.15] /Domain [0 1] /Extend [true true] /Function 11 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 10 0 R >> /Shading << /S 12 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn CkLs 3 51ed14018d6888d649ab20da867951ef4d9dc018fc5403eb30755e4728a4d907
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 56 >>\nstream\n/K gs 0.470588 0.188235 0.647059 rg 4.205 1.8 10 13 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.709804 0 0] /C1 [0 1 0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1.7 0 0 0.892569 9.836 3.603236] /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [8.745 5 5.985 -5.4] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.807843] /C1 [0.862745] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1.896 0 0 -2 4.5 0.1] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [-3 14.2 27 -5] /Domain [0 1] /Extend [true true] /Function 8 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.658824] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [8.7 4 35 30.5] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 32 32]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 9 0 R >> /Shading << /S 11 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn Ckbs 2 a028db5dd7030e919bf7bc5fe20a238c084c7c04fce736077b150627e3d34eca
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 122 >>\nstream\n/K gs 0.286275 0.223529 0.776471 rg 47.078 10.129 m 59.5 19.262 9.6 30.553 21.312 15.835 c 22.4 9 17.563 4 44 26.178 c h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 1] /C1 [1 0 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-11.004 25 10.509 44.1] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.678431] /C1 [0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [25 -8 49.3 -7] /Domain [0 1] /Extend [true true] /Function 8 0 R >> >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [2] /Domain [0 1] /Range [0 1] /Length 2 >>\nstream\n\x8d[\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [-4.359 39.4 16.3 36] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [10 1 45 28]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 9 0 R >> /Shading << /S 11 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn Cks 1 de85ce65de6942373f62dd59228bd8c18111f267cf45bbf4afef96aa583bb9d1
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 13 0 R >> >> >> >> >>
+<< /Length 72 >>\nstream\n/K gs 0.756863 0.247059 0.847059 rg 3 25 m 19.8 12 l 8.062 18.295 l h f*\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0.439216] /C1 [0.415686 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [37 5 -3 24.731] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.054902] /C1 [0.407843] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [1.502 33 28.9 24.056] /Domain [0 1] /Extend [true true] /Function 9 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [26.779 0 32 0.1] /Domain [0 1] /Extend [true true] /Function 11 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 32 32]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 10 0 R >> /Shading << /S 12 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn LSckbs 1 0d843cbc41a34d8df36df17e1ea2d5e584ebce11d046bfdf383b03759ef50ba7
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /Shading << /S 10 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 65 >>\nstream\n/K gs 36.233 14 68.465 10.3 re W n 28 9.557 86.856 6 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0.65098 0] /C1 [0.082353 0 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [205 5 223 1.269] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.5 -0.744 0.505109 0.29 29.4 5.8] /Shading 7 0 R >>
+<< /FunctionType 3 /Domain [0 1] /Bounds [0.19 0.53] /Encode [0 1 0 1 0 1 ] /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0.317647] /C1 [0.807843 0 0.733333] /N 1 >> << /FunctionType 2 /Domain [0 1] /C0 [0.807843 0 0.733333] /C1 [1 0 1] /N 1 >> << /FunctionType 2 /Domain [0 1] /C0 [1 0 1] /C1 [0 0.164706 1] /N 1 >>] >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [49.3 10 155.3 16] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 119 >>\nstream\n{ 1 exch dup 0.17 gt { exch pop dup 0.17 sub -1.157571 mul 1 add exch } if dup 1 gt { exch pop 0.039216 exch } if pop }\nendstream
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [177.674 28 158 22] /Domain [0 1] /Extend [true true] /Function 11 0 R >> >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 185 >>\nstream\n{ 0.454902 exch dup 0 gt { exch pop dup 0 sub -0.798074 mul 0.454902 add exch } if dup 0.57 gt { exch pop dup 0.57 sub 2.325581 mul 0 add exch } if dup 1 gt { exch pop 1 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [171.019 33.19 38.648 21.8] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [16 9 116 20]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn Lakbs 2 41707b130f50d0dca687346579c89d3ee4c72827e9cf8a4a7c660948f4d0440c
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /A << /ca 0.3 >> /K << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 118 >>\nstream\n/K gs /A gs /Pattern cs /P scn 6.193 3.893 24.817 7 re 41.3 34.774 m 4 27.777 l 13.662 37 l 11 0.9 l 37.7 7.115 l h f*\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0.792157] /C1 [0 0.313725 1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1.3 0 0 -0.1 22.407748 12.603] /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [34.826 35 39.4 -4] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [16] /Domain [0 1] /Range [0 1] /Length 16 >>\nstream\n\xe1\xdc\xd7\xd1\xcc\xc7\xc2\xbd\xb7\xb2\xad\xa8\xa3\x9d\x98\x93\nendstream
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 -2.703258 2.741038] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [17.7 48 67 9] /Domain [0 1] /Extend [true true] /Function 8 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.384314] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [57 26.3 -11 46] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [17 6 53 38]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 9 0 R >> /Shading << /S 11 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn Lckbs 2 92eac34beefdab7925d840bdd0cc9eb2ac393b293b919e89674a88ed1d1acd45
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 181 >>\nstream\n/K gs 40.581 76.791 m 15.2 65.724 61.989 22.4 1.6 58.2 c 56 30 49.8 62 74 17.612 c h W n /Pattern cs /P scn 19 9 6 10.7 re 93.5 87.731 m 93 75 l 94.8 15 l 91 28.2 l 34.184 61 l h f*\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0.670588 0.921569] /C1 [0 0 0.498039] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [28 37.257 99 6.594] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [60.558 90 11.6 25.753] /Domain [0 1] /Extend [true true] /Function 8 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.623529] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [28 7.249 -15.722 -9.6] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 15 61 70]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 9 0 R >> /Shading << /S 11 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn LSagks 1 f791afc1b7653f0d6f7685fb883f68f5b83e1dc30462df35a59c3da708ea5d5e
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /XObject << /F 10 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 11 >>\nstream\n/K gs /F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [1 0.443137 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [26.8 73 54 6.118] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.180392 0.423529 1] /C1 [0 0.886275 0.690196] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-10.4 115.4 46 97] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]  /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P 7 0 R >> /ExtGState << /A << /ca 0.8019 >> >> /Shading << /S 9 0 R >> >> /Length 42 >>\nstream\n/A gs 35.457 36 25.092 41.502 re W n /S sh\nendstream
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 1.898 -0.295426] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [45.9 36.3 16 48.9] /Domain [0 1] /Extend [true true] /Function 11 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.741176] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [94.957 71.414 19 91.622] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn LScgkb 3 fabb1332d5ce3635b00216bb172425adc2936c9a518685b36ad50645963ac1e2
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /XObject << /F 11 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 17 0 R >> >> >> >> >>
+<< /Length 11 >>\nstream\n/K gs /F Do\nendstream
+<<  >>
+<< /FunctionType 3 /Domain [0 1] /Bounds [0.482173 0.91] /Encode [0 1 0 1 0 1 ] /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0 0.882353 0] /N 1 >> << /FunctionType 2 /Domain [0 1] /C0 [0 0.882353 0] /C1 [0.854902 0.431373 1] /N 1 >> << /FunctionType 2 /Domain [0 1] /C0 [0.854902 0.431373 1] /C1 [0.972549 0 0.568627] /N 1 >>] >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [174.7 26 195.5 8.988] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.117647 0 0.564706] /C1 [1 0.996078 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [231.5 -1 -29.5 3] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]  /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P 8 0 R >> /Shading << /S 10 0 R >> >> /Length 56 >>\nstream\n46.718 8 59.596 3.8 re W n 11 7.5 59.995 10 re W n /S sh\nendstream
+<< /FunctionType 2 /Domain [0 1] /C0 [0.556863] /C1 [0.403922] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [-28.765 25 146.838 6.731] /Domain [0 1] /Extend [true true] /Function 12 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 -3.391203 -1.60534] /Shading 13 0 R >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 99 >>\nstream\n{ 1 exch dup 0 gt { exch pop dup 0 sub -1 mul 1 add exch } if dup 1 gt { exch pop 0 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [208.525 24.1 164 11.251] /Domain [0 1] /Extend [true true] /Function 15 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [49 5 155 17]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 14 0 R >> /Shading << /S 16 0 R >> >> /Length 38 >>\nstream\n/Pattern cs /P scn 2 9.3 60 9.512 re f\nendstream
+
+drawn LScks 1 b01e13fb7aa027a43b3da612daac2b4e9a70d53e3b56fd2ecd4e54154ec69e2a
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 14 0 R >> >> >> >> >>
+<< /Length 67 >>\nstream\n/K gs 26.1 42.1 33 42.912 re W n 45.4 16.3 22.311 34.3 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1] /Length 246 >>\nstream\n{ 1 exch 1 exch 0 exch dup 0 gt { exch pop exch pop exch pop dup 0 sub -1 mul 1 add exch dup 0 sub -0.403922 mul 1 add exch dup 0 sub 0.054902 mul 0 add exch } if dup 1 gt { exch pop exch pop exch pop 0 exch 0.596078 exch 0.054902 exch } if pop }\nendstream
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [65.4 88.4 104 89] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [2] /Domain [0 1] /Range [0 1 0 1 0 1] /Length 6 >>\nstream\n\x0b\xa0\n\xbd\xcb4\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [86 48.2 82.775 79.032] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1.522082 0 0 -1.754 5.556098 22.744509] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [99.204 34 -11 104.1] /Domain [0 1] /Extend [true true] /Function 10 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.996078] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [-11.1 47 100.5 99] /Domain [0 1] /Extend [true true] /Function 12 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 11 0 R >> /Shading << /S 13 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn LSkb 2 29713f96f43e2fdc073785e0f601aabaa8c7b1f09d5e160596b0852c7ac2ab80
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /Shading << /S 10 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 16 0 R >> >> >> >> >>
+<< /Length 91 >>\nstream\n/K gs 15 19.657 29.4 7.1 re 23.3 28.151 m 46.127 16.2 l 28.002 17.2 l 28 12.1 l h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.192157 0.262745 0.494118] /C1 [1 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [6.8 2.3 -1.096 18.814] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 1.697 1.477] /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [0 0.737255 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [13.201 47 10 40.899] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [44.7 22 -7.56 42.8] /Domain [0 1] /Extend [true true] /Function 11 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 0.558 1.6] /Shading 12 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [37 45.1 30.454 18.654] /Domain [0 1] /Extend [true true] /Function 14 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [6 9 58 29]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 13 0 R >> /Shading << /S 15 0 R >> >> /Length 80 >>\nstream\n/Pattern cs /P scn 35.5 25.1 m 20.242 19.1 0 30.6 0 19 c 29 22 13 1.7 52 1 c h f\nendstream
+
+drawn LSkbs 2 9af3d69434842c44e559963fe4a48f0c70c75a4cba4b4fbbc5ae3f95b0f9a721
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 70 >>\nstream\n/K gs 9.7 2.3 m 7 19.3 l 7.152 18.91 l 6 15.8 l 6.8 12.9 l h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [2] /Domain [0 1] /Range [0 1 0 1 0 1] /Length 6 >>\nstream\n%\xd0\x0b\xacGy\nendstream
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [27 2.962 3.5 1.067] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [0.564706 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [1 7.1 13 27.376] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [9.149 11.5 16.6 15.775] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 11 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.709804] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [-3.5 -0.9 18.768 1.7] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [7 1 13 13]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn LckbR 1 62ad5c36f5313cb39d2d83234369f15166c029503d696bc0806ce3658b05164b
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 127 >>\nstream\n/K gs 9.1 25.4 43 40.102 re 52.554 6.2 m 32.8 78.9 l 93.159 80 l 17 24.5 l h W* n /Pattern cs /P scn 4 19.03 46.186 38.769 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0] /C1 [1 0 0.94902] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [76 55.236 0 76 55.236 96.58] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.803922] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [-16.832 79.789 56.489 -15] /Domain [0 1] /Extend [true true] /Function 8 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.235294] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [89.379 30.085 103.5 105.5] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [26 8 74 97]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 9 0 R >> /Shading << /S 11 0 R >> >> /Length 44 >>\nstream\n/Pattern cs /P scn 29.538 4.3 48.963 41 re f\nendstream
+
+drawn Lgks 2 e2b6d70763658ec5cba93024c6436318d8835b7faea289c6bf5ff191e7c3cdf7
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /XObject << /F 8 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 14 0 R >> >> >> >> >>
+<< /Length 11 >>\nstream\n/K gs /F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.894118 0.952941 0] /C1 [1 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [19.759 -4.7 -1.8 23.243] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P 7 0 R >> >> /Length 44 >>\nstream\n/Pattern cs /P scn 2.476 5.1 6.281 3.5 re f*\nendstream
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [18.6 17.899 11.7 8.2] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 10 0 R >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [2] /Domain [0 1] /Range [0 1] /Length 2 >>\nstream\n\x06\xd4\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [22.9 26 -1 26] /Domain [0 1] /Extend [true true] /Function 12 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 11 0 R >> /Shading << /S 13 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn Lkt 3 d8d512d27bd7df22e90057069e0060e43cd558a99299a80119b19e0412a22719
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 106 >>\nstream\n/K gs /Pattern cs /P scn 1.5 8.277 4.5 6.3 re 17 11.4 m 23.9 31.386 l 0.4 17.3 l 21.6 27 l 31 28.503 l h f\nendstream
+<<  >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [2] /Domain [0 1] /Range [0 1 0 1 0 1] /Length 6 >>\nstream\n\x0d\x1b\xb9+\xe4[\nendstream
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [16 36 12.8 -0.3] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [-6.347 27 -0.8 5.068] /Domain [0 1] /Extend [true true] /Function 8 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.635294] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [19.7 25.9 1.05 31.5] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 32 32]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 9 0 R >> /Shading << /S 11 0 R >> >> /Length 94 >>\nstream\n0.729412 g 4.1 9.456 10 3.638 re f 6 1.542 m 21 6 l 6.962 9 l 0 1.496 l 32 1.707 l h W n /S sh\nendstream
+
+drawn uL 2 e8930968c07605153996074447280fc1f2a9f8aeec06678169c21f6783e844fc
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 92 >>\nstream\nq 0.435294 0.152941 0.952941 rg 0 0 60 40 re f Q /Pattern cs /P scn 9.1 15 14.774 5.202 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [0.698039 1 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [10.5 23 68.9 1] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn uLS 1 b779d328acef39ef6d70cf1ed04f44b0b5ca580ca457d8470c9e49486d1c18be
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /Shading << /S 10 0 R >> >> >>
+<< /Length 85 >>\nstream\nq 0.435294 0.490196 0.780392 rg 8.8 10 9.078 15.2 re f Q 7 13.4 11.1 5.3 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0.988235] /C1 [0 0 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [28.279 37.3 29.2 3.2] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [0 0 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [4.9 5 37 2] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+
+drawn uLSa 1 8d8da7db5d38a51e878c1c04057eb2d89e51c8fef334b3ef5557b23bbb4855fb
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /A << /ca 0.7914 >> >> /Shading << /S 9 0 R >> >> >>
+<< /Length 85 >>\nstream\nq 0.768627 0.788235 0.313725 rg 0 0 200 30 re f Q /A gs 27.034 2 83.16 4 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0.627451 0.035294] /C1 [0 0.137255 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [21 26 187.5 -4.2] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0.031373] /C1 [0.207843 0 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [92.179 11.6 -29 -4] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+
+drawn uLSg 2 637c909f877663625e7c8cfe897a346d2e4adcf13c7cbfc6fa7a45d4bf285345
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /XObject << /F 10 0 R >> >> >>
+<< /Length 54 >>\nstream\nq 0.643137 0.356863 0.113725 rg 0 0 60 40 re f Q /F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [55.5 23.7 53 7] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [2] /Domain [0 1] /Range [0 1 0 1 0 1] /Length 6 >>\nstream\nZ\xe4\xa2\xfaq\xf5\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [21 36.266 -5 -6] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40]  /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> >> /Length 29 >>\nstream\n6.6 12.833 12 20 re W n /S sh\nendstream
+
+drawn uLSkbs 3 37a0f3cfb7e4f96551368117c2c2b6a2d55a2e26ca0f3ab9b70f355852c66c7e
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /Shading << /S 10 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 82 >>\nstream\nq 0.105882 0.333333 0.815686 rg 0 0 100 100 re f Q /K gs 4 41.2 15 47 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 1 0.878431] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [88 39.602 4.185 53] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [0.592157 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [56 75.3 35 90.231] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1.275662 0 0 0.8 2.7636 45.1] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [57.7 34.7 63.8 74.724] /Domain [0 1] /Extend [true true] /Function 11 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.419608] /C1 [0.768627] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [77.7 60.1 31 89.1] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [11 4 51 91]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn uLSkg 1 912e9918676de4aacd5409cd8d1df2179a265934d299d562164291aaa5f2de24
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /XObject << /F 11 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 16 0 R >> >> >> >> >>
+<< /Length 121 >>\nstream\nq 0.952941 0.239216 0.27451 rg 3 7.6 1.472 2.886 re 23.311 4.8 m 5 8 l 15.3 14.8 l 21.498 5 l 13 21.5 l h f Q /K gs /F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0.176471] /C1 [0.956863 0 0.768627] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-0.736 8 12.4 8.857] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.662745 1 0.2] /C1 [0.145098 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [20.2 -3 21 18] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P 8 0 R >> /Shading << /S 10 0 R >> >> /Length 30 >>\nstream\n7.087 4 7.8 0.329 re W n /S sh\nendstream
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.924 0.601828 0.835408 0.5 4.3 2.9] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [12.419 20.03 -1 -2.363] /Domain [0 1] /Extend [true true] /Function 12 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [17 27.9 -4.2 21.7] /Domain [0 1] /Extend [true true] /Function 14 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 13 0 R >> /Shading << /S 15 0 R >> >> /Length 40 >>\nstream\n/Pattern cs /P scn 8.4 4 10.5 3.767 re f\nendstream
+
+drawn uLSks 3 dd3d41d1399a923be1696c7e573a7800cf1e8950916dc118de74c554a83a543e
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 14 0 R >> >> >> >> >>
+<< /Length 110 >>\nstream\nq 0.572549 0.192157 0.768627 rg 0 0 24 24 re f Q /K gs 8.5 11.426 m 15 11.675 l 9 3.365 l 23.3 7 l h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0.537255 1] /C1 [1 0.521569 0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [-0.492 0.796767 -0.3 -0.435626 7.331 9.168193] /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [17.6 6 18.1 -3] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0.627451] /C1 [0 0.6 0.082353] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [12.156 -4.183 3.7 27.2] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 2.422767 3.046743] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [21 25 22 4] /Domain [0 1] /Extend [true true] /Function 10 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.345098] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [23.6 8.3 17.9 14] /Domain [0 1] /Extend [true true] /Function 12 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 11 0 R >> /Shading << /S 13 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn uLSkt 2 e5b8a6cdc88e0ad03394bdcde3cd0960895fa3146d4294b4f17a96cfb6097d62
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 14 0 R >> >> >> >> >>
+<< /Length 148 >>\nstream\nq 0.027451 0.4 0.015686 rg 8.133 1.092 4.9 3.3 re f Q /K gs 9.803 9 5 13 re 28.089 29 m 14.5 8.5 l 6 9.924 l 16.7 28.686 l 12.426 18.4 l h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 1] /C1 [0 0 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [37.308 14.327 21 37] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [0 0 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [35.6 2.7 3 30.462] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.388235] /C1 [1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1.7 0 0 -1.028 4.120658 2.895307] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [22.013 8 26 -1.243] /Domain [0 1] /Extend [true true] /Function 10 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [32 33.292 37 32.3] /Domain [0 1] /Extend [true true] /Function 12 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 32 32]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 11 0 R >> /Shading << /S 13 0 R >> >> /Length 77 >>\nstream\n0.188235 g 0.3 13.9 15 6.067 re f 29.1 16 m 9.542 10.771 l 17 8 l h W n /S sh\nendstream
+
+drawn uLc 3 1a652f6c41e1142060f0c511b3dc51850b514087eaed3297750100166aa2a288
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> >> >>
+<< /Length 108 >>\nstream\nq 0.215686 0.341176 0.721569 rg 0 0 24 24 re f Q 4 2 11.4 7.8 re W* n /Pattern cs /P scn 3.8 1 10.6 7.1 re f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.721569 0.498039 0] /C1 [0 1 0.654902] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-4.084 6 19.277 12.2] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+
+drawn Lkty 2 89cbaf4e42152316fa713806a34de6f116cc93f37d7ec730e008c3ea2e0c27d3
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 12 0 R >> >> >> >> >>
+<< /Length 73 >>\nstream\n/K gs /Pattern cs /P scn 171 14.3 m 33.897 5.6 l 100 8.2 l 82.2 9.2 l h f\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [0 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [199 19.1 179.6 -4.9] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [2] /Domain [0 1] /Range [0 1] /Length 2 >>\nstream\n\xfa\xc1\nendstream
+<< /Type /Pattern /PatternType 2 /Matrix [0.622 0 0 -1.719 69.6 14.828854] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [212.62 3.6 87.1 14.1] /Domain [0 1] /Extend [true true] /Function 8 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.847059] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [112.533 29.635 -23.657 25.9] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 9 0 R >> /Shading << /S 11 0 R >> >> /Length 130 >>\nstream\n0.12549 g 41.241 9.406 14.016 3 re f /A gs 36.406 2.777 40 2.8 re 58 17.7 m 73 8 l 30.007 9.3 l 165 4.718 l 17.4 0.9 l h W n /S sh\nendstream
+
+drawn uLScks 2 a3a9ce18efae2ff6487f6d757489ca6eef519900b6485d6762acef8e28913c63
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /Shading << /S 10 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 112 >>\nstream\nq 0.831373 0.494118 0.921569 rg 0 0 200 30 re f Q /K gs 2.213 3.5 99 11.6 re W* n 2.9 1 86.872 12.8 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0.345098 1] /C1 [0.117647 0.396078 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-20.4 23.4 29.107 3.1] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [-0.434 0.1 0.273 -0.821 75.3 8.781985] /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0.839216 0.286275] /C1 [0 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [78.575 26 16 30] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.807843] /C1 [0.694118] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [1.9 0 0 0.192546 15.5 6.547] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [229.1 33.55 157 16.758] /Domain [0 1] /Extend [true true] /Function 11 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [-37.4 31.331 71 26.4] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn uLSkty 1 c511792b13d134ca576998e0ccde80b62aa81d9e009751b1e6808f55ea355bef
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 14 0 R >> >> >> >> >>
+<< /Length 163 >>\nstream\nq 0.129412 0.129412 0.933333 rg 1 12 13 12.7 re 27.5 2.741 m 16.8 16.047 l 22.572 6 l 18 10 l 2 1.662 l h f Q /K gs 24.491 5 m 7.7 21.245 l 29 11.238 l h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.913725 0.156863 1] /C1 [1 1 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [19 9.9 27.352 37.9] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.121569 1 0.615686] /C1 [0 0 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [12.3 35.3 23.404 21.165] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.309804] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [-0.647 0.9 -0.9 -0.647 14.2 3.962] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [2.393 11 15.3 -5] /Domain [0 1] /Extend [true true] /Function 10 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [3.385 6.1 7.2 -2.7] /Domain [0 1] /Extend [true true] /Function 12 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 32 32]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 11 0 R >> /Shading << /S 13 0 R >> >> /Length 60 >>\nstream\n0.156863 g 1.2 0.8 1 13 re f /A gs 5.631 7 16 1 re W n /S sh\nendstream
+
+drawn uLSkx 1 7ce13d56906234cea5c4e343f24a64d77685283c7e3395883de051137f0b0ea8
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 14 0 R >> >> >> >> >>
+<< /Length 113 >>\nstream\nq 0.8 0.760784 0.243137 rg 0 0 200 30 re f Q /K gs 118.585 17.687 m 19.5 20 l 190.5 1.3 l 87.8 16.7 l h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0.211765 0 0.196078] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [158.028 35 118.703 27.332] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 0.807843] /C1 [1 0 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [10.572 31 208.982 21.483] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [2] /Domain [0 1] /Range [0 1] /Length 2 >>\nstream\n\xb4\xd5\nendstream
+<< /Type /Pattern /PatternType 2 /Matrix [-0.4 -0.7 -0.957599 -0.4 79.588 8.6] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [99.5 13 2.335 9.3] /Domain [0 1] /Extend [true true] /Function 10 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.890196] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [179.553 -3.6 111.4 1] /Domain [0 1] /Extend [true true] /Function 12 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30] /Matrix [1 0 0 1 -1.6 -1.351] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 11 0 R >> /Shading << /S 13 0 R >> >> /Length 85 >>\nstream\n/Pattern cs /P scn 7 3.6 78.593 14 re 55 29 m 139 25.466 l 72.4 22 l 180 19.949 l h f\nendstream
+
+drawn uCksr 2 51f342817e3fe9b7641ca15dab45cb107050c397314a5ca23c5a73772aeae2e9
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 13 0 R >> >> >> >> >>
+<< /Length 136 >>\nstream\nq 0.384314 0.047059 0.309804 rg 4 4 5 1.339 re 21 3 m 2 1 l 8.148 4 l h f Q /K gs 0.019608 0.286275 0.827451 rg 12 11.5 7.4 10.758 re f*\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [1 0.788235 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0.2 10.046 -4.15 22.4] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [-0.851971 0.590662 -0.590662 -0.851971 10.3 7.325756] /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 3 /ColorSpace /DeviceGray /Coords [14 17 0 14 17 4.88] /Domain [0 1] /Extend [true true] /Function 9 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.768627] /C1 [0.941176] /N 1 >>
+<< /ShadingType 3 /ColorSpace /DeviceGray /Coords [-4 5.7 0 -4 5.7 23.7] /Domain [0 1] /Extend [true true] /Function 11 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 10 0 R >> /Shading << /S 12 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn uLSaty 3 3f4a8c5bf241dc17d8c9494ff082df3f44d648d96f4d75dbfc13a4cc4c0ebf89
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /ExtGState << /A << /ca 0.77 >> >> /Shading << /S 9 0 R >> >> >>
+<< /Length 89 >>\nstream\nq 0.301961 0.329412 0.631373 rg 0 0 100 100 re f Q /A gs 45 31.454 45 43.789 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.968627 0 0] /C1 [1 0.882353 0.788235] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [101.164 57.8 118.342 116] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [0.964706 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [73.9 113 -15.945 51.592] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+
+drawn uLfkxs 1 f5e1d44f15dd55c0e904b36f88d662b53949534aced21600e50e3ece69fa11d7
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /XObject << /F 8 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 13 0 R >> >> >> >> >>
+<< /Length 88 >>\nstream\nq 0.313725 0.227451 0.513725 rg 0 0 60 40 re f Q /K gs 1 0 0 1 -0.043 -4.015516 cm /F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.372549 0 0] /C1 [0.258824 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [60.6 2.1 51.775 36.3] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40]   /Resources << /Pattern << /P 7 0 R >> >> /Length 99 >>\nstream\n/Pattern cs /P scn 19.4 21.489 m 24.11 23 47.166 16.7 22.1 20 c 55.9 21.141 36.7 24 16.2 24.3 c h f\nendstream
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.14902] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [57.9 30.42 48.969 42] /Domain [0 1] /Extend [true true] /Function 9 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.792157] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [64.867 41.3 11 18.1] /Domain [0 1] /Extend [true true] /Function 11 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40] /Matrix [1 0 0 1 -0.212 3.214] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 10 0 R >> /Shading << /S 12 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn uRSe 3 87b16dac74b6355daf29c32f1cc935b62c66ec22d57b53e93a0d412c4efa1021
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> >> >>
+<< /Length 86 >>\nstream\nq 0.309804 0.905882 0.517647 rg 39 38.655 16 7.3 re f Q 31.6 44 10 30.143 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 0 1] /C1 [1 0 0.619608] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [19.279 13.153 63.473 94.434] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0.447059 0.137255] /C1 [0.819608 1 0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [17.1 41.957 21.854 88] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+
+drawn uRSkcb 2 3991ed7785037610b71e44869211adb3a02ff31d9550226dfdae1a050fa409b2
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P 8 0 R >> /Shading << /S 10 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 133 >>\nstream\nq 0.52549 1 0.588235 rg 22.2 27 m 38 9.3 l 57 9.395 l 25 35.3 l h f Q /K gs 15.5 8 15 12.872 re W* n 12 12.274 26.28 1.5 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1] /Length 245 >>\nstream\n{ 0 exch 0 exch 1 exch dup 0 gt { exch pop exch pop exch pop dup 0 sub 0.007843 mul 0 add exch dup 0 sub 1 mul 0 add exch dup 0 sub -0.580392 mul 1 add exch } if dup 1 gt { exch pop exch pop exch pop 0.007843 exch 1 exch 0.419608 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [53.2 21 8.425 39.452] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [-0.4 -0.901 0.901 -0.4 6.046252 19.878216] /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.392157 0.137255 0] /C1 [0.337255 0 0.545098] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [1.101 42.378 33 -6.8] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [256] /Domain [0 1] /Range [0 1] /Length 256 >>\nstream\n\x1a\x1a\x1a\x1b\x1b\x1b\x1b\x1c\x1c\x1c\x1c\x1c\x1d\x1d\x1d\x1d\x1e\x1e\x1e\x1e\x1e\x1f\x1f\x1f\x1f\x1f    !!!!!""""#####$$$$%%%%%&&&&'''''((((())))*****++++,,,,,----.....////0000011111222233333444455555666677777888899999::::;;;;;<<<<<====>>>>>????@@@@@AAAABBBBBCCCCDDDDDEEEEEFFFFGGGGGHHHHIIIIIJJJJKKKKKLLLLMMMMMNNNNNOOOOPPPPPQQQQRRR\nendstream
+<< /Type /Pattern /PatternType 2 /Matrix [-0.5 -0.658484 -0.9 0.778 17.43784 13.259902] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [36.405 28.247 13.6 14.4] /Domain [0 1] /Extend [true true] /Function 11 0 R >> >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 119 >>\nstream\n{ 0.341176 exch dup 0 gt { exch pop dup 0 sub 0.658824 mul 0.341176 add exch } if dup 1 gt { exch pop 1 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [61.537 9 18.744 39.6] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [15 0 44 38]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 77 >>\nstream\n/Pattern cs /P scn 9.2 21.3 m 11 34 l 24 13.927 l 10.793 39 l 27.753 26 l h f\nendstream
+
+drawn uRSks 2 9bad3d4573183535f34d94c013f1ef7dbe057ef3b6080ec72461c22f14dea94b
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 142 >>\nstream\nq 0.960784 0.945098 0.047059 rg 0 0 32 32 re f Q /K gs 29.6 2.859 m 18 15.8 19 11 26.877 18.516 c 16 16.777 15 3.642 12.9 26.257 c h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [1 1 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [7.3 4 0 7.3 4 20.5] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [1 0.898039 0] /N 1 >>
+<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [10.6 10.7 0 10.6 10.7 9.47] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [32 -0.6 15.01 21.8] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.5 0.403625 -0.403625 0.5 2.194418 14.350715] /Shading 11 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.329412] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [2.9 26.96 18.9 35.9] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 32 32]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn uRSkse 3 fa54e2c4bcec2290832aaeaa46de7e234f0862c2504895b421114bf4e0830b1f
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 82 >>\nstream\nq 0.972549 0.780392 0.34902 rg 0 0 100 100 re f Q /K gs 1 12.543 7 15 re W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.537255 0 0.294118] /C1 [0.854902 0 1] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [-0.8476 -0.3 0.116 0.038 33.1 27.289] /Shading << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [96 60 0 96 60 50.99] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [1 0 0] /N 1 >>
+<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [28.45 85 0 28.45 85 19.08] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [89 91.436 19.3 -7] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 -1.009128 4.467] /Shading 11 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [119.8 -10.8 110.525 56.819] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn uRSktr 2 f23a6bc4ad7ec3a247b4b0231fe770fa6ab5c0375765113f5e4d196feaccd805
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P 7 0 R >> /Shading << /S 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 14 0 R >> >> >> >> >>
+<< /Length 207 >>\nstream\nq 0.266667 0.121569 0.588235 rg 80.622 2.9 m 94 5 125.206 13 67 18.9 c 186.1 24 191.387 22.4 165.8 12.521 c h f Q /K gs 85 8.137 m 161 1.2 147 6.4 192.952 7 c 190.21 28.6 158.3 26.033 93.3 12.4 c h W n /S sh\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [1 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.8 -0.676 0.597 0.5 96.10468 4] /Shading << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [110.651 -3.076 0 110.651 -3.076 128.3] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.133333 0.176471 0] /C1 [0.541176 0 1] /N 1 >>
+<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [100 3.3 0 100 3.3 26.94] /Domain [0 1] /Extend [true true] /Function 8 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 3 /ColorSpace /DeviceGray /Coords [-13 16.2 0 -13 16.2 83.03] /Domain [0 1] /Extend [true true] /Function 10 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.768627] /N 1 >>
+<< /ShadingType 3 /ColorSpace /DeviceGray /Coords [40.594 7.889 0 40.594 7.889 113.02] /Domain [0 1] /Extend [true true] /Function 12 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 11 0 R >> /Shading << /S 13 0 R >> >> /Length 56 >>\nstream\n0.737255 g 19.3 5 33.4 3 re f 47.765 7 77 3 re W n /S sh\nendstream
+
+drawn uRgks 2 939488d7e9baf8288b4453b6c0803e4e0bb8bdee9f1f26ed92a87a566288624b
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 24 24] /Contents 4 0 R /Resources << /XObject << /F 9 0 R >> /ExtGState << /K << /SMask << /S /Luminosity /G 15 0 R >> >> >> >> >>
+<< /Length 67 >>\nstream\nq 0.313725 0.996078 0.054902 rg 2 5.7 10.406 9.8 re f Q /K gs /F Do\nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0.258824 1 1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [1 -3.833 3.687 10.2] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 7 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P 8 0 R >> >> /Length 71 >>\nstream\n/Pattern cs /P scn 4 5.399 9.285 3.139 re 13 3 m 10.061 7 l 3.9 7 l h f\nendstream
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.447059] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [12 11 19.3 -3] /Domain [0 1] /Extend [true true] /Function 10 0 R >>
+<< /Type /Pattern /PatternType 2  /Shading 11 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [5 -3.757 1 4] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 24 24]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /ExtGState << /A << /ca 0.6 >> >> /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+drawn turn 3 9adfdad4400855fa7cef60388350cdb58099a904ebc13135b0173570b55f02c2
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 30] /Contents 4 0 R /Resources << /XObject << /F0 8 0 R /F1 9 0 R >> /ExtGState << /M0 << /SMask << /S /Alpha /G 6 0 R >> >> /M1 << /SMask << /S /Alpha /G 7 0 R >> >> >> >> >>
+<< /Length 56 >>\nstream\nq 2.3 3.7 20.6 19.9 re W n /M0 gs /F1 Do Q q   /F1 Do Q \nendstream
+<<  >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency >> /Resources << >> /Length 38 >>\nstream\n0.278431 g 11.019 36.12 34.5 -6.9 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency >> /Resources << >> /Length 29 >>\nstream\n0.207843 g 41.3 4 18 -11 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency >> /Resources << >> /Length 31 >>\nstream\n1 0.4 0.6 rg 18 7.498 7 27 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency >> /Resources << >> /Length 52 >>\nstream\n0.875 0.4 0.6 rg 24 -8.174 m 9 1 l 40.858 40.7 l h f\nendstream
+
+written w01d 0 40fe88e81ae8d671f4f6155a3ead0374803bcd1cc76391df7be798b8a4e384a4
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P0 7 0 R >> /Shading << /S0 8 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> >>
+<< /Length 57 >>\nstream\n/S0 sh /S0 sh /Pattern cs /P0 scn 16.4 13.942 28 18 re f \nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0 0.690196 1] /C1 [0 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [1 4 8 35.8] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [1 4 8 35.8] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+
+written w01d 0 ff14d4a86b3e30079e42f24a2e0c54d23bf64f4164d8abe68311614ac384ea24
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P0 8 0 R /P1 11 0 R >> /Shading << /S0 7 0 R /S1 10 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> >>
+<< /Length 51 >>\nstream\n/A gs 0.8 0.5 0 rg 12.8 10.069 3.5 0.5 re f /S1 sh \nendstream
+<<  >>
+<< /FunctionType 0 /BitsPerSample 8 /Size [16] /Domain [0 1] /Range [0 1 0 1 0 1] /Length 48 >>\nstream\ns\xe4ju\xddrw\xd6zy\xcf\x82z\xc8\x8a|\xc1\x92~\xba\x9a\x80\xb3\xa2\x82\xac\xab\x84\xa5\xb3\x86\x9e\xbb\x88\x97\xc3\x89\x90\xcb\x8b\x89\xd3\x8d\x82\xdb\x8f{\xe3\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [1.75 -1.3 24.8 22.818] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.771743 -0.048 0.048 0.771743 13.1 7.104] /Shading 7 0 R >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1] /Length 256 >>\nstream\n{ 1 exch 0.490196 exch 1 exch dup 0.17 gt { exch pop exch pop exch pop dup 0.17 sub 0 mul 1 add exch dup 0.17 sub 0.080322 mul 0.490196 add exch dup 0.17 sub 0 mul 1 add exch } if dup 1 gt { exch pop exch pop exch pop 1 exch 0.556863 exch 1 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [7 31.676 -5.454 29.774] /Domain [0 1] /Extend [true true] /Function 9 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.1 0.588466 0.750113 0.5 8.155703 6.756] /Shading 10 0 R >>
+
+written w01dF 0 a81a1feb79df6814f67bc89956268b6629d20ccc4140cbfd3500f9176a67b4f4
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P0 7 0 R >> /Shading << /S0 8 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> /XObject << /F0 9 0 R >> >> >>
+<< /Length 7 >>\nstream\n/S0 sh \nendstream
+<<  >>
+<< /FunctionType 3 /Domain [0 1] /Bounds [0.61] /Encode [0 1 0 1 ] /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [1 0.121569 0.345098] /C1 [0.737255 0.647059 0] /N 1 >> << /FunctionType 2 /Domain [0 1] /C0 [0.737255 0.647059 0] /C1 [1 0 1] /N 1 >>] >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 -1.06455 -1.127045] /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [50.011 21.776 35.5 10.218] /Domain [0 1] /Extend [true true] /Function 6 0 R >> >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [50.011 21.776 35.5 10.218] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40]   /Resources << /Pattern << /P0 7 0 R >> /Shading << /S0 8 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> /Length 105 >>\nstream\n/Pattern cs /P0 scn 59.019 30.5 m 10.203 24.3 18.867 26.7 35 32 c 31.228 13.618 6 18 43.946 19.121 c h f \nendstream
+
+written w01dF 0 bb9e371990468cff751ac2a7dc58464dd1fc7ed37ae2c47c0d8173efd844336e
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P0 8 0 R /P1 10 0 R >> /Shading << /S0 7 0 R /S1 11 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> /XObject << /F0 12 0 R >> >> >>
+<< /Length 234 >>\nstream\n/S0 sh /Pattern cs /P1 scn 18 19.139 32 33 re f q 36 35 3.907 5.4 re f /Pattern cs /P0 scn 5 32.8 38.8 27.698 re f /A gs /S0 sh /Pattern cs /P1 scn 32.976 14.7 28.6 22 re 97.307 13.6 m 97 63.9 l 92 12 l 8.786 80 l 84.163 78.1 l h f Q \nendstream
+<<  >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1] /Length 425 >>\nstream\n{ 1 exch 0.92549 exch 0 exch dup 0 gt { exch pop exch pop exch pop dup 0 sub -0.895768 mul 1 add exch dup 0 sub -0.9742 mul 0.92549 add exch dup 0 sub 0.615067 mul 0 add exch } if dup 0.95 gt { exch pop exch pop exch pop dup 0.95 sub 9.0196 mul 0.14902 add exch dup 0.95 sub 18.82352 mul 0 add exch dup 0.95 sub 8.31372 mul 0.584314 add exch } if dup 1 gt { exch pop exch pop exch pop 0.6 exch 0.941176 exch 1 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [10.5 69.6 -15 -16] /Domain [0 1]  /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 3.708 -1.5] /Shading 7 0 R >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.035294 1 0] /C1 [0 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.389 0.4 0.398 -0.061536 26.387 23.1] /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [99.594 15.3 115.717 16] /Domain [0 1]  /Function 9 0 R >> >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [99.594 15.3 115.717 16] /Domain [0 1]  /Function 9 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Matrix [1.1 0 0 -0.1 43.635336 22.667] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P0 8 0 R /P1 10 0 R >> /Shading << /S0 7 0 R /S1 11 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> /Length 101 >>\nstream\n24.362 20 8 46.072 re 54 53.6 m 91 80.6 l 62.219 68.1 l h W n 0.133333 0.5 0 rg 13.5 19 43 34.9 re f \nendstream
+
+written w01dFK 0 b7ed02742d73a32b9d9a60a052a331a2d82b8e4479db00655b0668bfc0cbba51
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P0 8 0 R >> /Shading << /S0 7 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >> /M0 << /SMask << /S /Luminosity /G 15 0 R >> >> >> /XObject << /F0 9 0 R /F1 10 0 R >> >> >>
+<< /Length 39 >>\nstream\n/B gs /M0 gs 74.532 0 1.6 1.648 re W n \nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.596078 1 1] /C1 [0.996078 0 0.690196] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-38 17.1 -30.2 23.295] /Domain [0 1]  /Function 6 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [1 0 0 1 3.7 -4.865205] /Shading 7 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30] /Matrix [0.118 0.1 0.2 -0.039 69.1 12.855] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P0 8 0 R >> /Shading << /S0 7 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> /Length 97 >>\nstream\nq /Pattern cs /P0 scn 74 28.5 m 10.826 15.92 l 187 20.042 l 22 0.2 l h f 29.006 2.76 26 5 re f Q \nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]   /Resources << /Pattern << /P0 8 0 R >> /Shading << /S0 7 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> /Length 106 >>\nstream\n/Pattern cs /P0 scn 83.2 8.617 10.794 5.4 re f 1 0 0 1 -3.581 2.182 cm 65.757 2.335 95 12.6 re W n /S0 sh \nendstream
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 256 >>\nstream\n{ 0.72549 exch dup 0 gt { exch pop dup 0 sub 0.450352 mul 0.72549 add exch } if dup 0.609545 gt { exch pop dup 0.609545 sub 0 mul 1 add exch } if dup 0.82 gt { exch pop dup 0.82 sub -1.328978 mul 1 add exch } if dup 1 gt { exch pop 0.760784 exch } if pop }\nendstream
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [170.329 28.24 -39 35] /Domain [0 1]  /Function 11 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.25098] /C1 [0.466667] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [97.4 -3.467 9 -2] /Domain [0 1] /Extend [true true] /Function 13 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30] /Matrix [1 0 0 1 -2.052445 2.566] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 12 0 R >> /Shading << /S 14 0 R >> >> /Length 94 >>\nstream\n/S sh /Pattern cs /P scn 56.4 12.449 17 14.8 re 40.358 12.765 m 185 24.105 l 83.1 19.146 l h f\nendstream
+
+written w01dFK 0 5e5725ede71b6c51acb4ca89daf8ad3170aa332cc279684e35e39533d8fcabf9
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Pattern << /P0 7 0 R /P1 10 0 R >> /Shading << /S0 11 0 R /S1 9 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >> /M0 << /SMask << /S /Luminosity /G 17 0 R >> >> /M1 << /SMask << /S /Luminosity /G 18 0 R >> >> >> /XObject << /F0 12 0 R >> >> >>
+<< /Length 118 >>\nstream\n97 81.091 m 45 83.6 l 41.177 77.34 l 75.8 73.127 l h W n /S0 sh /F0 Do /Pattern cs /P0 scn 19.732 25 14 37 re f /B gs \nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.345098 0 1] /C1 [0 0 0] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-0.9 28.906 26.882 18.3] /Domain [0 1] /Extend [false true] /Function 6 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.117647 1 0] /C1 [1 1 0.639216] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [10 108 -19.049 82.7] /Domain [0 1] /Extend [false true] /Function 8 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [-0.642936 0.500774 -0.3 0.776 11.3 11.818721] /Shading 9 0 R >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-0.9 28.906 26.882 18.3] /Domain [0 1] /Extend [false true] /Function 6 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Matrix [0.651 -0.356 0.356 0.651 48.804 8.925] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Pattern << /P0 7 0 R /P1 10 0 R >> /Shading << /S0 11 0 R /S1 9 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >>  >> >> /Length 71 >>\nstream\n0.721569 0.5 0 rg 49.555 45.8 45 0.521 re f 47 45.6 29.159 20.894 re f \nendstream
+<< /FunctionType 0 /BitsPerSample 8 /Size [256] /Domain [0 1] /Range [0 1] /Length 256 >>\nstream\n$$%%%%&&&''''(((()))****+++,,,,----...////000111122223334444555666677778889999:::;;;;<<<====>>>>???@@@@AAABBBBCCCCDDDEEEEFFFGGGGHHHHIIIJJJJKKKLLLLMMMMNNNOOOOPPPQQQQRRRRSSSTTTTUUUVVVVWWWXXXXYYYYZZZ[[[[\x5c\x5c\x5c]]]]^^^^___````aaabbbbccccdddeeeefffgggghhhhiiijjjjkk\nendstream
+<< /Type /Pattern /PatternType 2 /Matrix [0.475 -0.22802 0.391 -0.4 39.426 30.077] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [44 96.1 10 35] /Domain [0 1] /Extend [false true] /Function 13 0 R >> >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 185 >>\nstream\n{ 0.027451 exch dup 0 gt { exch pop dup 0 sub -0.04237 mul 0.027451 add exch } if dup 0.647881 gt { exch pop dup 0.647881 sub 0 mul 0 add exch } if dup 1 gt { exch pop 0 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [52 80.8 101 -7.194] /Domain [0 1] /Extend [true true] /Function 15 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Matrix [-0.379 -0.493 0.988 0.485 39.8 32.860562] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 14 0 R >> /Shading << /S 16 0 R >> >> /Length 47 >>\nstream\n/S sh /Pattern cs /P scn 20.353 21 36.7 14 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Matrix [-0.019 0.5 -0.5 -0.019 10.580173 33.53836] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 14 0 R >> /Shading << /S 16 0 R >> >> /Length 5 >>\nstream\n/S sh\nendstream
+
+written w01dK 0 bd51a8ec38494eac231ed7af3ad0d1dd5b674888b850931c7d8421df9974ef95
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 40] /Contents 4 0 R /Resources << /Pattern << /P0 7 0 R >> /Shading << /S0 8 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >> /M0 << /SMask << /S /Luminosity /G 13 0 R >> >> >> >> >>
+<< /Length 162 >>\nstream\n/Pattern cs /P0 scn 2 19 15.134 0.8 re f /Pattern cs /P0 scn 8.628 16 22.942 2 re 31.638 2 m 55 20 l 44.6 27.33 l h f /Pattern cs /P0 scn 18.7 1.6 3.1 6.062 re f \nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.670588 0.078431 0] /C1 [1 1 0.839216] /N 1 >>
+<< /Type /Pattern /PatternType 2 /Matrix [0.241 -0.611901 0.611901 0.241 11.5 5.7] /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [45.3 31 19.7 2.379] /Domain [0 1] /Extend [true false] /Function 6 0 R >> >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [45.3 31 19.7 2.379] /Domain [0 1] /Extend [true false] /Function 6 0 R >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 98 >>\nstream\n{ 0 exch dup 0 gt { exch pop dup 0 sub 0 mul 0 add exch } if dup 1 gt { exch pop 0 exch } if pop }\nendstream
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [62 9.5 19.2 5.397] /Domain [0 1] /Extend [true false] /Function 9 0 R >> >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 98 >>\nstream\n{ 0 exch dup 0 gt { exch pop dup 0 sub 0 mul 0 add exch } if dup 1 gt { exch pop 0 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [11 37 43.7 36] /Domain [0 1] /Extend [true true] /Function 11 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 60 40] /Matrix [1 0 0 1 4.1 -0.9] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 10 0 R >> /Shading << /S 12 0 R >> >> /Length 96 >>\nstream\n/S sh /Pattern cs /P scn 1 12.167 18.364 11.905 re 56.309 37.2 m 15.252 35.181 l 26.794 16 l h f\nendstream
+
+written w01dK 0 42af881589103299a3978d218b2f3abfee5f1a69d5add2153c7002ac89dea0f8
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 30] /Contents 4 0 R /Resources << /Pattern << /P0 7 0 R /P1 10 0 R >> /Shading << /S0 11 0 R /S1 9 0 R >> /ExtGState << /A << /ca 0.5 >> /B << /ca 1 >> /C << /ca 0.25 >> /M0 << /SMask << /S /Luminosity /G 16 0 R >> >> >> >> >>
+<< /Length 221 >>\nstream\n/S0 sh 0.286 -0.9 0.982795 -0.7 52.3509 10.832069 cm /Pattern cs /P1 scn 90.8 6.021 45.245 9.866 re 128.286 6.5 m 59.4 4 l 198.1 15.281 l 55 1.4 l 49.026 11.993 l h f /M0 gs /Pattern cs /P0 scn 48.41 12.454 67 1.402 re f \nendstream
+<<  >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.047059 1 0] /C1 [1 0 1] /N 1 >>
+<< /Type /Pattern /PatternType 2  /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [42.234 4.311 140.3 -1.4] /Domain [0 1]  /Function 6 0 R >> >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1] /Length 400 >>\nstream\n{ 0 exch 0 exch 0 exch dup 0 gt { exch pop exch pop exch pop dup 0 sub 1.5625 mul 0 add exch dup 0 sub 1.004902 mul 0 add exch dup 0 sub 0 mul 0 add exch } if dup 0.64 gt { exch pop exch pop exch pop dup 0.64 sub 0 mul 1 add exch dup 0.64 sub -1.742919 mul 0.643137 add exch dup 0.64 sub 0.915033 mul 0 add exch } if dup 1 gt { exch pop exch pop exch pop 1 exch 0.015686 exch 0.329412 exch } if pop }\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [54 5.1 100.708 14.7] /Domain [0 1]  /Function 8 0 R >>
+<< /Type /Pattern /PatternType 2 /Matrix [1.230935 0 0 1.644001 63.5 13.3] /Shading 9 0 R >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [42.234 4.311 140.3 -1.4] /Domain [0 1]  /Function 6 0 R >>
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 229 >>\nstream\n{ 0 exch dup 0 gt { exch pop dup 0 sub 6.813614 mul 0 add exch } if dup 0.146765 gt { exch pop dup 0.146765 sub 0 mul 1 add exch } if dup 0.42 gt { exch pop dup 0.42 sub 0 mul 1 add exch } if dup 1 gt { exch pop 1 exch } if pop }\nendstream
+<< /Type /Pattern /PatternType 2 /Matrix [0.5 -0.283 0.570205 -0.3 52.174996 3.73] /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [80.505 16.7 137.876 24.572] /Domain [0 1]  /Function 12 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.439216] /C1 [1] /N 1 >>
+<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [84 25 35 27] /Domain [0 1] /Extend [true true] /Function 14 0 R >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 30]  /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Pattern << /P 13 0 R >> /Shading << /S 15 0 R >> >> /Length 89 >>\nstream\n/Pattern cs /P scn 68 14 m 19 4 106 20.8 163.8 4.2 c 17.9 1.518 131 27.125 119.5 25 c h f\nendstream
+
+written t01calc 0 2c71be1b50622b798c74eb2202099f0d8e5011734e48396518eeab9a04d9fd9b
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 6 0 R >> >> >>
+<< /Length 33 >>\nstream\n/Pattern cs /P scn 0 0 30 30 re f\nendstream
+<<  >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 9 9] /Function 7 0 R >> >>
+<< /FunctionType 2 /Domain [ 0 1 ] /C0 [ 0 ] /C1 [ 1 ] /N 1 >>
+
+written t01plain 0 4dc75306a1259d61abe8dc5ac3898f0f2dd4457eb042929379c49858a9931c59
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 6 0 R >> >> >>
+<< /Length 33 >>\nstream\n/Pattern cs /P scn 0 0 30 30 re f\nendstream
+<<  >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 9 9] /Function 7 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.34902] /N 1 >>
+
+written t01samp 0 98398d4fd2a7aee40c9c97e0bf4075316df257beebb3e6c0091bb5dd322df96e
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 32] /Contents 4 0 R /Resources << /Pattern << /P 6 0 R >> >> >>
+<< /Length 33 >>\nstream\n/Pattern cs /P scn 0 0 30 30 re f\nendstream
+<<  >>
+<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 9 9] /Function 7 0 R >> >>
+<< /FunctionType 2 /Domain [0 1] /C0 [0.595018] /C1 [1] /N 1 >>
+
+written o01do 0 db80f90cd0d829e4fcbdf91788bd1299863e0b01a107f190673141719ca25ea2
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 30] /Contents 4 0 R /Resources << /Shading << /S 6 0 R >> /XObject << /F 8 0 R >> /ExtGState << /OPM << /OPM 1 >> /ca << /ca 0.5 >> /SA << /SA true >> /M << /SMask << /S /Luminosity /G 7 0 R >> >> /OP << /OP true /op true >> /CA << /CA 0.4 >> /AIS << /AIS true >> /all << /OPM 1 /ca 0.5 /SA true /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+<< /Length 13 >>\nstream\n/all gs /F Do\nendstream
+<<  >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 9 9] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceGray >> /Resources << >> /Length 20 >>\nstream\n0.5 g 0 0 20 20 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << >> /Length 23 >>\nstream\n1 0 0 rg 0 0 20 20 re f\nendstream
+
+written o01do 0 db80f90cd0d829e4fcbdf91788bd1299863e0b01a107f190673141719ca25ea2
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 30] /Contents 4 0 R /Resources << /Shading << /S 6 0 R >> /XObject << /F 8 0 R >> /ExtGState << /OPM << /OPM 1 >> /ca << /ca 0.5 >> /SA << /SA true >> /M << /SMask << /S /Luminosity /G 7 0 R >> >> /OP << /OP true /op true >> /CA << /CA 0.4 >> /AIS << /AIS true >> /all << /OPM 1 /ca 0.5 /SA true /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+<< /Length 13 >>\nstream\n/all gs /F Do\nendstream
+<<  >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 9 9] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceGray >> /Resources << >> /Length 20 >>\nstream\n0.5 g 0 0 20 20 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << >> /Length 23 >>\nstream\n1 0 0 rg 0 0 20 20 re f\nendstream
+
+written o01fill 0 7c4bddf3ed23e43886f1a31d3e3e36aea3740ec4e3b1260deb82003d25b76825
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 30] /Contents 4 0 R /Resources << /Shading << /S 6 0 R >> /XObject << /F 8 0 R >> /ExtGState << /OPM << /OPM 1 >> /ca << /ca 0.5 >> /SA << /SA true >> /M << /SMask << /S /Luminosity /G 7 0 R >> >> /OP << /OP true /op true >> /CA << /CA 0.4 >> /AIS << /AIS true >> /all << /OPM 1 /ca 0.5 /SA true /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+<< /Length 20 >>\nstream\n/all gs 0 0 9 9 re f\nendstream
+<<  >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 9 9] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceGray >> /Resources << >> /Length 20 >>\nstream\n0.5 g 0 0 20 20 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << >> /Length 23 >>\nstream\n1 0 0 rg 0 0 20 20 re f\nendstream
+
+written o01fill 0 7c4bddf3ed23e43886f1a31d3e3e36aea3740ec4e3b1260deb82003d25b76825
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 30] /Contents 4 0 R /Resources << /Shading << /S 6 0 R >> /XObject << /F 8 0 R >> /ExtGState << /OPM << /OPM 1 >> /ca << /ca 0.5 >> /SA << /SA true >> /M << /SMask << /S /Luminosity /G 7 0 R >> >> /OP << /OP true /op true >> /CA << /CA 0.4 >> /AIS << /AIS true >> /all << /OPM 1 /ca 0.5 /SA true /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+<< /Length 20 >>\nstream\n/all gs 0 0 9 9 re f\nendstream
+<<  >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 9 9] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceGray >> /Resources << >> /Length 20 >>\nstream\n0.5 g 0 0 20 20 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << >> /Length 23 >>\nstream\n1 0 0 rg 0 0 20 20 re f\nendstream
+
+written o01sh 0 6a57df84fa4220f198e89259690cdab8091e51dfdcad1fa4b2b1f453dfb3e636
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 30] /Contents 4 0 R /Resources << /Shading << /S 6 0 R >> /XObject << /F 8 0 R >> /ExtGState << /OPM << /OPM 1 >> /ca << /ca 0.5 >> /SA << /SA true >> /M << /SMask << /S /Luminosity /G 7 0 R >> >> /OP << /OP true /op true >> /CA << /CA 0.4 >> /AIS << /AIS true >> /all << /OPM 1 /ca 0.5 /SA true /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+<< /Length 13 >>\nstream\n/all gs /S sh\nendstream
+<<  >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 9 9] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceGray >> /Resources << >> /Length 20 >>\nstream\n0.5 g 0 0 20 20 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << >> /Length 23 >>\nstream\n1 0 0 rg 0 0 20 20 re f\nendstream
+
+written o01sh 0 6a57df84fa4220f198e89259690cdab8091e51dfdcad1fa4b2b1f453dfb3e636
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 30] /Contents 4 0 R /Resources << /Shading << /S 6 0 R >> /XObject << /F 8 0 R >> /ExtGState << /OPM << /OPM 1 >> /ca << /ca 0.5 >> /SA << /SA true >> /M << /SMask << /S /Luminosity /G 7 0 R >> >> /OP << /OP true /op true >> /CA << /CA 0.4 >> /AIS << /AIS true >> /all << /OPM 1 /ca 0.5 /SA true /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
+<< /Length 13 >>\nstream\n/all gs /S sh\nendstream
+<<  >>
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 9 9] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceGray >> /Resources << >> /Length 20 >>\nstream\n0.5 g 0 0 20 20 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << >> /Length 23 >>\nstream\n1 0 0 rg 0 0 20 20 re f\nendstream

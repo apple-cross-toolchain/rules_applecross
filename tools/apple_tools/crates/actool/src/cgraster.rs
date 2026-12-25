@@ -670,9 +670,10 @@ pub fn is_rect(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
 /// on a canvas cut to the pixels the clip's box touches, and each pixel is the
 /// product of the two over 255, truncated where either is taken for a
 /// rectangle and to the nearest otherwise; two rectangles are taken an axis at
-/// a time (`through`). And whether both are of a kind
-/// measured exact.
-pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), polys: &[Vec<Point>], rule: Rule, w: usize, h: usize) -> (Vec<Vec<u8>>, bool) {
+/// a time (`through`). A mask (`veil`, a level for each pixel) comes between
+/// the two, each product rounded as the coverage in it is. And whether both
+/// are of a kind measured exact.
+pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize) -> (Vec<Vec<u8>>, bool) {
     let outline = polygons(clip);
     // The clip's sides along each axis, where it's taken for a rectangle.
     let (axes, (mut rows, mut sure)) = match rect.then(|| clip_rect(clip, w, h, None)).flatten() {
@@ -686,7 +687,10 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), polys
             (axes, coverage(&outline, w, h, clip_rule))
         }
     };
-    let ((x0, x1), (y0, y1)) = pixel_box(&outline, w, h);
+    if let Some(veil) = veil {
+        through_veil(&mut rows, &veil.levels, axes.is_some());
+    }
+    let ((x0, x1), (y0, y1)) = veil.map_or_else(|| pixel_box(&outline, w, h), |v| v.touched);
     if x0 >= x1 || y0 >= y1 {
         return (vec![vec![0; w]; h], sure);
     }
@@ -696,7 +700,7 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), polys
     let (within, known) = coverage(moved, x1 - x0, y1 - y0, rule);
     sure &= known;
     let square = rect_spans(moved, x1 - x0, y1 - y0);
-    if let (Some([x, y]), Some((cx, cy))) = (square, &axes) {
+    if let (Some([x, y]), Some((cx, cy)), None) = (square, &axes, veil) {
         let (cx, cy) = (through(x, &cx[x0..x1]), through(y, &cy[y0..y1]));
         let mut rows = vec![vec![0; w]; h];
         for (row, ay) in rows[y0..y1].iter_mut().zip(cy) {
@@ -706,7 +710,7 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), polys
         }
         return (rows, sure);
     }
-    let truncated = square.is_some() || axes.is_some();
+    let truncated = square.is_some() || axes.is_some() && veil.is_none();
     for (y, row) in rows.iter_mut().enumerate() {
         for (x, a) in row.iter_mut().enumerate() {
             let f = if (x0..x1).contains(&x) && (y0..y1).contains(&y) { within[y - y0][x - x0] as u32 } else { 0 };
@@ -714,6 +718,23 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), polys
         }
     }
     (rows, sure)
+}
+
+/// A mask painted through: a level for each pixel, from the bottom row up, and
+/// the pixels its box and the clip's both touch.
+pub struct Veil {
+    pub levels: Vec<Vec<u8>>,
+    pub touched: ((usize, usize), (usize, usize)),
+}
+
+/// Coverage through a mask: their product over 255, truncated for a rectangle
+/// and to the nearest otherwise (108,000 pixels of each kind of ours).
+pub fn through_veil(rows: &mut [Vec<u8>], veil: &[Vec<u8>], upright: bool) {
+    for (row, veil) in rows.iter_mut().zip(veil) {
+        for (a, v) in row.iter_mut().zip(veil) {
+            *a = ((*a as u32 * *v as u32 + if upright { 0 } else { 127 }) / 255) as u8;
+        }
+    }
 }
 
 /// The upright rectangle the canvas leaves, if it does, of the one outline it
@@ -1281,11 +1302,11 @@ mod tests {
             path
         };
         let fill = [of(&[(7.0, 1.7), (2.7, 0.1), (1.8, 4.2)])];
-        let (rows, sure) = coverage_through((&path(&[(3.6, 3.1), (1.8, 1.8), (5.4, -2.0)]), Rule::NonZero, false), &fill, Rule::NonZero, 6, 4);
+        let (rows, sure) = coverage_through((&path(&[(3.6, 3.1), (1.8, 1.8), (5.4, -2.0)]), Rule::NonZero, false), None, &fill, Rule::NonZero, 6, 4);
         assert_eq!(rows, vec![vec![0, 0, 9, 133, 30, 0], vec![0, 0, 129, 255, 42, 0], vec![0, 0, 65, 188, 0, 0], vec![0, 0, 0, 1, 0, 0]]);
         assert!(sure);
         let square = [of(&[(0.5, 0.5), (2.5, 0.5), (2.5, 2.5), (0.5, 2.5)])];
-        let (rows, _) = coverage_through((&path(&[(0.5, 0.5), (3.0, 0.5), (3.0, 3.0), (0.5, 3.0)]), Rule::NonZero, true), &square, Rule::NonZero, 3, 3);
+        let (rows, _) = coverage_through((&path(&[(0.5, 0.5), (3.0, 0.5), (3.0, 3.0), (0.5, 3.0)]), Rule::NonZero, true), None, &square, Rule::NonZero, 3, 3);
         assert_eq!(rows, vec![vec![15, 63, 31], vec![63, 255, 127], vec![31, 127, 63]]);
     }
 

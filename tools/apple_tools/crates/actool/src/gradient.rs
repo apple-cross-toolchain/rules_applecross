@@ -195,6 +195,15 @@ const PLACE_MARGIN: f32 = 1.8e-7;
 /// A radial one's: 1.0e-6 from the next entry one of 72 was drawn with it.
 const RADIUS_MARGIN: f32 = 4e-6;
 
+/// A table's entries but the first and last, for an axis of this length, and
+/// whether that's sure.
+fn size(length: f64, axis: &Axis) -> (usize, bool) {
+    let size = |length: f64| (((length + 2.0) / 16.0).ceil() * 16.0).min(4096.0) as usize;
+    let short = |v: f64| v * 1024.0 == (v * 1024.0).round();
+    let exact = [axis.start.0, axis.start.1, axis.along.0, axis.along.1, length].into_iter().all(short);
+    (size(length) - 2, exact || size(length - 1e-9) == size(length + 1e-9))
+}
+
 impl Gradient {
     /// `stops` along an axis `length` pixels long.
     pub fn new(stops: &[Stop], length: f64, axis: Axis) -> Gradient {
@@ -213,11 +222,7 @@ impl Gradient {
         let mut stops: Vec<Stop> = stops.iter().map(|s| Stop { colour: generic(s.colour), at: s.at }).collect();
         // By place, whatever their order (SVG would clamp them).
         stops.sort_by(|a, b| a.at.total_cmp(&b.at));
-        let size = |length: f64| (((length + 2.0) / 16.0).ceil() * 16.0).min(4096.0) as usize;
-        let count = size(length) - 2;
-        let short = |v: f64| v * 1024.0 == (v * 1024.0).round();
-        let exact = [axis.start.0, axis.start.1, axis.along.0, axis.along.1, length].into_iter().all(short);
-        let sized = exact || size(length - 1e-9) == size(length + 1e-9);
+        let (count, sized) = size(length, &axis);
         let entries = (0..count).map(|i| out(between(&stops, (i as f64 + 0.5) / count as f64))).collect();
         // Offsets that aren't exact in single precision move a steep fade's
         // colours by more than that (a stop at 0.48 did, by 0.00007 between
@@ -241,6 +246,33 @@ impl Gradient {
         let size = |length: f64| ((length + 2.0) / 16.0).ceil();
         let sized = gradient.sized && (back[1] == 0.0 && back[3] == 0.0 || size(length - 1e-9) == size(length + 1e-9)) && focus == centre;
         Gradient { circle: Some(Circle { back, focus, centre, r }), sized, ..gradient }
+    }
+
+    /// A PDF's, of a colour for each place from 0 to 1, in sRGB unmultiplied:
+    /// the same table, without the way through Generic RGB. An entry's place is
+    /// its middle's in single precision, its colour is found in double, and that
+    /// times 255 is single again (9,000 random RGB gradients of ours, none a
+    /// level off; a grey one has a `margin`). `circle` is a radial one's way
+    /// back from pixels, centre and radius.
+    pub fn shaded(colour: &dyn Fn(f64) -> Option<[f64; 4]>, extend: [bool; 2], margin: f64, length: f64, axis: Axis, circle: Option<([f64; 6], (f64, f64), f64)>) -> Option<Gradient> {
+        let (count, sized) = size(length, &axis);
+        let level = |t: f64| Some(colour(t)?.map(|v| f64::from(v as f32 * 255.0)));
+        let each = 1.0 / count as f32;
+        let entries = (0..count).map(|i| level(f64::from((i as f32 + 0.5) * each))).collect::<Option<_>>()?;
+        let beyond = |t: f64, there: bool| if there { level(t) } else { Some([0.0; 4]) };
+        let sized = sized && circle.is_none_or(|(back, ..)| back[1] == 0.0 && back[3] == 0.0 || size(length - 1e-9, &Axis::default()).0 == size(length + 1e-9, &Axis::default()).0);
+        Some(Gradient {
+            entries,
+            before: beyond(0.0, extend[0])?,
+            after: beyond(1.0, extend[1])?,
+            axis,
+            opacity: 255,
+            boxes: Some(true),
+            sized,
+            circle: circle.map(|(back, centre, r)| Circle { back, focus: centre, centre, r }),
+            margins: vec![margin; count],
+            margin,
+        })
     }
 
     /// The premultiplied bytes of `width` pixels of the row `y` from the top

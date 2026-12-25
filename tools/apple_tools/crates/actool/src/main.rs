@@ -28,6 +28,7 @@ mod imageset;
 mod launchimage;
 mod pdf;
 mod qsort;
+mod shading;
 mod stack;
 mod svgfills;
 mod symbol;
