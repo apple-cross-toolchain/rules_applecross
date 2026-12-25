@@ -1751,17 +1751,24 @@ halfway between two numbers of six digits, the last bits of the arithmetic
 decide the last digit written, and this actool's aren't always Xcode's: a height
 of 13.97655 is 13.9766 in Xcode's file and 13.9765 in ours. 44 of the 500 random
 symbols had such a number and one of them differed, 1 in 500 of all. The bitmaps
-are the same either way. This is the one case strict mode compiles without being
-sure, as refusing it would refuse real symbols that are right; it prints a
-warning that names the symbol.
+are the same either way.
+
+**Rectangles are warned of.** In a symbol with a path of rectangles alone, a
+pixel at a corner, or those along a side, can be one step of 255 off Xcode's: in
+4 of 557 accepted compiles of random symbols drawn as rectangles, 8 bitmaps
+between them (628 of all those accepted have such a path and get the warning).
+The rule isn't known yet.
+
+These two are all strict mode compiles without being sure, as refusing them would
+refuse many symbols that are right. It prints one warning for each such symbol,
+naming it and what may differ.
 
 **An untouched check:** 900 more random symbols, half of them thin one way,
 compiled by Xcode 27.2 for iOS and macOS once these rules were fixed, and
 compared once. For iOS strict mode accepts 747, 64 of them with a tie, and 2 are
 wrong; for macOS 663, 57 with a tie, and 2 are wrong. No tie is among the wrong
-ones: all four are symbols of rectangles (557 of the 1,410 accepted), a level of
-255 off, seven of their eight wrong bitmaps in one corner pixel and the other
-along one side. The rule isn't known yet, and strict mode doesn't refuse them.
+ones: all four are the symbols of rectangles above, seven of their eight wrong
+bitmaps in one corner pixel and the other along one side.
 
 Refused, not established: a template whose guides are another distance
 apart, two glyphs of one weight and size, glyph elements other than paths
