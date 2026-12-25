@@ -1381,6 +1381,11 @@ Xcode's and 762 refused.
   is `[] 0 d`. The overprint mode (`OPM`) is written last. Marked content, `i`
   and the ExtGState entries with no effect here (`op false`, `AIS`, `BM /Normal`,
   `SMask /None`) are dropped.
+- **Alphas** are written to four decimals, `floor(x · 10⁴ + 0.5)`, where `x` is
+  the digits as a whole number times a power of ten. So halves go up, but for
+  some written with zeros behind the fifth decimal (3,000 alphas); this actool
+  doesn't see those zeros, and refuses the halves they would change. Alphas
+  written alike share one state.
 - **Clips:** one made again after a restore is written again, though equal.
   Rectangles apart leave an empty one, `0 0 0 0 re`.
 - **Moves:** the last of several counts; a `re` takes the place of one before it,
@@ -1433,6 +1438,12 @@ below). The rates measured, of those accepted:
 | random edges, clipped wedges, rectangles | none |
 | random triangles, polygons and rounded shapes | none of 160,000 |
 | polygons over the canvas' top or bottom | 1 of 180,000 |
+| polygons over any side, or beside the canvas | none of 40,000 |
+| polygons through polygons, both over any side | none of 32,000 |
+| rectangles through rectangles | none of 12,000 |
+| boxes over the sides, also with round corners, points along their sides or a second outline | none of 32,000 |
+| nested clips, and clips one after another | none of 35,000 |
+| strokes through a clip, often the stroked path itself | none of 5,000 |
 | curved shapes over the top or bottom | none of 6,000 |
 | curves exactly on the limit for halving them | none of 11,942 |
 | polygons on a coarse grid | 3 of 40,000 |
@@ -1450,6 +1461,13 @@ end inside a pixel, generated and compiled by Xcode 27.2 once the rules were
 fixed, and compared once. Strict mode accepts 777 (408 gradients, 369 plain),
 and all have Xcode's bytes. Three such sets before it found 7 of 279, 2 of 387
 and 3 of 767 wrong, and each led to a rule or a refusal here.
+
+PDFs with clips, opacity and strokes, and SVGs whose shapes go over the sides,
+had such a check of their own: 1,000 catalogs of two images each. Strict mode
+accepts 520 (227 of PDFs, 293 of SVGs), and all are Xcode's, byte for byte. A
+set of 600 before it had 2 of 302 wrong, which led to the rules for clips one
+after another, for boxes that start beside the canvas and for colours near a
+half.
 
 Its plain images had no circles, ellipses or rounded rectangles, so two more
 sets were of those, mostly strokes. The first, 1,800 images, had 1 of 444
@@ -1471,16 +1489,20 @@ the scan converter's:
 
 - gradients with a pixel too close to call ("Gradients" below), which is
   most of those between colours;
-- dashes, masks, text and images, and opacity and gradients in PDFs;
-- clips other than a rectangle over the whole view (`clip-rule`, of any value and
+- dashes, masks, text and images, and gradients and colours in Display P3 in
+  PDFs (Xcode stores a page in Display P3 as two bitmaps, one of them in 16
+  bits);
+- in SVGs, clips other than a rectangle over the whole view (`clip-rule`, of any value and
   anywhere, changes nothing, and is ignored: 277 of our own SVGs, `SD009`. In a
   `clipPath` it doesn't either: Xcode fills those by the nonzero rule whatever the
   `clip-rule` or `fill-rule` on the path, the `clipPath` or around them, 18
   probes);
-- strokes a pixel wide or less, strokes in PDFs, and strokes along curves
-  outside the domain below;
-- shapes with a vertex beside the canvas (left or right of it, level with one
-  of its rows): about 1 in 100 such shapes has a pixel a level off;
+- in PDFs, what goes through more than one clip that isn't a rectangle, or
+  through a rectangle after another whose edge shows in it ("Clips" below);
+- strokes a pixel wide or less, strokes of one line closed onto itself (`m l
+  h`), strokes along curves outside the domain below,
+  and in PDFs strokes under a transform that skews or stretches, or adjusted
+  (`SA`);
 - shapes with a pixel that hangs on a cut in doubt ("Fills" below): 1 random
   stroke in 200;
 - any other outline of upright and level sides that near pixels' edges, by the
@@ -1535,7 +1557,13 @@ How they are drawn:
     more all but meet, such a rule isn't certain: there the shape is drawn with
     the cut and without it, and strict mode refuses it if a pixel differs.
   - The canvas cuts each edge on its own, from its own ends, before they are
-    rounded to 1/4096 of a pixel.
+    rounded to 1/4096 of a pixel. What lies left or right of it runs along
+    its side. A vertex out there cuts no row, unless it is the path's first
+    point; where the canvas' top or bottom cuts an edge out there, that point
+    stays too. An outline wholly beside the canvas and within its height is
+    left out. The first point's part was found by drawing 150 triangles
+    through each of 26 clips of ours that go over the side, and looking which
+    canvas, given by a plain rectangle, has the same bytes.
   - A curve is halved until its second differences are at most 1/15 of a
     pixel, a limit found to 1e-9 of itself: with one decimal in an SVG's
     numbers, curves exactly on it do occur.
@@ -1579,13 +1607,48 @@ How they are drawn:
 - **Shapes the canvas cuts to a rectangle** are drawn by CoreGraphics' rectangle
   path, as a rectangle of its own is: always where they go past the top or
   bottom, and past the left or right unless the outline crosses the top's or
-  bottom's height out there (`SD006`). A side that leans by less
+  bottom's height out there (`SD006`), or starts out there partway up the side,
+  which leaves a point on it. Of several outlines it is the one the canvas
+  leaves anything of. A side that leans by less
   than 1/4096 of its height is upright, past the top and bottom.
 
 The rasteriser was also run over every plain path of the app survey's SVGs at 1x,
 2x and 3x, against CoreGraphics' own drawing of each: of 14,232 drawings 347 are
 refused and none of the others is wrong. Two were before the rule for cut
 rectangles, and a dozen before the one for edges on each other.
+
+#### Clips, opacity and strokes in PDFs
+
+Found by drawing our own pages through CoreGraphics' public API into bitmaps of
+the kind whose bytes are Xcode's (32 bits, alpha first, big endian: others
+round opaque colours otherwise).
+
+- **A translucent colour** is premultiplied as it is, in single precision:
+  `floor(v · (alpha · 255) + 0.5)` per channel (3,000 products near a half, and
+  2,300 opaque ones). A grey that near a half can be a level lower, so a page
+  with one is refused, but for opaque tenths such as `0.5 g`, which are right.
+- **A clip** makes a canvas of the pixels its box touches: of what the page
+  leaves of the clip, not of a tip below or beside it. The fill is drawn on that
+  canvas, so its edges are cut there, and a shape the canvas cuts to a
+  rectangle is one. Each pixel's coverage is the clip's times the fill's, over
+  255: rounded to the nearest, or truncated if either is a rectangle.
+- **A rectangle through a rectangle** is taken an axis at a time: in each pixel
+  the two starts' coverages multiplied, over 255, plus the two ends', less 255.
+  The product of the axes, over 255, is truncated too.
+- **A lone box is a clip rectangle** however it is written, closed four lines or
+  a `re`, with sides at 1/256 of a pixel; only a plain `re` under a mirroring
+  transform is an ordinary path (5,000 boxes).
+- **A rectangle right after a larger one around it** is multiplied with it
+  rather than taken by itself, though the first was restored away with `Q`:
+  once something is painted through a rectangle, a later one within it is laid
+  over it. That lasts until something is painted without a clip or through a
+  rectangle not within the first, and shows where the first ends inside a
+  pixel the later one has too (4,000 pairs of rectangles and paths). Such
+  pages are refused.
+- **A clip over the whole page counts** where the page's size ends inside a
+  pixel.
+- **A stroke** is outlined in the user's space before a transform mirrors it,
+  and `B` fills, then strokes.
 
 #### Opacity
 
