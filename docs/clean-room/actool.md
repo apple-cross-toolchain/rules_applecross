@@ -1471,13 +1471,14 @@ doubt, and two kinds of symbols.
 
 The 229 asset catalogs of 30 open-source apps, compiled by Xcode 27.2 and by this
 actool (the survey of 2026-12-25), before and after a cut in doubt was warned of
-rather than refused, and with gradients in PDFs:
+rather than refused, with gradients in PDFs, and with images in them:
 
 | | Refused | Compiled with a warning | of which differ | Compiled without one | of which differ silently |
 | --- | --- | --- | --- | --- | --- |
 | before | 133 | 4 | 0 | 92 | 0 |
 | after | 128 | 9 | 1 | 92 | 0 |
 | gradients in PDFs | 125 | 9 | 1 | 95 | 0 |
+| images in PDFs | 122 | 10 | 1 | 97 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
@@ -1894,6 +1895,12 @@ How they are drawn:
 
 Of 25,788 whole images of all sizes none had a pixel wrong; of 7,060 pages with
 masks, clips, groups and opacity none accepted had.
+
+Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on macOS
+27.0.1) after the rules were fixed, and compared once, byte for byte. The first had 1,627
+the same, 162 refused and 611 that differed without a warning, for the byte order above.
+The second, with the rules measured again and a new seed, had 2,048 the same (2 with a
+warning), 352 refused and none that differed.
 
 #### Opacity
 
