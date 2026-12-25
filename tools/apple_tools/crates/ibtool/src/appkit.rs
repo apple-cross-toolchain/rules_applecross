@@ -606,7 +606,7 @@ fn frames_agree(c: &Collected, n: Node, list: &[Node]) -> Result<(), String> {
         Some(f) => *f,
         None => frame(n, "frame")?,
     };
-    let height = bounds.h;
+    let height = own.and_then(|o| c.aligned.get(o)).map_or(bounds.h, |a| a.rect.h);
     let rect = |id: Option<&str>| -> Result<Frame, String> {
         match id.filter(|i| Some(*i) != own) {
             // Its own size by its alignment rectangle where laid out.
@@ -1981,10 +1981,14 @@ fn auto_layout(doc: &Document) -> Result<HashMap<String, (Frame, Aligned)>, Stri
                 continue 'trees;
             }
         }
+        let mut shift = 0.0;
         let root_height = if resizable { values[root_var + 1] } else { bounds.h };
         if resizable && (values[root_var], root_height) != (bounds.w, bounds.h) {
             let laid = Frame { x: bounds.x, y: bounds.y + bounds.h - root_height, w: values[root_var], h: root_height };
-            out.insert(rid.to_string(), (laid, Aligned { rect: laid, baselines: None }));
+            // One marked misplaced keeps its document's frame (24 probes).
+            let misplaced = root.attribute("misplaced") == Some("YES");
+            shift = if misplaced { 0.0 } else { root_height - bounds.h };
+            out.insert(rid.to_string(), (if misplaced { bounds } else { laid }, Aligned { rect: laid, baselines: None }));
         }
         for (k, m) in members.iter().enumerate() {
             let [left, top, w, h] = [0, 1, 2, 3].map(|a| values[4 * k + a]);
@@ -2001,7 +2005,16 @@ fn auto_layout(doc: &Document) -> Result<HashMap<String, (Frame, Aligned)>, Stri
             let round = |v: f64| (v + 0.5).floor();
             let doc_frame = frame(*m, "frame")?;
             let misplaced = m.attribute("misplaced") == Some("YES");
-            let laid = if misplaced || pinned[k] { doc_frame } else { Frame { x: round(x), y: round(y), w: round(snap(x + fw)) - round(x), h: round(snap(y + fh)) - round(y) } };
+            // A misplaced view keeps its distance from the top of a view that
+            // took another height (six probes).
+            let kept = if misplaced && parents[k].is_none() { Frame { y: doc_frame.y + shift, ..doc_frame } } else { doc_frame };
+            let laid = if misplaced || pinned[k] { kept } else { Frame { x: round(x), y: round(y), w: round(snap(x + fw)) - round(x), h: round(snap(y + fh)) - round(y) } };
+            // A view that isn't marked so, though its constraints put it
+            // elsewhere than the document in a view they shrink, is laid out
+            // by them or kept as a misplaced one (six probes, both).
+            if shift < 0.0 && !misplaced && !pinned[k] && parents[k].is_none() && sizes[k].is_none() && (laid.x, laid.y, laid.w, laid.h) != (doc_frame.x, doc_frame.y + shift, doc_frame.w, doc_frame.h) {
+                return fail("a view whose constraints place it elsewhere than its frame, not marked misplaced, in a view they shrink, is not supported by this ibtool; --config=relax_ibtool_layout compiles it with the document's frames");
+            }
             // Before rounding, as the constraints have it.
             let aligned = Aligned { rect: Frame { x: left, y: height - top - h, w, h }, baselines: baselines[k] };
             let moved = (laid.x, laid.y, laid.w, laid.h) != (doc_frame.x, doc_frame.y, doc_frame.w, doc_frame.h);

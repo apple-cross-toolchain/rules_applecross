@@ -9,6 +9,9 @@ fn header_or_footer<'a, 'i>(table: Node<'a, 'i>, key: &str) -> Option<Node<'a, '
     table.children().find(|c| (c.has_tag_name("view") || c.has_tag_name("searchBar") || c.has_tag_name("pickerView") || c.has_tag_name("stackView")) && c.attribute("key") == Some(key))
 }
 
+/// `systemGroupedBackgroundColor`.
+const GROUPED: [f64; 4] = [0.9490196078, 0.9490196078, 0.968627451, 1.0];
+
 /// A table's background: a plain table's white, as a system background
 /// or any opaque grey white, is its own `tableBackgroundColor`.
 fn table_background(nib: &mut Nib, n: Node, plain: bool) -> Result<Value, String> {
@@ -26,7 +29,6 @@ fn table_background(nib: &mut Nib, n: Node, plain: bool) -> Result<Value, String
     // background colour's own value, at 10 digits, is that system colour;
     // a plain table's, a near value and other colours are not (six probes,
     // one corpus storyboard).
-    const GROUPED: [f64; 4] = [0.9490196078, 0.9490196078, 0.968627451, 1.0];
     if !plain && nib.color_matched && n.attribute("customColorSpace") == Some("sRGB") {
         let c = ["red", "green", "blue", "alpha"].map(|a| n.attribute(a).map(number));
         if let [Some(Ok(r)), Some(Ok(g)), Some(Ok(b)), Some(Ok(a))] = c {
@@ -200,6 +202,8 @@ fn table_values(
         Some(c) if tv => values.push(("UIBackgroundColor", color(nib, c)?)),
         Some(c) => values.push(("UIBackgroundColor", table_background(nib, c, plain)?)),
         None if tv => values.push(("UIBackgroundColor", nib.system_color("clearColor", &SystemColor::Gray([0.0, 0.0]))?)),
+        // A grouped or inset grouped one's is the system's (12 probes).
+        None if !plain => values.push(("UIBackgroundColor", nib.system_color("systemGroupedBackgroundColor", &SystemColor::Rgb(GROUPED))?)),
         None => {}
     }
     values.push(("UIDeepDrawRect", Value::Bool(true)));

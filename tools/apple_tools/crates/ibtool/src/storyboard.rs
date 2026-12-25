@@ -7774,8 +7774,12 @@ fn button_configuration(nib: &mut Nib, c: Node, id: &str) -> Result<Value, Strin
         Some(k) => color(nib, k)?,
         None => Value::Nil,
     };
-    let title = nib.text(id, "configuration.title", c.attribute("title").unwrap_or(""));
-    let attributes = nib.shared("empty attributes".into(), || Object::new("NSDictionary", vec![("NSInlinedValue", Value::Bool(true))]));
+    // An empty title, or none, has no attributes (42 probes).
+    let text = c.attribute("title").unwrap_or("");
+    let mut title = vec![("NSString", nib.text(id, "configuration.title", text))];
+    if !text.is_empty() {
+        title.push(("NSAttributes", nib.shared("empty attributes".into(), || Object::new("NSDictionary", vec![("NSInlinedValue", Value::Bool(true))]))));
+    }
     let subtitle = nib.string("");
     Ok(Value::New(Object::new("UIButtonConfiguration", vec![
         ("UIButtonConfigurationButtonStyle", Value::Int(style)),
@@ -7789,7 +7793,7 @@ fn button_configuration(nib: &mut Nib, c: Node, id: &str) -> Result<Value, Strin
         ("UIButtonConfigurationPreferredSymbolConfigurationForImage", Value::Nil),
         ("UIButtonConfigurationSymbolContentTransition", Value::Nil),
         ("UIButtonConfigurationShowsActivityIndicator", Value::Bool(false)),
-        ("UIButtonConfigurationTitle", Value::New(Object::new("NSAttributedString", vec![("NSString", title), ("NSAttributes", attributes)]))),
+        ("UIButtonConfigurationTitle", Value::New(Object::new("NSAttributedString", title))),
         ("UIButtonConfigurationSubtitle", Value::New(Object::new("NSAttributedString", vec![("NSString", subtitle)]))),
         ("UIButtonConfigurationImagePlacement", Value::Int(2)),
         ("UIButtonConfigurationImagePadding", Value::Float(0.0)),

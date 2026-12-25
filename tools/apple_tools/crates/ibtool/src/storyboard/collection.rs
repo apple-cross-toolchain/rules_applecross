@@ -377,16 +377,16 @@ fn flow_layout(nib: &mut Nib, module: Option<&str>, cv: Node) -> Result<(Object,
         }
     }
     let mut values = Vec::new();
-    // Spacings of 10 are the default, left out; others are floats. tvOS
-    // leaves none out, and its default is 0 (five probes).
+    // Spacings of 10 are the default, left out; others are floats, a
+    // missing one 0. tvOS leaves out a line spacing of 100 only (70 probes).
     let tv = nib.platform == Platform::Tvos;
-    let spacing = |key: &str| -> Result<f64, String> { layout.attribute(key).map_or(Ok(if tv { 0.0 } else { 10.0 }), number) };
+    let spacing = |key: &str| -> Result<f64, String> { layout.attribute(key).map_or(Ok(0.0), number) };
     let interitem = spacing("minimumInteritemSpacing")?;
     if tv || interitem != 10.0 {
         values.push(("UIInteritemSpacing", Value::Float(interitem as f32)));
     }
     let line = spacing("minimumLineSpacing")?;
-    if tv || line != 10.0 {
+    if line != if tv { 100.0 } else { 10.0 } {
         values.push(("UILineSpacing", Value::Float(line as f32)));
     }
     // An item size of 50x50 is the default, left out.
