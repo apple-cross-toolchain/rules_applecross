@@ -1947,8 +1947,8 @@ impl Document {
         found
     }
 
-    /// Whether a shape lit as glass only grazes the canvas's edge: a curve that runs nearly along it, or a side that stops within a
-    /// pixel of two of them. The light there is up to some 1,500 pixels off Xcode's (docs/clean-room/icon-renderer.md), which a
+    /// Whether a shape lit as glass only grazes the canvas's edge: a curve that runs nearly along it, or a side that stops just
+    /// inside it. The light there is up to some 95,000 pixels off Xcode's (docs/clean-room/icon-renderer.md), which a
     /// warning says.
     pub fn grazes(&self, appearance: Appearance) -> bool {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();

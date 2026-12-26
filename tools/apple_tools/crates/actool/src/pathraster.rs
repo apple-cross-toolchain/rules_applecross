@@ -292,12 +292,15 @@ impl Polygon {
         self.clips.iter().map(|c| extent_of(&c.0)).fold(self.reach.unwrap_or_else(|| extent_of(&self.rings)), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))
     }
 
-    /// Whether its outline runs slantwise, by less than 20 degrees, along a side of a `size` canvas within 3 pixels of it, or two of
-    /// its bounds lie inside the canvas by no more than a pixel.
+    /// Whether its outline runs slantwise, by less than 20 degrees, along a side of a `size` canvas within 3 pixels of it, two of
+    /// its bounds lie inside the canvas by no more than a pixel, or one by more than that and less than 3.
     pub fn grazes(&self, size: f64) -> bool {
         let b = self.extent();
         let inset = |v: f64| v > 1e-6 && v <= 1.0;
         if (inset(b.0) || inset(size - b.2)) && (inset(b.1) || inset(size - b.3)) {
+            return true;
+        }
+        if [b.0, b.1, size - b.2, size - b.3].iter().any(|&v| v > 1.0 + 1e-6 && v < 3.0 - 1e-6) {
             return true;
         }
         let near = |v: f64| v.abs() < 3.0 || (size - v).abs() < 3.0;
@@ -2166,5 +2169,6 @@ mod tests {
         let grazes = |body: &str| drawn(body).unwrap().iter().any(|p| p.grazes(1024.0));
         assert!(grazes(r##"<circle cx="200" cy="500" r="200"/>"##) && grazes(r##"<rect x="1" y="1" width="1022" height="1022"/>"##));
         assert!(!grazes(r##"<circle cx="100" cy="500" r="200"/>"##) && !grazes(r##"<rect width="1024" height="1024"/>"##) && !grazes(r##"<rect x="1" y="300" width="500" height="400"/>"##));
+        assert!(grazes(r##"<rect x="2" y="300" width="500" height="400"/>"##) && !grazes(r##"<rect x="3" y="300" width="500" height="400"/>"##));
     }
 }

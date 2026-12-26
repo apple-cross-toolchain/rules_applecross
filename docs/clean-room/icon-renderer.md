@@ -2006,5 +2006,33 @@ unless they say otherwise.
 
 **Not Xcode's yet**, and said so in a warning: a curve that runs nearly along the edge
 within three pixels of it (a disc touching it: 2,304; one of radius 560 across it:
-11,523), and a rectangle one pixel inside two sides (44,312). Two pixels inside wasn't
-tried.
+11,523), a rectangle one pixel inside two sides (44,312), and a side more than one pixel
+and less than three inside the edge (two pixels: 8,964 for one side, 95,619 for all four;
+one pixel or three on one side: 356 and 412). The last was found by a probe run beside the
+check below, and only its warning was added after it.
+
+### Forty random icons of these kinds, untouched (seed 4453)
+
+The generator now also draws shapes without paint, SVG opacity, strokes with gradients and
+round corners, shapes over the edge and small view boxes. The rules were pushed (cc3894bc)
+before the seed was picked; Xcode compiled the icons once, they were compared once, and no
+rule that draws has changed since.
+
+| Images | Before (#687): wrong pixels, exact | With these rules |
+|---|---|---|
+| 68, drawn with glass before | 2,543,927, 96.432% | 310,058, 99.565% |
+| 52, drawn flat before | 44,059,478, 19.195% | 1,930,588, 96.459% |
+| All 120 | 46,603,405, 62.963% | 2,240,646, 98.219% |
+
+111 images are better, 9 the same and none worse. The middle image has 2,560 wrong pixels;
+528,425 in all are off by more than one step. The worst, none of which gives a warning:
+
+- `U4453x30`, `x34` and `x38` (25,354 to 62,097 in each image but `x30`'s 12,877 in
+  Tintable): a layer that is scaled or moved, with a shape that runs over the SVG's own
+  canvas. Xcode's images show it cut at the layer's canvas, with a rim along the cut. We
+  draw what lies beyond, up to 241 steps off.
+- `U4453x10` in Dark (63,844): several shapes under a fill of 5% opacity, up to 17 steps
+  off. Not explained.
+- `U4453x00` (568,690 in Any): off by one or two steps over most of the canvas, 460 pixels
+  by more than four. Not explained.
+- `x08`, `x11`, `x32` and `x37` (up to 79,237): not looked into.
