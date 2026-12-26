@@ -10,7 +10,9 @@
 //!   the row's centre; or one pixel per column (shallow edges): the one whose
 //!   centre y lies in (ye - 0.5, ye + 0.5] when dy/dx > 0 and in
 //!   [ye - 0.5, ye + 0.5) when dy/dx < 0 (a GPU's top-left rule on a
-//!   one-pixel strip along the edge, NDC y up).
+//!   one-pixel strip along the edge, NDC y up). So does the pixel an edge
+//!   starts in, within the diamond |dx| + |dy| < 0.5 about its centre: these
+//!   are a GPU's lines, by the diamond-exit rule.
 //! - A selected pixel takes the exact area of polygon ∩ pixel; every other
 //!   pixel is 1 where its centre is inside the polygon and 0 elsewhere. So
 //!   the sliver an edge leaves in the neighbouring pixel vanishes and a row's
@@ -563,6 +565,11 @@ fn selected(rings: &[Vec<(f64, f64)>], ox: i32, oy: i32, w: usize, h: usize) -> 
         for i in 0..n {
             let ((x0, y0), (x1, y1)) = (ring[i], ring[(i + 1) % n]);
             let (dx, dy) = (x1 - x0, y1 - y0);
+            // the pixel it starts in, where that is in the diamond about its centre: of two edges, one steep and one shallow, neither
+            // may pass the centre's row or column (the middles of round corners, Printer's and Shireworks')
+            if (x0 - x0.floor() - 0.5).abs() + (y0 - y0.floor() - 0.5).abs() < 0.5 {
+                take(x0.floor() as i64, y0.floor() as i64);
+            }
             if dy.abs() >= dx.abs() && dy != 0.0 {
                 let (ya, yb) = (y0.min(y1), y0.max(y1));
                 for row in ya.floor() as i64..yb.ceil() as i64 {
@@ -2120,6 +2127,14 @@ mod tests {
         assert_eq!(arc((0.0, 0.0), (5.0, 0.0), (0.0, 3.0), 0.0, false, true), None);
     }
 
+    /// The pixel where a steep edge meets a shallow one that pass neither its centre's row nor its column: taken where they meet in
+    /// the diamond about the centre.
+    #[test]
+    fn a_pixel_edges_meet_in() {
+        let taken = |x: f64, y: f64| selected(&[vec![(10.7, 0.0), (x, y), (0.0, 12.0), (0.0, 0.0)]], 0, 0, 16, 16).contains(&(10, 10));
+        assert_eq!([taken(10.4, 10.3), taken(10.1, 10.1)], [true, false]);
+    }
+
     /// A shadow's tile is in Display P3 for a layer-colour shadow, and in sRGB for a neutral one.
     #[test]
     fn tiles() {
@@ -2129,6 +2144,8 @@ mod tests {
         let mut red = red;
         red.iter_mut().for_each(Polygon::make_p3);
         assert_eq!([tile(&red, (0, 0, 8, 8))[4 * 8 + 4], own], [[234, 51, 35, 255], [255, 0, 0, 255]]);
+        // a blue whose green comes to 94.65 of 255 but for the tables' steps
+        assert_eq!(crate::glass::to_p3([32.0, 96.0, 224.0].map(|v| v / 255.0)).map(|v| (v * 255.0).round()), [51.0, 94.0, 216.0]);
     }
 
     /// A lone point, closed or not, has no line, and so no ends for a later part of the path to take.

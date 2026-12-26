@@ -2113,3 +2113,44 @@ they were compared once, and no rule has changed since.
   Dark, one automatic. Not looked into.
 - `U11727x03` in Any (86,067, up to 38 steps) and Tintable (33,267): two translucent groups.
 - `U11727x16` in Dark (53,931), and `U11727x10` (35,055 to 38,554).
+
+## Pixels where edges meet, and an SVG's colours in a layer-colour shadow (2026-12-26)
+
+Read from Xcode 27.2's flattened images of our own icons and probes, by drawing them with
+the alternatives and keeping the one that leaves Xcode's pixels exact. A GPU's rule for
+lines is public.
+
+- **An edge also selects the pixel it starts in**, where that point lies in the diamond
+  |dx| + |dy| < 0.5 about the pixel's centre. A steep edge selects a pixel per row and a
+  shallow one a pixel per column; where a curve turns from one to the other, in the middle
+  of a round corner, neither may pass the centre of the pixel they meet in. This is how a
+  GPU draws lines (the diamond-exit rule). Taking every pixel an edge starts in is worse
+  in five of nine of our icons, better in one and the same in three.
+- **An SVG's plain colour goes into the shadow's tile** through the filter's table, sRGB to
+  Display P3 in single precision, and the table back. The matrix was taken in halves
+  before: #2060E0 has a green of 94 of 255 in Xcode's tile, not 95. Four squares in four
+  colours had 298 wrong pixels of 5,704 looked at in their shadow, and have 18. None of the eleven
+  other ways tried left fewer than 298. A fill of the layer's own isn't taken through the
+  tables: that is worse in four of five probes.
+
+### Left: the shadow of a layer with a gradient
+
+In Dark a light layer takes the icon's gradient, and its layer-colour shadow is one level
+off in about 1% of its pixels (0.8% to 1.7% of those further than 34 px from the shapes in
+Overcast, a white square and NimbusDeviceUtility; most of the wrong pixels those icons
+have). A plain dark red square has none in 4,171, so the blur and the blend are right and
+the tile's colours aren't quite. Measured, and not enough:
+
+- The way it is drawn now (stops in Display P3, mixed there, the fill's noise from the
+  tile's corner) is better than mixing in sRGB and converting each texel, with noise or
+  without, and than no noise, in all five documents tried.
+- The gradient's place is right: a quarter of a texel either way is worse for an SVG's
+  gradient and changes little for the others.
+- Other stops do better, each icon its own: NimbusDeviceUtility goes from 112 to 37 of
+  4,100 with the lower stop's green a tenth of a level down and the upper's three tenths;
+  Overcast from 47 to 34 with the upper blue 0.7 up; the square from 53 to 42. No rule
+  tried gives all of these: stops through the tables take NimbusDeviceUtility from 112 to
+  63 and Overcast from 54 to 152, and by calculation a colour kept to five decimals rather than three
+  moves them by a tenth of a level at most.
+- No start of the 32x32 noise stands out: of all 1,024, with the fitted stops, Overcast's
+  and NimbusDeviceUtility's best are different ones though their shapes are the same.
