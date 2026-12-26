@@ -2036,3 +2036,22 @@ rule that draws has changed since.
 - `U4453x00` (568,690 in Any): off by one or two steps over most of the canvas, 460 pixels
   by more than four. Not explained.
 - `x08`, `x11`, `x32` and `x37` (up to 79,237): not looked into.
+
+## A layer's own canvas, translucent fills and rasters off the icon (2026-12-26)
+
+Found by the untouched check above and read from Xcode 27.2's images of 41 more documents
+of our own. Counts are wrong pixels in Any.
+
+- **A layer is cut at its own canvas**, the SVG's, where scaling or moving it brings that
+  inside the icon. Its light runs along the cut. The coverage of a shape there is its own
+  times that of the rectangle the canvas takes at the layer's exact scale: at nine scales
+  the last column's share of the shape is 3x² - 2x³ of the part x of it that is covered,
+  as an upright rectangle's side is, to within 0.011. Where the layer has a fill of its own the
+  rectangle counts twice: 0.42 and 0.28 for shares of 0.65 and 0.53. The shadow is cut there too.
+  24 documents with a curve cut so had 5,996 to 19,057 wrong pixels with the outline cut
+  by itself, and have 303 to 2,731.
+- **A layer's fill paints its shapes once**: a translucent one isn't darker where they lie
+  over each other. `U4453x10` in Dark went from 63,844 to 1,001.
+- **What lies off the icon is no part of a scaled group's raster**, so its dither starts
+  from the icon's edge, or the raster's extra pixel beyond it. `U4453x08` went from 59,935
+  to 5,590.

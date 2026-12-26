@@ -1789,9 +1789,18 @@ impl Document {
             // a layer without a fill of its own leaves shapes without paint out of its colours, but not of its light
             let all_filled = crate::pathraster::all_filled(&image.data);
             let svg = if own_fill.is_some() { &all_filled } else { &image.data };
+            // a layer is cut at its own canvas and lit along the cut, where that ends inside the icon's
+            let within_canvas = |shapes: Vec<crate::pathraster::Polygon>, shadow: bool| {
+                let (from, to, icon) = (at(0.0, 0.0), at(tw, th), CANVAS as f64);
+                let far = 4.0 * icon;
+                let (mut a, mut b) = if shadow { (crate::derived::shadow_point(from), crate::derived::shadow_point(to)) } else { (from, to) };
+                (a.0, a.1) = (if from.0 > 0.0 { a.0 } else { -far }, if from.1 > 0.0 { a.1 } else { -far });
+                (b.0, b.1) = (if to.0 < icon { b.0 } else { far }, if to.1 < icon { b.1 } else { far });
+                crate::pathraster::cut_to(shapes, (a.0, a.1, b.0, b.1))
+            };
             // the layer's polygons laid out by a map from the SVG's units
-            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool| -> Option<Vec<crate::pathraster::Polygon>> {
-                let mut layer = crate::pathraster::svg_polygons(svg, at).ok()?;
+            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool, shadow: bool| -> Option<Vec<crate::pathraster::Polygon>> {
+                let mut layer = within_canvas(crate::pathraster::svg_polygons(svg, at).ok()?, shadow);
                 if let Some(fill) = own_fill.map(|f| f.glass_stops(ink)) {
                     let (top, gradient, alphas) = fill;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
@@ -1810,15 +1819,15 @@ impl Document {
                 }
                 Some(layer)
             };
-            let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false) else { return Ok(None) };
+            let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false, false) else { return Ok(None) };
             // a filled layer is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle; on the canvas only
-            // where the fill is a gradient
+            // where the fill is a gradient, where its canvas cuts it, or over several shapes, which a translucent fill paints once
             let alone = matches!(&layer[..], [p] if p.filled_pixels().is_some());
-            if !alone && layer.iter().any(|p| p.gradient.is_some()) && own_fill.is_some() {
+            if !alone && own_fill.is_some() && (layer.iter().any(|p| p.gradient.is_some() || p.cut.is_some()) || layer.len() > 1 && layer.iter().any(|p| p.opacity < 1.0)) {
                 let Some(bounds) = crate::pathraster::extent(layer.iter()).map(crate::pathraster::pixels) else { return Ok(None) };
                 layer.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(bounds)));
             }
-            let Some(mut tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !alone) else { return Ok(None) };
+            let Some(mut tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !alone, true) else { return Ok(None) };
             // what lies off the canvas casts no shadow
             if let Some(b) = crate::pathraster::extent(tile.iter()) {
                 let ((x0, y0), (x1, y1)) = (crate::derived::shadow_point((0.0, 0.0)), crate::derived::shadow_point((CANVAS as f64, CANVAS as f64)));
@@ -1837,7 +1846,7 @@ impl Document {
             }
             layers.push(layer);
             tiles.push(tile);
-            shapes.push(crate::pathraster::svg_shapes(&all_filled, &at)?);
+            shapes.push(within_canvas(crate::pathraster::svg_shapes(&all_filled, &at)?, false));
         }
         let polys: Vec<_> = layers.iter().flatten().cloned().collect();
         // a rectangle on whole pixels fills them to its corners in the field's mask, where others have the ramp's
@@ -1875,7 +1884,9 @@ impl Document {
         // at 0.6, 0.8 and 1.2: rasters of 361, 481 and 721 px at 331..692 x 451..812, 271..752, 151..872; the body draw's
         // uniforms carry 512/361 and the centre 511.5); measured with content edges on whole pixels only.
         let rect = |polys: &[crate::pathraster::Polygon]| -> Option<(i32, i32, i32, i32)> {
-            let (x0, y0, x1, y1) = crate::pathraster::pixels(crate::pathraster::extent(polys.iter())?);
+            // what lies off the canvas is no part of it
+            let (b, side) = (crate::pathraster::extent(polys.iter())?, |v: f64| v.clamp(0.0, CANVAS as f64));
+            let (x0, y0, x1, y1) = crate::pathraster::pixels((side(b.0), side(b.1), side(b.2), side(b.3)));
             Some(if scaled {
                 let (w, h) = ((x1.ceil() - x0.floor()) as i32 + 1, (y1.ceil() - y0.floor()) as i32 + 1);
                 let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
@@ -1892,15 +1903,17 @@ impl Document {
         }
         let rows = (top, bottom - top);
         let Some((x0, y0, x1, y1)) = rect(&polys) else { return Ok(None) };
+        // a scaled raster's dither starts a texel earlier on each axis (Printer in Dark: 90.6% exact against 68.5%), and off the
+        // canvas where its extra pixel lies there
+        let dither = if scaled { ((31 - x0.min(0)) as usize, (31 - y0.min(0)) as usize) } else { (0, 0) };
         let (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(CANVAS as i32), y1.min(CANVAS as i32));
         // a layer's own raster's corner; a layer that draws nothing has no field either
         let corners: Vec<_> = layers.iter().map(|l| rect(l).map_or((0, 0), |r| (r.0.max(0) as usize, r.1.max(0) as usize))).collect();
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         let size = CANVAS as usize;
         let flat = flat == Some(true);
-        // a scaled raster's dither starts a texel earlier on each axis (Printer in Dark: 90.6% exact against 68.5%)
         let draw = if appearance == Appearance::Tinted { crate::pathraster::grey_raster } else { crate::pathraster::raster };
-        let raster = draw(&polys, (x0, y0, w, h), if scaled { (31, 31) } else { (0, 0) });
+        let raster = draw(&polys, (x0, y0, w, h), dither);
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
             rows,
