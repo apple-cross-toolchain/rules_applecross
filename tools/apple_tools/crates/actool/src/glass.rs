@@ -73,10 +73,11 @@ pub fn filter_any(x: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], p)))
 }
 
-/// A colour to encoded Display P3 through the filter's tables, as Xcode stores the 8-bit textures it draws from a layer.
+/// An SVG's colour to encoded Display P3, as Xcode stores the 8-bit textures it draws from a layer: through the filter's tables, but the
+/// matrix between them in single precision, as a fill's stops have it. In halves the green of #2060E0 is 95 of 255, not Xcode's 94.
 pub fn to_p3(c: [f64; 3]) -> [f64; 3] {
-    let l = c.map(|v| look(&d::FILTER_B, h(v)));
-    [0, 1, 2].map(|i| look(&d::FILTER_A, clamp01(hdot(d::TOP_H[i], l))))
+    let l = c.map(|v| look(&d::FILTER_B, v));
+    [0, 1, 2].map(|i| look(&d::FILTER_A, clamp01(fdot(d::M1[i], l))))
 }
 
 /// And back: a component may fall outside 0 to 1.
