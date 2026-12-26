@@ -1890,3 +1890,21 @@ backgrounds at and about white, and the older probes and random icons.
   enough by the start to tell, and all 18 agree.
 - **A gradient's stop below 0 in Generic RGB is clipped however little it is**:
   #0C0000's green is 0.00007 under. Above 1 the leeway stays, for white.
+
+### Forty more random icons, untouched (seed 88903)
+
+The rules were pushed (32d61abb) before the seed was picked. Xcode compiled the icons
+once, they were compared once, and no rule has changed since.
+
+| Wrong pixels | Any | Dark | Tintable | All | Exact |
+|---|---|---|---|---|---|
+| Before (#684) | 331,887 | 167,844 | 49,137 | 548,868 | 99.564% |
+| With these rules | 322,913 | 157,564 | 48,139 | 528,616 | 99.580% |
+
+88 of the 120 images are better, 22 the same and 10 worse, by 60 pixels at most:
+`U88903x03` (Any 2,544 to 2,604, Dark 4,658 to 4,714, Tintable 2,186 to 2,203),
+`U88903x22` (Any 569 to 578, Dark 793 to 836), `U88903x19` (Any 2,647 to 2,655, Dark
+2,749 to 2,776), and by one pixel `U88903x07` and `U88903x23` in Any and `U88903x17` in
+Tintable. Half of what is left is in three images whose causes aren't known:
+`U88903x18` in Any (174,852) and `U88903x24` in Any and Dark (45,004 and 44,764). The
+middle image has some 1,650 wrong pixels.
