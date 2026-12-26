@@ -251,7 +251,7 @@ impl Polygon {
         matches!(&self.primitive, Some(Primitive { shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None, .. }) if *rx == 0.0 && *ry == 0.0)
     }
 
-    /// Whether it is a plain rectangle whose sides are all between pixels.
+    /// Whether it is a plain rectangle on whole pixels: its sides' coordinates are whole numbers.
     pub fn on_pixels(&self) -> bool {
         self.plain_rectangle() && self.clips.is_empty() && self.reach.map(pixels).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0))
     }
@@ -615,9 +615,13 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
     let one = |a: &Polygon, b: &Polygon| store != Store::Mask && a.within.is_some() && a.within == b.within && a.colour == b.colour && a.opacity == b.opacity && a.gradient == b.gradient;
     for shapes in polys.chunk_by(one) {
         let p = &shapes[0];
+        // that is an image of its own, whose quads start a pixel outside the layer's bounds
         let merged = (shapes.len() > 1).then(|| {
             let bare: Vec<_> = shapes.iter().map(|p| Polygon { opacity: 1.0, gradient: None, within: None, ..p.clone() }).collect();
-            draw(&bare, rect, dither, Store::Halves)
+            let (left, top, ..) = extent(shapes.iter()).map(pixels).unwrap_or_default();
+            let odd = |edge: f64, from: i32| (edge.floor() as i32 - 1 - from).rem_euclid(2);
+            let (l, t) = (odd(left, ox), odd(top, oy));
+            (draw(&bare, (ox - l, oy - t, w + l as usize, hh + t as usize), dither, Store::Halves), w + l as usize, l as usize, t as usize)
         });
         let areas: Vec<_> = Some((&p.rings, p.even_odd))
             .into_iter()
@@ -641,8 +645,8 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
                 let mut a: f64 = p.primitive.iter().filter(|_| merged.is_none()).chain(&p.within).map(|s| s.coverage(x, y, (ox, oy))).product();
-                if let Some(m) = &merged {
-                    a *= m[(y * w + x) * 4 + 3];
+                if let Some((m, wide, l, t)) = &merged {
+                    a *= m[((y + t) * wide + x + l) * 4 + 3];
                 }
                 for (rings, eo, sel, signs) in &areas {
                     a *= if sel.contains(&(x, y)) {
@@ -1535,7 +1539,7 @@ mod tests {
         assert!(rect(all[0], r##" rx="9""##).is_none());
     }
 
-    /// Rectangles between pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
+    /// Rectangles on whole pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
     #[test]
     fn rectangles_on_pixels() {
         let shapes = |body: &str| svg_shapes(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap();

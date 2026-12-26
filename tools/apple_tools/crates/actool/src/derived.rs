@@ -405,8 +405,12 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([
     };
     let mut acc = vec![[0.0f64; N]; size * size];
     for layer in layers {
-        let edge = -(EDGE as i32);
-        let tile: Vec<[u8; N]> = tile(layer, (edge, edge, n, n)).into_iter().map(&take).collect();
+        // the quads its edges are smoothed by start at the layer's corner, to the nearest texel
+        let odd = |at: f64| (at.round() as i32).rem_euclid(2);
+        let (l, t) = crate::pathraster::extent(layer.iter()).map_or((0, 0), |e| (odd(e.0), odd(e.1)));
+        let (edge, wide) = (-(EDGE as i32), n + l as usize);
+        let tile = tile(layer, (edge - l, edge - t, wide, n + t as usize));
+        let tile: Vec<[u8; N]> = tile.chunks_exact(wide).skip(t as usize).flat_map(|row| &row[l as usize..]).map(|t| take(*t)).collect();
         let tile = blur(&blur(&tile, 1), n);
         // the spline's three texels in two reads: the one before the nearest and the nearest at once, by 256ths between them, and
         // the one after. For a pixel, the first texel, how far on to the next, and the weight of the two.

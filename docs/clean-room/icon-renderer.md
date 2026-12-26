@@ -1820,8 +1820,8 @@ alternatives and keeping the one that leaves Xcode's pixels exact.
   lowest layer's in a group with individual lighting. It doesn't where its near
   side plus its size, in single precision, comes to more than an epsilon of the
   size past its far side: this parts all of 45 `<rect>`s and six paths, and
-  foretold four moved ones. In a layer of several shapes only rectangles whose sides
-  are all between pixels fill theirs, to the corners, where the ramp of others leaves
+  foretold four moved ones. In a layer of several shapes only rectangles on whole
+  pixels, all four sides, fill theirs, to the corners, where the ramp of others leaves
   a corner's texel 0.84 full. A grid of 49 touching squares had a glow about each
   crossing in ours: 1,296,390 wrong pixels in its three images, 2,598 now.
 - **In a group lit as one** each layer's shapes are taken through that layer's bounds in
@@ -1862,3 +1862,49 @@ of them over one level), and icon 8 in Tintable, by one.
 A tenth of what is left is one image: icon 2 in Any, 37,928 pixels, 35,273 of them over
 one level (41,588 before). The middle one of the 120 has 1,838. No image, of these or
 of the corpus's, is right at every pixel.
+
+## White backgrounds and quads (2026-12-26)
+
+Read from Xcode 27.2's flattened images: 81 icons of our own, one square or disc over
+backgrounds at and about white, and the older probes and random icons.
+
+- **Over a white background Any's lines are others.** A layer's edge highlights
+  have the strengths 0.2 and 0.04, not 0.3 and 0.08, and the icon's own edge gets a
+  dark hairline: the light one that a dark background has, in black, at 0.8 of its
+  alpha (0.12 on the outermost row, 0.031 on the next). Dark and Tintable are as ever.
+  It is a switch, not a slope: greys up to 0.99 are drawn as any colour is, those from
+  0.991 as white. What counts is the HSL lightness of the colour in Display P3, once
+  rounded to three decimals: over 0.99 is white. 1, 1, 0.98 is (0.9909) and 1, 0.98,
+  1 isn't (0.9896); this parts all 81. A plain fill and an automatic gradient do the
+  same.
+- **A component over 1** counts as 1 (1.05 thrice is drawn as white is; one icon).
+- **A shadow tile's quads start at the layer's own corner**, taken to the nearest
+  texel, not at a fixed one. An edge's ramp is measured over two by two texels, so
+  the start decides how full a corner's texel is. It was read off each corner of three
+  probes by setting that texel to every value and keeping the one that leaves the
+  corner's shadow exact; then every icon with one shadow layer was drawn with the four
+  possible starts.
+- **The merged coverage of a filled layer's shapes is an image of its own**, whose quads
+  start a pixel outside the layer's bounds, in the tile and on the canvas. A layer of
+  one shape has no such image. Of the random icons with one such layer 18 are changed
+  enough by the start to tell, and all 18 agree.
+- **A gradient's stop below 0 in Generic RGB is clipped however little it is**:
+  #0C0000's green is 0.00007 under. Above 1 the leeway stays, for white.
+
+### Forty more random icons, untouched (seed 88903)
+
+The rules were pushed (32d61abb) before the seed was picked. Xcode compiled the icons
+once, they were compared once, and no rule has changed since.
+
+| Wrong pixels | Any | Dark | Tintable | All | Exact |
+|---|---|---|---|---|---|
+| Before (#684) | 331,887 | 167,844 | 49,137 | 548,868 | 99.564% |
+| With these rules | 322,913 | 157,564 | 48,139 | 528,616 | 99.580% |
+
+88 of the 120 images are better, 22 the same and 10 worse, by 60 pixels at most:
+`U88903x03` (Any 2,544 to 2,604, Dark 4,658 to 4,714, Tintable 2,186 to 2,203),
+`U88903x22` (Any 569 to 578, Dark 793 to 836), `U88903x19` (Any 2,647 to 2,655, Dark
+2,749 to 2,776), and by one pixel `U88903x07` and `U88903x23` in Any and `U88903x17` in
+Tintable. Half of what is left is in three images whose causes aren't known:
+`U88903x18` in Any (174,852) and `U88903x24` in Any and Dark (45,004 and 44,764). The
+middle image has some 1,650 wrong pixels.
