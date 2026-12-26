@@ -1769,5 +1769,10 @@ Wrong pixels of the thirty, of 31,457,280 an appearance:
 The corpus's images are the same with these three as without, and of 306 of older
 probes 2 are better and none worse.
 
+Thirty more by the same script, from a new seed chosen once these three were
+pushed too, compiled once and compared once with all seven: 1,275,712 wrong
+pixels before and 509,550 after (98.65% to 99.46% exact); 81 of the 90 images are
+better, 7 the same and 2 worse (by 1,798 and 1,382 pixels, both in Any).
+
 Left, in the order of their pixels: layer-colour shadows, the rims of a rectangle that
 is all of its group (its field is a fifth of a pixel off), and shadows a unit off.
