@@ -1282,6 +1282,18 @@ fn per_size_icon(o: &Options, out_dir: &Path, platform: &str, icon_name: &str, s
     finish(o, out_dir, platform, Some(icon_name), compiled.has_dimension1, compiled.renditions, images, kind, outputs)
 }
 
+/// Says that a document's images are drawn flat, without Xcode's glass: a
+/// warning, or an error as `in_doubt`'s, unless whatever this actool draws
+/// is accepted (`--config=relaxed`).
+fn drawn_flat(o: &Options, doc: &Path, images: &str, why: &str) -> Result<(), String> {
+    let what = format!("{}: the {images} may differ from Xcode's: this actool can't draw glass {why} yet, so there is none", doc.display());
+    if o.relax_vector {
+        eprintln!("warning: {what}");
+        return Ok(());
+    }
+    in_doubt(&what)
+}
+
 /// An Icon Composer document, relaxed: its layers as Xcode compiles them,
 /// beside this actool's own renderings where Xcode writes its flattened
 /// images (docs/clean-room/actool.md#icon-composer-documents).
@@ -1317,7 +1329,10 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
         // own rendering resampled to each.
         let own = match flat {
             Some(_) => None,
-            None => Some(document.render_mac()?.to_bgra()),
+            None => {
+                drawn_flat(o, doc, "macOS images", "for macOS")?;
+                Some(document.render_mac()?.to_bgra())
+            }
         };
         let at = |px: usize| own.as_ref().map(|own| image::resize(own, px, px).unpremultiplied_rgba());
         let mut slots = Vec::new();
@@ -1358,7 +1373,12 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
             // the glass rendering where the model covers the document, else the flat one
             None => match document.render_glass(appearance)? {
                 Some(r) => Ok(r),
-                None => document.render(appearance),
+                None => {
+                    let settings = document.unmeasured(appearance);
+                    let why = if settings.is_empty() { "the shapes of its layers".to_string() } else { settings.join(", ") };
+                    drawn_flat(o, doc, &format!("{label} image"), &format!("for {why}"))?;
+                    document.render(appearance)
+                }
             },
         }
     };

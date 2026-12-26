@@ -247,7 +247,9 @@ macOS size are rendered flat (the fill, then each group's layers back to
 front with a blurred, downward-offset shadow; no glass, specular or
 translucency), stored as Xcode stores its. An app built that way shows the
 document's light, dark, tinted and clear icons as Xcode's does on iOS and
-macOS 26 and later, which draw them from the layers.
+macOS 26 and later, which draw them from the layers. An image rendered flat
+comes with a warning that names the settings that kept it from the glass
+renderer, and `--config=strict_actool_vector` refuses it.
 
 Xcode's own flattened images make the output Xcode's, byte for byte:
 `tools/icon_flattened.py DOC.icon`, run on a Mac with Xcode, compiles the
