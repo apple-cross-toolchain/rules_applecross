@@ -21,6 +21,12 @@ XCODE_VERSIONS = {
         sdk_sha256 = "b1583e60f9fd35881b5a948ce71627079877f1ced7ea231e14d3c342dd389668",
         swift_version = "6.4.2",
     ),
+    "27.3": struct(
+        build = "27C47",
+        xip_sha256 = "7307a3ab8971f034b243b66acec488dfa7d783c64338aed7f85bbd4236ee93b0",
+        sdk_sha256 = "4c84cb3b61863f75b4ce6f1f8a5973a102fa746255a05483a0af74e9d0195b80",
+        swift_version = "6.4.4",
+    ),
 }
 
 # swift.org's archives of each Swift above, by rules_swift platform name: the
@@ -35,5 +41,10 @@ SWIFT_ARCHIVES = {
         "ubuntu24.04": "2e9ebec040ad459dd89a6d093a02d8314939135104850fae4d5c0f174fb3ba8c",
         "ubuntu24.04-aarch64": "307772afcc0b9501faa4797eb4197076facf5768593a0d8d2b83615c95b0040e",
         "xcode": "0a7d8489900d21dbf5f0187cb570e646a4c0226d0ddef2cbde8c7f54dfe79736",
+    },
+    "6.4.4": {
+        "ubuntu24.04": "d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6",
+        "ubuntu24.04-aarch64": "7c3c966b31d94e26f526cf47d930b2915f7c1019e1090a84051b02eae689c211",
+        "xcode": "8ecb914aee986ea04776d845a1c9409293ff125e212945763bb6890756c005e1",
     },
 }
