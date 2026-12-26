@@ -1845,3 +1845,20 @@ Tintable. Both seeds helped to find the rules, so neither is an untouched result
 
 What is left lies along edges: of the corpus's pixels on flat ground 0.04% are
 wrong, of those on a strong edge about 1.2%.
+
+### Forty more random icons, untouched (2026-12-26)
+
+By the same script, from a seed (43518) chosen once these rules were pushed, compiled
+once by Xcode 27.2 and compared once: of 125,829,120 pixels 1,425,350 were wrong
+before and 344,028 are after (98.87% to 99.73% exact). 100 of the 120 images are better,
+18 the same and 2 worse: icon 22 in Tintable, by 338 pixels (1,081 to 1,419, though fewer
+of them over one level), and icon 8 in Tintable, by one.
+
+| Wrong pixels | Any | Dark | Tintable |
+|---|---|---|---|
+| Before | 607,949 | 641,000 | 176,401 |
+| After | 160,612 | 139,100 | 44,316 |
+
+A tenth of what is left is one image: icon 2 in Any, 37,928 pixels, 35,273 of them over
+one level (41,588 before). The middle one of the 120 has 1,838. No image, of these or
+of the corpus's, is right at every pixel.
