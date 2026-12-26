@@ -1447,7 +1447,7 @@ impl Document {
                                 Some(f) => f.is_light()?,
                             };
                             if light {
-                                Some(self.light_fill_with_alpha(&mut paints, light_fill, f.as_ref())?)
+                                Some(self.light_fill_with_alpha(f.as_ref())?.map_or(light_fill, |f| paints.fill(&f)))
                             } else {
                                 f.as_ref().map(|f| paints.fill(f))
                             }
@@ -1578,20 +1578,20 @@ impl Document {
     /// The background's light fill for a light layer in dark: as it is for a
     /// layer without a fill of its own or with a system one, otherwise with
     /// its colours' alpha the layer's fill's first colour's, itself when that
-    /// changes nothing (eight probes and six of the holdouts' documents).
-    fn light_fill_with_alpha(&self, paints: &mut Paints, light: PaintRef, layer: Option<&Fill>) -> Result<PaintRef, String> {
+    /// changes nothing (eight probes and six of the holdouts' documents). None for the background's fill as it is.
+    fn light_fill_with_alpha(&self, layer: Option<&Fill>) -> Result<Option<Fill>, String> {
         // Without a fill, or with a system one, as it is (one of the
         // holdout's documents each).
         let Some(layer) = layer.filter(|f| !matches!(f, Fill::SystemLight | Fill::SystemDark)) else {
-            return Ok(light);
+            return Ok(None);
         };
         // The alpha of the fill's first colour, whatever the others' (six
         // probes and three of the second holdout's documents).
         let alpha = layer.stops().first().map_or(1.0, Color::alpha);
         if alpha == 1.0 && matches!(self.fill, Fill::SystemLight | Fill::SystemDark) {
-            return Ok(light);
+            return Ok(None);
         }
-        let copy = match &self.fill {
+        Ok(Some(match &self.fill {
             Fill::Solid(c) => Fill::Solid(c.with_alpha(alpha)),
             Fill::Automatic(c, o) => Fill::Automatic(c.with_alpha(alpha), o.clone()),
             Fill::Linear(cs, o) => Fill::Linear(cs.iter().map(|c| c.with_alpha(alpha)).collect(), o.clone()),
@@ -1600,8 +1600,7 @@ impl Document {
             // fill's colour space (ten probes).
             Fill::SystemLight => Fill::Linear(vec![Color::gray(1.0, alpha, 2), Color::gray(0.961, alpha, 2)], Orientation::default()),
             Fill::SystemDark => return fail("a translucent light layer on a system-dark background is not supported by this actool"),
-        };
-        Ok(paints.fill(&copy))
+        }))
     }
 }
 
@@ -1783,10 +1782,12 @@ impl Document {
             // `greys` makes the rest of the raster grey
             let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
+            let borrowed = if light { self.light_fill_with_alpha(ll.fill.as_ref())? } else { None };
+            let own_fill = if light { Some(borrowed.as_ref().unwrap_or(&self.fill)) } else { ll.fill.as_ref() };
             // the layer's polygons laid out by a map from the SVG's units
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool| -> Option<Vec<crate::pathraster::Polygon>> {
-                let mut layer = crate::pathraster::svg_polygons(&image.data, at).ok()?;
-                if let Some(fill) = if light { Some(&self.fill) } else { ll.fill.as_ref() }.map(|f| f.glass_stops(ink)) {
+                let mut layer = if own_fill.is_some() { crate::pathraster::svg_polygons_filled(&image.data, at) } else { crate::pathraster::svg_polygons(&image.data, at) }.ok()?;
+                if let Some(fill) = own_fill.map(|f| f.glass_stops(ink)) {
                     let (top, gradient, alphas) = fill;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
                     for p in &mut layer {
@@ -1808,7 +1809,7 @@ impl Document {
             // a filled layer is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle; on the canvas only
             // where the fill is a gradient
             let alone = matches!(&layer[..], [p] if p.filled_pixels().is_some());
-            if !alone && layer.iter().any(|p| p.gradient.is_some()) && (light || ll.fill.is_some()) {
+            if !alone && layer.iter().any(|p| p.gradient.is_some()) && own_fill.is_some() {
                 let Some(bounds) = crate::pathraster::extent(layer.iter()).map(crate::pathraster::pixels) else { return Ok(None) };
                 layer.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(bounds)));
             }

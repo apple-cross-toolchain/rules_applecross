@@ -733,7 +733,16 @@ pub fn grey_raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (u
 pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let (tree, marks) = parse(data)?;
     let mut out = Vec::new();
-    collect(tree.root(), &Reading { at, shapes: false, marks }, &[], &mut out)?;
+    collect(tree.root(), &Reading { at, shapes: false, filled: false, marks }, &[], &mut out)?;
+    Ok(out)
+}
+
+/// The same for a layer drawn in a fill of its own: a stroked path without a fill is filled too (three probes: a white outline in Dark,
+/// where the layer takes the background's colour, comes out as a solid shape).
+pub fn svg_polygons_filled(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
+    let (tree, marks) = parse(data)?;
+    let mut out = Vec::new();
+    collect(tree.root(), &Reading { at, shapes: false, filled: true, marks }, &[], &mut out)?;
     Ok(out)
 }
 
@@ -743,7 +752,7 @@ pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<
 pub fn svg_shapes(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let (tree, marks) = parse(data)?;
     let mut out = Vec::new();
-    collect(tree.root(), &Reading { at, shapes: true, marks }, &[], &mut out)?;
+    collect(tree.root(), &Reading { at, shapes: true, filled: false, marks }, &[], &mut out)?;
     Ok(out)
 }
 
@@ -980,6 +989,8 @@ struct Reading<'a> {
     at: &'a dyn Fn(f64, f64) -> (f64, f64),
     /// Read for `svg_shapes`.
     shapes: bool,
+    /// A path without a fill is filled too, for a layer with a fill of its own.
+    filled: bool,
     marks: Marks,
 }
 
@@ -1210,10 +1221,13 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                         _ => map(q),
                     }
                 };
+                let own = |f: Polygon| Polygon { reach: upright.or(f.reach), ..f };
                 if let Some(fill) = p.fill() {
-                    let own = |f: Polygon| Polygon { reach: upright.or(f.reach), ..f };
                     let (colour, gradient) = paint(fill.paint(), &about(p.data(), mark.is_some()))?;
                     out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
+                } else if reading.filled {
+                    out.push(own(polygon(p.data(), false, filled())));
+                    out.retain(|p| !p.rings.is_empty());
                 }
                 if let Some(s) = p.stroke() {
                     let (colour, gradient) = paint(s.paint(), &about(&stroke_outline(p, s)?, false))?;
@@ -1550,6 +1564,14 @@ mod tests {
     }
 
     /// Rectangles on whole pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
+    /// A layer with a fill of its own fills its outlines too.
+    #[test]
+    fn outlines_in_a_filled_layer() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M4 4H30V30Z" fill="none" stroke="#fff"/></svg>"##.as_bytes();
+        assert_eq!(svg_polygons(svg, &|x, y| (x, y)).unwrap().len(), 1);
+        assert_eq!(svg_polygons_filled(svg, &|x, y| (x, y)).unwrap().len(), 2);
+    }
+
     #[test]
     fn rectangles_on_pixels() {
         let shapes = |body: &str| svg_shapes(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap();

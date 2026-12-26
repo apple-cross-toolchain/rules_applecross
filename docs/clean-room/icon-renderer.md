@@ -1934,3 +1934,14 @@ turned, opaque and translucent, each given to Any and Dark (a layer's to Tintabl
   units in the last place off: a layer turned to end inside its bounds had 6,570 wrong
   pixels with the sum and has 704 with the colour, three automatic ones 1,851 with the
   sum and 6,054 with the colour.
+
+48 more documents, over light backgrounds that are Xcode's to darken, give what a light
+layer takes in Dark:
+
+- **It takes the background's fill whatever its kind**, over the layer's own bounds and
+  with the orientation the background itself is drawn without. It is the layers' data's
+  rule, so a layer with a translucent fill of its own passes its first colour's alpha on
+  (117,370 wrong pixels before, 1,728 with it).
+- **A path that is stroked and not filled is filled too** in a layer drawn in a fill of
+  its own: a white outline comes out as a solid shape (82,947 wrong pixels before, 1,784
+  with it).

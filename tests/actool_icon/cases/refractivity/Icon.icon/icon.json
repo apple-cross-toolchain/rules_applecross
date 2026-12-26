@@ -1,0 +1,39 @@
+{
+ "fill": {
+  "solid": "extended-srgb:0.40000,0.55000,0.30000,1.00000"
+ },
+ "groups": [
+  {
+   "name": "G",
+   "layers": [
+    {
+     "image-name": "l0.svg",
+     "name": "l0"
+    },
+    {
+     "image-name": "l1.svg",
+     "name": "l1"
+    }
+   ],
+   "shadow": {
+    "kind": "neutral",
+    "opacity": 0.5
+   },
+   "translucency": {
+    "enabled": false,
+    "value": 0.5
+   },
+   "refractivity": {
+    "enabled": true,
+    "depth": 1,
+    "strength": 0.2
+   }
+  }
+ ],
+ "supported-platforms": {
+  "circles": [
+   "watchOS"
+  ],
+  "squares": "shared"
+ }
+}
