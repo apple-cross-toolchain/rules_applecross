@@ -1757,7 +1757,7 @@ impl Document {
             return Ok(None);
         }
         let swaps = self.swaps_light_layers()?;
-        let (mut layers, mut tiles, mut shapes) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut layers, mut tiles, mut shapes, mut outlines) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut flat: Option<bool> = None;
         let mut scaled = false;
         // drawn as Icon Composer stacks them: the last listed first
@@ -1847,6 +1847,12 @@ impl Document {
             layers.push(layer);
             tiles.push(tile);
             shapes.push(within_canvas(crate::pathraster::svg_shapes(&all_filled, &at)?, false));
+            // the layer's outlines as drawn, shapes without paint among them: bounds are taken from these, as the field's shapes differ
+            // from them in the last digit, which moves a side on a whole pixel by one
+            outlines.push(match crate::pathraster::svg_polygons(&all_filled, &at) {
+                Ok(all) => within_canvas(all, false),
+                Err(_) => return Ok(None),
+            });
         }
         let polys: Vec<_> = layers.iter().flatten().cloned().collect();
         // a rectangle on whole pixels fills them to its corners in the field's mask, where others have the ramp's
@@ -1864,9 +1870,10 @@ impl Document {
         // unless the group ends there too
         if shapes.len() > 1 && look.lighting != 2 {
             let bounds = |polys: &[crate::pathraster::Polygon]| crate::pathraster::extent(polys.iter()).map(crate::pathraster::pixels);
-            let Some(all) = bounds(&polys) else { return Ok(None) };
-            for (shape, layer) in shapes.iter_mut().zip(&layers) {
-                let Some(own) = bounds(layer) else { continue };
+            // a shape without paint counts too
+            let Some(all) = bounds(&outlines.concat()) else { return Ok(None) };
+            for (shape, outline) in shapes.iter_mut().zip(&outlines) {
+                let Some(own) = bounds(outline) else { continue };
                 let beyond = CANVAS as f64;
                 // ends there but for the last digit of single precision
                 let (wide, high) = ((own.2 - own.0) * f32::EPSILON as f64, (own.3 - own.1) * f32::EPSILON as f64);
@@ -1901,14 +1908,16 @@ impl Document {
         if left >= CANVAS as f64 || top >= CANVAS as f64 || right <= 0.0 || bottom <= 0.0 {
             return Ok(None);
         }
+        // the body's rows are those on the canvas
+        let (top, bottom) = (top.max(0.0), bottom.min(CANVAS as f64));
         let rows = (top, bottom - top);
         let Some((x0, y0, x1, y1)) = rect(&polys) else { return Ok(None) };
         // a scaled raster's dither starts a texel earlier on each axis (Printer in Dark: 90.6% exact against 68.5%), and off the
         // canvas where its extra pixel lies there
         let dither = if scaled { ((31 - x0.min(0)) as usize, (31 - y0.min(0)) as usize) } else { (0, 0) };
         let (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(CANVAS as i32), y1.min(CANVAS as i32));
-        // a layer's own raster's corner; a layer that draws nothing has no field either
-        let corners: Vec<_> = layers.iter().map(|l| rect(l).map_or((0, 0), |r| (r.0.max(0) as usize, r.1.max(0) as usize))).collect();
+        // a layer's own field's corner, of its shapes without paint too; a layer without shapes has no field either
+        let corners: Vec<_> = outlines.iter().map(|l| rect(l).map_or((0, 0), |r| (r.0.max(0) as usize, r.1.max(0) as usize))).collect();
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         let size = CANVAS as usize;
         let flat = flat == Some(true);
