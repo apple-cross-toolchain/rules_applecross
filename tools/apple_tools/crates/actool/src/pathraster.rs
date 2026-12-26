@@ -1535,6 +1535,32 @@ mod tests {
         assert!(rect(all[0], r##" rx="9""##).is_none());
     }
 
+    /// Rectangles between pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
+    #[test]
+    fn rectangles_on_pixels() {
+        let shapes = |body: &str| svg_shapes(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap();
+        let four = r##"<rect x="4" y="4" width="8" height="8"/><path d="M12 4H20V12H12Z"/><rect x="4" y="12" width="8" height="8"/><rect x="12" y="12" width="8" height="8"/>"##;
+        let mut polys = shapes(four);
+        let middle = |polys: &[Polygon]| mask(polys, (-1, -1, 42, 42))[13 * 42 + 13];
+        assert!(polys.iter().all(Polygon::on_pixels) && middle(&polys) < 1.0);
+        polys.iter_mut().for_each(|p| p.primitive = None);
+        assert_eq!(middle(&polys), 1.0);
+        assert!(!shapes(r##"<rect x="4" y="4" width="8.5" height="8"/><rect x="4" y="20" width="8" height="8" rx="2"/>"##).iter().any(Polygon::on_pixels));
+    }
+
+    /// The shapes of a filled layer are merged before they are taken through its bounds, once.
+    #[test]
+    fn merged_fills() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect x="4" y="4" width="16.5" height="20"/><rect x="8" y="4" width="12.5" height="20"/></svg>"##;
+        let mut polys = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap();
+        polys.iter_mut().for_each(|p| p.within = Some(Primitive::upright((4.0, 4.0, 20.5, 24.0))));
+        let alpha = |polys: &[Polygon]| draw(polys, (0, 0, 40, 40), (0, 0), Store::Halves)[(10 * 40 + 20) * 4 + 3];
+        // each covers half the texel, and so do the bounds
+        assert_eq!(alpha(&polys), 0.375);
+        polys[1].colour = [1.0; 3];
+        assert_eq!(alpha(&polys), 0.4375);
+    }
+
     /// A rounded corner's radii, whether usvg makes one curve of it or two.
     #[test]
     fn rounded_corners() {

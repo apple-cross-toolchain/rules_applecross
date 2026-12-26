@@ -681,7 +681,9 @@ another shows it: the bars on the cards of Applications (body pixels not exact:
 analytic shape as below, masked by the layer's shapes. A side of a shape that
 lies on the bounds is so anti-aliased twice: a covered quarter leaves 0.04 of
 the fill, three quarters 0.63. USBImageImporter's and Images' shadows show it
-along their straight sides alone (pixels not exact: 7.5% to 1.4%).
+along their straight sides alone (pixels not exact: 7.5% to 1.4%). A layer that is one
+plain rectangle is not masked so, and several shapes are merged first
+([Rectangles, boxes and shadows' paints](#rectangles-boxes-and-shadows-paints-2026-12-26)).
 
 **Rectangles.** One with its axes along the canvas's, a `<rect>` or a plain
 path of four sides, is an analytic shape when its thinner side is at least 2.5
@@ -1710,9 +1712,10 @@ averages to it, in those units.
 - **A layer's gradient multiplies its smoothstep out**, in halves:
 
       d = H(b - a)
-      H(a + H(t H(H(3 d) - 2 d t)) t)
+      H(a + H(t H(H(3 (b - a)) - 2 d t)) t)
 
-  t is the way down as before. The rounding of 3 d leaves the last colour up to a
+  t is the way down as before. (Until 2026-12-26 this said H(3 d), three times the
+  rounded difference; the two differ in one channel of a few colours.) The rounding leaves the last colour up to a
   few units in the last place off the one asked for, always by whole units of the
   first colour's, and that is how it was found: solid fills, and the first colours of
   light gradients, have no shift, and the last colours of 25 of 49 swatches do. Of
@@ -1776,3 +1779,69 @@ better, 7 the same and 2 worse (by 1,798 and 1,382 pixels, both in Any).
 
 Left, in the order of their pixels: layer-colour shadows, the rims of a rectangle that
 is all of its group (its field is a fifth of a pixel off), and shadows a unit off.
+The next section has them.
+
+## Rectangles, boxes and shadows' paints (2026-12-26)
+
+Read from Xcode 27.2's flattened images of documents of our own: 21 and 60 probes
+with one thing changed at a time (rectangles at hundredths of a pixel, two in a
+group, solid and gradient fills, swatches of gradients' stops), the older ones, and
+the sixty random icons above. Each rule was found by drawing the shapes with the
+alternatives and keeping the one that leaves Xcode's pixels exact.
+
+- **One cause made three random icons worse in the last round**: the way down of a
+  layer's automatic gradient takes three times the difference before it is rounded
+  to a half, not after (the formula above is corrected). The last colour was missed
+  by 16 to 22 of 65,535 in one channel, which the dither spreads over a tenth of the
+  pixels:
+
+  | Wrong pixels, Any | Before #683 | #683 | Now |
+  |---|---|---|---|
+  | 96208, icon 12 | 9,053 | 10,851 | 1,169 |
+  | 96208, icon 21 | 9,424 | 10,806 | 2,365 |
+  | 95861, icon 16 | 11,894 | 12,631 | 1,215 |
+
+- **A gradient's `objectBoundingBox`** is the box of the drawn points, control points
+  too, in pixels, taken back to the shape's own space; a stroke's is its outline's.
+  For an upright shape it is what it was; a turned one's gradient is longer.
+- **A gradient's stop out of Generic RGB's gamut** is clipped there with the
+  profiles' colorants in full (65,536ths; five decimals before) and what the way back
+  leaves a little below 0 is kept. Tintable sums the stop's linear light in halves, as
+  it does a plain colour's components.
+- **A layer-colour shadow's tile is painted in Display P3** from the start: a fill's
+  colour isn't taken through sRGB, and gradients are interpolated there.
+- **A filled layer is one shape under a rectangle.** The coverage of the layer's
+  shapes is merged in halves, multiplied once by that of the rectangle of its bounds,
+  and painted once. This was known of gradients on the canvas, each shape on its
+  own; it holds in the shadow's tile for a solid fill as well. A layer that is one
+  plain rectangle has no such mask, in either place.
+- **A plain rectangle alone in its group fills every pixel it touches in the
+  distance field's mask**, so its glow and rims start from whole pixels; so does the
+  lowest layer's in a group with individual lighting. It doesn't where its near
+  side plus its size, in single precision, comes to more than an epsilon of the
+  size past its far side: this parts all of 45 `<rect>`s and six paths, and
+  foretold four moved ones. In a layer of several shapes only rectangles whose sides
+  are all between pixels fill theirs, to the corners, where the ramp of others leaves
+  a corner's texel 0.84 full. A grid of 49 touching squares had a glow about each
+  crossing in ours: 1,296,390 wrong pixels in its three images, 2,598 now.
+- **In a group lit as one** each layer's shapes are taken through that layer's bounds in
+  the field's mask, but for the sides that are the group's own.
+- **A rounded corner's radius** is read where its curve first reaches the side; the
+  SVG reader may split the curve in two.
+
+Wrong pixels in 14,680,064 an appearance (the corpus) and 31,457,280 (each thirty):
+
+| | Any | Dark | Tintable |
+|---|---|---|---|
+| Corpus, before | 16,116 | 28,645 | 10,094 |
+| Corpus, after | 16,116 | 23,831 | 10,094 |
+| Seed 95861, before | 327,423 | 464,106 | 107,669 |
+| Seed 95861, after | 67,947 | 89,838 | 27,032 |
+| Seed 96208, before | 197,273 | 246,041 | 66,236 |
+| Seed 96208, after | 58,286 | 66,501 | 23,668 |
+
+Two images have more than before: icon 20 of seed 96208, by 3 pixels in Any and 4 in
+Tintable. Both seeds helped to find the rules, so neither is an untouched result.
+
+What is left lies along edges: of the corpus's pixels on flat ground 0.04% are
+wrong, of those on a strong edge about 1.2%.
