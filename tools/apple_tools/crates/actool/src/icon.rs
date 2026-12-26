@@ -1784,9 +1784,11 @@ impl Document {
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             let borrowed = if light { self.light_fill_with_alpha(ll.fill.as_ref())? } else { None };
             let own_fill = if light { Some(borrowed.as_ref().unwrap_or(&self.fill)) } else { ll.fill.as_ref() };
+            let all_filled = own_fill.is_some().then(|| crate::pathraster::all_filled(&image.data));
+            let svg = all_filled.as_deref().unwrap_or(&image.data);
             // the layer's polygons laid out by a map from the SVG's units
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool| -> Option<Vec<crate::pathraster::Polygon>> {
-                let mut layer = if own_fill.is_some() { crate::pathraster::svg_polygons_filled(&image.data, at) } else { crate::pathraster::svg_polygons(&image.data, at) }.ok()?;
+                let mut layer = crate::pathraster::svg_polygons(svg, at).ok()?;
                 if let Some(fill) = own_fill.map(|f| f.glass_stops(ink)) {
                     let (top, gradient, alphas) = fill;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
@@ -1820,7 +1822,7 @@ impl Document {
             }
             layers.push(layer);
             tiles.push(tile);
-            shapes.push(crate::pathraster::svg_shapes(&image.data, &at)?);
+            shapes.push(crate::pathraster::svg_shapes(svg, &at)?);
         }
         let polys: Vec<_> = layers.iter().flatten().cloned().collect();
         // a rectangle on whole pixels fills them to its corners in the field's mask, where others have the ramp's

@@ -733,17 +733,50 @@ pub fn grey_raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (u
 pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let (tree, marks) = parse(data)?;
     let mut out = Vec::new();
-    collect(tree.root(), &Reading { at, shapes: false, filled: false, marks }, &[], &mut out)?;
+    collect(tree.root(), &Reading { at, shapes: false, marks }, &[], &mut out)?;
     Ok(out)
 }
 
-/// The same for a layer drawn in a fill of its own: a stroked path without a fill is filled too (three probes: a white outline in Dark,
-/// where the layer takes the background's colour, comes out as a solid shape).
-pub fn svg_polygons_filled(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
-    let (tree, marks) = parse(data)?;
-    let mut out = Vec::new();
-    collect(tree.root(), &Reading { at, shapes: false, filled: true, marks }, &[], &mut out)?;
-    Ok(out)
+/// An SVG as a layer drawn in a fill of its own has it: every shape filled, a `fill="none"` one too, whether it is stroked or not
+/// painted at all (nine probes: a white outline in Dark, where the layer takes the background's colour, comes out as a solid shape).
+/// The colours mean nothing then.
+pub fn all_filled(data: &[u8]) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(data) else { return data.to_vec() };
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else { return data.to_vec() };
+    // each property of a style, in place
+    let styled = |style: &str| -> String {
+        let declaration = |d: &str| match d.split_once(':') {
+            Some((k, v)) if k.trim() == "fill" && v.trim() == "none" => format!("{k}:#000"),
+            _ => d.to_string(),
+        };
+        let block = |b: &str| b.split(';').map(declaration).collect::<Vec<_>>().join(";");
+        style.split_inclusive(['{', '}']).map(|part| match part.chars().last() {
+            Some(end @ ('{' | '}')) => format!("{}{end}", block(&part[..part.len() - 1])),
+            _ => block(part),
+        }).collect()
+    };
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    for n in doc.descendants() {
+        for a in n.attributes() {
+            match a.name() {
+                "fill" if a.value().trim() == "none" => edits.push((a.range_value(), "#000".into())),
+                "style" => edits.push((a.range_value(), styled(&text[a.range_value()]))),
+                _ => {}
+            }
+        }
+        if n.is_text() && n.parent().is_some_and(|p| p.tag_name().name() == "style") {
+            edits.push((n.range(), styled(&text[n.range()])));
+        }
+    }
+    let (mut out, mut end) = (String::with_capacity(text.len()), 0);
+    for (range, new) in edits {
+        out.push_str(&text[end..range.start]);
+        out.push_str(&new);
+        end = range.end;
+    }
+    out.push_str(&text[end..]);
+    out.into_bytes()
 }
 
 /// The shapes whose union the layer's distance field (its glow, rims and body edge) is measured from: every path filled, a
@@ -752,7 +785,7 @@ pub fn svg_polygons_filled(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> 
 pub fn svg_shapes(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let (tree, marks) = parse(data)?;
     let mut out = Vec::new();
-    collect(tree.root(), &Reading { at, shapes: true, filled: false, marks }, &[], &mut out)?;
+    collect(tree.root(), &Reading { at, shapes: true, marks }, &[], &mut out)?;
     Ok(out)
 }
 
@@ -989,8 +1022,6 @@ struct Reading<'a> {
     at: &'a dyn Fn(f64, f64) -> (f64, f64),
     /// Read for `svg_shapes`.
     shapes: bool,
-    /// A path without a fill is filled too, for a layer with a fill of its own.
-    filled: bool,
     marks: Marks,
 }
 
@@ -1221,13 +1252,10 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                         _ => map(q),
                     }
                 };
-                let own = |f: Polygon| Polygon { reach: upright.or(f.reach), ..f };
                 if let Some(fill) = p.fill() {
+                    let own = |f: Polygon| Polygon { reach: upright.or(f.reach), ..f };
                     let (colour, gradient) = paint(fill.paint(), &about(p.data(), mark.is_some()))?;
                     out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
-                } else if reading.filled {
-                    out.push(own(polygon(p.data(), false, filled())));
-                    out.retain(|p| !p.rings.is_empty());
                 }
                 if let Some(s) = p.stroke() {
                     let (colour, gradient) = paint(s.paint(), &about(&stroke_outline(p, s)?, false))?;
@@ -1564,12 +1592,21 @@ mod tests {
     }
 
     /// Rectangles on whole pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
-    /// A layer with a fill of its own fills its outlines too.
+    /// A layer with a fill of its own fills its outlines and the shapes that aren't painted.
     #[test]
-    fn outlines_in_a_filled_layer() {
-        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M4 4H30V30Z" fill="none" stroke="#fff"/></svg>"##.as_bytes();
-        assert_eq!(svg_polygons(svg, &|x, y| (x, y)).unwrap().len(), 1);
-        assert_eq!(svg_polygons_filled(svg, &|x, y| (x, y)).unwrap().len(), 2);
+    fn shapes_in_a_filled_layer() {
+        for (body, plain, filled) in [
+            (r##"<path d="M4 4H30V30Z" fill="none" stroke="#fff"/>"##, 1, 2),
+            (r##"<path d="M4 4H30V30Z" fill="none"/>"##, 0, 1),
+            (r##"<g fill="none"><path d="M4 4H30V30Z" stroke="#fff"/></g>"##, 1, 2),
+            (r##"<path d="M4 4H30V30Z" style="stroke:#fff; fill : none"/>"##, 1, 2),
+            (r##"<style>.a{fill:none;stroke:#fff}</style><path class="a" d="M4 4H30V30Z"/>"##, 1, 2),
+            (r##"<path d="M4 4H30V30Z" fill="#123456"/>"##, 1, 1),
+        ] {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"#).into_bytes();
+            let count = |svg: &[u8]| svg_polygons(svg, &|x, y| (x, y)).unwrap().len();
+            assert_eq!((count(&svg), count(&all_filled(&svg))), (plain, filled), "{body}");
+        }
     }
 
     #[test]
