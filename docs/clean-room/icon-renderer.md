@@ -2154,3 +2154,26 @@ the tile's colours aren't quite. Measured, and not enough:
   moves them by a tenth of a level at most.
 - No start of the 32x32 noise stands out: of all 1,024, with the fitted stops, Overcast's
   and NimbusDeviceUtility's best are different ones though their shapes are the same.
+
+### Forty more random icons, untouched (seed 92218)
+
+The rules were pushed (125044f9) before the seed was picked; Xcode compiled the icons once,
+they were compared once, and no rule has changed since.
+
+| Images | Before (#692): wrong pixels, exact | With these rules |
+|---|---|---|
+| 116, drawn with glass | 690,197, 99.433% | 681,581, 99.440% |
+| 3, drawn flat with a warning (every layer hidden) | 1,097,745, 65.104% | the same |
+| `U92218x19`, Tintable: grey in Xcode's catalog (below) | not comparable | not comparable |
+
+48 images are better, the others the same and none worse. The worst drawn with glass, none
+of which gives a warning: `U92218x38` in Dark (135,259) and `U92218x04` in Any and Dark
+(67,946 and 70,419). Not looked into.
+
+**Not done: a Tintable image Xcode stores as grey.** Its catalog has two renditions for
+`U92218x19`, of 8 and of 16 bits a component (pixel formats GA8 and GA16), for each device
+in place of one in colour, which is what this actool always writes. The comparison read
+the second's bytes as colours, and so has every pixel wrong; taken as the halves they are,
+1,479 pixels are more than a level off. 6 of 1,028 of our references are so. Each of 992
+stored in colour has pixels that aren't grey, 1,483 at the least, so an image that is grey
+throughout may be what makes it; ours of this icon has 26,312 that aren't.
