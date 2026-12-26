@@ -5,13 +5,16 @@ rendition the same, the flattened images' pixels aside, with
 --config=relax_actool_icon_composer; refused without it. And Visor's
 document strict with a Flattened folder (tools/icon_flattened.py's, here of
 made-up pixels): the same files and renditions, its pixels in them, and
-refused once the document changes.
+refused once the document changes. An image drawn flat, without glass, comes
+with a warning that names what kept it so, and is refused with
+--config=strict_actool_vector.
 
     python3 tests/actool_icon/actool_icon_test.py PATH/TO/actool
 """
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -89,6 +92,38 @@ def sidecar_checks(tool, strict, failures):
                 failures.append("%s: compiled strict with a Flattened folder of another version of the document" % case)
 
 
+# What is said of each case's images: those drawn flat and why; nothing of the others, drawn by the glass renderer.
+FLAT = {
+    "C-Visor": {},
+    "g-blur": {"any": "blur-material", "dark": "blur-material", "tintable": "blur-material"},
+    "l-hidden-spec": {"dark": "a hidden layer"},
+    "blend-multiply": {"any": "blend-mode", "dark": "blend-mode", "tintable": "blend-mode"},
+}
+
+
+def flat_checks(tool, relaxed, failures):
+    documents = {case: icon for case, icon, _, _ in cases()}
+    refusing = dict(relaxed, RULES_APPLECROSS_STRICT_ACTOOL_VECTOR="1")
+    for case, want in sorted(FLAT.items()):
+        with tempfile.TemporaryDirectory() as out:
+            _, log = compile_icon(tool, documents[case], [], "sim", out, relaxed)
+        said = {}
+        for line in log.splitlines():
+            found = re.search(r"warning: .*: the (\w+) image may differ from Xcode's: .* can't draw glass for (.*) yet", line)
+            if found:
+                said[found.group(1)] = found.group(2)
+        if set(said) != set(want) or any(want[a] not in said[a] for a in want):
+            failures.append("%s: said to be drawn flat: %s, not %s" % (case, said, want))
+        with tempfile.TemporaryDirectory() as out:
+            status, _ = compile_icon(tool, documents[case], [], "sim", out, refusing)
+        if (status != 0) != bool(want):
+            failures.append("%s: %s with strict_actool_vector" % (case, "refused" if status else "compiled"))
+    with tempfile.TemporaryDirectory() as out:
+        _, log = compile_icon(tool, documents["C-Visor"], [], "mac", out, relaxed)
+    if "the macOS images may differ" not in log:
+        failures.append("C-Visor mac: drawn flat without a warning")
+
+
 def main(argv):
     if len(argv) != 1:
         sys.exit(__doc__)
@@ -120,6 +155,7 @@ def main(argv):
             if status == 0:
                 failures.append("%s: compiled strict, where its rasters can't be Xcode's" % case)
     sidecar_checks(tool, strict, failures)
+    flat_checks(tool, relaxed, failures)
     for f in failures:
         print(f)
     print("%d of %d compiled as Xcode does" % (count - len([f for f in failures if "strict" not in f]), count))

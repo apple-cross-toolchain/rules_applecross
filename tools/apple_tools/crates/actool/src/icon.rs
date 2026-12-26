@@ -1765,6 +1765,39 @@ impl Document {
         }))
     }
 
+    /// The settings that keep an appearance from the glass renderer, as `render_glass` has them: what a warning names when its image
+    /// is drawn flat. None where something else does, a clipped shape, say.
+    pub fn unmeasured(&self, appearance: Appearance) -> Vec<&'static str> {
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        let mut found: Vec<&'static str> = Vec::new();
+        let mut say = |unsure: bool, what: &'static str| {
+            if unsure && !found.contains(&what) {
+                found.push(what);
+            }
+        };
+        match appearance {
+            Appearance::Light => say(self.fill.glass_stops(Ink::Srgb).is_none(), "the background's fill"),
+            Appearance::Dark => say(!matches!(self.dark_fill, Fill::SystemDark), "the background's fill"),
+            Appearance::Tinted => {}
+        }
+        for g in &self.groups {
+            let look = &g.looks[k];
+            say(look.opacity != 1.0, "a group's opacity");
+            say(look.blur != 0.0, "blur-material");
+            say(g.blend != 0, "a group's blend-mode");
+            for l in &g.layers {
+                let ll = &l.looks[k];
+                say(ll.hidden, "a hidden layer");
+                say(ll.opacity != 1.0, "a layer's opacity");
+                say(l.blend != 0, "a layer's blend-mode");
+                say(self.images.iter().any(|i| i.file == l.image && !i.svg), "a PNG layer");
+                say(ll.glass != g.layers[0].looks[k].glass, "glass on some of a group's layers only");
+                say(ll.fill.as_ref().is_some_and(|f| f.glass_stops(Ink::Srgb).is_none()), "a layer's fill");
+            }
+        }
+        found
+    }
+
     /// This actool's glass rendering of an appearance (relaxed): the
     /// document's groups of SVG layers as `glass` models Xcode's composite,
     /// one over another, their inputs derived from the layers' polygons
