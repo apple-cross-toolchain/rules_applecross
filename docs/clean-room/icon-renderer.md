@@ -301,9 +301,11 @@ only the parameters the draw receives and the images it produces.
 - Each stop then goes through the solid fill's chain (B lookup, P3 to sRGB
   matrix, A lookup) to the half values the draw reads.
 
-Every stop of 418 of the 426 colours comes out bit for bit. The eight others
+Every stop of 421 of the 426 colours comes out bit for bit. The five others
 differ in one channel by one table step, at a lookup index boundary or a
-component near zero, the same class as the solid chain's.
+component near zero, the same class as the solid chain's. (It was 418 until the
+curves took the profile's own numbers: see
+[The last level](#the-last-level-2026-12-25).)
 
 The gradient is vertical over the band Dark's system gradient uses (102.4
 to 921.6 of 1024 units). With u the position in the band, t = 1.4287 u
@@ -658,7 +660,7 @@ band's height 819.3 and the gradient's two constants as halves
 (1.4287109375 and 0.428466796875), Any's automatic gradient beside the glyph
 is exact at every pixel of 11 of 12 documents (columns 26 to 58, rows 300 to
 720). The twelfth, Storybook, is 95.9% exact: one channel of one stop is a
-table step low. Dark's system gradient and SVG gradients take the same mix.
+table step low (since right: see [The last level](#the-last-level-2026-12-25)). Dark's system gradient and SVG gradients take the same mix.
 
 **SVG gradient stops** are kept in exact linear light, rounded to half and
 encoded by the filter's own table.
@@ -1682,3 +1684,45 @@ blend and its tile, 5,063 with the two reads, and the rest with s in halves.
 
 Not established: what is left beside the coloured rectangles, which lies where a
 stage is close to a tie.
+
+## The last level (2026-12-25)
+
+An icon without `Flattened` has to be Xcode's at every pixel, so these are the
+causes of pixels one level off. The output's dither is known for every pixel
+(`output.rs`), so each pixel of Xcode's image bounds the value it was made from to
+one 255th; a thousand pixels of one value pin it to a unit or two of 65,535. The
+error's mean over a region says the same of a small shift: 257 (ours - Xcode's)
+averages to it, in those units.
+
+- **The profile's own curve.** An sRGB or Display P3 profile keeps its curve's
+  numbers as 16.16 fixed point, and a fill's colour goes through that curve
+  both ways, in single precision after. It puts Storybook's red stop, the one a table
+  step low before, on its step: 62,675 wrong pixels to 242. macOS's public
+  `CGColorCreateCopyByMatchingToColorSpace` rounds the same colour the same way.
+- **Dark's hairline is drawn before the colour filter**, as Any's over a dark fill
+  is, not in a pass after it. Of Playground's 4,711 wrong pixels in Dark, all but
+  297 were on the hairline, and none of the 92,000 pixels that only rims cross.
+- **What the filter gives is cut to 0 to 1.** Tintable's black is dithered about 0,
+  and the filter's matrix brings one channel's negative noise into the others.
+  Xcode's values at all 32 x 32 texels of noise, three channels each, are the
+  filter's cut to 0; the 195 of 3,072 that were a unit off are right.
+- **A layer's gradient multiplies its smoothstep out**, in halves:
+
+      d = H(b - a)
+      H(a + H(t H(H(3 d) - 2 d t)) t)
+
+  t is the way down as before. The rounding of 3 d leaves the last colour up to a
+  few units in the last place off the one asked for, always by whole units of the
+  first colour's, and that is how it was found: solid fills, and the first colours of
+  light gradients, have no shift, and the last colours of 25 of 49 swatches do. Of
+  forty orders this one alone is right at every value of four gradients of our own
+  (250,000 pixels, three channels); the next best misses 2,250.
+
+Wrong pixels of the corpus's 14 different icons, of 14,680,064 an appearance:
+
+| | Any | Dark | Tintable |
+|---|---|---|---|
+| Before | 83,325 | 121,223 | 22,581 |
+| After | 16,116 | 28,645 | 10,094 |
+
+No image has more than before.

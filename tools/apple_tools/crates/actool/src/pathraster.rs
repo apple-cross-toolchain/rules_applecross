@@ -1333,6 +1333,10 @@ mod tests {
         for (y, row) in rows {
             assert_eq!(at(false, y), row, "{y}");
         }
+        // the last colour, up to four units in the last place off the one asked for: a channel each of three gradients of our
+        // own, as Xcode's images pin it
+        let (top, bottom) = ([0.299560546875, 0.349853515625, 0.41943359375], [0.12548828125, 0.1612548828125, 0.2481689453125]);
+        assert_eq!(eased((0.0, 100.0), top, bottom, false).at(0.0, 90.0, 1.0).0, [0.125244140625, 0.1611328125, 0.248291015625]);
         // a light colour's keeps its top stop over the upper 30%
         assert_eq!((at(true, 380.0), at(true, 820.0)), (top, bottom));
     }

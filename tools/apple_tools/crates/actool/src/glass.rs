@@ -440,8 +440,8 @@ impl RimField {
 /// before the filter (iOS at 1024; macOS at its 832 texture).
 pub struct IosFields {
     pub rounds: [RimField; 3],
-    /// iOS: the hairline Xcode draws along the squircle edge over a dark fill (Any, in the pass after the rounds) and in Dark's
-    /// post pass: a white source with alpha 0.15 on the edge row, 0.0392 on the next, a ramp round the corners, blended at
+    /// iOS: the hairline Xcode draws along the squircle edge over a dark fill (Any) and in Dark, in the
+    /// pass after the rounds: a white source with alpha 0.15 on the edge row, 0.0392 on the next, a ramp round the corners, blended at
     /// weight 1 like a round (every straight-edge pixel of Visor's capture exact; 201 corner pixels of 329k a half ulp off).
     pub hairline: Option<RimField>,
     /// macOS: the rounds' weights K per size (0.5, 0.3, 0.06 at the 64 and 128 textures; 0.6, 0.4, 0.08 above): the first two
@@ -1004,7 +1004,8 @@ mod tests {
     /// colours where the gradient turns (white, sRGB green, a cream).
     #[test]
     fn automatic_gradient_stops_are_the_measured_ones() {
-        let cases: [([&str; 3], [f64; 3], [f64; 3], bool); 6] = [
+        let cases: [([&str; 3], [f64; 3], [f64; 3], bool); 7] = [
+            (["0.13000", "0.08000", "0.30000"], [0.31005859375, 0.2607421875, 0.47412109375], [0.13037109375, 0.0802001953125, 0.300537109375], false),
             (["0.50000", "0.50000", "0.50000"], [0.62646484375; 3], [0.50244140625; 3], false),
             (["0.20000", "0.40000", "0.60000"], [0.381591796875, 0.55322265625, 0.73681640625], [0.1990966796875, 0.400634765625, 0.6005859375], false),
             (["0.18039", "0.45098", "0.98039"], [0.3603515625, 0.59033203125, 1.0322265625], [0.1806640625, 0.450927734375, 0.98193359375], false),
