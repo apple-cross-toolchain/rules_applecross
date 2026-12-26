@@ -116,9 +116,9 @@ pub fn stop_colour(l: [f64; 3]) -> [f64; 3] {
     l.map(encoded_stop)
 }
 
-/// The grey Tintable draws a gradient's stop in: its relative luminance, encoded the same way.
+/// The grey Tintable draws a gradient's stop in: its linear light summed as `solid_grey` sums a plain colour, encoded the same way.
 pub fn stop_grey(l: [f64; 3]) -> [f64; 3] {
-    [encoded_stop(0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]); 3]
+    [encoded_stop(solid_grey(l)); 3]
 }
 
 /// The sRGB curve's inverse and the curve, odd about zero.

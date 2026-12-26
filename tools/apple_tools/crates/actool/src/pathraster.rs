@@ -330,7 +330,7 @@ pub fn extent<'a>(polys: impl Iterator<Item = &'a Polygon>) -> Option<(f64, f64,
 
 /// A gradient (pad spread), linear or radial: canvas to gradient space, the gradient vector there, and its stops (offset, sRGB
 /// colour).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Linear {
     /// The inverse of the gradient-space-to-canvas map, as (a, b, c, d, e, f): u = a x + c y + e, v = b x + d y + f.
     pub inverse: [f64; 6],
@@ -607,15 +607,23 @@ enum Store {
     Mask,
 }
 
-/// `raster`, each shape blended into an image of `store`.
+/// `raster`, each shape blended into an image of `store`. The shapes of a layer drawn through its bounds are first drawn over one
+/// another in halves, and their coverage is then taken through the rectangle and painted once.
 fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize), store: Store) -> Vec<f64> {
     let (ox, oy, w, hh) = rect;
     let mut out = vec![0.0f64; w * hh * 4];
-    for p in polys {
+    let one = |a: &Polygon, b: &Polygon| store != Store::Mask && a.within.is_some() && a.within == b.within && a.colour == b.colour && a.opacity == b.opacity && a.gradient == b.gradient;
+    for shapes in polys.chunk_by(one) {
+        let p = &shapes[0];
+        let merged = (shapes.len() > 1).then(|| {
+            let bare: Vec<_> = shapes.iter().map(|p| Polygon { opacity: 1.0, gradient: None, within: None, ..p.clone() }).collect();
+            draw(&bare, rect, dither, Store::Halves)
+        });
         let areas: Vec<_> = Some((&p.rings, p.even_odd))
             .into_iter()
             .filter(|_| p.primitive.is_none())
             .chain(p.clips.iter().map(|c| (&c.0, c.1)))
+            .filter(|_| merged.is_none())
             .map(|(rings, eo)| {
                 let points = p.points.filter(|_| std::ptr::eq(rings, &p.rings)).unwrap_or_else(|| extent_of(rings));
                 let edge = if small(points) { touched(rings, ox, oy, w, hh) } else { selected(rings, ox, oy, w, hh) };
@@ -625,14 +633,17 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         // the mask keeps analytic shapes and small paths in 8 bits
         let bytes = p.primitive.is_some() || small(p.points.unwrap_or_else(|| extent_of(&p.rings)));
         let c = p.colour.map(h);
-        let (bx, by, bw, bh) = bounds(std::slice::from_ref(p));
+        let (bx, by, bw, bh) = bounds(shapes);
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
         for y in y0..y1 {
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
-                let mut a: f64 = p.primitive.iter().chain(&p.within).map(|s| s.coverage(x, y, (ox, oy))).product();
+                let mut a: f64 = p.primitive.iter().filter(|_| merged.is_none()).chain(&p.within).map(|s| s.coverage(x, y, (ox, oy))).product();
+                if let Some(m) = &merged {
+                    a *= m[(y * w + x) * 4 + 3];
+                }
                 for (rings, eo, sel, signs) in &areas {
                     a *= if sel.contains(&(x, y)) {
                         rings.iter().zip(signs).filter(|(_, s)| **s != 0.0).map(|(r, s)| s * pixel_area(r, px, py)).sum::<f64>().clamp(0.0, 1.0)
