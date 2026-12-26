@@ -96,7 +96,7 @@ def sidecar_checks(tool, strict, failures):
 FLAT = {
     "C-Visor": {},
     "g-blur": {"any": "blur-material", "dark": "blur-material", "tintable": "blur-material"},
-    "l-hidden-spec": {"dark": "a hidden layer"},
+    "l-hidden-spec": {},
     "blend-multiply": {"any": "blend-mode", "dark": "blend-mode", "tintable": "blend-mode"},
 }
 

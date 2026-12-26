@@ -148,6 +148,8 @@ fn hashed_identifier(name: &str) -> u16 {
 }
 
 thread_local! {
+    /// The names `assign_identifiers` was last given.
+    static NAMES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The identifiers `assign_identifiers` gave names whose hashed
     /// identifier was taken.
     static REPLACED_IDENTIFIERS: std::cell::RefCell<std::collections::HashMap<String, u16>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -188,6 +190,14 @@ fn assign_identifiers(names: &[String]) {
         }
     }
     REPLACED_IDENTIFIERS.with(|m| *m.borrow_mut() = replaced);
+    NAMES.with(|n| *n.borrow_mut() = names.to_vec());
+}
+
+/// Gives identifiers anew to the names that have them and `more`.
+fn assign_more_identifiers(more: Vec<String>) {
+    let mut names = NAMES.with(|n| n.borrow().clone());
+    names.extend(more);
+    assign_identifiers(&names);
 }
 
 struct IconImage {
@@ -1310,6 +1320,13 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
         return Err(format!("{}: an Icon Composer document beside alternate icons is not supported by this actool", doc.display()));
     }
     let document = icon::read(doc, name, icon::Platform { mac })?;
+    // The document's names share the catalog's identifiers: given out again with them (seven probes: two images of one
+    // identifier, three, and an image with that of a group, a colour, or the document).
+    let names: Vec<String> = document.layered()?.facets.into_iter().map(|f| f.name).chain([name.to_string()]).collect();
+    assign_more_identifiers(names);
+    if images.facets.iter().any(|f| f.attrs.iter().any(|a| a.0 == car::ATTR_IDENTIFIER && a.1 != name_identifier(&f.name))) {
+        return Err(format!("{}: a name of the document sharing the identifier of one in a catalog is not supported by this actool", doc.display()));
+    }
     let layered = document.layered()?;
     let id = name_identifier(name);
     // For macOS, the document's smallest flattened images (2x, no

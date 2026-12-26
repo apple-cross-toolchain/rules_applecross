@@ -44,7 +44,7 @@
 #![allow(dead_code)]
 
 use crate::colour::to_half;
-use crate::glass::h;
+use crate::glass::{h, Ramp};
 use std::collections::{HashMap, HashSet};
 
 /// A filled path: its rings in canvas coordinates (pixels of the 1024 canvas), colour components in 0..1.
@@ -345,7 +345,7 @@ pub struct Linear {
     pub radius: Option<f64>,
     /// An icon's own gradient on a layer, eased with a smoothstep over the upper 70% of the way or, for a light colour (true),
     /// the lower.
-    pub eased: Option<bool>,
+    pub eased: Option<Ramp>,
 }
 
 impl Linear {
@@ -369,12 +369,20 @@ impl Linear {
             let a = h(self.alphas[i] * opacity);
             (self.stops[i].1.map(|c| h(h(c) * a)), a)
         };
-        if let Some(light) = self.eased {
+        if let Some(ramp) = self.eased {
             // the way down as the background's gradient has it, all halves; the smoothstep is multiplied out, a + t t (3 d - 2 d t)
             // in halves, fused where a product is added to, three times the difference taken before it is rounded: every value of four gradients of our own (250,000 pixels), in one of
             // forty orders. The last colour is so up to a few units in the last place off the one asked for
-            let t = h(h(t) * h(1.0 / 0.7) - if light { h(0.3 / 0.7) } else { 0.0 }).clamp(0.0, 1.0);
+            let t = match ramp {
+                Ramp::Automatic { light } => h(h(t) * h(1.0 / 0.7) - if light { h(0.3 / 0.7) } else { 0.0 }).clamp(0.0, 1.0),
+                Ramp::Even => h(t),
+            };
             let ((c0, a0), (c1, a1)) = (stop(0), stop(1));
+            // two colours end in the second itself, the automatic gradient in the sum below (probes turned to end inside
+            // their layer: one's 6,570 wrong pixels became 704 so, while three automatic ones' 1,851 would become 6,054)
+            if ramp == Ramp::Even && t >= 1.0 {
+                return (c1, a1);
+            }
             let mix = |a: f64, b: f64| {
                 let d = h(b - a);
                 h(a + h(t * h(h(3.0 * (b - a)) - 2.0 * d * t)) * t)
@@ -393,10 +401,12 @@ impl Linear {
     }
 }
 
-/// An automatic gradient down a layer's rows, `light` as its colour is: the layer's own, or what a light layer takes from the icon's
-/// in Dark.
-pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3], light: bool) -> Linear {
-    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], linear: vec![], alphas: vec![1.0; 2], radius: None, eased: Some(light) }
+/// A fill's gradient across a layer's `bounds`, from one place in them to another as `orientation` has them (0 to 1): the layer's
+/// own, or what a light layer takes from the icon's in Dark.
+pub fn eased(bounds: (f64, f64, f64, f64), orientation: [f32; 4], top: [f64; 3], bottom: [f64; 3], ramp: Ramp) -> Linear {
+    let at = |u: f32, v: f32| (bounds.0 + u as f64 * (bounds.2 - bounds.0), bounds.1 + v as f64 * (bounds.3 - bounds.1));
+    let [x0, y0, x1, y1] = orientation;
+    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: at(x0, y0), p2: at(x1, y1), stops: vec![(0.0, top), (1.0, bottom)], linear: vec![], alphas: vec![1.0; 2], radius: None, eased: Some(ramp) }
 }
 
 /// Bounds in single precision, which whole pixels are counted from: a circle about 395.71 of radius 204.71 starts at 191, not at
@@ -725,6 +735,48 @@ pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<
     let mut out = Vec::new();
     collect(tree.root(), &Reading { at, shapes: false, marks }, &[], &mut out)?;
     Ok(out)
+}
+
+/// An SVG as a layer drawn in a fill of its own has it: every shape filled, a `fill="none"` one too, whether it is stroked or not
+/// painted at all (nine probes: a white outline in Dark, where the layer takes the background's colour, comes out as a solid shape).
+/// The colours mean nothing then.
+pub fn all_filled(data: &[u8]) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(data) else { return data.to_vec() };
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else { return data.to_vec() };
+    // each property of a style, in place
+    let styled = |style: &str| -> String {
+        let declaration = |d: &str| match d.split_once(':') {
+            Some((k, v)) if k.trim() == "fill" && v.trim() == "none" => format!("{k}:#000"),
+            _ => d.to_string(),
+        };
+        let block = |b: &str| b.split(';').map(declaration).collect::<Vec<_>>().join(";");
+        style.split_inclusive(['{', '}']).map(|part| match part.chars().last() {
+            Some(end @ ('{' | '}')) => format!("{}{end}", block(&part[..part.len() - 1])),
+            _ => block(part),
+        }).collect()
+    };
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    for n in doc.descendants() {
+        for a in n.attributes() {
+            match a.name() {
+                "fill" if a.value().trim() == "none" => edits.push((a.range_value(), "#000".into())),
+                "style" => edits.push((a.range_value(), styled(&text[a.range_value()]))),
+                _ => {}
+            }
+        }
+        if n.is_text() && n.parent().is_some_and(|p| p.tag_name().name() == "style") {
+            edits.push((n.range(), styled(&text[n.range()])));
+        }
+    }
+    let (mut out, mut end) = (String::with_capacity(text.len()), 0);
+    for (range, new) in edits {
+        out.push_str(&text[end..range.start]);
+        out.push_str(&new);
+        end = range.end;
+    }
+    out.push_str(&text[end..]);
+    out.into_bytes()
 }
 
 /// The shapes whose union the layer's distance field (its glow, rims and body edge) is measured from: every path filled, a
@@ -1450,7 +1502,7 @@ mod tests {
     #[test]
     fn an_eased_gradient() {
         let (top, bottom) = ([1.0576171875, 0.634765625, 0.61376953125], [1.0, 0.493896484375, 0.47412109375]);
-        let at = |light, y: f64| eased((203.0, 820.93701171875), top, bottom, light).at(0.0, y + 0.5, 1.0).0;
+        let at = |light, y: f64| eased((0.0, 203.0, 1.0, 820.93701171875), [0.5, 0.0, 0.5, 1.0], top, bottom, Ramp::Automatic { light }).at(0.0, y + 0.5, 1.0).0;
         let rows = [
             (317.0, [1.0478515625, 0.6103515625, 0.58984375]),
             (391.0, [1.0341796875, 0.57763671875, 0.55712890625]),
@@ -1463,7 +1515,7 @@ mod tests {
         // the last colour, up to four units in the last place off the one asked for: a channel each of three gradients of our
         // own, as Xcode's images pin it
         let (first, last) = ([0.299560546875, 0.349853515625, 0.41943359375], [0.12548828125, 0.1612548828125, 0.2481689453125]);
-        assert_eq!(eased((0.0, 100.0), first, last, false).at(0.0, 90.0, 1.0).0, [0.125244140625, 0.1611328125, 0.248291015625]);
+        assert_eq!(eased((0.0, 0.0, 1.0, 100.0), [0.5, 0.0, 0.5, 1.0], first, last, Ramp::Automatic { light: false }).at(0.0, 90.0, 1.0).0, [0.125244140625, 0.1611328125, 0.248291015625]);
         // a light colour's keeps its top stop over the upper 30%
         assert_eq!((at(true, 380.0), at(true, 820.0)), (top, bottom));
     }
@@ -1540,6 +1592,23 @@ mod tests {
     }
 
     /// Rectangles on whole pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
+    /// A layer with a fill of its own fills its outlines and the shapes that aren't painted.
+    #[test]
+    fn shapes_in_a_filled_layer() {
+        for (body, plain, filled) in [
+            (r##"<path d="M4 4H30V30Z" fill="none" stroke="#fff"/>"##, 1, 2),
+            (r##"<path d="M4 4H30V30Z" fill="none"/>"##, 0, 1),
+            (r##"<g fill="none"><path d="M4 4H30V30Z" stroke="#fff"/></g>"##, 1, 2),
+            (r##"<path d="M4 4H30V30Z" style="stroke:#fff; fill : none"/>"##, 1, 2),
+            (r##"<style>.a{fill:none;stroke:#fff}</style><path class="a" d="M4 4H30V30Z"/>"##, 1, 2),
+            (r##"<path d="M4 4H30V30Z" fill="#123456"/>"##, 1, 1),
+        ] {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"#).into_bytes();
+            let count = |svg: &[u8]| svg_polygons(svg, &|x, y| (x, y)).unwrap().len();
+            assert_eq!((count(&svg), count(&all_filled(&svg))), (plain, filled), "{body}");
+        }
+    }
+
     #[test]
     fn rectangles_on_pixels() {
         let shapes = |body: &str| svg_shapes(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap();

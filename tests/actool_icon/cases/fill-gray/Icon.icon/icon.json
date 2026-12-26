@@ -1,0 +1,44 @@
+{
+ "groups": [
+  {
+   "name": "G",
+   "layers": [
+    {
+     "image-name": "l0.svg",
+     "name": "l0"
+    },
+    {
+     "image-name": "l1.svg",
+     "name": "l1"
+    }
+   ],
+   "shadow": {
+    "kind": "neutral",
+    "opacity": 0.5
+   },
+   "translucency": {
+    "enabled": false,
+    "value": 0.5
+   }
+  }
+ ],
+ "supported-platforms": {
+  "circles": [
+   "watchOS"
+  ],
+  "squares": "shared"
+ },
+ "fill-specializations": [
+  {
+   "value": {
+    "automatic-gradient": "gray:0.60000,1.00000"
+   }
+  },
+  {
+   "appearance": "dark",
+   "value": {
+    "automatic-gradient": "gray:0.60000,1.00000"
+   }
+  }
+ ]
+}

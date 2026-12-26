@@ -223,8 +223,12 @@ background's light fill (as it is, or with the alpha of its fill's first
 colour; a translucent `system-light` becomes a gradient from white to 0.961
 grey); a layer is left out only when every appearance hides it or makes it
 transparent without glass; and a layer's frame is its image's size times
-its group's and its own scale, about the canvas centre, its corner rounded
-down. Random documents made after the rules were written then caught what
+its group's and its own scale, about the canvas centre. Its left edge is at
+fma(-W / 2, S s, fma(S, t, 512 + G)) for a width W, the group's scale S and
+translation G and the layer's s and t, in doubles with each product fused
+into its sum; its corner is that rounded down, its size the rest of
+fma(W S, s, edge) rounded to even (3,840 corners and sizes of our own, half
+of them put on whole points). Random documents made after the rules were written then caught what
 the targeted ones missed, until a batch caught nothing: five batches, of 60,
 100, 100, 150 and 150 documents for iOS and macOS, with no difference left
 in the last two. With Visor's, Isomer's and rules_apple's documents, the
@@ -235,14 +239,13 @@ process id and time) and in the icon facet's part (220 or 245, at random);
 `tools/xcode_equivalence.py` allows exactly those, and, for a document, the
 flattened images' pixels. The flattened images (1024 px per appearance for
 iOS, 16 to 1024 px for macOS, the smallest packed together) are this actool's own.
-For iOS, a document of SVG layers over a solid or automatic-gradient fill, in
-one or more groups that are each all glass or all flat, is drawn by the glass
+For iOS, a document of SVG layers over any fill, in one or more groups that
+are each all glass or all flat, is drawn by the glass
 renderer (docs/clean-room/icon-renderer.md): Xcode's composite modelled draw
 by draw from the layers' polygons and made 8-bit by Xcode's own chain after
 the GPU (Display P3 and sRGB 16-bit conversions and the ordered dither, from
 measured tables); within one 8-bit level of Xcode's on 99% of Visor's pixels,
-byte-exact on most; the rest (PNG layers, opacity, blur, blend modes, two-colour
-fills, SVG masks and filters) and every
+byte-exact on most; the rest (PNG layers, opacity, blur, blend modes, SVG masks and filters) and every
 macOS size are rendered flat (the fill, then each group's layers back to
 front with a blurred, downward-offset shadow; no glass, specular or
 translucency), stored as Xcode stores its. An app built that way shows the
@@ -292,16 +295,36 @@ made by `update_expected.py` from two runs of Xcode each). CI runs it with
 the actool it builds.
 
 Refused, as not established:
-- a scaled layer larger than half the icon, from an image other than 1024
-  points at a scale not a multiple of 1/1024, with an edge exactly on a
-  whole point: Xcode puts some of those edges a point further out (in bands
-  of scale; 101 of 1,934 edges of a sweep of image sizes and scales), by a
-  rule not found;
 - a background or colour too near Xcode's threshold of light to tell which
   side it falls on;
-- colour-managed PNG layers, SVG CSS (`<style>`), `currentColor`, paints
-  with fallbacks or missing references, and keys Xcode's documents don't
-  have.
+- colour-managed PNG layers, images embedded in an SVG, style sheets with
+  comments or `@` rules, `currentColor`, paints with fallbacks or missing references, and keys
+  Xcode's documents don't have.
+
+Settings read from 184 more documents of our own (Xcode 27.2, 2026-12-26):
+- any setting can be given by appearance or idiom (`…-specializations`),
+  blend modes among them. A plain key beside its `-specializations` wins, for
+  every key; an earlier note here, that Xcode ignores blend modes by
+  appearance, came from documents that had both;
+- `color-space-for-untagged-svg-colors: display-p3` changes the SVGs'
+  recorded colour space and nothing else, the flattened images included;
+- of `features`, `specular-location` and `refractivity` change nothing by
+  themselves, and an unknown one is an error of Xcode's. A `specular` of
+  `inside` or `outside` and a group's `refractivity` are recorded in the
+  group's effects; the flattened image is the same;
+- a layer's fill `none` is no fill, and keeps a light layer from taking the
+  background's in dark, whichever appearance it is given for. A document's is
+  as `automatic`;
+- a group hidden in an appearance stays in its stack at opacity 0, its layers
+  without glass;
+- an SVG's size in per cent is a share of its view box;
+- a style sheet's rules for a class or an element count for what follows the
+  sheet, and an element's own attribute counts over them; a `<use>`'s
+  attributes replace its element's. The SVG standard has both the other way
+  round, so an element where they'd differ is refused, as are a sheet after
+  what it styles and other selectors;
+- names whose identifiers collide are given others by the catalogs' rule
+  (below).
 
 What the system draws from (an experiment on the iOS 27 simulator and a
 macOS 27 VM, with Assets.car files Xcode compiled from two different
