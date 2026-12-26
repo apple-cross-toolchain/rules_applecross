@@ -212,7 +212,8 @@ fn p3_encode(y: f64) -> f64 {
 
 /// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
 fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
-    let lin = doc_rgb.map(|s| srgb_decode(q3(s)));
+    // a component over 1 counts as 1 (1.05 thrice is drawn as white is)
+    let lin = doc_rgb.map(|s| srgb_decode(q3(s).min(1.0)));
     [0, 1, 2].map(|k| p3_encode(fdot(d::M1[k], lin)))
 }
 
@@ -502,6 +503,11 @@ impl RimParams {
         RimParams { width: 12.0 * u, start: 6.0 * u, decay: 0.8, light: 1.0, rim: 1.0 }
     }
 
+    /// iOS over a white fill in Any: 0.2 and 0.04, where they are 0.3 and 0.08.
+    pub fn over_white(canvas: usize) -> RimParams {
+        RimParams { light: 0.2 / 0.3, rim: 0.5, ..RimParams::standard(canvas) }
+    }
+
     /// The macOS canvases' values as captured (28, 52, 104, 208, 412, 824).
     pub fn mac(canvas: usize) -> RimParams {
         match canvas {
@@ -514,6 +520,9 @@ impl RimParams {
         }
     }
 }
+
+/// How much of its alpha the hairline has in black, over a white fill (0.12 of 0.15 on the edge's row).
+const WHITE_HAIRLINE: f64 = 0.8;
 
 /// How the canvas rims are drawn.
 #[derive(Clone)]
@@ -566,6 +575,8 @@ pub struct Glass<'a> {
     pub dark_takes_fill: bool,
     /// Any over a dark fill: Xcode adds a fourth canvas-rim round drawing Dark's hairline, before the filter.
     pub dark_fill: bool,
+    /// Any over a white fill: that round draws the hairline in black, at `WHITE_HAIRLINE`.
+    pub white_fill: bool,
     /// The canvas size S (the icon body) and the render target's size (S on iOS, S + 4..16 on macOS).
     pub canvas: usize,
     pub tex: usize,
@@ -885,6 +896,11 @@ impl Glass<'_> {
         }
         // the hairline comes before the filter in Dark too: Xcode's images are exact with it there, and off by one on half of the
         // hairline's pixels with it after
+        if let (true, CanvasRims::Fields(IosFields { hairline: Some(line), .. })) = (self.white_fill, &self.canvas_rims) {
+            if let Some(src) = line.at(x, y) {
+                c = c.map(|v| h(h(1.0 - h(src[3] * WHITE_HAIRLINE)) * v));
+            }
+        }
         if self.appearance == Appearance::Dark || self.dark_fill && self.appearance == Appearance::Any {
             match &self.canvas_rims {
                 CanvasRims::Fields(f) if f.hairline.is_some() => {
@@ -1105,6 +1121,7 @@ mod tests {
                 colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: false,
+                white_fill: false,
                 canvas: 1024,
                 tex: 1024,
                 layer: HalfImage { width: 600, height: 600, data: &layer },
@@ -1141,6 +1158,7 @@ mod tests {
             colour_shadow: None,
             dark_takes_fill: true,
             dark_fill: true,
+            white_fill: false,
             canvas: 1024,
             tex: 1024,
             layer: HalfImage { width: 616, height: 624, data: &layer },
@@ -1210,6 +1228,7 @@ mod tests {
                 colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: false,
+                white_fill: false,
                 canvas_rims: match &tables.fields {
                     Some(f) => CanvasRims::Fields(f),
                     None => CanvasRims::Tables(&tables.rims),

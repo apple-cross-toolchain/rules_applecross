@@ -175,6 +175,9 @@ const LIGHT: f64 = 0.85;
 /// gradient's colours) are light enough for a light layer to take their
 /// colour in dark (28 probes).
 const LIGHT_BACKGROUND: f64 = 0.2;
+/// A background lighter than this is white (81 icons of our own: a grey of 0.99 isn't, one of 0.991 is, nor is 1, 0.98, 1, at 0.9896, but
+/// 1, 1, 0.98 is, at 0.9909). The last digits leave 0.99 itself on its side.
+const WHITE: f64 = 0.99 + 1e-6;
 /// How close to a threshold a colour converted to Display P3 may come
 /// before this actool refuses to decide: its conversion may round apart
 /// from ColorSync's (the 40 probes near `LIGHT` all fell on the side this
@@ -278,6 +281,12 @@ impl Fill {
             Fill::SystemDark => Ok(false),
             _ => all_light(&self.stops()),
         }
+    }
+
+    /// Whether a background of one colour is white to the highlights over it, which are then weaker, and the icon's edge, which is then
+    /// dark: its lightness is over `WHITE`.
+    fn is_white(&self) -> bool {
+        matches!(self, Fill::Solid(c) | Fill::Automatic(c, _) if c.lightness() > WHITE)
     }
 
     /// Whether a background is light enough for light layers to take its
@@ -1798,6 +1807,7 @@ impl Document {
         // automatic gradient draws none however dark (Storybook, and Visor's document with its fill made automatic:
         // 97.1% exact without against 96.1% with); glass off and translucency disabled keep it (Visor's variants)
         let dark_fill = appearance == Appearance::Light && matches!(self.fill, Fill::Solid(_)) && !self.fill.is_light_background()?;
+        let white_fill = appearance == Appearance::Light && self.fill.is_white();
         let mut glass: Option<Glass> = None;
         for g in &groups {
             glass = Some(Glass {
@@ -1810,6 +1820,7 @@ impl Document {
                 shadow_opacity: g.shadow_opacity,
                 dark_takes_fill: false,
                 dark_fill,
+                white_fill,
                 canvas: size,
                 tex: size,
                 layer: HalfImage { width: g.width, height: g.height, data: &g.raster },
@@ -1822,7 +1833,7 @@ impl Document {
                 flat: g.flat,
                 specular: g.specular,
                 below: glass.take().map(Box::new),
-                rim: RimParams::standard(size),
+                rim: if white_fill { RimParams::over_white(size) } else { RimParams::standard(size) },
                 canvas_rims: CanvasRims::Fields(&fields),
             });
         }
@@ -1971,6 +1982,18 @@ mod tests {
         }
         for a in [Appearance::Dark, Appearance::Tinted] {
             assert!(document.render_glass(a).unwrap().is_some());
+        }
+    }
+
+    /// White backgrounds and those just not: the lightness is Display P3's, of the colour to three decimals.
+    #[test]
+    fn white_backgrounds() {
+        let white = |c: &str| Fill::Solid(color(&format!("extended-srgb:{c},1.00000")).unwrap()).is_white();
+        for c in ["1,1,0.98", "0.98,1,1", "1,0.985,1", "1,0.985,0.985", "0.985,0.985,1", "0.985,0.995,0.995", "0.989,0.991,0.991", "0.9905,0.9905,0.9905", "1.05,1.05,1.05"] {
+            assert!(white(c), "{c}");
+        }
+        for c in ["1,1,0.975", "1,0.98,1", "0.975,1,1", "1,0.98,0.98", "0.98,0.98,1", "0.993,0.985,0.993", "0.992,0.992,0.98", "0.99,0.99,0.99", "0.9902,0.9902,0.9902"] {
+            assert!(!white(c), "{c}");
         }
     }
 
