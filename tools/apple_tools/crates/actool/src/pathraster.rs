@@ -66,7 +66,7 @@ pub struct Polygon {
     /// The shape its coverage is computed from instead of its rings.
     pub primitive: Option<Primitive>,
     /// The rectangle a layer's own fill is drawn as, the polygon masking it: where one of its sides lies on the rectangle's, its
-    /// coverage is taken twice.
+    /// coverage is taken twice. A solid fill is drawn so in a shadow's tile.
     pub within: Option<Primitive>,
 }
 
@@ -246,11 +246,42 @@ impl Primitive {
 }
 
 impl Polygon {
+    /// Whether it is an upright rectangle with square corners, filled.
+    pub fn plain_rectangle(&self) -> bool {
+        matches!(&self.primitive, Some(Primitive { shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None, .. }) if *rx == 0.0 && *ry == 0.0)
+    }
+
+    /// Whether it is a plain rectangle whose sides are all between pixels.
+    pub fn on_pixels(&self) -> bool {
+        self.plain_rectangle() && self.clips.is_empty() && self.reach.map(pixels).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0))
+    }
+
+    /// The whole pixels a plain rectangle touches, which it fills in the distance field's mask when it is alone in its group: none where
+    /// its near side and its size, in single precision, come to more than an epsilon of the size past its far side (45 `<rect>`s
+    /// and six paths of our own, and four moved ones the rule was not found from).
+    pub fn filled_pixels(&self) -> Option<Primitive> {
+        use crate::glass::f;
+        let b = self.reach.filter(|_| self.plain_rectangle() && self.clips.is_empty())?;
+        let past = |near: f64, far: f64| f(f(near) + f(far - near)) - f(far) > f32::EPSILON as f64 * (far - near);
+        let (x0, y0, x1, y1) = pixels(b);
+        (!past(b.0, b.2) && !past(b.1, b.3)).then(|| Primitive::upright((x0.floor(), y0.floor(), x1.ceil(), y1.ceil())))
+    }
+
     /// Its paint made the grey Tintable draws it in.
     pub fn make_grey(&mut self) {
         match &mut self.gradient {
             Some(g) => g.make_grey(),
             None => self.colour = [crate::glass::solid_grey(self.colour); 3],
+        }
+    }
+
+    /// Its paint taken to Display P3, a gradient's stops: the way between them is theirs there.
+    pub fn make_p3(&mut self) {
+        self.colour = crate::glass::to_p3(self.colour);
+        if let Some(g) = &mut self.gradient {
+            for (stop, l) in g.stops.iter_mut().zip(&g.linear) {
+                stop.1 = crate::glass::stop_colour_p3(*l);
+            }
         }
     }
 
@@ -299,7 +330,7 @@ pub fn extent<'a>(polys: impl Iterator<Item = &'a Polygon>) -> Option<(f64, f64,
 
 /// A gradient (pad spread), linear or radial: canvas to gradient space, the gradient vector there, and its stops (offset, sRGB
 /// colour).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Linear {
     /// The inverse of the gradient-space-to-canvas map, as (a, b, c, d, e, f): u = a x + c y + e, v = b x + d y + f.
     pub inverse: [f64; 6],
@@ -340,13 +371,13 @@ impl Linear {
         };
         if let Some(light) = self.eased {
             // the way down as the background's gradient has it, all halves; the smoothstep is multiplied out, a + t t (3 d - 2 d t)
-            // in halves, fused where a product is added to: every value of four gradients of our own (250,000 pixels), in one of
+            // in halves, fused where a product is added to, three times the difference taken before it is rounded: every value of four gradients of our own (250,000 pixels), in one of
             // forty orders. The last colour is so up to a few units in the last place off the one asked for
             let t = h(h(t) * h(1.0 / 0.7) - if light { h(0.3 / 0.7) } else { 0.0 }).clamp(0.0, 1.0);
             let ((c0, a0), (c1, a1)) = (stop(0), stop(1));
             let mix = |a: f64, b: f64| {
                 let d = h(b - a);
-                h(a + h(t * h(h(3.0 * d) - 2.0 * d * t)) * t)
+                h(a + h(t * h(h(3.0 * (b - a)) - 2.0 * d * t)) * t)
             };
             return ([0, 1, 2].map(|j| mix(c0[j], c1[j])), mix(a0, a1));
         }
@@ -572,21 +603,27 @@ enum Store {
     Halves,
     /// 255ths.
     Bytes,
-    /// 255ths, the paints in Display P3.
-    P3,
     /// `mask`.
     Mask,
 }
 
-/// `raster`, each shape blended into an image of `store`.
+/// `raster`, each shape blended into an image of `store`. The shapes of a layer drawn through its bounds are first drawn over one
+/// another in halves, and their coverage is then taken through the rectangle and painted once.
 fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize), store: Store) -> Vec<f64> {
     let (ox, oy, w, hh) = rect;
     let mut out = vec![0.0f64; w * hh * 4];
-    for p in polys {
+    let one = |a: &Polygon, b: &Polygon| store != Store::Mask && a.within.is_some() && a.within == b.within && a.colour == b.colour && a.opacity == b.opacity && a.gradient == b.gradient;
+    for shapes in polys.chunk_by(one) {
+        let p = &shapes[0];
+        let merged = (shapes.len() > 1).then(|| {
+            let bare: Vec<_> = shapes.iter().map(|p| Polygon { opacity: 1.0, gradient: None, within: None, ..p.clone() }).collect();
+            draw(&bare, rect, dither, Store::Halves)
+        });
         let areas: Vec<_> = Some((&p.rings, p.even_odd))
             .into_iter()
             .filter(|_| p.primitive.is_none())
             .chain(p.clips.iter().map(|c| (&c.0, c.1)))
+            .filter(|_| merged.is_none())
             .map(|(rings, eo)| {
                 let points = p.points.filter(|_| std::ptr::eq(rings, &p.rings)).unwrap_or_else(|| extent_of(rings));
                 let edge = if small(points) { touched(rings, ox, oy, w, hh) } else { selected(rings, ox, oy, w, hh) };
@@ -595,16 +632,18 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
             .collect();
         // the mask keeps analytic shapes and small paths in 8 bits
         let bytes = p.primitive.is_some() || small(p.points.unwrap_or_else(|| extent_of(&p.rings)));
-        let own = |c: [f64; 3]| if store == Store::P3 { crate::glass::to_p3(c) } else { c };
-        let c = own(p.colour).map(h);
-        let (bx, by, bw, bh) = bounds(std::slice::from_ref(p));
+        let c = p.colour.map(h);
+        let (bx, by, bw, bh) = bounds(shapes);
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
         for y in y0..y1 {
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
-                let mut a: f64 = p.primitive.iter().chain(&p.within).map(|s| s.coverage(x, y, (ox, oy))).product();
+                let mut a: f64 = p.primitive.iter().filter(|_| merged.is_none()).chain(&p.within).map(|s| s.coverage(x, y, (ox, oy))).product();
+                if let Some(m) = &merged {
+                    a *= m[(y * w + x) * 4 + 3];
+                }
                 for (rings, eo, sel, signs) in &areas {
                     a *= if sel.contains(&(x, y)) {
                         rings.iter().zip(signs).filter(|(_, s)| **s != 0.0).map(|(r, s)| s * pixel_area(r, px, py)).sum::<f64>().clamp(0.0, 1.0)
@@ -634,7 +673,6 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                     Some(_) => {
                         let n = crate::glass::noise(x + dither.0, y + dither.1);
                         let c = [0, 1, 2].map(|j| crate::glass::dith(paint[j], n[j], opacity));
-                        let c = if store == Store::P3 && opacity > 0.0 { own(c.map(|v| v / opacity)).map(|v| v * opacity) } else { c };
                         c.map(|v| h(v * cover))
                     }
                 };
@@ -644,7 +682,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                 for k in 0..4 {
                     // over a half a clipped shape rounds what it leaves of the image before adding to it (Playground's light and creases)
                     let below = out[o + k] * under;
-                    out[o + k] = if matches!(store, Store::Bytes | Store::P3) || store == Store::Mask && bytes {
+                    out[o + k] = if store == Store::Bytes || store == Store::Mask && bytes {
                         h((h(src[k] + below) * 255.0).round() / 255.0)
                     } else {
                         h(src[k] + if p.clips.is_empty() { below } else { h(below) })
@@ -656,9 +694,9 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
     out
 }
 
-/// The shapes in an image of 8 bits, as a shadow's tile has them: its texels in 255ths, premultiplied, in Display P3 with `p3`.
-pub fn tile(polys: &[Polygon], rect: (i32, i32, usize, usize), p3: bool) -> Vec<[u8; 4]> {
-    let image = draw(polys, rect, (0, 0), if p3 { Store::P3 } else { Store::Bytes });
+/// The shapes in an image of 8 bits, as a shadow's tile has them: its texels in 255ths, premultiplied.
+pub fn tile(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<[u8; 4]> {
+    let image = draw(polys, rect, (0, 0), Store::Bytes);
     image.chunks_exact(4).map(|t| [0, 1, 2, 3].map(|k| (t[k] * 255.0).round() as u8)).collect()
 }
 
@@ -937,11 +975,13 @@ fn primitive(path: &usvg::tiny_skia_path::Path, rect: bool, map: &Map) -> Option
     let b = path.bounds();
     let (left, top, w, h) = (b.left() as f64, b.top() as f64, b.width() as f64, b.height() as f64);
     let start = path.segments().next();
+    let reaches = b.right() - b.width() * 1e-4;
     let curve = path.segments().find_map(|s| match s {
-        QuadTo(_, p) | CubicTo(_, _, p) => Some(p),
+        QuadTo(_, p) | CubicTo(_, _, p) if p.x >= reaches => Some(p),
         _ => None,
     });
-    // a rounded rectangle starts where its top left corner ends, and its first curve is the top right one
+    // a rounded rectangle starts where its top left corner ends, and its top right one ends where its curves, one or more, first
+    // reach the right side
     let corner = match (rect, start, curve) {
         (false, ..) => None,
         (true, Some(MoveTo(a)), Some(p)) => Some((a.x as f64 - left, p.y as f64 - top)),
@@ -1148,13 +1188,21 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                     out.retain(|p| !p.rings.is_empty());
                     continue;
                 }
+                // a gradient's place, about the box of what it paints unless it is in user space
+                let about = |outline: &usvg::tiny_skia_path::Path, whole: bool| {
+                    let to = gradient_box(outline, whole, t);
+                    move |q: usvg::tiny_skia_path::Point, id: &str| match to {
+                        Some(to) if !reading.marks.placed.contains(id) => map(boxed(p, to, q)),
+                        _ => map(q),
+                    }
+                };
                 if let Some(fill) = p.fill() {
                     let own = |f: Polygon| Polygon { reach: upright.or(f.reach), ..f };
-                    let (colour, gradient) = paint(fill.paint(), &|q, id| if reading.marks.placed.contains(id) { map(q) } else { map(boxed(p, q)) })?;
+                    let (colour, gradient) = paint(fill.paint(), &about(p.data(), mark.is_some()))?;
                     out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
                 }
                 if let Some(s) = p.stroke() {
-                    let (colour, gradient) = paint(s.paint(), &|q, _| map(q))?;
+                    let (colour, gradient) = paint(s.paint(), &about(&stroke_outline(p, s)?, false))?;
                     out.push(Polygon { colour, gradient, opacity: s.opacity().get() as f64, ..stroke(s)? });
                 }
             }
@@ -1177,13 +1225,25 @@ fn stroke_outline(p: &usvg::Path, stroke: &usvg::Stroke) -> Result<usvg::tiny_sk
 /// A gradient's units, its transform applied, to the canvas, its id given.
 type Placed<'a> = dyn Fn(usvg::tiny_skia_path::Point, &str) -> (f64, f64) + 'a;
 
-/// A point of a filled path's gradient as usvg has it, about the path, moved to be about the box Xcode takes: that of the path's
-/// points, its curves' control points too (a curve that reaches 237 to 679 between control points at 163 and 753 is painted
-/// from 163 to 753; CoreGraphics' own box of a path, as `svgfills` found).
-fn boxed(p: &usvg::Path, q: usvg::tiny_skia_path::Point) -> usvg::tiny_skia_path::Point {
-    let (drawn, all) = (p.bounding_box(), p.data().bounds());
-    let along = |v: f32, a: f32, l: f32, b: f32, m: f32| if l > 0.0 { b + (v - a) / l * m } else { v };
-    usvg::tiny_skia_path::Point::from_xy(along(q.x, drawn.x(), drawn.width(), all.x(), all.width()), along(q.y, drawn.y(), drawn.height(), all.y(), all.height()))
+/// The box a shape's gradient is about where Xcode takes it, `outline` its path, or its stroke's: that of the points of the path
+/// drawn, its curves' control points too, taken back (a curve that reaches 237 to 679 between control points at 163 and 753 is
+/// painted from 163 to 753; one turned by 30 degrees over the wider box of the turned one; the rule `svgfills` has from
+/// CoreGraphics' drawing). A circle's, an ellipse's and a rectangle's are the points of their own box.
+fn gradient_box(outline: &usvg::tiny_skia_path::Path, whole: bool, t: usvg::Transform) -> Option<Box4> {
+    let corners = |b: Box4| vec![(b.0, b.1), (b.2, b.1), (b.0, b.3), (b.2, b.3)];
+    let points: Vec<_> = outline.points().iter().map(|p| (p.x as f64, p.y as f64)).collect();
+    let points = if whole { corners(extent_of(&[points])) } else { points };
+    let (a, b, c, d) = (t.sx as f64, t.ky as f64, t.kx as f64, t.sy as f64);
+    let det = a * d - b * c;
+    let drawn = extent_of(&[points.iter().map(|(x, y)| (a * x + c * y, b * x + d * y)).collect()]);
+    (det != 0.0).then(|| extent_of(&[corners(drawn).iter().map(|(x, y)| ((d * x - c * y) / det, (a * y - b * x) / det)).collect()]))
+}
+
+/// A point of a gradient as usvg has it, about the path, moved to be about this box.
+fn boxed(p: &usvg::Path, to: Box4, q: usvg::tiny_skia_path::Point) -> usvg::tiny_skia_path::Point {
+    let drawn = p.bounding_box();
+    let along = |v: f32, a: f32, l: f32, b: f64, e: f64| if l > 0.0 { (b + (v as f64 - a as f64) / l as f64 * (e - b)) as f32 } else { v };
+    usvg::tiny_skia_path::Point::from_xy(along(q.x, drawn.x(), drawn.width(), to.0, to.2), along(q.y, drawn.y(), drawn.height(), to.1, to.3))
 }
 
 type Paint = ([f64; 3], Option<Linear>);
@@ -1460,6 +1520,73 @@ mod tests {
         assert_eq!([pixels((190.99999999999997, 0.0, 9.0, 9.0)).0, pixels((223.99997874554992, 0.0, 9.0, 9.0)).0.floor()], [191.0, 223.0]);
         let circle = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><circle cx="574.87" cy="395.71" r="204.71"/></svg>"##;
         assert_eq!(bounds(&svg_polygons(circle.as_bytes(), &|x, y| (x, y)).unwrap()).1, 191);
+    }
+
+    /// Which rectangles fill the pixels they touch when alone in a group: of the first six `<rect>`s the last three, whose near side and
+    /// size come past the far side, don't; a path of the fourth's sides does, and a rounded one doesn't.
+    #[test]
+    fn lone_rectangles() {
+        let filled = |body: &str| svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap()[0].filled_pixels();
+        let rect = |b: [&str; 4], rest: &str| filled(&format!(r##"<rect x="{}" y="{}" width="{}" height="{}"{rest}/>"##, b[0], b[1], b[2], b[3]));
+        assert_eq!(rect(["200.25", "300.25", "500", "300"], ""), Some(Primitive::upright((200.0, 300.0, 701.0, 601.0))));
+        let all = [["653.76", "324.31", "158.42", "402.08"], ["452.23", "180.85", "258.91", "651.34"], ["299.85", "318.79", "486.18", "547.54"], ["200.4", "300.6", "500.2", "300.2"], ["408.87", "142.33", "322.01", "251.82"], ["382.92", "448.35", "463.76", "396.53"]];
+        assert_eq!(all.map(|b| rect(b, "").is_some()), [true, true, true, false, false, false]);
+        assert!(filled(r##"<path d="M200.4 300.6H700.6V600.8H200.4Z"/>"##).is_some());
+        assert!(rect(all[0], r##" rx="9""##).is_none());
+    }
+
+    /// Rectangles between pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
+    #[test]
+    fn rectangles_on_pixels() {
+        let shapes = |body: &str| svg_shapes(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap();
+        let four = r##"<rect x="4" y="4" width="8" height="8"/><path d="M12 4H20V12H12Z"/><rect x="4" y="12" width="8" height="8"/><rect x="12" y="12" width="8" height="8"/>"##;
+        let mut polys = shapes(four);
+        let middle = |polys: &[Polygon]| mask(polys, (-1, -1, 42, 42))[13 * 42 + 13];
+        assert!(polys.iter().all(Polygon::on_pixels) && middle(&polys) < 1.0);
+        polys.iter_mut().for_each(|p| p.primitive = None);
+        assert_eq!(middle(&polys), 1.0);
+        assert!(!shapes(r##"<rect x="4" y="4" width="8.5" height="8"/><rect x="4" y="20" width="8" height="8" rx="2"/>"##).iter().any(Polygon::on_pixels));
+    }
+
+    /// The shapes of a filled layer are merged before they are taken through its bounds, once.
+    #[test]
+    fn merged_fills() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect x="4" y="4" width="16.5" height="20"/><rect x="8" y="4" width="12.5" height="20"/></svg>"##;
+        let mut polys = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap();
+        polys.iter_mut().for_each(|p| p.within = Some(Primitive::upright((4.0, 4.0, 20.5, 24.0))));
+        let alpha = |polys: &[Polygon]| draw(polys, (0, 0, 40, 40), (0, 0), Store::Halves)[(10 * 40 + 20) * 4 + 3];
+        // each covers half the texel, and so do the bounds
+        assert_eq!(alpha(&polys), 0.375);
+        polys[1].colour = [1.0; 3];
+        assert_eq!(alpha(&polys), 0.4375);
+    }
+
+    /// A rounded corner's radii, whether usvg makes one curve of it or two.
+    #[test]
+    fn rounded_corners() {
+        for (w, h, r) in [(147.16, 386.33, 64.95), (508.12, 294.03, 21.52), (631.65, 130.33, 31.94), (60.0, 60.0, 30.0)] {
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect x="254.52" y="267.82" width="{w}" height="{h}" rx="{r}"/></svg>"##);
+            let Some(Primitive { shape: Shape::Box { corner: Some((x, y)), .. }, .. }) = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap()[0].primitive.clone() else { panic!("{r}") };
+            assert!((x - r).abs() < 1e-3 && (y - r).abs() < 1e-3, "{r}: {x} {y}");
+        }
+    }
+
+    /// Two gradients' ends: one about a turned path is about the box of the turned points, a stroke's about its outline's.
+    #[test]
+    fn turned_gradient_boxes() {
+        let gradient = r##"<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#000"/><stop offset="1" stop-color="#FFF"/></linearGradient></defs>"##;
+        let ends = |body: &str| {
+            let polys = svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">{gradient}{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap();
+            let g = polys[0].gradient.clone().unwrap();
+            // the shares of the way down at two points
+            [(32.0, 32.0), (32.0, 42.0)].map(|(x, y)| (g.inverse[1] * x + g.inverse[3] * y + g.inverse[5] - g.p1.1) / (g.p2.1 - g.p1.1))
+        };
+        // a diamond, the square of a turned square: its box taken back from the pixels is twice as wide
+        let [a, b] = ends(r##"<path d="M22 22H42V42H22Z" transform="rotate(45 32 32)" fill="url(#g)"/>"##);
+        assert!((a - 0.5).abs() < 1e-4 && (b - a - 10.0 * 0.5f64.sqrt() / 40.0).abs() < 1e-4, "{a} {b}");
+        let [a, b] = ends(r##"<path d="M12 22H42V42H12Z" fill="none" stroke="url(#g)" stroke-width="4"/>"##);
+        // 24 high, not 20
+        assert!((a - 0.5).abs() < 1e-4 && (b - a - 10.0 / 24.0).abs() < 1e-4, "{a} {b}");
     }
 
     /// A hole takes its area from the outline's edge pixels, whichever way it is drawn under the even-odd rule; a ring inside
@@ -1764,7 +1891,10 @@ mod tests {
     fn tiles() {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><path fill="#f00" d="M0 0H8V8H0Z"/></svg>"##;
         let red = svg_polygons(svg, &|x, y| (x, y)).unwrap();
-        assert_eq!([true, false].map(|p3| tile(&red, (0, 0, 8, 8), p3)[4 * 8 + 4]), [[234, 51, 35, 255], [255, 0, 0, 255]]);
+        let own = tile(&red, (0, 0, 8, 8))[4 * 8 + 4];
+        let mut red = red;
+        red.iter_mut().for_each(Polygon::make_p3);
+        assert_eq!([tile(&red, (0, 0, 8, 8))[4 * 8 + 4], own], [[234, 51, 35, 255], [255, 0, 0, 255]]);
     }
 
     /// A lone point, closed or not, has no line, and so no ends for a later part of the path to take.

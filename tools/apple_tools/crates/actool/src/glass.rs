@@ -107,7 +107,7 @@ pub fn solid_grey(c: [f64; 3]) -> f64 {
 
 /// A linear-light component as the gradients' stops are encoded: rounded to a half, then the filter's own table.
 fn encoded_stop(l: f64) -> f64 {
-    look(&d::FILTER_A, clamp01(h(l)))
+    look(&d::FILTER_A, h(l))
 }
 
 /// The colour a gradient's stop is drawn in, from its linear light (`gradient_stop`). Fitted to 49 swatches: 110 of 114 middling
@@ -116,9 +116,9 @@ pub fn stop_colour(l: [f64; 3]) -> [f64; 3] {
     l.map(encoded_stop)
 }
 
-/// The grey Tintable draws a gradient's stop in: its relative luminance, encoded the same way.
+/// The grey Tintable draws a gradient's stop in: its linear light summed as `solid_grey` sums a plain colour, encoded the same way.
 pub fn stop_grey(l: [f64; 3]) -> [f64; 3] {
-    [encoded_stop(0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]); 3]
+    [encoded_stop(solid_grey(l)); 3]
 }
 
 /// The sRGB curve's inverse and the curve, odd about zero.
@@ -153,18 +153,19 @@ pub fn automatic_greys(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
 }
 
 /// An SVG gradient's stop colour in linear light, as Xcode draws it: clipped to the gamut of the Generic RGB colour space (pure red becomes
-/// 255, 38, 0). The matrix is the published profile's colorants, sRGB's inverse to linear Generic RGB; 49 swatches within
-/// 0.7 of a level.
+/// 255, 38, 0). The matrix is the published profile's colorants, sRGB's inverse to linear Generic RGB; of 109
+/// swatches all but a few within a fifth of a level. Five decimals of them leave pure blue's red half a level low.
 pub fn gradient_stop(c: [f64; 3]) -> [f64; 3] {
-    const SRGB: [[f64; 3]; 3] = [[0.43607, 0.38515, 0.14307], [0.22249, 0.71687, 0.06061], [0.01392, 0.09708, 0.71410]];
-    const GENERIC: [[f64; 3]; 3] = [[0.45427, 0.35332, 0.15662], [0.24190, 0.67358, 0.08452], [0.01489, 0.09062, 0.71953]];
+    // the two profiles' colorants, in their 65536ths
+    const SRGB: [[f64; 3]; 3] = [[28578.0, 25241.0, 9376.0], [14581.0, 46981.0, 3972.0], [912.0, 6362.0, 46799.0]];
+    const GENERIC: [[f64; 3]; 3] = [[29773.0, 23157.0, 10266.0], [15854.0, 44147.0, 5535.0], [976.0, 5940.0, 47158.0]];
     let c = c.map(linear);
     let g = apply(&inverse(&GENERIC), apply(&SRGB, c));
     // the two whites differ in the fifth decimal
-    if g.iter().all(|v| (-1e-3..=1.001).contains(v)) {
+    if g.iter().all(|v| (-1e-4..=1.0001).contains(v)) {
         return c;
     }
-    apply(&inverse(&SRGB), apply(&GENERIC, g.map(clamp01))).map(clamp01)
+    apply(&inverse(&SRGB), apply(&GENERIC, g.map(clamp01)))
 }
 
 fn inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
@@ -234,6 +235,20 @@ pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
 /// colour itself goes through the solid fill's chain.
 pub fn automatic_stops(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
     automatic(doc_p3(doc_rgb), p3_stop)
+}
+
+/// `stop` and `automatic_stops` in Display P3, as a layer-colour shadow's image is painted: the colours those start from, not taken to
+/// sRGB and back.
+pub fn stop_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
+    doc_p3(doc_rgb).map(clamp01)
+}
+pub fn automatic_stops_p3(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
+    automatic(doc_p3(doc_rgb), |c| c.map(clamp01))
+}
+
+/// An SVG gradient's stop in Display P3, from its linear light (`gradient_stop`).
+pub fn stop_colour_p3(l: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|k| p3_encode(clamp01(fdot(d::M1[k], l))))
 }
 
 /// `automatic_stops` of a colour in encoded Display P3, each stop made by `stop`.
