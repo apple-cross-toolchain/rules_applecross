@@ -1908,3 +1908,29 @@ once, they were compared once, and no rule has changed since.
 Tintable. Half of what is left is in three images whose causes aren't known:
 `U88903x18` in Any (174,852) and `U88903x24` in Any and Dark (45,004 and 44,764). The
 middle image has some 1,650 wrong pixels.
+
+## Backgrounds and layer fills of every kind (2026-12-26)
+
+Read from Xcode 27.2's flattened images of 96 documents of our own: backgrounds and
+layer fills in sRGB, Display P3 and grey, of one colour and of two, straight and
+turned, opaque and translucent, each given to Any and Dark (a layer's to Tintable too).
+
+- **A background's direction isn't drawn.** Nine orientations of one gradient, turned,
+  upside down and ending inside the icon, gave the same flattened image, as did three of
+  an automatic gradient. (The layers' data keeps the orientation, and the system draws
+  from that.)
+- **Two colours run evenly** from the icon's top to its bottom, with the clamp and the
+  smoothstep the automatic gradient has, but without its 70%: that stretch belongs to
+  the automatic gradient alone.
+- **Dark draws a background of its own the way Any draws its**, with Any's rules for the
+  hairline over a dark one and for highlights over a white one. A gradient counts as
+  white if either colour does.
+- **A background's alpha isn't drawn**: one at half is drawn as the opaque colour.
+- **A Display P3 colour is taken as it is**, its components to three decimals and at most
+  1; a grey is the sRGB grey of the same number (0.6 is 153).
+- **A layer's own fill does follow its orientation**, within the layer's bounds. Its
+  alpha goes to the shape, a gradient's to each colour. Past its end a gradient of two
+  colours is the second colour itself, where the automatic gradient's sum comes out a few
+  units in the last place off: a layer turned to end inside its bounds had 6,570 wrong
+  pixels with the sum and has 704 with the colour, three automatic ones 1,851 with the
+  sum and 6,054 with the colour.

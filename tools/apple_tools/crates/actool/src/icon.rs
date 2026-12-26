@@ -1912,14 +1912,6 @@ impl Document {
                 found.push(what);
             }
         };
-        let background = match appearance {
-            Appearance::Light => Some(&self.fill),
-            Appearance::Dark => Some(&self.dark_fill).filter(|f| !matches!(f, Fill::SystemDark)),
-            Appearance::Tinted => None,
-        };
-        if let Some(f) = background {
-            say(f.stops().iter().any(|c| c.alpha() != 1.0), "a translucent background");
-        }
         say(!self.groups.iter().any(|g| g.shown(appearance)), "a background without layers");
         for g in self.groups.iter().filter(|g| g.shown(appearance)) {
             let look = &g.looks[k];
@@ -1943,9 +1935,8 @@ impl Document {
     /// one over another, their inputs derived from the layers' polygons
     /// alone (`pathraster`, `derived`), its half values made 8-bit as
     /// Xcode's chain after the GPU does (`output`). None for a document
-    /// outside what the model covers (PNG layers, hidden or translucent
-    /// layers, a fill that is a gradient of its own, Display P3 or translucent,
-    /// a dark fill other than the system's, a group part glass and part
+    /// outside what the model covers (PNG layers, translucent layers and
+    /// groups, a background without layers, a group part glass and part
     /// flat, blur, blend modes, a clipped SVG on a glass layer, layers beyond
     /// the canvas), which keeps the flat rendering.
     pub fn render_glass(&self, appearance: Appearance) -> Result<Option<Rgba>, String> {
@@ -2108,6 +2099,62 @@ mod tests {
         assert!(light(r#"<rect width="9" height="9" fill="none"/>"#));
         assert!(!light(r#"<line x2="9" y2="9" stroke="white"/>"#));
         assert!(!light(r#"<defs><linearGradient id="g"><stop offset="0"/><stop offset="1" stop-color="white"/></linearGradient></defs><rect width="9" height="9" fill="url(#g)"/>"#));
+    }
+
+    /// Probes of Xcode's: which SVGs with a style sheet or a <use> it takes as light.
+    #[test]
+    fn light_svgs_with_styles_and_uses() {
+        let r = r#"width="9" height="9""#;
+        assert!(light(&format!(r#"<style>.a{{fill:#fff}}</style><rect class="a" {r}/>"#)));
+        assert!(light(&format!(r#"<style>rect{{fill:#fff}}</style><rect {r}/>"#)));
+        assert!(!light(&format!(r#"<style>.a{{fill:#fff}}</style><rect {r}/>"#)));
+        // where Xcode and the SVG standard differ, or what isn't established, is refused
+        for svg in [
+            format!(r#"<rect class="a" {r}/><style>.a{{fill:#fff}}</style>"#),
+            format!(r#"<style>.a{{fill:#fff}}</style><rect class="a" {r} fill="black"/>"#),
+            format!(r##"<style>#a{{fill:#fff}}</style><rect id="a" {r}/>"##),
+            format!(r##"<defs><rect id="a" {r} fill="black"/></defs><use href="#a" fill="white"/>"##),
+        ] {
+            assert!(svg_is_light(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">{svg}</svg>"#).as_bytes()).is_err(), "{svg}");
+        }
+        assert!(light(&format!(r##"<defs><rect id="a" {r}/></defs><use href="#a" fill="white"/>"##)));
+    }
+
+    fn object(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    /// Settings by appearance; a plain key beside them wins (probes of every key).
+    #[test]
+    fn specializations() {
+        let ios = Platform { mac: false };
+        let specs = serde_json::json!([{"value": "normal"}, {"appearance": "dark", "value": "multiply"}]);
+        let blends = |o: &Map<String, Value>| Appearance::ALL.map(|a| blend_mode(o, a, ios).unwrap() != 0);
+        let by_appearance = blends(&object(serde_json::json!({"blend-mode-specializations": specs})));
+        assert_eq!(by_appearance, Appearance::ALL.map(|a| a == Appearance::Dark));
+        assert_eq!(blends(&object(serde_json::json!({"blend-mode": "normal", "blend-mode-specializations": specs}))), [false; 3]);
+        assert_eq!(blends(&object(serde_json::json!({"blend-mode": "multiply"}))), [true; 3]);
+        assert!(blend_mode(&object(serde_json::json!({"blend-mode": "no such"})), Appearance::Light, ios).is_err());
+        // "none" is no fill, yet one of the layer's own
+        let look = layer_look(&object(serde_json::json!({"fill": "none"})), Appearance::Dark, ios).unwrap();
+        assert!(look.fill.is_none() && look.fill_for_appearance);
+    }
+
+    #[test]
+    fn svg_lengths() {
+        assert_eq!(svg_length("50%", Some(300.0)).unwrap(), 150.0);
+        assert_eq!(svg_length("24px", Some(300.0)).unwrap(), 24.0);
+        assert!(svg_length("50%", None).is_err());
+    }
+
+    /// One white colour of two makes a background white; a grey is sRGB's of its number.
+    #[test]
+    fn two_colour_backgrounds() {
+        let f = |v: Value| fill(&v).unwrap().unwrap();
+        assert!(f(serde_json::json!({"linear-gradient": ["display-p3:1,1,1,1", "display-p3:0.8,0.86,0.95,1"]})).is_white());
+        assert!(f(serde_json::json!({"linear-gradient": ["display-p3:0.8,0.86,0.95,1", "display-p3:1,1,1,1"]})).is_white());
+        assert!(!f(serde_json::json!({"linear-gradient": ["srgb:0.2,0.45,0.8,1", "srgb:0.85,0.3,0.15,1"]})).is_white());
+        assert_eq!(f(serde_json::json!({"solid": "gray:0.6,1"})).glass_stops(Ink::Srgb).0, f(serde_json::json!({"solid": "srgb:0.6,0.6,0.6,1"})).glass_stops(Ink::Srgb).0);
     }
 
     #[test]

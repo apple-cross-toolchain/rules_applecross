@@ -378,6 +378,11 @@ impl Linear {
                 Ramp::Even => h(t),
             };
             let ((c0, a0), (c1, a1)) = (stop(0), stop(1));
+            // two colours end in the second itself, the automatic gradient in the sum below (probes turned to end inside
+            // their layer: one's 6,570 wrong pixels became 704 so, while three automatic ones' 1,851 would become 6,054)
+            if ramp == Ramp::Even && t >= 1.0 {
+                return (c1, a1);
+            }
             let mix = |a: f64, b: f64| {
                 let d = h(b - a);
                 h(a + h(t * h(h(3.0 * (b - a)) - 2.0 * d * t)) * t)
