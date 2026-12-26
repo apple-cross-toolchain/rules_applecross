@@ -134,20 +134,22 @@ fn apply(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
 }
 
-/// The Rec. 709 luma of encoded components.
-fn luma(c: [f64; 3]) -> f64 {
-    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+/// The grey Tintable draws a Display P3 colour of a layer's own fill in: `solid_grey` of its components, where an SVG's colour takes
+/// its sRGB ones, through the fill's chain, whose tables cut it to a step of a level or so.
+fn p3_grey(p3: [f64; 3]) -> [f64; 3] {
+    p3_stop([solid_grey(p3); 3])
 }
 
-/// The grey Tintable draws a layer's own solid fill in: the luma of its Display P3 components, where an SVG's colour takes its
-/// sRGB ones, as a whole number of 255ths.
+/// The grey Tintable draws a layer's own solid fill in.
 pub fn fill_grey(doc_rgb: [&str; 3]) -> f64 {
-    (luma(doc_p3(doc_rgb)) * 255.0).round() / 255.0
+    p3_grey(doc_p3(doc_rgb))[0]
 }
 
-/// The two stops Tintable draws a layer's automatic gradient between: the gradient of the colour's grey.
+/// The two stops Tintable draws a layer's automatic gradient between: the greys of the colour's own two, which a saturated colour's
+/// clipping makes others than the gradient of its grey (30 icons of random colours: 41 of 42 layers' fills to a twentieth of a
+/// level, 12 of which that and a rounded luma left up to 3 levels off).
 pub fn automatic_greys(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
-    automatic([luma(doc_p3(doc_rgb)); 3])
+    automatic(doc_p3(doc_rgb), p3_grey)
 }
 
 /// An SVG gradient's stop colour in linear light, as Xcode draws it: clipped to the gamut of the Generic RGB colour space (pure red becomes
@@ -191,14 +193,19 @@ fn q3(s: &str) -> f64 {
     f(if neg { -v } else { v })
 }
 
-fn srgb_decode(v: f64) -> f64 {
-    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+/// The parametric curve of the sRGB and Display P3 ICC profiles, with its s15Fixed16 parameters: g, a, b, c and d.
+fn icc_curve() -> [f64; 5] {
+    [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045].map(|v: f64| (v * 65536.0).round() / 65536.0)
 }
 
-/// The Display P3 ICC parametric curve's encode with its s15Fixed16 parameters.
+fn srgb_decode(v: f64) -> f64 {
+    let [g, a, b, c, dd] = icc_curve();
+    if v < dd { v * c } else { (a * v + b).powf(g) }
+}
+
+/// The curve's encode.
 fn p3_encode(y: f64) -> f64 {
-    let s15 = |v: f64| (v * 65536.0).round() / 65536.0;
-    let (g, a, b, c, dd) = (s15(2.4), s15(1.0 / 1.055), s15(0.055 / 1.055), s15(1.0 / 12.92), s15(0.04045));
+    let [g, a, b, c, dd] = icc_curve();
     if y < c * dd { y / c } else { (y.powf(1.0 / g) - b) / a }
 }
 
@@ -226,19 +233,21 @@ pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
 /// 0.75); above 0.75 the colour itself is the top stop and the bottom one is that saturated colour times 0.9. The
 /// colour itself goes through the solid fill's chain.
 pub fn automatic_stops(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
-    automatic(doc_p3(doc_rgb))
+    automatic(doc_p3(doc_rgb), p3_stop)
 }
 
-/// `automatic_stops` of a colour in encoded Display P3.
-fn automatic(p: [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
-    let y = luma(p);
+/// `automatic_stops` of a colour in encoded Display P3, each stop made by `stop`.
+fn automatic(p: [f64; 3], stop: fn([f64; 3]) -> [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
+    // In single precision, which puts greys on a step of Y' (0.5, 0.75) at its lower side.
+    let p = p.map(f);
+    let y = f(f(f(f(0.2126) * p[0]) + f(f(0.7152) * p[1])) + f(f(0.0722) * p[2]));
     let s = p.map(|v| y + 1.2 * (v - y));
-    let base = p3_stop(p);
+    let base = stop(p);
     if y > 0.75 {
-        return (base, p3_stop(s.map(|v| clamp01(0.9 * v))), true);
+        return (base, stop(s.map(|v| clamp01(0.9 * v))), true);
     }
     let t = if y <= 0.25 { 0.2 } else if y <= 0.5 { 0.25 } else { 0.3 };
-    (p3_stop(s.map(|v| clamp01(v + t * (1.0 - v)))), base, false)
+    (stop(s.map(|v| clamp01(v + t * (1.0 - v)))), base, false)
 }
 
 /// A texture of RGBA16F texels.
@@ -433,8 +442,8 @@ impl RimField {
 /// before the filter (iOS at 1024; macOS at its 832 texture).
 pub struct IosFields {
     pub rounds: [RimField; 3],
-    /// iOS: the hairline Xcode draws along the squircle edge over a dark fill (Any, in the pass after the rounds) and in Dark's
-    /// post pass: a white source with alpha 0.15 on the edge row, 0.0392 on the next, a ramp round the corners, blended at
+    /// iOS: the hairline Xcode draws along the squircle edge over a dark fill (Any) and in Dark, in the
+    /// pass after the rounds: a white source with alpha 0.15 on the edge row, 0.0392 on the next, a ramp round the corners, blended at
     /// weight 1 like a round (every straight-edge pixel of Visor's capture exact; 201 corner pixels of 329k a half ulp off).
     pub hairline: Option<RimField>,
     /// macOS: the rounds' weights K per size (0.5, 0.3, 0.06 at the 64 and 128 textures; 0.6, 0.4, 0.08 above): the first two
@@ -540,7 +549,7 @@ pub struct Glass<'a> {
     pub shadow_opacity: f64,
     /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
     pub dark_takes_fill: bool,
-    /// Any over a dark fill: Xcode adds a fourth canvas-rim round drawing Dark's hairline in the pass, before the filter.
+    /// Any over a dark fill: Xcode adds a fourth canvas-rim round drawing Dark's hairline, before the filter.
     pub dark_fill: bool,
     /// The canvas size S (the icon body) and the render target's size (S on iOS, S + 4..16 on macOS).
     pub canvas: usize,
@@ -859,7 +868,9 @@ impl Glass<'_> {
             }
             CanvasRims::Ios => {}
         }
-        if self.dark_fill && self.appearance == Appearance::Any {
+        // the hairline comes before the filter in Dark too: Xcode's images are exact with it there, and off by one on half of the
+        // hairline's pixels with it after
+        if self.appearance == Appearance::Dark || self.dark_fill && self.appearance == Appearance::Any {
             match &self.canvas_rims {
                 CanvasRims::Fields(f) if f.hairline.is_some() => {
                     if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
@@ -881,29 +892,16 @@ impl Glass<'_> {
     /// The flattened canvas pixel: the composite through the colour filter (and, on iOS, the post-pass white rim).
     pub fn pixel(&self, x: usize, y: usize) -> Option<[f64; 3]> {
         let mut m = filter_any(self.composite(x, y)?);
-        match (&self.canvas_rims, self.appearance) {
-            (CanvasRims::Ios, Appearance::Any) => {
-                let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
-                if band > 0.0 {
-                    let al = 0.078 * band;
-                    m = m.map(|v| h(v + al * (1.0 - v)));
-                }
+        if let (CanvasRims::Ios, Appearance::Any) = (&self.canvas_rims, self.appearance) {
+            let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
+            if band > 0.0 {
+                let al = 0.078 * band;
+                m = m.map(|v| h(v + al * (1.0 - v)));
             }
-            (CanvasRims::Fields(f), Appearance::Dark) if f.hairline.is_some() => {
-                if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
-                    let one = h(1.0 - src[3]);
-                    m = [0, 1, 2].map(|j| h(one * m[j] + src[j]));
-                }
-            }
-            (CanvasRims::Ios | CanvasRims::Fields(_), Appearance::Dark) => {
-                let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
-                if al > 0.0 {
-                    m = m.map(|v| h(v + al * (1.0 - v)));
-                }
-            }
-            _ => {}
         }
-        Some(m)
+        // what the filter gives below 0 or above 1 is cut: with that, all 3,072 values of Tintable's dithered black (32x32 texels of
+        // noise, three channels) are Xcode's, each measured to a unit or two of 65,535 from its thousand places in the image
+        Some(m.map(clamp01))
     }
 }
 
@@ -934,6 +932,10 @@ mod tests {
         for (c, want) in [([255, 0, 0], 89.0), ([0, 255, 0], 210.0), ([0, 0, 255], 18.0), ([255, 255, 255], 255.0), ([214, 35, 123], 90.0)] {
             let doc = c.map(|v| format!("{:.5}", v as f64 / 255.0));
             assert_eq!((fill_grey([&doc[0], &doc[1], &doc[2]]) * 255.0).round(), want, "{c:?}");
+        }
+        // a luma of 220.1 and one of 210.4, which the chain's tables cut to a step above
+        for (doc, want) in [(["0.10920", "1.00000", "0.80081"], 221.0), (["0.07315", "1.00000", "0.00000"], 211.0), (["0.35232", "0.93599", "0.00206"], 202.0)] {
+            assert_eq!((fill_grey(doc) * 255.0).round(), want, "{doc:?}");
         }
         // solid SVG colours in Tintable: every one measured
         let greys = [
@@ -994,21 +996,25 @@ mod tests {
         assert_eq!(h(1.1), 1.099609375);
     }
 
-    /// The greys of two layers' automatic gradients, as Xcode's images show them to a twentieth of a level: the grey is taken
-    /// first, the gradient made of it.
+    /// The greys of two layers' automatic gradients, as Xcode's images show them to a twentieth of a level: the gradient's
+    /// own colours, made grey.
     #[test]
     fn automatic_greys_are_the_measured_ones() {
         for (doc, top, bottom) in [(["1.00000", "0.49327", "0.47400"], 184.67, 154.89), (["1.00000", "0.60000", "0.35000"], 196.72, 171.70)] {
             let (t, b, light) = automatic_greys(doc);
             assert!((t[0] * 255.0 - top).abs() < 0.05 && (b[0] * 255.0 - bottom).abs() < 0.05 && !light, "{doc:?}: {t:?} {b:?}");
         }
+        // a blue whose top stop is clipped: two levels under the gradient of its grey
+        let (t, _, _) = automatic_greys(["0.05840", "0.00000", "1.00000"]);
+        assert!((t[0] * 255.0 - 65.5).abs() < 0.3, "{t:?}");
     }
 
     /// Stops read from the fill draw's uniforms (Xcode 27.2): a grey, a colour in each of the lower steps, and light
     /// colours where the gradient turns (white, sRGB green, a cream).
     #[test]
     fn automatic_gradient_stops_are_the_measured_ones() {
-        let cases: [([&str; 3], [f64; 3], [f64; 3], bool); 6] = [
+        let cases: [([&str; 3], [f64; 3], [f64; 3], bool); 7] = [
+            (["0.13000", "0.08000", "0.30000"], [0.31005859375, 0.2607421875, 0.47412109375], [0.13037109375, 0.0802001953125, 0.300537109375], false),
             (["0.50000", "0.50000", "0.50000"], [0.62646484375; 3], [0.50244140625; 3], false),
             (["0.20000", "0.40000", "0.60000"], [0.381591796875, 0.55322265625, 0.73681640625], [0.1990966796875, 0.400634765625, 0.6005859375], false),
             (["0.18039", "0.45098", "0.98039"], [0.3603515625, 0.59033203125, 1.0322265625], [0.1806640625, 0.450927734375, 0.98193359375], false),

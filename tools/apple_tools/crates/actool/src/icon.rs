@@ -1626,7 +1626,7 @@ impl Document {
                 let mut layer = crate::pathraster::svg_polygons(&image.data, at).ok()?;
                 if let Some(fill) = takes {
                     let (top, gradient) = fill?;
-                    let bounds = crate::pathraster::extent(layer.iter())?;
+                    let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
                     let (_, y0, _, y1) = bounds;
                     for p in &mut layer {
                         p.colour = top;
@@ -1655,7 +1655,7 @@ impl Document {
         // at 0.6, 0.8 and 1.2: rasters of 361, 481 and 721 px at 331..692 x 451..812, 271..752, 151..872; the body draw's
         // uniforms carry 512/361 and the centre 511.5); measured with content edges on whole pixels only.
         let rect = |polys: &[crate::pathraster::Polygon]| -> Option<(i32, i32, i32, i32)> {
-            let (x0, y0, x1, y1) = crate::pathraster::extent(polys.iter())?;
+            let (x0, y0, x1, y1) = crate::pathraster::pixels(crate::pathraster::extent(polys.iter())?);
             Some(if scaled {
                 let (w, h) = ((x1.ceil() - x0.floor()) as i32 + 1, (y1.ceil() - y0.floor()) as i32 + 1);
                 let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);

@@ -339,11 +339,15 @@ impl Linear {
             (self.stops[i].1.map(|c| h(h(c) * a)), a)
         };
         if let Some(light) = self.eased {
-            // the way down as the background's gradient has it, all halves; the smoothstep and the mix are floats, rounded once
+            // the way down as the background's gradient has it, all halves; the smoothstep is multiplied out, a + t t (3 d - 2 d t)
+            // in halves, fused where a product is added to: every value of four gradients of our own (250,000 pixels), in one of
+            // forty orders. The last colour is so up to a few units in the last place off the one asked for
             let t = h(h(t) * h(1.0 / 0.7) - if light { h(0.3 / 0.7) } else { 0.0 }).clamp(0.0, 1.0);
-            let l = t * t * (3.0 - 2.0 * t);
             let ((c0, a0), (c1, a1)) = (stop(0), stop(1));
-            let mix = |a: f64, b: f64| h(a + (b - a) * l);
+            let mix = |a: f64, b: f64| {
+                let d = h(b - a);
+                h(a + h(t * h(h(3.0 * d) - 2.0 * d * t)) * t)
+            };
             return ([0, 1, 2].map(|j| mix(c0[j], c1[j])), mix(a0, a1));
         }
         let last = self.stops.len() - 1;
@@ -364,9 +368,18 @@ pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3], light: bool) -> 
     Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], linear: vec![], alphas: vec![1.0; 2], radius: None, eased: Some(light) }
 }
 
+/// Bounds in single precision, which whole pixels are counted from: a circle about 395.71 of radius 204.71 starts at 191, not at
+/// 190.99999999999997, and a turned path of Playground's at 223.99998, a pixel before 224. The far sides are the near ones and the
+/// size.
+pub fn pixels(b: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+    use crate::glass::f;
+    let (x, y) = (f(b.0), f(b.1));
+    (x, y, f(x + f(b.2 - b.0)), f(y + f(b.3 - b.1)))
+}
+
 /// The texture rectangle of these polygons: (x, y, width, height), their bounds rounded out to whole pixels.
 pub fn bounds(polys: &[Polygon]) -> (i32, i32, usize, usize) {
-    let Some((x0, y0, x1, y1)) = extent(polys.iter()) else { return (0, 0, 0, 0) };
+    let Some((x0, y0, x1, y1)) = extent(polys.iter()).map(pixels) else { return (0, 0, 0, 0) };
     let (fx, fy) = (x0.floor(), y0.floor());
     (fx as i32, fy as i32, (x1.ceil() - fx) as usize, (y1.ceil() - fy) as usize)
 }
@@ -699,16 +712,51 @@ type Map<'a> = dyn Fn(usvg::tiny_skia_path::Point) -> (f64, f64) + 'a;
 /// The segments of a curve that stands for itself.
 const FINE: usize = 64;
 
+/// The ids of an SVG's shapes that are not paths, `<rect>`s true, with their boxes in double precision, which usvg reads them out
+/// of; and of its gradients in user space.
+struct Marks {
+    shapes: HashMap<String, (bool, Option<Box4>)>,
+    placed: HashSet<String>,
+}
+
+type Box4 = (f64, f64, f64, f64);
+
+/// The box of a `<rect>`, `<circle>` or `<ellipse>` whose attributes are plain numbers.
+fn exact_box(n: roxmltree::Node) -> Option<Box4> {
+    let number = |name: &str| n.attribute(name).map_or(Some(0.0), |v| v.trim().parse::<f64>().ok());
+    if n.tag_name().name() == "rect" {
+        let (x, y) = (number("x")?, number("y")?);
+        return Some((x, y, x + number("width")?, y + number("height")?));
+    }
+    let (rx, ry) = if n.tag_name().name() == "circle" { (number("r")?, number("r")?) } else { (number("rx")?, number("ry")?) };
+    let (x, y) = (number("cx")?, number("cy")?);
+    Some((x - rx, y - ry, x + rx, y + ry))
+}
+
 type Clips = [(Vec<Vec<(f64, f64)>>, bool)];
 
 /// The document, and the ids of its `<rect>`s (true), `<circle>`s and `<ellipse>`s, those without one given one: usvg makes a
 /// path of each, which only the id tells from a `<path>`.
-fn parse(data: &[u8]) -> Result<(usvg::Tree, HashMap<String, bool>), String> {
+///
+/// usvg places a gradient's box itself, and leaves a gradient in user space its id.
+fn parse(data: &[u8]) -> Result<(usvg::Tree, Marks), String> {
     let read = |data: &[u8]| usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string());
-    let mut marks = HashMap::new();
+    let mut marks = Marks { shapes: HashMap::new(), placed: HashSet::new() };
     let Ok(text) = std::str::from_utf8(data) else { return Ok((read(data)?, marks)) };
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else { return Ok((read(data)?, marks)) };
+    let href = |n: roxmltree::Node| n.attributes().find(|a| a.name() == "href").and_then(|a| a.value().trim().strip_prefix('#').map(String::from));
+    for n in doc.descendants().filter(|n| matches!(n.tag_name().name(), "linearGradient" | "radialGradient")) {
+        // the units may be those of a gradient it refers to
+        let mut at = Some(n);
+        for _ in 0..16 {
+            let Some(g) = at.filter(|g| g.attribute("gradientUnits").is_none()) else { break };
+            at = href(g).and_then(|id| doc.descendants().find(|c| c.attribute("id") == Some(&id)));
+        }
+        if let (Some("userSpaceOnUse"), Some(id)) = (at.and_then(|g| g.attribute("gradientUnits")), n.attribute("id")) {
+            marks.placed.insert(id.to_string());
+        }
+    }
     let (mut marked, mut end) = (String::with_capacity(text.len()), 0);
     for n in doc.descendants().filter(|n| matches!(n.tag_name().name(), "rect" | "circle" | "ellipse" | "path")) {
         if n.tag_name().name() == "path" {
@@ -722,7 +770,7 @@ fn parse(data: &[u8]) -> Result<(usvg::Tree, HashMap<String, bool>), String> {
         }
         let rect = n.tag_name().name() == "rect";
         if let Some(id) = n.attribute("id") {
-            marks.insert(id.to_string(), rect);
+            marks.shapes.insert(id.to_string(), (rect, exact_box(n)));
             continue;
         }
         // after the tag's name, prefix and all
@@ -731,11 +779,11 @@ fn parse(data: &[u8]) -> Result<(usvg::Tree, HashMap<String, bool>), String> {
         if name == start {
             continue;
         }
-        let id = format!("actool-primitive-{}", marks.len());
+        let id = format!("actool-primitive-{}", marks.shapes.len());
         marked.push_str(&text[end..name]);
         marked.push_str(&format!(" id=\"{id}\""));
         end = name;
-        marks.insert(id, rect);
+        marks.shapes.insert(id, (rect, exact_box(n)));
     }
     marked.push_str(&text[end..]);
     Ok((read(marked.as_bytes())?, marks))
@@ -880,7 +928,7 @@ struct Reading<'a> {
     at: &'a dyn Fn(f64, f64) -> (f64, f64),
     /// Read for `svg_shapes`.
     shapes: bool,
-    marks: HashMap<String, bool>,
+    marks: Marks,
 }
 
 /// The primitive a marked element's path is, `map` taking its units to the canvas.
@@ -1059,7 +1107,13 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                     let (x, y) = (q.x as f64, q.y as f64);
                     at(t.sx as f64 * x + t.kx as f64 * y + t.tx as f64, t.ky as f64 * x + t.sy as f64 * y + t.ty as f64)
                 };
-                let shape = reading.marks.get(p.id()).and_then(|rect| primitive(p.data(), *rect, &map));
+                let mark = reading.marks.shapes.get(p.id());
+                let shape = mark.and_then(|m| primitive(p.data(), m.0, &map));
+                // its box, where it is upright: the outline's, taken in single precision, may be a rounding error off
+                let upright = mark.and_then(|m| m.1).filter(|b| t.kx == 0.0 && t.ky == 0.0 && b.0 < b.2 && b.1 < b.3).map(|b| {
+                    let place = |x: f64, y: f64| at(t.sx as f64 * x + t.tx as f64, t.sy as f64 * y + t.ty as f64);
+                    extent_of(&[vec![place(b.0, b.1), place(b.2, b.3)]])
+                });
                 // a polygon of a path, its paint aside: a primitive's rings are its shape for all but coverage
                 let polygon = |path: &usvg::tiny_skia_path::Path, even_odd, primitive: Option<Primitive>| {
                     let fine = rings(path, &map, true);
@@ -1095,11 +1149,12 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                     continue;
                 }
                 if let Some(fill) = p.fill() {
-                    let (colour, gradient) = paint(fill.paint(), &map)?;
-                    out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..polygon(p.data(), even_odd(fill), filled()) });
+                    let own = |f: Polygon| Polygon { reach: upright.or(f.reach), ..f };
+                    let (colour, gradient) = paint(fill.paint(), &|q, id| if reading.marks.placed.contains(id) { map(q) } else { map(boxed(p, q)) })?;
+                    out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
                 }
                 if let Some(s) = p.stroke() {
-                    let (colour, gradient) = paint(s.paint(), &map)?;
+                    let (colour, gradient) = paint(s.paint(), &|q, _| map(q))?;
                     out.push(Polygon { colour, gradient, opacity: s.opacity().get() as f64, ..stroke(s)? });
                 }
             }
@@ -1119,10 +1174,22 @@ fn stroke_outline(p: &usvg::Path, stroke: &usvg::Stroke) -> Result<usvg::tiny_sk
     dashed.as_ref().unwrap_or(p.data()).stroke(&pen, 1.0).ok_or("an SVG stroke with no outline".into())
 }
 
+/// A gradient's units, its transform applied, to the canvas, its id given.
+type Placed<'a> = dyn Fn(usvg::tiny_skia_path::Point, &str) -> (f64, f64) + 'a;
+
+/// A point of a filled path's gradient as usvg has it, about the path, moved to be about the box Xcode takes: that of the path's
+/// points, its curves' control points too (a curve that reaches 237 to 679 between control points at 163 and 753 is painted
+/// from 163 to 753; CoreGraphics' own box of a path, as `svgfills` found).
+fn boxed(p: &usvg::Path, q: usvg::tiny_skia_path::Point) -> usvg::tiny_skia_path::Point {
+    let (drawn, all) = (p.bounding_box(), p.data().bounds());
+    let along = |v: f32, a: f32, l: f32, b: f32, m: f32| if l > 0.0 { b + (v - a) / l * m } else { v };
+    usvg::tiny_skia_path::Point::from_xy(along(q.x, drawn.x(), drawn.width(), all.x(), all.width()), along(q.y, drawn.y(), drawn.height(), all.y(), all.height()))
+}
+
 type Paint = ([f64; 3], Option<Linear>);
 
 /// A gradient's paint: linear from `p1` to `p2`, or radial about `p1`.
-fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &Map) -> Result<Paint, String> {
+fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &Placed) -> Result<Paint, String> {
     if g.spread_method() != usvg::SpreadMethod::Pad || g.stops().is_empty() {
         return Err("an SVG gradient with another spread".into());
     }
@@ -1130,7 +1197,7 @@ fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Opti
     let gt = g.transform();
     let to_canvas = |u: f64, v: f64| {
         let (x, y) = (gt.sx as f64 * u + gt.kx as f64 * v + gt.tx as f64, gt.ky as f64 * u + gt.sy as f64 * v + gt.ty as f64);
-        map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32))
+        map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32), g.id())
     };
     let inverse = inverse(&to_canvas).ok_or("a degenerate SVG gradient transform")?;
     let alphas = g.stops().iter().map(|s| s.opacity().get() as f64).collect();
@@ -1140,7 +1207,7 @@ fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Opti
 }
 
 /// A fill's or stroke's paint: a plain colour, or a gradient (pad) mapped onto the canvas.
-fn paint(paint: &usvg::Paint, map: &Map) -> Result<Paint, String> {
+fn paint(paint: &usvg::Paint, map: &Placed) -> Result<Paint, String> {
     Ok(match paint {
         usvg::Paint::Color(c) => ([c.red, c.green, c.blue].map(|k| k as f64 / 255.0), None),
         usvg::Paint::LinearGradient(g) => return gradient(g, (g.x1() as f64, g.y1() as f64), (g.x2() as f64, g.y2() as f64), None, map),
@@ -1329,6 +1396,10 @@ mod tests {
         for (y, row) in rows {
             assert_eq!(at(false, y), row, "{y}");
         }
+        // the last colour, up to four units in the last place off the one asked for: a channel each of three gradients of our
+        // own, as Xcode's images pin it
+        let (first, last) = ([0.299560546875, 0.349853515625, 0.41943359375], [0.12548828125, 0.1612548828125, 0.2481689453125]);
+        assert_eq!(eased((0.0, 100.0), first, last, false).at(0.0, 90.0, 1.0).0, [0.125244140625, 0.1611328125, 0.248291015625]);
         // a light colour's keeps its top stop over the upper 30%
         assert_eq!((at(true, 380.0), at(true, 820.0)), (top, bottom));
     }
@@ -1365,6 +1436,30 @@ mod tests {
             assert_eq!(a, 0.5);
             assert!((half - whole / 2.0).abs() < 0.0003, "{x}: {whole} {half}");
         }
+    }
+
+    /// A gradient about a curve runs over the box of its control points, one in user space where it says; a rectangle's box is its own.
+    #[test]
+    fn gradient_boxes() {
+        let rows = |units: &str, d: &str| {
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><linearGradient id="g" {units} x2="0" y2="1"><stop stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><path d="{d}" fill="url(#g)"/></svg>"##);
+            let g = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap()[0].gradient.clone().unwrap();
+            // the canvas rows of the gradient's ends
+            [0.0, 1.0].map(|v| ((v - g.inverse[5]) / g.inverse[3]).round())
+        };
+        let curve = "M10 50C10 10 90 10 90 50S10 90 10 50Z";
+        assert_eq!(rows("", curve), [10.0, 90.0]);
+        assert_eq!(rows("", "M10 20H90V60H10Z"), [20.0, 60.0]);
+        assert_eq!(rows(r##"gradientUnits="userSpaceOnUse" gradientTransform="translate(0 5)""##, curve), [5.0, 6.0]);
+    }
+
+    /// A circle's box is worked out in double precision and rounded to single: one that starts on a whole pixel does, a side
+    /// 0.00002 short of one doesn't.
+    #[test]
+    fn whole_pixels() {
+        assert_eq!([pixels((190.99999999999997, 0.0, 9.0, 9.0)).0, pixels((223.99997874554992, 0.0, 9.0, 9.0)).0.floor()], [191.0, 223.0]);
+        let circle = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><circle cx="574.87" cy="395.71" r="204.71"/></svg>"##;
+        assert_eq!(bounds(&svg_polygons(circle.as_bytes(), &|x, y| (x, y)).unwrap()).1, 191);
     }
 
     /// A hole takes its area from the outline's edge pixels, whichever way it is drawn under the even-odd rule; a ring inside

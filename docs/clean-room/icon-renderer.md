@@ -301,9 +301,11 @@ only the parameters the draw receives and the images it produces.
 - Each stop then goes through the solid fill's chain (B lookup, P3 to sRGB
   matrix, A lookup) to the half values the draw reads.
 
-Every stop of 418 of the 426 colours comes out bit for bit. The eight others
+Every stop of 421 of the 426 colours comes out bit for bit. The five others
 differ in one channel by one table step, at a lookup index boundary or a
-component near zero, the same class as the solid chain's.
+component near zero, the same class as the solid chain's. (It was 418 until the
+curves took the profile's own numbers: see
+[The last level](#the-last-level-2026-12-25).)
 
 The gradient is vertical over the band Dark's system gradient uses (102.4
 to 921.6 of 1024 units). With u the position in the band, t = 1.4287 u
@@ -469,7 +471,8 @@ colours are not clipped.
 
 **Tintable greys.** A layer's fill takes the Rec. 709 luma of its Display P3
 components, where an SVG's colour takes its sRGB ones; a solid one is rounded
-to a whole 255th, an automatic gradient's stops are not. Gradients are
+to a whole 255th, an automatic gradient's stops are not (both read more
+closely since: "Icons of random colours and shapes"). Gradients are
 dithered per channel as elsewhere and the luma of the result is drawn, so the
 three channels are equal.
 
@@ -658,7 +661,7 @@ band's height 819.3 and the gradient's two constants as halves
 (1.4287109375 and 0.428466796875), Any's automatic gradient beside the glyph
 is exact at every pixel of 11 of 12 documents (columns 26 to 58, rows 300 to
 720). The twelfth, Storybook, is 95.9% exact: one channel of one stop is a
-table step low. Dark's system gradient and SVG gradients take the same mix.
+table step low (since right: see [The last level](#the-last-level-2026-12-25)). Dark's system gradient and SVG gradients take the same mix.
 
 **SVG gradient stops** are kept in exact linear light, rounded to half and
 encoded by the filter's own table.
@@ -1682,3 +1685,94 @@ blend and its tile, 5,063 with the two reads, and the rest with s in halves.
 
 Not established: what is left beside the coloured rectangles, which lies where a
 stage is close to a tie.
+
+## The last level (2026-12-25)
+
+An icon without `Flattened` has to be Xcode's at every pixel, so these are the
+causes of pixels one level off. The output's dither is known for every pixel
+(`output.rs`), so each pixel of Xcode's image bounds the value it was made from to
+one 255th; a thousand pixels of one value pin it to a unit or two of 65,535. The
+error's mean over a region says the same of a small shift: 257 (ours - Xcode's)
+averages to it, in those units.
+
+- **The profile's own curve.** An sRGB or Display P3 profile keeps its curve's
+  numbers as 16.16 fixed point, and a fill's colour goes through that curve
+  both ways, in single precision after. It puts Storybook's red stop, the one a table
+  step low before, on its step: 62,675 wrong pixels to 242. macOS's public
+  `CGColorCreateCopyByMatchingToColorSpace` rounds the same colour the same way.
+- **Dark's hairline is drawn before the colour filter**, as Any's over a dark fill
+  is, not in a pass after it. Of Playground's 4,711 wrong pixels in Dark, all but
+  297 were on the hairline, and none of the 92,000 pixels that only rims cross.
+- **What the filter gives is cut to 0 to 1.** Tintable's black is dithered about 0,
+  and the filter's matrix brings one channel's negative noise into the others.
+  Xcode's values at all 32 x 32 texels of noise, three channels each, are the
+  filter's cut to 0; the 195 of 3,072 that were a unit off are right.
+- **A layer's gradient multiplies its smoothstep out**, in halves:
+
+      d = H(b - a)
+      H(a + H(t H(H(3 d) - 2 d t)) t)
+
+  t is the way down as before. The rounding of 3 d leaves the last colour up to a
+  few units in the last place off the one asked for, always by whole units of the
+  first colour's, and that is how it was found: solid fills, and the first colours of
+  light gradients, have no shift, and the last colours of 25 of 49 swatches do. Of
+  forty orders this one alone is right at every value of four gradients of our own
+  (250,000 pixels, three channels); the next best misses 2,250.
+
+Wrong pixels of the corpus's 14 different icons, of 14,680,064 an appearance:
+
+| | Any | Dark | Tintable |
+|---|---|---|---|
+| Before | 83,325 | 121,223 | 22,581 |
+| After | 16,116 | 28,645 | 10,094 |
+
+No image has more than before.
+
+### Icons of random colours and shapes (2026-12-25)
+
+Thirty icons drawn by a script from a seed chosen once these four rules were
+pushed (one or two groups, one to three layers of overlapping rectangles,
+circles and curves placed to a hundredth, random fills, shadows, translucency and
+lighting), compiled once by Xcode 27.2 and compared once: of 94,371,840 pixels, 3,103,382
+wrong before and 2,414,824 after (97.4% exact, where the corpus is 99.88%); 85 of
+the 90 images better, 3 the same and 2 worse (one in Tintable by 3,122 pixels, one
+in Any by 737).
+
+What was wrong was in what those icons have and the corpus doesn't. Three rules
+read off the same images, so not an untouched result:
+
+- **Tintable's grey of a gradient's stop is that of the stop's own colour.** A
+  saturated colour's top stop is clipped, and the gradient of the colour's grey
+  misses that: 0.0584, 0, 1 has its top at 65.6 of 255, not at 67.6. The luma
+  is summed as an SVG colour's is and goes through the fill's chain, whose tables
+  cut it to about a level, where a solid fill's was rounded to a 255th: greys of
+  220.1 and 210.4 are drawn as 221 and 211. Each fill's grey was measured on its
+  own, by drawing it a hundredth brighter and dividing the images' difference
+  by that one's: 41 of 42 are right to a twentieth of a level, 30 were before.
+- **An SVG gradient's box is that of the shape's points**, a curve's control points
+  too, as in a vector image set (`svgfills`): a curve that reaches from 237 to 679
+  between control points at 163 and 753 is painted from 163 to 753. A
+  stroke's is as before; no icon of ours has one.
+- **A layer's image starts at whole pixels of its bounds in single precision**, those
+  of a circle or a rectangle worked out in double precision first. A circle about 395.71 of
+  radius 204.71 starts at 191 and was drawn from 190, its dither a row off;
+  Playground's turned ribbons, 0.00002 short of 224, do start at 223.
+
+Wrong pixels of the thirty, of 31,457,280 an appearance:
+
+| | Any | Dark | Tintable |
+|---|---|---|---|
+| Before | 1,142,060 | 1,087,117 | 874,205 |
+| The first four rules (untouched) | 715,363 | 862,788 | 836,673 |
+| These three as well | 327,423 | 464,106 | 107,669 |
+
+The corpus's images are the same with these three as without, and of 306 of older
+probes 2 are better and none worse.
+
+Thirty more by the same script, from a new seed chosen once these three were
+pushed too, compiled once and compared once with all seven: 1,275,712 wrong
+pixels before and 509,550 after (98.65% to 99.46% exact); 81 of the 90 images are
+better, 7 the same and 2 worse (by 1,798 and 1,382 pixels, both in Any).
+
+Left, in the order of their pixels: layer-colour shadows, the rims of a rectangle that
+is all of its group (its field is a fifth of a pixel off), and shadows a unit off.
