@@ -2055,3 +2055,28 @@ of our own. Counts are wrong pixels in Any.
 - **What lies off the icon is no part of a scaled group's raster**, so its dither starts
   from the icon's edge, or the raster's extra pixel beyond it. `U4453x08` went from 59,935
   to 5,590.
+
+### Forty random icons of these kinds, untouched (seed 11033)
+
+The generator is the one of seed 4453. The rules were pushed (3a72a095) before the seed
+was picked; Xcode compiled the icons once, they were compared once, and no rule has
+changed since.
+
+| Images | Before (#689): wrong pixels, exact | With these rules |
+|---|---|---|
+| 118, drawn with glass | 3,129,006, 97.471% | 1,573,888, 98.728% |
+| 2, drawn flat with a warning (every layer hidden) | 731,830, 65.104% | the same |
+| All 120 | 3,860,836, 96.932% | 2,305,718, 98.168% |
+
+24 images are better, 96 the same and none worse. The middle image has 2,630 wrong pixels;
+572,826 in all are off by more than one step. The worst drawn with glass, none of which
+gives a warning:
+
+- `U11033x26` in Any (400,191): off by one step nearly everywhere, 3,130 by more.
+- `U11033x01` (122,829 to 226,053, up to 179 steps in Any): four layers of fills and strokes
+  over each other in a scaled group. Not explained.
+- `U11033x30` (22,622 to 41,516) and `x35` (13,298 to 17,240): an unpainted circle that
+  stands out of its layer's painted shapes. Xcode's images show its glass there, ours
+  don't.
+- `U11033x10` and `x02` in Dark (50,248 and 34,458): not looked into beyond a gradient's
+  shapes being where `x10` differs.
