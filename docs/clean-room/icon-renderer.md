@@ -1945,3 +1945,28 @@ layer takes in Dark:
 - **Every shape is filled in a layer drawn in a fill of its own**, whether the fill is
   given or the background's: a white outline comes out as a solid shape (82,947 wrong
   pixels before, 1,784 with it), and so does a path with neither fill nor stroke.
+
+### Forty random icons of these kinds, untouched (seed 11959)
+
+The generator now draws backgrounds, layer fills, settings by appearance and style
+sheets in about the proportions of 78 real documents, and scales or moves two layers in
+five. The rules were pushed (83046ed1) before the seed was picked; Xcode compiled the
+icons once, they were compared once, and no rule has changed since.
+
+| Images | Before (#686): wrong pixels, exact | With these rules |
+|---|---|---|
+| 75, of the 25 icons that compiled before | 47,085,911, 40.127% | 1,368,880, 98.259% |
+| 45, of the 15 that did not | - | 535,682, 98.865% |
+| All 120 | - | 1,904,562, 98.486% |
+
+Of the 75, 52 are better, 23 the same and none worse. The middle image has 6,213 wrong
+pixels, where the last such check had some 1,650: a scaled layer is what costs. In Any
+the 28 icons with one have 11,505 in the middle, the 12 without 902. The worst are
+`U11959x01` in Tintable (365,915: its only layer is hidden there, and it is drawn flat, with
+a warning) and `U11959x04` (123,826 in Any, 120,975 in Dark).
+
+The layers' data of all 40 is Xcode's, byte for byte.
+
+Not covered yet, found by three probes run beside this check: a shape without paint
+lights the glass of a layer without a fill of its own too, and is left out here (82,760 to
+289,004 wrong pixels in Any).
