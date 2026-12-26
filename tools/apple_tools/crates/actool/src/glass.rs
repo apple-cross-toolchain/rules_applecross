@@ -136,11 +136,26 @@ fn apply(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
 
 /// The grey Tintable draws a Display P3 colour of a layer's own fill in: `solid_grey` of its components, where an SVG's colour takes
 /// its sRGB ones, through the fill's chain, whose tables cut it to a step of a level or so.
-fn p3_grey(p3: [f64; 3]) -> [f64; 3] {
+pub fn p3_grey(p3: [f64; 3]) -> [f64; 3] {
     p3_stop([solid_grey(p3); 3])
 }
 
+/// How a gradient runs from its first colour to its last.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ramp {
+    /// An automatic gradient's, over the upper 70% of the way: the lower 70% for a light colour.
+    Automatic { light: bool },
+    /// Two colours', over all of it.
+    Even,
+}
+
+/// A document's colour in encoded Display P3, from its components as written: its own, or sRGB's converted.
+pub fn document_colour(rgb: [&str; 3], p3: bool) -> [f64; 3] {
+    if p3 { rgb.map(|s| q3(s).min(1.0)) } else { doc_p3(rgb) }
+}
+
 /// The grey Tintable draws a layer's own solid fill in.
+#[cfg(test)]
 pub fn fill_grey(doc_rgb: [&str; 3]) -> f64 {
     p3_grey(doc_p3(doc_rgb))[0]
 }
@@ -148,6 +163,7 @@ pub fn fill_grey(doc_rgb: [&str; 3]) -> f64 {
 /// The two stops Tintable draws a layer's automatic gradient between: the greys of the colour's own two, which a saturated colour's
 /// clipping makes others than the gradient of its grey (30 icons of random colours: 41 of 42 layers' fills to a twentieth of a
 /// level, 12 of which that and a rounded luma left up to 3 levels off).
+#[cfg(test)]
 pub fn automatic_greys(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
     automatic(doc_p3(doc_rgb), p3_grey)
 }
@@ -218,12 +234,13 @@ fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
 }
 
 /// A Display P3 colour to the stop the fill draw reads: A[M2 . B[p3]].
-fn p3_stop(p3: [f64; 3]) -> [f64; 3] {
+pub fn p3_stop(p3: [f64; 3]) -> [f64; 3] {
     let l = p3.map(|v| look(&d::FILTER_B, v));
     [0, 1, 2].map(|k| look(&d::FILTER_A, fdot(d::M2[k], l)))
 }
 
 /// The CPU stop colour of a solid fill given the document's sRGB components as written.
+#[cfg(test)]
 pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
     p3_stop(doc_p3(doc_rgb))
 }
@@ -234,17 +251,9 @@ pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
 /// components, the chroma about Y' raised by 1.2, then mixed toward white by 0.2, 0.25 or 0.3 (Y' up to 0.25, 0.5,
 /// 0.75); above 0.75 the colour itself is the top stop and the bottom one is that saturated colour times 0.9. The
 /// colour itself goes through the solid fill's chain.
+#[cfg(test)]
 pub fn automatic_stops(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
     automatic(doc_p3(doc_rgb), p3_stop)
-}
-
-/// `stop` and `automatic_stops` in Display P3, as a layer-colour shadow's image is painted: the colours those start from, not taken to
-/// sRGB and back.
-pub fn stop_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
-    doc_p3(doc_rgb).map(clamp01)
-}
-pub fn automatic_stops_p3(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
-    automatic(doc_p3(doc_rgb), |c| c.map(clamp01))
 }
 
 /// An SVG gradient's stop in Display P3, from its linear light (`gradient_stop`).
@@ -253,7 +262,7 @@ pub fn stop_colour_p3(l: [f64; 3]) -> [f64; 3] {
 }
 
 /// `automatic_stops` of a colour in encoded Display P3, each stop made by `stop`.
-fn automatic(p: [f64; 3], stop: fn([f64; 3]) -> [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
+pub fn automatic(p: [f64; 3], stop: impl Fn([f64; 3]) -> [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
     // In single precision, which puts greys on a step of Y' (0.5, 0.75) at its lower side.
     let p = p.map(f);
     let y = f(f(f(f(0.2126) * p[0]) + f(f(0.7152) * p[1])) + f(f(0.0722) * p[2]));
@@ -573,9 +582,10 @@ pub struct Glass<'a> {
     pub shadow_opacity: f64,
     /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
     pub dark_takes_fill: bool,
-    /// Any over a dark fill: Xcode adds a fourth canvas-rim round drawing Dark's hairline, before the filter.
+    /// Whether a fourth canvas-rim round draws the light hairline, before the filter: Dark's own, and over a dark fill of the
+    /// document's.
     pub dark_fill: bool,
-    /// Any over a white fill: that round draws the hairline in black, at `WHITE_HAIRLINE`.
+    /// Over a white fill of the document's: that round draws the hairline in black, at `WHITE_HAIRLINE`.
     pub white_fill: bool,
     /// The canvas size S (the icon body) and the render target's size (S on iOS, S + 4..16 on macOS).
     pub canvas: usize,
@@ -592,8 +602,10 @@ pub struct Glass<'a> {
     pub colour_shadow: Option<&'a [[f64; 4]]>,
     /// The fill's CPU stop colour (an automatic gradient's top stop).
     pub stops: [f64; 3],
-    /// An automatic gradient's bottom stop, and whether it runs over the band's lower 70% (a light colour).
-    pub gradient: Option<([f64; 3], bool)>,
+    /// A gradient's bottom stop, and how it runs.
+    pub gradient: Option<([f64; 3], Ramp)>,
+    /// Whether Dark's fill is the document's own, drawn as Any's is, and not the system's.
+    pub own_dark: bool,
     /// The group's layers have glass off: the composite draws their raster as an image (premultiplied source-over) after
     /// the shadow, with no body, glow or layer rims.
     pub flat: bool,
@@ -717,20 +729,24 @@ impl Glass<'_> {
         let scale = 1024.0 / self.canvas as f64;
         let n = noise(x, y);
         match self.appearance {
-            Appearance::Any => match self.gradient {
+            Appearance::Any | Appearance::Dark if self.appearance == Appearance::Any || self.own_dark => match self.gradient {
                 None => [0, 1, 2].map(|j| dith(self.stops[j], n[j], 1.0)),
                 // the uniforms map the band (102.4 over 819.3 units, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
                 // light colour: the top stop to 70% down, or from 30% down to the bottom. With u and t halves and
                 // `mix`, the fill beside the glyph is Xcode's at every pixel of eleven of our twelve documents
-                Some((bottom, light)) => {
+                // two colours run over the band as Dark's do, whichever way the document turns them (nine directions of one)
+                Some((bottom, ramp)) => {
                     let u = h(((y as f64 + 0.5) * scale - 102.4) / 819.3);
-                    let t = clamp01(h(h(1.4287109375) * u - if light { h(0.428466796875) } else { 0.0 }));
+                    let t = clamp01(match ramp {
+                        Ramp::Automatic { light } => h(h(1.4287109375) * u - if light { h(0.428466796875) } else { 0.0 }),
+                        Ramp::Even => u,
+                    });
                     [0, 1, 2].map(|j| dith(mix(h(self.stops[j]), h(bottom[j]), t), n[j], 1.0))
                 }
             },
             // Dark: a vertical grey gradient 0.1921 -> 0.078 from 102.4 over 819.3 units of the canvas, then the dither (the
             // ramp pinned on the disc's Dark replay: 628 of its 686 pinned rows, against 587 with 102.5 and 819.1)
-            Appearance::Dark => {
+            Appearance::Any | Appearance::Dark => {
                 let t = clamp01(h(((y as f64 + 0.5) * scale - 102.4) / 819.3));
                 let g = mix(h(0.1921), h(0.078), t);
                 [0, 1, 2].map(|j| dith(g, n[j], 1.0))
@@ -901,7 +917,7 @@ impl Glass<'_> {
                 c = c.map(|v| h(h(1.0 - h(src[3] * WHITE_HAIRLINE)) * v));
             }
         }
-        if self.appearance == Appearance::Dark || self.dark_fill && self.appearance == Appearance::Any {
+        if self.dark_fill {
             match &self.canvas_rims {
                 CanvasRims::Fields(f) if f.hairline.is_some() => {
                     if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
@@ -1120,7 +1136,7 @@ mod tests {
                 shadow_opacity: 0.5,
                 colour_shadow: None,
                 dark_takes_fill: true,
-                dark_fill: false,
+                dark_fill: appearance == Appearance::Dark,
                 white_fill: false,
                 canvas: 1024,
                 tex: 1024,
@@ -1130,6 +1146,7 @@ mod tests {
                 shadow: &shadow,
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 gradient: None,
+                own_dark: false,
                 flat: false,
                 specular: true,
             below: None,
@@ -1167,6 +1184,7 @@ mod tests {
             shadow: &shadow,
             stops: stop(["0.07059", "0.08235", "0.10588"]),
             gradient: None,
+                own_dark: false,
             flat: false,
             specular: true,
             below: None,
@@ -1218,6 +1236,7 @@ mod tests {
                 shadow: &shadow,
                 stops: stop(["0.20000", "0.40000", "0.60000"]),
                 gradient: None,
+                own_dark: false,
                 flat: false,
                 specular: true,
             below: None,

@@ -44,7 +44,7 @@
 #![allow(dead_code)]
 
 use crate::colour::to_half;
-use crate::glass::h;
+use crate::glass::{h, Ramp};
 use std::collections::{HashMap, HashSet};
 
 /// A filled path: its rings in canvas coordinates (pixels of the 1024 canvas), colour components in 0..1.
@@ -345,7 +345,7 @@ pub struct Linear {
     pub radius: Option<f64>,
     /// An icon's own gradient on a layer, eased with a smoothstep over the upper 70% of the way or, for a light colour (true),
     /// the lower.
-    pub eased: Option<bool>,
+    pub eased: Option<Ramp>,
 }
 
 impl Linear {
@@ -369,11 +369,14 @@ impl Linear {
             let a = h(self.alphas[i] * opacity);
             (self.stops[i].1.map(|c| h(h(c) * a)), a)
         };
-        if let Some(light) = self.eased {
+        if let Some(ramp) = self.eased {
             // the way down as the background's gradient has it, all halves; the smoothstep is multiplied out, a + t t (3 d - 2 d t)
             // in halves, fused where a product is added to, three times the difference taken before it is rounded: every value of four gradients of our own (250,000 pixels), in one of
             // forty orders. The last colour is so up to a few units in the last place off the one asked for
-            let t = h(h(t) * h(1.0 / 0.7) - if light { h(0.3 / 0.7) } else { 0.0 }).clamp(0.0, 1.0);
+            let t = match ramp {
+                Ramp::Automatic { light } => h(h(t) * h(1.0 / 0.7) - if light { h(0.3 / 0.7) } else { 0.0 }).clamp(0.0, 1.0),
+                Ramp::Even => h(t),
+            };
             let ((c0, a0), (c1, a1)) = (stop(0), stop(1));
             let mix = |a: f64, b: f64| {
                 let d = h(b - a);
@@ -393,10 +396,12 @@ impl Linear {
     }
 }
 
-/// An automatic gradient down a layer's rows, `light` as its colour is: the layer's own, or what a light layer takes from the icon's
-/// in Dark.
-pub fn eased(rows: (f64, f64), top: [f64; 3], bottom: [f64; 3], light: bool) -> Linear {
-    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: (0.0, rows.0), p2: (0.0, rows.1), stops: vec![(0.0, top), (1.0, bottom)], linear: vec![], alphas: vec![1.0; 2], radius: None, eased: Some(light) }
+/// A fill's gradient across a layer's `bounds`, from one place in them to another as `orientation` has them (0 to 1): the layer's
+/// own, or what a light layer takes from the icon's in Dark.
+pub fn eased(bounds: (f64, f64, f64, f64), orientation: [f32; 4], top: [f64; 3], bottom: [f64; 3], ramp: Ramp) -> Linear {
+    let at = |u: f32, v: f32| (bounds.0 + u as f64 * (bounds.2 - bounds.0), bounds.1 + v as f64 * (bounds.3 - bounds.1));
+    let [x0, y0, x1, y1] = orientation;
+    Linear { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], p1: at(x0, y0), p2: at(x1, y1), stops: vec![(0.0, top), (1.0, bottom)], linear: vec![], alphas: vec![1.0; 2], radius: None, eased: Some(ramp) }
 }
 
 /// Bounds in single precision, which whole pixels are counted from: a circle about 395.71 of radius 204.71 starts at 191, not at
@@ -1450,7 +1455,7 @@ mod tests {
     #[test]
     fn an_eased_gradient() {
         let (top, bottom) = ([1.0576171875, 0.634765625, 0.61376953125], [1.0, 0.493896484375, 0.47412109375]);
-        let at = |light, y: f64| eased((203.0, 820.93701171875), top, bottom, light).at(0.0, y + 0.5, 1.0).0;
+        let at = |light, y: f64| eased((0.0, 203.0, 1.0, 820.93701171875), [0.5, 0.0, 0.5, 1.0], top, bottom, Ramp::Automatic { light }).at(0.0, y + 0.5, 1.0).0;
         let rows = [
             (317.0, [1.0478515625, 0.6103515625, 0.58984375]),
             (391.0, [1.0341796875, 0.57763671875, 0.55712890625]),
@@ -1463,7 +1468,7 @@ mod tests {
         // the last colour, up to four units in the last place off the one asked for: a channel each of three gradients of our
         // own, as Xcode's images pin it
         let (first, last) = ([0.299560546875, 0.349853515625, 0.41943359375], [0.12548828125, 0.1612548828125, 0.2481689453125]);
-        assert_eq!(eased((0.0, 100.0), first, last, false).at(0.0, 90.0, 1.0).0, [0.125244140625, 0.1611328125, 0.248291015625]);
+        assert_eq!(eased((0.0, 0.0, 1.0, 100.0), [0.5, 0.0, 0.5, 1.0], first, last, Ramp::Automatic { light: false }).at(0.0, 90.0, 1.0).0, [0.125244140625, 0.1611328125, 0.248291015625]);
         // a light colour's keeps its top stop over the upper 30%
         assert_eq!((at(true, 380.0), at(true, 820.0)), (top, bottom));
     }

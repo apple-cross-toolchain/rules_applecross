@@ -225,9 +225,9 @@ enum Fill {
     SystemDark,
 }
 
-/// A fill as the glass composite takes it: the stop colour, and an automatic gradient's bottom stop and whether its colour is
-/// light.
-type GlassStops = ([f64; 3], Option<([f64; 3], bool)>);
+/// A fill as the glass composite takes it: the stop colour, a gradient's bottom stop, how it runs and which way, and the
+/// opacities of the two.
+type GlassStops = ([f64; 3], Option<([f64; 3], crate::glass::Ramp, [f32; 4])>, [f64; 2]);
 
 /// What a layer's paints are drawn as: in sRGB, as the greys Tintable draws them in, or in Display P3 for a layer-colour shadow.
 #[derive(Clone, Copy, PartialEq)]
@@ -238,31 +238,33 @@ enum Ink {
 }
 
 impl Fill {
-    /// None for a fill the composite's model does not cover (two colours, a turned gradient, Display P3, translucent).
-    fn glass_stops(&self, ink: Ink) -> Option<GlassStops> {
-        let srgb = |c: &Color| c.rgb().1.map(|v| format!("{v:.5}"));
+    /// What a fill is drawn with.
+    fn glass_stops(&self, ink: Ink) -> GlassStops {
+        use crate::glass::{automatic, document_colour, p3_grey, p3_stop, Ramp};
+        let document = |c: &Color| {
+            let own = c.space == 3;
+            // a grey is drawn as sRGB's of the same number, though its rendition says gamma 2.2 (0.6 is 153)
+            let s = if c.space == 2 { [c.components[0]; 3] } else if own { c.rgb().0 } else { c.rgb().1 }.map(|v| format!("{v:.5}"));
+            document_colour([s[0].as_str(), s[1].as_str(), s[2].as_str()], own)
+        };
+        let drawn = |p: [f64; 3]| match ink {
+            Ink::Srgb => p3_stop(p),
+            Ink::Grey => p3_grey(p),
+            Ink::P3 => p.map(|v| v.clamp(0.0, 1.0)),
+        };
+        let alphas = self.stops();
+        let alphas = [alphas[0].alpha(), alphas[alphas.len() - 1].alpha()];
         match self {
-            Fill::Solid(c) if c.space != 3 && c.alpha() == 1.0 => {
-                let s = srgb(c);
-                let s = [s[0].as_str(), s[1].as_str(), s[2].as_str()];
-                let colour = match ink {
-                    Ink::Srgb => crate::glass::stop(s),
-                    Ink::Grey => [crate::glass::fill_grey(s); 3],
-                    Ink::P3 => crate::glass::stop_p3(s),
-                };
-                Some((colour, None))
+            Fill::Solid(c) => (drawn(document(c)), None, alphas),
+            Fill::Automatic(c, o) => {
+                let (top, bottom, light) = automatic(document(c), drawn);
+                (top, Some((bottom, Ramp::Automatic { light }, o.0)), alphas)
             }
-            Fill::Automatic(c, o) if c.space != 3 && c.alpha() == 1.0 && *o == Orientation::default() => {
-                let s = srgb(c);
-                let stops = match ink {
-                    Ink::Srgb => crate::glass::automatic_stops,
-                    Ink::Grey => crate::glass::automatic_greys,
-                    Ink::P3 => crate::glass::automatic_stops_p3,
-                };
-                let (top, bottom, light) = stops([s[0].as_str(), s[1].as_str(), s[2].as_str()]);
-                Some((top, Some((bottom, light))))
+            Fill::Linear(..) | Fill::SystemLight | Fill::SystemDark => {
+                let stops = self.stops();
+                let o = if let Fill::Linear(_, o) = self { o.clone() } else { Orientation::default() };
+                (drawn(document(&stops[0])), Some((drawn(document(&stops[1])), Ramp::Even, o.0)), alphas)
             }
-            _ => None,
         }
     }
 
@@ -286,7 +288,7 @@ impl Fill {
     /// Whether a background of one colour is white to the highlights over it, which are then weaker, and the icon's edge, which is then
     /// dark: its lightness is over `WHITE`.
     fn is_white(&self) -> bool {
-        matches!(self, Fill::Solid(c) | Fill::Automatic(c, _) if c.lightness() > WHITE)
+        self.stops().iter().any(|c| c.lightness() > WHITE)
     }
 
     /// Whether a background is light enough for light layers to take its
@@ -1785,14 +1787,13 @@ impl Document {
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool| -> Option<Vec<crate::pathraster::Polygon>> {
                 let mut layer = crate::pathraster::svg_polygons(&image.data, at).ok()?;
                 if let Some(fill) = if light { Some(&self.fill) } else { ll.fill.as_ref() }.map(|f| f.glass_stops(ink)) {
-                    let (top, gradient) = fill?;
+                    let (top, gradient, alphas) = fill;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
-                    let (_, y0, _, y1) = bounds;
                     for p in &mut layer {
                         p.colour = top;
-                        p.opacity = 1.0;
+                        p.opacity = if gradient.is_some() { 1.0 } else { alphas[0] };
                         p.within = bounded.then(|| crate::pathraster::Primitive::upright(bounds));
-                        p.gradient = gradient.map(|(bottom, light)| crate::pathraster::eased((y0, y1), top, bottom, light));
+                        p.gradient = gradient.map(|(bottom, ramp, way)| crate::pathraster::Linear { alphas: alphas.to_vec(), ..crate::pathraster::eased(bounds, way, top, bottom, ramp) });
                     }
                 } else {
                     layer.iter_mut().for_each(|p| match ink {
@@ -1917,7 +1918,7 @@ impl Document {
             Appearance::Tinted => None,
         };
         if let Some(f) = background {
-            say(appearance == Appearance::Dark || f.glass_stops(Ink::Srgb).is_none(), "the background's fill");
+            say(f.stops().iter().any(|c| c.alpha() != 1.0), "a translucent background");
         }
         say(!self.groups.iter().any(|g| g.shown(appearance)), "a background without layers");
         for g in self.groups.iter().filter(|g| g.shown(appearance)) {
@@ -1932,7 +1933,6 @@ impl Document {
                 say(ll.blend != 0, "a layer's blend-mode");
                 say(self.images.iter().any(|i| i.file == l.image && !i.svg), "a PNG layer");
                 say(ll.glass != shown[0].looks[k].glass, "glass on some of a group's layers only");
-                say(ll.fill.as_ref().is_some_and(|f| f.glass_stops(Ink::Srgb).is_none()), "a layer's fill");
             }
         }
         found
@@ -1952,8 +1952,9 @@ impl Document {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black
-        let takes = self.fill.glass_stops(Ink::Srgb);
-        let (light_stops, gradient) = (takes.map(|t| t.0), takes.and_then(|t| t.1));
+        let own_dark = appearance == Appearance::Dark && !matches!(self.dark_fill, Fill::SystemDark);
+        let takes = if own_dark { &self.dark_fill } else { &self.fill }.glass_stops(Ink::Srgb);
+        let gradient = takes.1.map(|(bottom, ramp, _)| (bottom, ramp));
         // the lowest group first, each drawn over the one before
         let mut groups = Vec::new();
         for g in self.groups.iter().rev().filter(|g| g.shown(appearance)) {
@@ -1965,22 +1966,22 @@ impl Document {
         if groups.is_empty() {
             return Ok(None);
         }
-        let stops = match appearance {
-            Appearance::Light => match light_stops {
-                Some(s) => s,
-                None => return Ok(None),
-            },
-            Appearance::Dark if matches!(self.dark_fill, Fill::SystemDark) => [0.0; 3],
-            Appearance::Dark => return Ok(None),
-            Appearance::Tinted => [0.0; 3],
-        };
+        let stops = if appearance == Appearance::Light || own_dark { takes.0 } else { [0.0; 3] };
         let size = CANVAS as usize;
         let fields = IosFields::load();
         // Any over a dark solid fill draws Dark's hairline in the pass: dark by the background rule of `layered`. An
         // automatic gradient draws none however dark (Storybook, and Visor's document with its fill made automatic:
         // 97.1% exact without against 96.1% with); glass off and translucency disabled keep it (Visor's variants)
-        let dark_fill = appearance == Appearance::Light && matches!(self.fill, Fill::Solid(_)) && !self.fill.is_light_background()?;
-        let white_fill = appearance == Appearance::Light && self.fill.is_white();
+        let background = match appearance {
+            Appearance::Light => Some(&self.fill),
+            Appearance::Dark if own_dark => Some(&self.dark_fill),
+            _ => None,
+        };
+        let dark_fill = match background {
+            Some(f) => !matches!(f, Fill::Automatic(..)) && !f.is_light_background()?,
+            None => appearance == Appearance::Dark,
+        };
+        let white_fill = background.is_some_and(Fill::is_white);
         let mut glass: Option<Glass> = None;
         for g in &groups {
             glass = Some(Glass {
@@ -2002,7 +2003,8 @@ impl Document {
                 shadow: &g.shadow,
                 colour_shadow: g.colour_shadow.as_deref(),
                 stops,
-                gradient: gradient.filter(|_| appearance == Appearance::Light),
+                gradient: gradient.filter(|_| appearance == Appearance::Light || own_dark),
+                own_dark,
                 flat: g.flat,
                 specular: g.specular,
                 below: glass.take().map(Box::new),
