@@ -959,11 +959,13 @@ fn primitive(path: &usvg::tiny_skia_path::Path, rect: bool, map: &Map) -> Option
     let b = path.bounds();
     let (left, top, w, h) = (b.left() as f64, b.top() as f64, b.width() as f64, b.height() as f64);
     let start = path.segments().next();
+    let reaches = b.right() - b.width() * 1e-4;
     let curve = path.segments().find_map(|s| match s {
-        QuadTo(_, p) | CubicTo(_, _, p) => Some(p),
+        QuadTo(_, p) | CubicTo(_, _, p) if p.x >= reaches => Some(p),
         _ => None,
     });
-    // a rounded rectangle starts where its top left corner ends, and its first curve is the top right one
+    // a rounded rectangle starts where its top left corner ends, and its top right one ends where its curves, one or more, first
+    // reach the right side
     let corner = match (rect, start, curve) {
         (false, ..) => None,
         (true, Some(MoveTo(a)), Some(p)) => Some((a.x as f64 - left, p.y as f64 - top)),
@@ -1515,6 +1517,16 @@ mod tests {
         assert_eq!(all.map(|b| rect(b, "").is_some()), [true, true, true, false, false, false]);
         assert!(filled(r##"<path d="M200.4 300.6H700.6V600.8H200.4Z"/>"##).is_some());
         assert!(rect(all[0], r##" rx="9""##).is_none());
+    }
+
+    /// A rounded corner's radii, whether usvg makes one curve of it or two.
+    #[test]
+    fn rounded_corners() {
+        for (w, h, r) in [(147.16, 386.33, 64.95), (508.12, 294.03, 21.52), (631.65, 130.33, 31.94), (60.0, 60.0, 30.0)] {
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect x="254.52" y="267.82" width="{w}" height="{h}" rx="{r}"/></svg>"##);
+            let Some(Primitive { shape: Shape::Box { corner: Some((x, y)), .. }, .. }) = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap()[0].primitive.clone() else { panic!("{r}") };
+            assert!((x - r).abs() < 1e-3 && (y - r).abs() < 1e-3, "{r}: {x} {y}");
+        }
     }
 
     /// Two gradients' ends: one about a turned path is about the box of the turned points, a stroke's about its outline's.

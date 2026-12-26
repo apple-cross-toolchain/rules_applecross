@@ -1686,11 +1686,13 @@ impl Document {
             for (shape, layer) in shapes.iter_mut().zip(&layers) {
                 let Some(own) = bounds(layer) else { continue };
                 let beyond = CANVAS as f64;
+                // ends there but for the last digit of single precision
+                let (wide, high) = ((own.2 - own.0) * f32::EPSILON as f64, (own.3 - own.1) * f32::EPSILON as f64);
                 let through = (
-                    if own.0 > all.0 { own.0 } else { -beyond },
-                    if own.1 > all.1 { own.1 } else { -beyond },
-                    if own.2 < all.2 { own.2 } else { 2.0 * beyond },
-                    if own.3 < all.3 { own.3 } else { 2.0 * beyond },
+                    if own.0 - all.0 > wide { own.0 } else { -beyond },
+                    if own.1 - all.1 > high { own.1 } else { -beyond },
+                    if all.2 - own.2 > wide { own.2 } else { 2.0 * beyond },
+                    if all.3 - own.3 > high { own.3 } else { 2.0 * beyond },
                 );
                 shape.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(through)));
             }
