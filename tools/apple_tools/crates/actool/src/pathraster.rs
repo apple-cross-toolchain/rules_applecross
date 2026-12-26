@@ -251,7 +251,7 @@ impl Polygon {
         matches!(&self.primitive, Some(Primitive { shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None, .. }) if *rx == 0.0 && *ry == 0.0)
     }
 
-    /// Whether it is a plain rectangle whose sides are all between pixels.
+    /// Whether it is a plain rectangle on whole pixels: its sides' coordinates are whole numbers.
     pub fn on_pixels(&self) -> bool {
         self.plain_rectangle() && self.clips.is_empty() && self.reach.map(pixels).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0))
     }
@@ -1535,7 +1535,7 @@ mod tests {
         assert!(rect(all[0], r##" rx="9""##).is_none());
     }
 
-    /// Rectangles between pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
+    /// Rectangles on whole pixels fill their corners' texels in the field's mask, which the ramp of others leaves part empty.
     #[test]
     fn rectangles_on_pixels() {
         let shapes = |body: &str| svg_shapes(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap();

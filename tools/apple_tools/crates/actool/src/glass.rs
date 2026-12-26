@@ -161,8 +161,8 @@ pub fn gradient_stop(c: [f64; 3]) -> [f64; 3] {
     const GENERIC: [[f64; 3]; 3] = [[29773.0, 23157.0, 10266.0], [15854.0, 44147.0, 5535.0], [976.0, 5940.0, 47158.0]];
     let c = c.map(linear);
     let g = apply(&inverse(&GENERIC), apply(&SRGB, c));
-    // the two whites differ in the fifth decimal
-    if g.iter().all(|v| (-1e-4..=1.0001).contains(v)) {
+    // the two whites differ in the fifth decimal; below 0 there is no such leeway (#0C0000, whose green is 0.00007 under, is clipped)
+    if g.iter().all(|v| (0.0..=1.0001).contains(v)) {
         return c;
     }
     apply(&inverse(&SRGB), apply(&GENERIC, g.map(clamp01)))

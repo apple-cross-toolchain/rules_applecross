@@ -1820,8 +1820,8 @@ alternatives and keeping the one that leaves Xcode's pixels exact.
   lowest layer's in a group with individual lighting. It doesn't where its near
   side plus its size, in single precision, comes to more than an epsilon of the
   size past its far side: this parts all of 45 `<rect>`s and six paths, and
-  foretold four moved ones. In a layer of several shapes only rectangles whose sides
-  are all between pixels fill theirs, to the corners, where the ramp of others leaves
+  foretold four moved ones. In a layer of several shapes only rectangles on whole
+  pixels, all four sides, fill theirs, to the corners, where the ramp of others leaves
   a corner's texel 0.84 full. A grid of 49 touching squares had a glow about each
   crossing in ours: 1,296,390 wrong pixels in its three images, 2,598 now.
 - **In a group lit as one** each layer's shapes are taken through that layer's bounds in
