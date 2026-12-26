@@ -1637,7 +1637,7 @@ impl Document {
             let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             // the layer's polygons laid out by a map from the SVG's units
-            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, filled: bool| -> Option<Vec<crate::pathraster::Polygon>> {
+            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool| -> Option<Vec<crate::pathraster::Polygon>> {
                 let mut layer = crate::pathraster::svg_polygons(&image.data, at).ok()?;
                 if let Some(fill) = if light { Some(&self.fill) } else { ll.fill.as_ref() }.map(|f| f.glass_stops(ink)) {
                     let (top, gradient) = fill?;
@@ -1646,7 +1646,7 @@ impl Document {
                     for p in &mut layer {
                         p.colour = top;
                         p.opacity = 1.0;
-                        p.within = (filled || gradient.is_some()).then(|| crate::pathraster::Primitive::upright(bounds));
+                        p.within = bounded.then(|| crate::pathraster::Primitive::upright(bounds));
                         p.gradient = gradient.map(|(bottom, light)| crate::pathraster::eased((y0, y1), top, bottom, light));
                     }
                 } else {
@@ -1658,9 +1658,14 @@ impl Document {
                 }
                 Some(layer)
             };
-            let Some(layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false) else { return Ok(None) };
-            // a solid fill is a rectangle over the layer too in a shadow's tile, unless the layer is nothing but a rectangle
+            let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false) else { return Ok(None) };
+            // a filled layer is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle; on the canvas only
+            // where the fill is a gradient
             let alone = matches!(&layer[..], [p] if p.filled_pixels().is_some());
+            if !alone && layer.iter().any(|p| p.gradient.is_some()) && (light || ll.fill.is_some()) {
+                let Some(bounds) = crate::pathraster::extent(layer.iter()).map(crate::pathraster::pixels) else { return Ok(None) };
+                layer.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(bounds)));
+            }
             let Some(tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !alone) else { return Ok(None) };
             // the field of a clipped glass layer is not measured
             if ll.glass && layer.iter().any(|p| !p.clips.is_empty()) {
@@ -1671,6 +1676,10 @@ impl Document {
             shapes.push(crate::pathraster::svg_shapes(&image.data, &at)?);
         }
         let polys: Vec<_> = layers.iter().flatten().cloned().collect();
+        // a rectangle on whole pixels fills them to its corners in the field's mask, where others have the ramp's
+        for shape in shapes.iter_mut().filter(|s| s.len() > 1) {
+            shape.iter_mut().filter(|p| p.on_pixels()).for_each(|p| p.primitive = None);
+        }
         // a rectangle fills the pixels it touches in the field's mask when it is alone in its group, or in the lowest layer of one lit
         // layer by layer
         if shapes.len() == 1 || look.lighting == 2 {

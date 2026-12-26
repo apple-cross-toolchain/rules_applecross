@@ -251,6 +251,11 @@ impl Polygon {
         matches!(&self.primitive, Some(Primitive { shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None, .. }) if *rx == 0.0 && *ry == 0.0)
     }
 
+    /// Whether it is a plain rectangle whose sides are all between pixels.
+    pub fn on_pixels(&self) -> bool {
+        self.plain_rectangle() && self.clips.is_empty() && self.reach.map(pixels).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0))
+    }
+
     /// The whole pixels a plain rectangle touches, which it fills in the distance field's mask when it is alone in its group: none where
     /// its near side and its size, in single precision, come to more than an epsilon of the size past its far side (45 `<rect>`s
     /// and six paths of our own, and four moved ones the rule was not found from).
