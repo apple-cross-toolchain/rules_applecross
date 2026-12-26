@@ -2080,3 +2080,17 @@ gives a warning:
   don't.
 - `U11033x10` and `x02` in Dark (50,248 and 34,458): not looked into beyond a gradient's
   shapes being where `x10` differs.
+
+## Unpainted shapes that stand out, and a glass body past the edge (2026-12-26)
+
+Found by the last two untouched checks, whose images picked the rules.
+
+- **A shape without paint counts in the bounds a layer's light ends at.** In a group lit as
+  one shape these were its painted shapes' alone: a circle standing out of them lost its
+  glass. `U11033x30` went from 41,492 wrong pixels to 3,346 in Any, `x35` from 17,240 to
+  4,461, and `x02` in Dark from 34,458 to 3,949.
+- **The drawn raster still starts at the painted shapes**, and its dither with it: started
+  at all of them, the gradient of `U11033x27` goes from 4,788 wrong pixels to 70,657.
+- **The body of translucent glass falls off over the part of its group on the icon**, not
+  over all of it: `U4453x00`, whose layer ends 20 pixels below the icon, went from 326,013
+  to 44,678 in Any.
