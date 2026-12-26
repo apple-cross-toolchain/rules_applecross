@@ -46,8 +46,8 @@ macOS SDK's standard library interface; the pin still selects the Swift.
 What the strict tools check against is the Xcode version, not its build:
 actool, coremlc and momc reproduce the output of Xcode 27.0 (not momc), 27.2 and
 27.3, and record those releases' library versions, so an unpinned Xcode of
-another version needs `--config=relax_xcode_version`, and another build of 27.0 or 27.2 gets
-the pinned build's output. Without `xcode_version` nothing checks the staged
+another version needs `--config=relax_xcode_version`, and another build of 27.0,
+27.2 or 27.3 gets the pinned build's output. Without `xcode_version` nothing checks the staged
 Xcode's build, and `swift_tools` must name the Swift that built its SDKs.
 
 ### Where the copy is, kept out of the repository
