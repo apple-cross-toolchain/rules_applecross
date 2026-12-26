@@ -471,7 +471,8 @@ colours are not clipped.
 
 **Tintable greys.** A layer's fill takes the Rec. 709 luma of its Display P3
 components, where an SVG's colour takes its sRGB ones; a solid one is rounded
-to a whole 255th, an automatic gradient's stops are not. Gradients are
+to a whole 255th, an automatic gradient's stops are not (both read more
+closely since: "Icons of random colours and shapes"). Gradients are
 dithered per channel as elsewhere and the luma of the result is drawn, so the
 three channels are equal.
 
@@ -1726,3 +1727,47 @@ Wrong pixels of the corpus's 14 different icons, of 14,680,064 an appearance:
 | After | 16,116 | 28,645 | 10,094 |
 
 No image has more than before.
+
+### Icons of random colours and shapes (2026-12-25)
+
+Thirty icons drawn by a script from a seed chosen once these four rules were
+pushed (one or two groups, one to three layers of overlapping rectangles,
+circles and curves placed to a hundredth, random fills, shadows, translucency and
+lighting), compiled once by Xcode 27.2 and compared once: of 94,371,840 pixels, 3,103,382
+wrong before and 2,414,824 after (97.4% exact, where the corpus is 99.88%); 85 of
+the 90 images better, 3 the same and 2 worse (one in Tintable by 3,122 pixels, one
+in Any by 737).
+
+What was wrong was in what those icons have and the corpus doesn't. Three rules
+read off the same images, so not an untouched result:
+
+- **Tintable's grey of a gradient's stop is that of the stop's own colour.** A
+  saturated colour's top stop is clipped, and the gradient of the colour's grey
+  misses that: 0.0584, 0, 1 has its top at 65.6 of 255, not at 67.6. The luma
+  is summed as an SVG colour's is and goes through the fill's chain, whose tables
+  cut it to about a level, where a solid fill's was rounded to a 255th: greys of
+  220.1 and 210.4 are drawn as 221 and 211. Each fill's grey was measured on its
+  own, by drawing it a hundredth brighter and dividing the images' difference
+  by that one's: 41 of 42 are right to a twentieth of a level, 30 were before.
+- **An SVG gradient's box is that of the shape's points**, a curve's control points
+  too, as in a vector image set (`svgfills`): a curve that reaches from 237 to 679
+  between control points at 163 and 753 is painted from 163 to 753. A
+  stroke's is as before; no icon of ours has one.
+- **A layer's image starts at whole pixels of its bounds in single precision**, those
+  of a circle or a rectangle worked out in double precision first. A circle about 395.71 of
+  radius 204.71 starts at 191 and was drawn from 190, its dither a row off;
+  Playground's turned ribbons, 0.00002 short of 224, do start at 223.
+
+Wrong pixels of the thirty, of 31,457,280 an appearance:
+
+| | Any | Dark | Tintable |
+|---|---|---|---|
+| Before | 1,142,060 | 1,087,117 | 874,205 |
+| The first four rules (untouched) | 715,363 | 862,788 | 836,673 |
+| These three as well | 327,423 | 464,106 | 107,669 |
+
+The corpus's images are the same with these three as without, and of 306 of older
+probes 2 are better and none worse.
+
+Left, in the order of their pixels: layer-colour shadows, the rims of a rectangle that
+is all of its group (its field is a fifth of a pixel off), and shadows a unit off.

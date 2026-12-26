@@ -134,20 +134,22 @@ fn apply(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
 }
 
-/// The Rec. 709 luma of encoded components.
-fn luma(c: [f64; 3]) -> f64 {
-    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+/// The grey Tintable draws a Display P3 colour of a layer's own fill in: `solid_grey` of its components, where an SVG's colour takes
+/// its sRGB ones, through the fill's chain, whose tables cut it to a step of a level or so.
+fn p3_grey(p3: [f64; 3]) -> [f64; 3] {
+    p3_stop([solid_grey(p3); 3])
 }
 
-/// The grey Tintable draws a layer's own solid fill in: the luma of its Display P3 components, where an SVG's colour takes its
-/// sRGB ones, as a whole number of 255ths.
+/// The grey Tintable draws a layer's own solid fill in.
 pub fn fill_grey(doc_rgb: [&str; 3]) -> f64 {
-    (luma(doc_p3(doc_rgb)) * 255.0).round() / 255.0
+    p3_grey(doc_p3(doc_rgb))[0]
 }
 
-/// The two stops Tintable draws a layer's automatic gradient between: the gradient of the colour's grey.
+/// The two stops Tintable draws a layer's automatic gradient between: the greys of the colour's own two, which a saturated colour's
+/// clipping makes others than the gradient of its grey (30 icons of random colours: 41 of 42 layers' fills to a twentieth of a
+/// level, 12 of which that and a rounded luma left up to 3 levels off).
 pub fn automatic_greys(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
-    automatic([luma(doc_p3(doc_rgb)); 3])
+    automatic(doc_p3(doc_rgb), p3_grey)
 }
 
 /// An SVG gradient's stop colour in linear light, as Xcode draws it: clipped to the gamut of the Generic RGB colour space (pure red becomes
@@ -231,21 +233,21 @@ pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
 /// 0.75); above 0.75 the colour itself is the top stop and the bottom one is that saturated colour times 0.9. The
 /// colour itself goes through the solid fill's chain.
 pub fn automatic_stops(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
-    automatic(doc_p3(doc_rgb))
+    automatic(doc_p3(doc_rgb), p3_stop)
 }
 
-/// `automatic_stops` of a colour in encoded Display P3.
-fn automatic(p: [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
+/// `automatic_stops` of a colour in encoded Display P3, each stop made by `stop`.
+fn automatic(p: [f64; 3], stop: fn([f64; 3]) -> [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
     // In single precision, which puts greys on a step of Y' (0.5, 0.75) at its lower side.
     let p = p.map(f);
     let y = f(f(f(f(0.2126) * p[0]) + f(f(0.7152) * p[1])) + f(f(0.0722) * p[2]));
     let s = p.map(|v| y + 1.2 * (v - y));
-    let base = p3_stop(p);
+    let base = stop(p);
     if y > 0.75 {
-        return (base, p3_stop(s.map(|v| clamp01(0.9 * v))), true);
+        return (base, stop(s.map(|v| clamp01(0.9 * v))), true);
     }
     let t = if y <= 0.25 { 0.2 } else if y <= 0.5 { 0.25 } else { 0.3 };
-    (p3_stop(s.map(|v| clamp01(v + t * (1.0 - v)))), base, false)
+    (stop(s.map(|v| clamp01(v + t * (1.0 - v)))), base, false)
 }
 
 /// A texture of RGBA16F texels.
@@ -931,6 +933,10 @@ mod tests {
             let doc = c.map(|v| format!("{:.5}", v as f64 / 255.0));
             assert_eq!((fill_grey([&doc[0], &doc[1], &doc[2]]) * 255.0).round(), want, "{c:?}");
         }
+        // a luma of 220.1 and one of 210.4, which the chain's tables cut to a step above
+        for (doc, want) in [(["0.10920", "1.00000", "0.80081"], 221.0), (["0.07315", "1.00000", "0.00000"], 211.0), (["0.35232", "0.93599", "0.00206"], 202.0)] {
+            assert_eq!((fill_grey(doc) * 255.0).round(), want, "{doc:?}");
+        }
         // solid SVG colours in Tintable: every one measured
         let greys = [
             ([15, 122, 67], 95.0), ([235, 235, 235], 234.0), ([241, 241, 241], 242.0), ([255, 255, 255], 255.0), ([64, 64, 64], 64.0),
@@ -990,14 +996,17 @@ mod tests {
         assert_eq!(h(1.1), 1.099609375);
     }
 
-    /// The greys of two layers' automatic gradients, as Xcode's images show them to a twentieth of a level: the grey is taken
-    /// first, the gradient made of it.
+    /// The greys of two layers' automatic gradients, as Xcode's images show them to a twentieth of a level: the gradient's
+    /// own colours, made grey.
     #[test]
     fn automatic_greys_are_the_measured_ones() {
         for (doc, top, bottom) in [(["1.00000", "0.49327", "0.47400"], 184.67, 154.89), (["1.00000", "0.60000", "0.35000"], 196.72, 171.70)] {
             let (t, b, light) = automatic_greys(doc);
             assert!((t[0] * 255.0 - top).abs() < 0.05 && (b[0] * 255.0 - bottom).abs() < 0.05 && !light, "{doc:?}: {t:?} {b:?}");
         }
+        // a blue whose top stop is clipped: two levels under the gradient of its grey
+        let (t, _, _) = automatic_greys(["0.05840", "0.00000", "1.00000"]);
+        assert!((t[0] * 255.0 - 65.5).abs() < 0.3, "{t:?}");
     }
 
     /// Stops read from the fill draw's uniforms (Xcode 27.2): a grey, a colour in each of the lower steps, and light
