@@ -363,10 +363,10 @@ pub fn shadow_point((x, y): (f64, f64)) -> (f64, f64) {
 /// The drop shadow on a `size` canvas, as R8 texels, of layers whose polygons are laid out by `shadow_point`. A layer's mask is
 /// its alpha: a translucent fill casts a lighter shadow.
 pub fn shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<u8> {
-    blurred(layers, size, false, |t| [t[3]]).into_iter().flatten().collect()
+    blurred(layers, size, |t| [t[3]]).into_iter().flatten().collect()
 }
 
-/// The layer-colour shadow: the same blur of the layers' own colours, as RGBA, the colour not multiplied by its alpha. The tile
+/// The layer-colour shadow: the same blur of the layers' own colours, given in Display P3 (`Polygon::make_p3`), as RGBA, the colour not multiplied by its alpha. The tile
 /// holds Display P3 and is taken back to sRGB as it is read, so its 8 bits leave each channel its own noise, but for greys'.
 pub fn colour_shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<[f64; 4]> {
     let back = |t: [u8; 4]| {
@@ -374,12 +374,12 @@ pub fn colour_shadow(layers: &[Vec<Polygon>], size: usize) -> Vec<[f64; 4]> {
         let [r, g, b] = if a > 0.0 { from_p3([h(r / a), h(g / a), h(b / a)]) } else { [0.0; 3] };
         [r, g, b, a]
     };
-    blurred(layers, size, true, |t| t).into_iter().map(back).collect()
+    blurred(layers, size, |t| t).into_iter().map(back).collect()
 }
 
-/// The layers' tiles, in Display P3 with `p3`, blurred across then down, and read back over one another through a quadratic
+/// The layers' tiles blurred across then down, and read back over one another through a quadratic
 /// B-spline: what `take` keeps of a texel, premultiplied, the last of it alpha. Every step is stored in 8 bits.
-fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, p3: bool, take: impl Fn([u8; 4]) -> [u8; N]) -> Vec<[u8; N]> {
+fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, take: impl Fn([u8; 4]) -> [u8; N]) -> Vec<[u8; N]> {
     const R: usize = SHADOW_REACH;
     // the tile's texel (0, 0) with room for the blur about it, an even number: edges are smoothed by quads of the tile
     const EDGE: usize = R + 3;
@@ -406,7 +406,7 @@ fn blurred<const N: usize>(layers: &[Vec<Polygon>], size: usize, p3: bool, take:
     let mut acc = vec![[0.0f64; N]; size * size];
     for layer in layers {
         let edge = -(EDGE as i32);
-        let tile: Vec<[u8; N]> = tile(layer, (edge, edge, n, n), p3).into_iter().map(&take).collect();
+        let tile: Vec<[u8; N]> = tile(layer, (edge, edge, n, n)).into_iter().map(&take).collect();
         let tile = blur(&blur(&tile, 1), n);
         // the spline's three texels in two reads: the one before the nearest and the nearest at once, by 256ths between them, and
         // the one after. For a pixel, the first texel, how far on to the next, and the weight of the two.

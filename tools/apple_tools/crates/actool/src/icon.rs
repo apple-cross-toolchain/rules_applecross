@@ -226,20 +226,36 @@ enum Fill {
 /// light.
 type GlassStops = ([f64; 3], Option<([f64; 3], bool)>);
 
+/// What a layer's paints are drawn as: in sRGB, as the greys Tintable draws them in, or in Display P3 for a layer-colour shadow.
+#[derive(Clone, Copy, PartialEq)]
+enum Ink {
+    Srgb,
+    Grey,
+    P3,
+}
+
 impl Fill {
     /// None for a fill the composite's model does not cover (two colours, a turned gradient, Display P3, translucent).
-    /// `grey`: a layer's in Tintable.
-    fn glass_stops(&self, grey: bool) -> Option<GlassStops> {
+    fn glass_stops(&self, ink: Ink) -> Option<GlassStops> {
         let srgb = |c: &Color| c.rgb().1.map(|v| format!("{v:.5}"));
         match self {
             Fill::Solid(c) if c.space != 3 && c.alpha() == 1.0 => {
                 let s = srgb(c);
                 let s = [s[0].as_str(), s[1].as_str(), s[2].as_str()];
-                Some((if grey { [crate::glass::fill_grey(s); 3] } else { crate::glass::stop(s) }, None))
+                let colour = match ink {
+                    Ink::Srgb => crate::glass::stop(s),
+                    Ink::Grey => [crate::glass::fill_grey(s); 3],
+                    Ink::P3 => crate::glass::stop_p3(s),
+                };
+                Some((colour, None))
             }
             Fill::Automatic(c, o) if c.space != 3 && c.alpha() == 1.0 && *o == Orientation::default() => {
                 let s = srgb(c);
-                let stops = if grey { crate::glass::automatic_greys } else { crate::glass::automatic_stops };
+                let stops = match ink {
+                    Ink::Srgb => crate::glass::automatic_stops,
+                    Ink::Grey => crate::glass::automatic_greys,
+                    Ink::P3 => crate::glass::automatic_stops_p3,
+                };
                 let (top, bottom, light) = stops([s[0].as_str(), s[1].as_str(), s[2].as_str()]);
                 Some((top, Some((bottom, light))))
             }
@@ -1588,7 +1604,7 @@ impl Document {
     }
 
     /// One group's inputs of the glass composite; None where the model doesn't cover the group.
-    fn glass_group(&self, g: &Group, appearance: Appearance, fill: Option<GlassStops>) -> Result<Option<GlassGroup>, String> {
+    fn glass_group(&self, g: &Group, appearance: Appearance) -> Result<Option<GlassGroup>, String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let look = &g.looks[k];
         if look.hidden || look.opacity != 1.0 || look.blur != 0.0 || g.blend != 0 {
@@ -1620,27 +1636,32 @@ impl Document {
             // `greys` makes the rest of the raster grey
             let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
-            let takes = if light { Some(fill) } else { ll.fill.as_ref().map(|f| f.glass_stops(appearance == Appearance::Tinted)) };
             // the layer's polygons laid out by a map from the SVG's units
-            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64)| -> Option<Vec<crate::pathraster::Polygon>> {
+            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink| -> Option<Vec<crate::pathraster::Polygon>> {
                 let mut layer = crate::pathraster::svg_polygons(&image.data, at).ok()?;
-                if let Some(fill) = takes {
+                if let Some(fill) = if light { Some(&self.fill) } else { ll.fill.as_ref() }.map(|f| f.glass_stops(ink)) {
                     let (top, gradient) = fill?;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
                     let (_, y0, _, y1) = bounds;
+                    // a solid fill is a rectangle over the layer too in a shadow's tile, unless the layer is nothing but a rectangle
+                    let filled = gradient.is_some() || ink == Ink::P3 && !matches!(&layer[..], [p] if p.plain_rectangle());
                     for p in &mut layer {
                         p.colour = top;
                         p.opacity = 1.0;
-                        p.within = gradient.is_some().then(|| crate::pathraster::Primitive::upright(bounds));
+                        p.within = filled.then(|| crate::pathraster::Primitive::upright(bounds));
                         p.gradient = gradient.map(|(bottom, light)| crate::pathraster::eased((y0, y1), top, bottom, light));
                     }
-                } else if appearance == Appearance::Tinted {
-                    layer.iter_mut().for_each(|p| p.make_grey());
+                } else {
+                    layer.iter_mut().for_each(|p| match ink {
+                        Ink::Srgb => {}
+                        Ink::Grey => p.make_grey(),
+                        Ink::P3 => p.make_p3(),
+                    });
                 }
                 Some(layer)
             };
-            let Some(layer) = polygons(&at) else { return Ok(None) };
-            let Some(tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y))) else { return Ok(None) };
+            let Some(layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }) else { return Ok(None) };
+            let Some(tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3) else { return Ok(None) };
             // the field of a clipped glass layer is not measured
             if ll.glass && layer.iter().any(|p| !p.clips.is_empty()) {
                 return Ok(None);
@@ -1650,6 +1671,13 @@ impl Document {
             shapes.push(crate::pathraster::svg_shapes(&image.data, &at)?);
         }
         let polys: Vec<_> = layers.iter().flatten().cloned().collect();
+        // a rectangle alone in its group fills the pixels it touches in the field's mask
+        if let ([shape], [drawn]) = (&mut shapes.concat()[..], &polys[..]) {
+            if let Some(whole) = drawn.filled_pixels() {
+                shape.primitive = Some(whole);
+                shapes = vec![vec![shape.clone()]];
+            }
+        }
         // the layer rect Xcode draws the group's raster in: the union's bounds on whole pixels (Visor's 204,204,616,624).
         // A scaled layer gets one pixel more on each axis, placed about a centre half a pixel up and left (the 600-px disc
         // at 0.6, 0.8 and 1.2: rasters of 361, 481 and 721 px at 331..692 x 451..812, 271..752, 151..872; the body draw's
@@ -1714,12 +1742,12 @@ impl Document {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black
-        let takes = self.fill.glass_stops(false);
+        let takes = self.fill.glass_stops(Ink::Srgb);
         let (light_stops, gradient) = (takes.map(|t| t.0), takes.and_then(|t| t.1));
         // the lowest group first, each drawn over the one before
         let mut groups = Vec::new();
         for g in self.groups.iter().rev() {
-            match self.glass_group(g, appearance, takes)? {
+            match self.glass_group(g, appearance)? {
                 Some(g) => groups.push(g),
                 None => return Ok(None),
             }
