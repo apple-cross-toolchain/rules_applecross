@@ -327,11 +327,11 @@ fn orientation(v: &Map<String, Value>) -> Result<Orientation, String> {
     Ok(Orientation([s[0], s[1], e[0], e[1]]))
 }
 
-/// A fill value; `None` for `automatic` (resolved where it is used).
+/// A fill value; `None` for `automatic` (resolved where it is used) and `none`, which is as `automatic` for a background (one probe).
 fn fill(v: &Value) -> Result<Option<Fill>, String> {
     match v {
         Value::String(s) => match s.as_str() {
-            "automatic" => Ok(None),
+            "automatic" | "none" => Ok(None),
             "system-light" => Ok(Some(Fill::SystemLight)),
             "system-dark" => Ok(Some(Fill::SystemDark)),
             other => fail(format!("the fill {other:?} is not supported by this actool")),
@@ -404,9 +404,8 @@ fn resolve<'a>(o: &'a Map<String, Value>, key: &str, appearance: Appearance, pla
     let plain = o.get(key);
     let Some(specs) = o.get(&specs_key) else { return Ok(Resolved { value: plain, for_appearance: false }) };
     if plain.is_some() {
-        // Xcode takes the plain key and ignores the specializations (one
-        // probe, of opacity); not established for the others.
-        return fail(format!("both {key} and {specs_key} are not supported by this actool"));
+        // Xcode takes the plain key and ignores the specializations (18 probes, of every key but image-name).
+        return Ok(Resolved { value: plain, for_appearance: false });
     }
     let specs = specs.as_array().ok_or_else(|| format!("{specs_key} should be a list"))?;
     let mut best: Option<((u8, bool), &Value)> = None;
@@ -489,12 +488,8 @@ const BLEND_MODES: [(&str, u32); 10] = [
     ("plus-lighter", 27),
 ];
 
-fn blend_mode(o: &Map<String, Value>) -> Result<u32, String> {
-    if o.contains_key("blend-mode-specializations") {
-        // Xcode ignores them (one probe of a layer's).
-        return fail("blend-mode-specializations are not supported by this actool");
-    }
-    match o.get("blend-mode") {
+fn blend_mode(o: &Map<String, Value>, a: Appearance, p: Platform) -> Result<u32, String> {
+    match resolve(o, "blend-mode", a, p)?.value {
         None => Ok(0),
         Some(v) => {
             let name = v.as_str().ok_or("a blend mode should be a string")?;
@@ -505,8 +500,11 @@ fn blend_mode(o: &Map<String, Value>) -> Result<u32, String> {
 
 /// Keys of a document, a group and a layer, and the ones Xcode was seen to
 /// ignore (those are refused anywhere else).
-const DOCUMENT_KEYS: [&str; 4] = ["fill", "fill-specializations", "groups", "supported-platforms"];
-const GROUP_KEYS: [&str; 22] = [
+const DOCUMENT_KEYS: [&str; 6] = ["fill", "fill-specializations", "groups", "supported-platforms", "features", "color-space-for-untagged-svg-colors"];
+const GROUP_KEYS: [&str; 25] = [
+    "refractivity",
+    "refractivity-specializations",
+    "blend-mode-specializations",
     "layers",
     "name",
     "hidden",
@@ -531,7 +529,8 @@ const GROUP_KEYS: [&str; 22] = [
     "fill-specializations",
     "supported-platforms",
 ];
-const LAYER_KEYS: [&str; 19] = [
+const LAYER_KEYS: [&str; 20] = [
+    "blend-mode-specializations",
     "image-name",
     "image-name-specializations",
     "name",
@@ -567,6 +566,7 @@ fn check_keys(o: &Map<String, Value>, allowed: &[&str], what: &str) -> Result<()
 #[derive(Clone, Debug)]
 struct LayerLook {
     hidden: bool,
+    blend: u32,
     opacity: f32,
     glass: bool,
     fill: Option<Fill>,
@@ -579,17 +579,21 @@ struct LayerLook {
 
 struct Layer {
     image: String,
-    blend: u32,
     looks: [LayerLook; 3],
 }
 
 #[derive(Clone, Debug)]
 struct GroupLook {
     hidden: bool,
+    blend: u32,
     opacity: f32,
     lighting: u32,
     blur: f32,
     specular: bool,
+    /// 1 for a highlight inside, 2 for one outside.
+    specular_place: u32,
+    /// Strength and depth.
+    refractivity: [f32; 2],
     translucency: f32,
     shadow_kind: u32,
     shadow_opacity: f32,
@@ -615,9 +619,16 @@ struct GlassGroup {
 
 struct Group {
     name: String,
-    blend: u32,
     looks: [GroupLook; 3],
     layers: Vec<Layer>,
+}
+
+impl Group {
+    /// Whether an appearance shows any of it.
+    fn shown(&self, appearance: Appearance) -> bool {
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        !self.looks[k].hidden && self.layers.iter().any(|l| !l.looks[k].hidden)
+    }
 }
 
 /// An image a layer shows: an SVG (a Vector rendition) or a PNG.
@@ -643,6 +654,8 @@ pub struct Document {
     /// unless the document names one).
     dark_fill: Fill,
     dark_automatic: bool,
+    /// Whether its SVGs' colours without a colour space are marked Display P3.
+    svg_p3: bool,
     groups: Vec<Group>,
     images: Vec<Image>,
 }
@@ -678,6 +691,21 @@ fn read_json(doc: &Path, name: &str, platform: Platform, json: &Value) -> Result
     let root = json.as_object().ok_or("icon.json should be an object")?;
     check_keys(root, &DOCUMENT_KEYS, "the document")?;
 
+    // What the document says it uses: no part of the output (four probes), but Xcode refuses a name it doesn't know.
+    if let Some(features) = root.get("features") {
+        for f in features.as_array().ok_or("features should be a list")? {
+            if !f.as_str().is_some_and(|f| ["specular-location", "refractivity"].contains(&f)) {
+                return fail(format!("the feature {f} is not supported by this actool"));
+            }
+        }
+    }
+    // Recorded with each SVG; Xcode's flattened images are the same with and without (six documents), and it refuses other names.
+    let svg_p3 = match root.get("color-space-for-untagged-svg-colors") {
+        None => false,
+        Some(v) if v.as_str() == Some("display-p3") => true,
+        Some(v) => return fail(format!("the colour space {v} for untagged SVG colours is not supported by this actool")),
+    };
+
     // The background: for light (tinted takes light's: Xcode ignores a
     // tinted specialization), and for dark, where Xcode uses system-dark
     // unless the document names a fill for dark, or system-dark for all.
@@ -705,8 +733,8 @@ fn read_json(doc: &Path, name: &str, platform: Platform, json: &Value) -> Result
         let looks = per_appearance(|a| group_look(g, a, platform))?;
         match (looks[0].hidden, looks[1].hidden, looks[2].hidden) {
             (true, true, true) => continue,
-            (false, false, false) => {}
-            _ => return fail("a group hidden in some appearances only is not supported by this actool"),
+            // Hidden in some appearances only: kept, with no opacity there (ten probes).
+            _ => {}
         }
         let mut layers = Vec::new();
         for l in g.get("layers").and_then(Value::as_array).ok_or("a group needs layers")? {
@@ -731,7 +759,7 @@ fn read_json(doc: &Path, name: &str, platform: Platform, json: &Value) -> Result
             if !images.iter().any(|i| i.file == file) {
                 images.push(image(doc, name, &file)?);
             }
-            layers.push(Layer { image: file, blend: blend_mode(l)?, looks });
+            layers.push(Layer { image: file, looks });
         }
         // A group left with no layers is left out too (one probe).
         if layers.is_empty() {
@@ -760,14 +788,14 @@ fn read_json(doc: &Path, name: &str, platform: Platform, json: &Value) -> Result
         }
         names.push(unique.clone());
 
-        groups.push(Group { name: unique, blend: blend_mode(g)?, looks, layers });
+        groups.push(Group { name: unique, looks, layers });
     }
     for (i, a) in images.iter().enumerate() {
         if images[..i].iter().any(|b| b.facet == a.facet) {
             return fail(format!("two images named {} are not supported by this actool", a.facet));
         }
     }
-    Ok(Document { name: name.to_string(), platform, fill: fill_light, dark_fill, dark_automatic, groups, images })
+    Ok(Document { name: name.to_string(), platform, fill: fill_light, dark_fill, dark_automatic, svg_p3, groups, images })
 }
 
 fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<GroupLook, String> {
@@ -783,7 +811,28 @@ fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Grou
         None | Some(Value::Null) => 0.0,
         Some(v) => as_f32(v, "blur-material")?,
     };
-    let specular = r("specular")?.map(|v| as_bool(v, "specular")).transpose()?.unwrap_or(true);
+    // Where the highlight lies is recorded only: Xcode's flattened images are those of `true` (three probes).
+    let (specular, specular_place) = match r("specular")? {
+        None => (true, 0),
+        Some(v) => match v.as_str() {
+            Some("inside") => (true, 1),
+            Some("outside") => (true, 2),
+            _ => (as_bool(v, "specular")?, 0),
+        },
+    };
+    // Recorded only, too, and only where enabled (seven probes).
+    let refractivity = match r("refractivity")? {
+        None => [0.0; 2],
+        Some(v) => {
+            let o = v.as_object().ok_or("refractivity should be an object")?;
+            if o.keys().any(|k| !["enabled", "depth", "strength"].contains(&k.as_str())) {
+                return fail("refractivity with other keys is not supported by this actool");
+            }
+            let number = |k: &str| as_f32(o.get(k).ok_or_else(|| format!("refractivity needs {k}"))?, "a refractivity");
+            let values = [number("strength")?, number("depth")?];
+            if as_bool(o.get("enabled").ok_or("refractivity needs enabled")?, "refractivity's enabled")? { values } else { [0.0; 2] }
+        }
+    };
     // Absent, translucency is 0.3 (one probe); disabled, 0.
     let translucency = match r("translucency")? {
         None => 0.3,
@@ -813,7 +862,7 @@ fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Grou
             (kind, as_f32(o.get("opacity").ok_or("a shadow needs an opacity")?, "a shadow's opacity")?)
         }
     };
-    Ok(GroupLook { hidden, opacity, lighting, blur, specular, translucency, shadow_kind, shadow_opacity, position: position(r("position")?)? })
+    Ok(GroupLook { hidden, blend: blend_mode(g, a, p)?, opacity, lighting, blur, specular, specular_place, refractivity, translucency, shadow_kind, shadow_opacity, position: position(r("position")?)? })
 }
 
 fn light_fill(l: &Map<String, Value>, p: Platform) -> Result<Option<Fill>, String> {
@@ -827,11 +876,14 @@ fn layer_look(l: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Laye
     let resolved = resolve(l, "fill", a, p)?;
     let (fill, fill_for_appearance) = match resolved.value {
         Some(Value::String(v)) if v == "automatic" && a != Appearance::Light => (light_fill(l, p)?, false),
+        // "none" keeps a light layer from taking the background's fill in dark, for whichever appearance it is given (seven probes).
+        Some(Value::String(v)) if v == "none" => (None, true),
         Some(v) => (self::fill(v)?, resolved.for_appearance),
         None => (None, false),
     };
     let opacity = resolve(l, "opacity", a, p)?;
     Ok(LayerLook {
+        blend: blend_mode(l, a, p)?,
         hidden: r("hidden")?.map(|v| as_bool(v, "hidden")).transpose()?.unwrap_or(false),
         opacity: opacity.value.map(|v| as_f32(v, "opacity")).transpose()?.unwrap_or(1.0),
         opacity_for_appearance: opacity.for_appearance,
@@ -879,13 +931,16 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
 
 fn parse_svg(data: &[u8]) -> Result<roxmltree::Document<'_>, String> {
     let text = std::str::from_utf8(data).map_err(|_| "an SVG that isn't UTF-8 is not supported by this actool".to_string())?;
-    roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: false, ..Default::default() }).map_err(|e| format!("{e}"))
+    roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| format!("{e}"))
 }
 
 /// A length as Xcode reads an SVG's size: the number, whatever its unit
-/// (`300pt` is 300).
-fn svg_length(v: &str) -> Result<f64, String> {
+/// (`300pt` is 300), or that share of the view box (`50%`; six probes).
+fn svg_length(v: &str, view_box: Option<f64>) -> Result<f64, String> {
     let v = v.trim();
+    if let (Some(share), Some(of)) = (v.strip_suffix('%'), view_box) {
+        return share.parse::<f64>().map(|p| of * p / 100.0).map_err(|_| format!("the SVG size {v:?} is not supported by this actool"));
+    }
     let end = v.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E')).unwrap_or(v.len());
     let unit = &v[end..];
     if !["", "px", "pt"].contains(&unit) {
@@ -901,15 +956,19 @@ pub(crate) fn svg_size(data: &[u8]) -> Result<(f64, f64), String> {
     if root.tag_name().name() != "svg" {
         return fail("not an SVG");
     }
-    match (root.attribute("width"), root.attribute("height"), root.attribute("viewBox")) {
-        (Some(w), Some(h), _) => Ok((svg_length(w)?, svg_length(h)?)),
-        (None, None, Some(vb)) => {
-            let n: Vec<f64> = vb.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(|s| s.parse::<f64>().map_err(|_| "a view box should be numbers")).collect::<Result<_, _>>()?;
-            match n[..] {
-                [_, _, w, h] => Ok((w, h)),
-                _ => fail("a view box should be four numbers"),
-            }
+    let view_box = |v: &str| -> Result<(f64, f64), String> {
+        let n: Vec<f64> = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(|s| s.parse::<f64>().map_err(|_| "a view box should be numbers")).collect::<Result<_, _>>()?;
+        match n[..] {
+            [_, _, w, h] => Ok((w, h)),
+            _ => fail("a view box should be four numbers"),
         }
+    };
+    match (root.attribute("width"), root.attribute("height"), root.attribute("viewBox")) {
+        (Some(w), Some(h), vb) => {
+            let vb = if w.contains('%') || h.contains('%') { vb.map(view_box).transpose()? } else { None };
+            Ok((svg_length(w, vb.map(|v| v.0))?, svg_length(h, vb.map(|v| v.1))?))
+        }
+        (None, None, Some(vb)) => view_box(vb),
         _ => fail("an SVG without both a width and a height, or a view box, is not supported by this actool"),
     }
 }
@@ -947,7 +1006,11 @@ fn paint(v: &str) -> Result<Paint, String> {
         }
         return Ok(Paint::Color(Color { space: 3, components: vec![c[0] as f64, c[1] as f64, c[2] as f64, 1.0] }));
     }
-    if v == "currentColor" || v == "inherit" || v.starts_with("var(") || v.starts_with("icc-color") {
+    // The parent's colour is drawn, but none counts (three probes).
+    if v == "inherit" {
+        return Ok(Paint::None);
+    }
+    if v == "currentColor" || v.starts_with("var(") || v.starts_with("icc-color") {
         return fail(format!("the paint {v:?} is not supported by this actool"));
     }
     let c: svgtypes::Color = v.parse().map_err(|_| format!("the colour {v:?} is not supported by this actool"))?;
@@ -962,39 +1025,109 @@ fn own_property<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
     from_style.or_else(|| n.attribute(name))
 }
 
+/// What an SVG's style sheets give its elements, by property. Xcode knows
+/// them by class and by element, for what comes after the sheet, and an
+/// element's own attribute counts over them (24 probes), where the SVG
+/// standard has it the other way round: refused where the two would
+/// draw differently, or where which rule counts isn't established.
+fn styled(doc: &roxmltree::Document) -> Result<std::collections::HashMap<roxmltree::NodeId, Vec<(String, String)>>, String> {
+    let mut out: std::collections::HashMap<roxmltree::NodeId, Vec<(String, String)>> = std::collections::HashMap::new();
+    for sheet in doc.descendants().filter(|n| n.has_tag_name("style") || n.tag_name().name() == "style") {
+        let css: String = sheet.children().filter_map(|c| c.text()).collect();
+        if css.contains("/*") || css.contains('@') {
+            return fail("an SVG style sheet with comments or @ rules is not supported by this actool");
+        }
+        for rule in css.split('}').map(str::trim).filter(|r| !r.is_empty()) {
+            let (selectors, body) = rule.split_once('{').ok_or("a malformed SVG style sheet")?;
+            let properties: Vec<(String, String)> = body.split(';').filter_map(|d| d.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+            for selector in selectors.split(',').map(str::trim) {
+                let (class, name) = selector.strip_prefix('.').map_or((false, selector), |c| (true, c));
+                if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+                    return fail(format!("the SVG style selector {selector:?} is not supported by this actool"));
+                }
+                for n in doc.descendants().filter(|n| n.is_element()) {
+                    if !(if class { n.attribute("class").is_some_and(|c| c.split_whitespace().any(|c| c == name)) } else { n.tag_name().name() == name }) {
+                        continue;
+                    }
+                    if n.range().start < sheet.range().start {
+                        return fail("an SVG style sheet after what it styles is not supported by this actool");
+                    }
+                    for (k, v) in &properties {
+                        let given = out.entry(n.id()).or_default();
+                        if own_property(n, k).is_some_and(|own| own.trim() != v) || given.iter().any(|(g, w)| g == k && w != v) {
+                            return fail(format!("an SVG element given its {k} twice, one by a style sheet, is not supported by this actool"));
+                        }
+                        given.push((k.clone(), v.clone()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What a `<use>` shows. Xcode puts its attributes on that element, in the
+/// place of the element's own, where the SVG standard keeps those (eleven
+/// probes): refused where it matters.
+fn used<'a>(doc: &'a roxmltree::Document<'a>, n: roxmltree::Node<'a, 'a>) -> Result<roxmltree::Node<'a, 'a>, String> {
+    let target = n.attributes().find(|a| a.name() == "href").and_then(|a| a.value().trim().strip_prefix('#')).and_then(|id| doc.descendants().find(|t| t.attribute("id") == Some(id)));
+    let Some(target) = target else { return fail("an SVG <use> of nothing in the file is not supported by this actool") };
+    for a in n.attributes().filter(|a| !["id", "href"].contains(&a.name())) {
+        if target.attribute(a.name()).is_some_and(|v| v != a.value()) {
+            return fail(format!("an SVG <use> with a {} of its own beside its element's is not supported by this actool", a.name()));
+        }
+    }
+    Ok(target)
+}
+
 /// Whether every colour an SVG paints is light (`LIGHT`). Xcode reads the
 /// SVG's elements, not its pixels: an element hidden, transparent or
-/// covered counts; one in `defs`, a clip path or a mask doesn't; a
-/// gradient's stops count, whatever their opacity; an SVG painting nothing
-/// is light (47 probes).
+/// covered counts; one in `defs`, a clip path or a mask doesn't, unless a
+/// `<use>` shows it; a gradient's stops count, whatever their opacity; an
+/// SVG painting nothing is light (47 probes), as is a shape without a
+/// colour shown by a `<use>`, though it is drawn black (one probe).
 fn svg_is_light(data: &[u8]) -> Result<bool, String> {
     let doc = parse_svg(data)?;
-    const SKIPPED: [&str; 9] = ["defs", "clipPath", "mask", "linearGradient", "radialGradient", "title", "desc", "metadata", "stop"];
+    const SKIPPED: [&str; 11] = ["defs", "clipPath", "mask", "linearGradient", "radialGradient", "title", "desc", "metadata", "stop", "style", "symbol"];
     // Text makes CoreSVG log an error (one probe): not established.
     const GRAPHICS: [&str; 7] = ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"];
-    const CONTAINERS: [&str; 3] = ["svg", "g", "a"];
+    const CONTAINERS: [&str; 4] = ["svg", "g", "a", "use"];
     for n in doc.descendants().filter(|n| n.is_element()) {
         let tag = n.tag_name().name();
         if !(SKIPPED.contains(&tag) || GRAPHICS.contains(&tag) || CONTAINERS.contains(&tag)) {
             return fail(format!("the SVG element <{tag}> is not supported by this actool"));
         }
     }
+    let styles = styled(&doc)?;
+    let property = |n: roxmltree::Node, name: &str| own_property(n, name).map(str::to_string).or_else(|| styles.get(&n.id()).and_then(|s| s.iter().find(|p| p.0 == name)).map(|p| p.1.clone()));
     let mut colors = Vec::new();
-    let mut stack = vec![(doc.root_element(), "#000000".to_string(), "none".to_string())];
-    while let Some((n, inherited_fill, inherited_stroke)) = stack.pop() {
+    // An element, the paints it inherits and those a `<use>` gives it, and how many of them it is in.
+    type Paints = [Option<String>; 2];
+    let mut stack: Vec<(roxmltree::Node, Paints, Paints, u32)> = vec![(doc.root_element(), [Some("#000000".to_string()), None], [None, None], 0)];
+    while let Some((n, inherited, given, depth)) = stack.pop() {
         let tag = n.tag_name().name();
-        if SKIPPED.contains(&tag) {
+        if SKIPPED.contains(&tag) && !(tag == "symbol" && depth > 0) {
             continue;
         }
-        let fill = own_property(n, "fill").map(str::to_string).unwrap_or(inherited_fill);
-        let stroke = own_property(n, "stroke").map(str::to_string).unwrap_or(inherited_stroke);
+        let own = [0, 1].map(|i| given[i].clone().or_else(|| property(n, ["fill", "stroke"][i])));
+        if tag == "use" {
+            if depth > 8 {
+                return fail("an SVG <use> within itself is not supported by this actool");
+            }
+            if own[0].is_none() && n.ancestors().skip(1).any(|a| property(a, "fill").is_some()) {
+                return fail("an SVG <use> in a coloured group is not supported by this actool");
+            }
+            stack.push((used(&doc, n)?, [None, None], own, depth + 1));
+            continue;
+        }
+        let paints = [0, 1].map(|i| own[i].clone().or_else(|| inherited[i].clone()));
         if GRAPHICS.contains(&tag) {
-            for p in [&fill, &stroke] {
+            for p in paints.iter().flatten() {
                 colors.extend(paint_colors(&doc, p)?);
             }
         }
         for child in n.children().filter(|c| c.is_element()) {
-            stack.push((child, fill.clone(), stroke.clone()));
+            stack.push((child, paints.clone(), [None, None], depth));
         }
     }
     all_light(&colors)
@@ -1174,8 +1307,10 @@ struct Entry {
     flag: u32,
     blur: f32,
     fill: String,
-    /// A group's specular, translucency and shadow.
+    /// A group's specular, translucency, shadow and the highlight's place.
     effects: [u32; 5],
+    /// A group's refraction: strength and depth.
+    refractivity: [f32; 2],
 }
 
 /// A stack (layout 1019) or a group (layout 1020): its entries, back to
@@ -1223,7 +1358,10 @@ fn layered_csi(name: &str, layout: u16, size: u32, entries: &[Entry]) -> Vec<u8>
         }),
     );
     tlv(&mut t, 0x3fd, &list(&|e, v| e.effects.iter().for_each(|x| le32(v, *x))));
-    tlv(&mut t, 0x3fe, &list(&|_, v| v.extend_from_slice(&[0; 12])));
+    tlv(&mut t, 0x3fe, &list(&|e, v| {
+        e.refractivity.iter().for_each(|x| v.extend_from_slice(&x.to_le_bytes()));
+        le32(v, 0);
+    }));
     composition(&mut t, 1.0);
     if layout == LAYOUT_ICON_STACK {
         let uti = b"public.layeredimage\0";
@@ -1240,28 +1378,22 @@ fn layered_csi(name: &str, layout: u16, size: u32, entries: &[Entry]) -> Vec<u8>
 /// Where a layer goes on the canvas: its image's size scaled by its and its
 /// group's scales (rounded half to even), centred and translated (its
 /// group's scale applying to its own translation), the corner rounded
-/// down, below zero too (13 probes and 30 of the holdout's layers).
+/// down, below zero too. A corner on a whole point may come out one point
+/// further, by how the sums are rounded: half the size times the scale is
+/// taken off in one rounding, and the group's scale of the translation added
+/// in one (every one of 3,840 corners put on whole points, by scales, by
+/// translations and in scaled and moved groups). The size is the far corner
+/// less the near one, which decides the few that end in a half.
 fn rect(width: f64, height: f64, group: Position, layer: Position) -> Result<(i32, i32, u32, u32), String> {
     let s = group.scale * layer.scale;
     let c = CANVAS as f64 / 2.0;
-    let (cx, cy) = (c + group.tx + group.scale * layer.tx, c + group.ty + group.scale * layer.ty);
-    let (w, h) = (width * s, height * s);
-    let (x, y) = (cx - w / 2.0, cy - h / 2.0);
-    if w < 0.0 || h < 0.0 {
+    if width * s < 0.0 || height * s < 0.0 {
         return fail("a layer of negative size is not supported by this actool");
     }
-    // An edge exactly on a whole point, of a layer larger than half the
-    // canvas from an image other than 1024 points, at a scale binary can't
-    // hold exactly (1.34, not 2.5): Xcode puts some of them one point
-    // further out, by a rule not established (101 of 1,934 such edges in a
-    // sweep of image sizes and scales, every one of them in this region;
-    // none below 536 points, from 1024, or at a scale in 1024ths, as the
-    // real documents' 2.5 and 3 are).
-    let unsure = |v: f64, size: f64, dim: f64| v.fract() == 0.0 && size > CANVAS as f64 / 2.0 && dim != CANVAS as f64;
-    if (s * 1024.0).fract() != 0.0 && (unsure(x, w, width) || unsure(y, h, height)) {
-        return fail("a scaled layer larger than half the icon with an edge exactly on a whole point is not supported by this actool (Xcode's rounding of it isn't established)");
-    }
-    Ok((x.floor() as i32, y.floor() as i32, w.round_ties_even() as u32, h.round_ties_even() as u32))
+    let corner = |size: f64, group_by: f64, by: f64| (-size / 2.0).mul_add(s, group.scale.mul_add(by, c + group_by));
+    let (x, y) = (corner(width, group.tx, layer.tx), corner(height, group.ty, layer.ty));
+    let far = |size: f64, near: f64| (size * group.scale).mul_add(layer.scale, near) - near;
+    Ok((x.floor() as i32, y.floor() as i32, far(width, x).round_ties_even() as u32, far(height, y).round_ties_even() as u32))
 }
 
 pub struct Layered {
@@ -1342,7 +1474,11 @@ impl Document {
             facets.push(facet(&image.facet, car::PART_IMAGE));
             let id = name_identifier(&image.facet);
             let csi = if image.svg {
-                crate::vector::csi("image.svg", crate::vector::Kind::Svg, &image.data).0
+                let mut csi = crate::vector::csi("image.svg", crate::vector::Kind::Svg, &image.data).0;
+                if self.svg_p3 {
+                    csi[28..32].copy_from_slice(&3u32.to_le_bytes());
+                }
+                csi
             } else {
                 // As a tvOS stack's layers: opaque when its PNG has no
                 // alpha. Grey ones as GA8, opaque when every pixel is, as
@@ -1393,6 +1529,7 @@ impl Document {
                 blur: 0.0,
                 fill: String::new(),
                 effects: [0; 5],
+                refractivity: [0.0; 2],
             }];
             for (gi, g) in self.groups.iter().enumerate().rev() {
                 let look = &g.looks[k];
@@ -1400,14 +1537,15 @@ impl Document {
                 let group_id = name_identifier(&group_name);
                 stack.push(Entry {
                     rect: (0, 0, 0, 0),
-                    blend: g.blend,
-                    opacity: look.opacity,
+                    blend: look.blend,
+                    opacity: if look.hidden { 0.0 } else { look.opacity },
                     part: PART_ICON_GROUP,
                     identifier: group_id,
                     flag: look.lighting,
                     blur: look.blur,
                     fill: String::new(),
-                    effects: [look.specular as u32, look.translucency.to_bits(), look.shadow_kind, look.shadow_opacity.to_bits(), 0],
+                    effects: [look.specular as u32, look.translucency.to_bits(), look.shadow_kind, look.shadow_opacity.to_bits(), look.specular_place],
+                    refractivity: look.refractivity,
                 });
                 let mut layers = Vec::new();
                 for (li, l) in g.layers.iter().enumerate().rev() {
@@ -1415,27 +1553,22 @@ impl Document {
                     let image = self.images.iter().find(|i| i.file == l.image).unwrap();
                     layers.push(Entry {
                         rect: rect(image.width, image.height, look.position, ll.position)?,
-                        blend: l.blend,
+                        blend: ll.blend,
                         // Hidden in this appearance only: kept, invisible
                         // and without glass (two probes).
                         opacity: if ll.hidden { 0.0 } else { ll.opacity },
                         part: car::PART_IMAGE,
                         identifier: name_identifier(&image.facet),
-                        flag: (ll.glass && !ll.hidden) as u32,
+                        flag: (ll.glass && !ll.hidden && !look.hidden) as u32,
                         blur: 0.0,
                         fill: fills[gi][li][k].map(|r| paints.name(r)).unwrap_or_default(),
                         effects: [0; 5],
+                refractivity: [0.0; 2],
                     });
                 }
                 renditions.push(Rendition { attrs: attrs(Some(value), group_id, PART_ICON_GROUP), csi: layered_csi("IconGroup", LAYOUT_ICON_GROUP, 0, &layers) });
             }
             renditions.push(Rendition { attrs: attrs(Some(value), stack_id, PART_ICON_STACK), csi: layered_csi(&format!("{}.iconstack", self.name), LAYOUT_ICON_STACK, CANVAS, &stack) });
-        }
-        let mut ids: Vec<u16> = facets.iter().map(|f| f.attrs[2].1).collect();
-        ids.push(stack_id);
-        ids.sort();
-        if ids.windows(2).any(|w| w[0] == w[1]) {
-            return fail("two of the document's names share an identifier, which this actool doesn't support");
         }
         Ok(Layered { facets, renditions })
     }
@@ -1562,6 +1695,9 @@ impl Document {
         canvas.fill_rect(full, &tiny_skia::Paint { shader: paint_shader(background, 1.0), ..Default::default() }, tiny_skia::Transform::identity(), None);
         for g in self.groups.iter().rev() {
             let look = &g.looks[k];
+            if look.hidden {
+                continue;
+            }
             let mut content = tiny_skia::Pixmap::new(CANVAS, CANVAS).unwrap();
             for l in g.layers.iter().rev() {
                 let ll = &l.looks[k];
@@ -1616,7 +1752,7 @@ impl Document {
     fn glass_group(&self, g: &Group, appearance: Appearance) -> Result<Option<GlassGroup>, String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let look = &g.looks[k];
-        if look.hidden || look.opacity != 1.0 || look.blur != 0.0 || g.blend != 0 {
+        if look.opacity != 1.0 || look.blur != 0.0 || look.blend != 0 {
             return Ok(None);
         }
         let swaps = self.swaps_light_layers()?;
@@ -1624,10 +1760,10 @@ impl Document {
         let mut flat: Option<bool> = None;
         let mut scaled = false;
         // drawn as Icon Composer stacks them: the last listed first
-        for l in g.layers.iter().rev() {
+        for l in g.layers.iter().rev().filter(|l| !l.looks[k].hidden) {
             let ll = &l.looks[k];
             let image = self.images.iter().find(|i| i.file == l.image).unwrap();
-            if ll.hidden || ll.opacity != 1.0 || l.blend != 0 || !image.svg {
+            if ll.opacity != 1.0 || ll.blend != 0 || !image.svg {
                 return Ok(None);
             }
             // every layer of the group glass, or every one flat (drawn as an image)
@@ -1775,23 +1911,27 @@ impl Document {
                 found.push(what);
             }
         };
-        match appearance {
-            Appearance::Light => say(self.fill.glass_stops(Ink::Srgb).is_none(), "the background's fill"),
-            Appearance::Dark => say(!matches!(self.dark_fill, Fill::SystemDark), "the background's fill"),
-            Appearance::Tinted => {}
+        let background = match appearance {
+            Appearance::Light => Some(&self.fill),
+            Appearance::Dark => Some(&self.dark_fill).filter(|f| !matches!(f, Fill::SystemDark)),
+            Appearance::Tinted => None,
+        };
+        if let Some(f) = background {
+            say(appearance == Appearance::Dark || f.glass_stops(Ink::Srgb).is_none(), "the background's fill");
         }
-        for g in &self.groups {
+        say(!self.groups.iter().any(|g| g.shown(appearance)), "a background without layers");
+        for g in self.groups.iter().filter(|g| g.shown(appearance)) {
             let look = &g.looks[k];
             say(look.opacity != 1.0, "a group's opacity");
             say(look.blur != 0.0, "blur-material");
-            say(g.blend != 0, "a group's blend-mode");
-            for l in &g.layers {
+            say(look.blend != 0, "a group's blend-mode");
+            let shown: Vec<_> = g.layers.iter().filter(|l| !l.looks[k].hidden).collect();
+            for l in &shown {
                 let ll = &l.looks[k];
-                say(ll.hidden, "a hidden layer");
                 say(ll.opacity != 1.0, "a layer's opacity");
-                say(l.blend != 0, "a layer's blend-mode");
+                say(ll.blend != 0, "a layer's blend-mode");
                 say(self.images.iter().any(|i| i.file == l.image && !i.svg), "a PNG layer");
-                say(ll.glass != g.layers[0].looks[k].glass, "glass on some of a group's layers only");
+                say(ll.glass != shown[0].looks[k].glass, "glass on some of a group's layers only");
                 say(ll.fill.as_ref().is_some_and(|f| f.glass_stops(Ink::Srgb).is_none()), "a layer's fill");
             }
         }
@@ -1816,7 +1956,7 @@ impl Document {
         let (light_stops, gradient) = (takes.map(|t| t.0), takes.and_then(|t| t.1));
         // the lowest group first, each drawn over the one before
         let mut groups = Vec::new();
-        for g in self.groups.iter().rev() {
+        for g in self.groups.iter().rev().filter(|g| g.shown(appearance)) {
             match self.glass_group(g, appearance)? {
                 Some(g) => groups.push(g),
                 None => return Ok(None),
