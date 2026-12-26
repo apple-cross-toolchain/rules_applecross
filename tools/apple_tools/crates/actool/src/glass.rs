@@ -107,7 +107,7 @@ pub fn solid_grey(c: [f64; 3]) -> f64 {
 
 /// A linear-light component as the gradients' stops are encoded: rounded to a half, then the filter's own table.
 fn encoded_stop(l: f64) -> f64 {
-    look(&d::FILTER_A, clamp01(h(l)))
+    look(&d::FILTER_A, h(l))
 }
 
 /// The colour a gradient's stop is drawn in, from its linear light (`gradient_stop`). Fitted to 49 swatches: 110 of 114 middling
@@ -165,7 +165,7 @@ pub fn gradient_stop(c: [f64; 3]) -> [f64; 3] {
     if g.iter().all(|v| (-1e-4..=1.0001).contains(v)) {
         return c;
     }
-    apply(&inverse(&SRGB), apply(&GENERIC, g.map(clamp01))).map(clamp01)
+    apply(&inverse(&SRGB), apply(&GENERIC, g.map(clamp01)))
 }
 
 fn inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {

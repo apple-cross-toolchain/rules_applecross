@@ -1637,18 +1637,16 @@ impl Document {
             let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             // the layer's polygons laid out by a map from the SVG's units
-            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink| -> Option<Vec<crate::pathraster::Polygon>> {
+            let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, filled: bool| -> Option<Vec<crate::pathraster::Polygon>> {
                 let mut layer = crate::pathraster::svg_polygons(&image.data, at).ok()?;
                 if let Some(fill) = if light { Some(&self.fill) } else { ll.fill.as_ref() }.map(|f| f.glass_stops(ink)) {
                     let (top, gradient) = fill?;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
                     let (_, y0, _, y1) = bounds;
-                    // a solid fill is a rectangle over the layer too in a shadow's tile, unless the layer is nothing but a rectangle
-                    let filled = gradient.is_some() || ink == Ink::P3 && !matches!(&layer[..], [p] if p.plain_rectangle());
                     for p in &mut layer {
                         p.colour = top;
                         p.opacity = 1.0;
-                        p.within = filled.then(|| crate::pathraster::Primitive::upright(bounds));
+                        p.within = (filled || gradient.is_some()).then(|| crate::pathraster::Primitive::upright(bounds));
                         p.gradient = gradient.map(|(bottom, light)| crate::pathraster::eased((y0, y1), top, bottom, light));
                     }
                 } else {
@@ -1660,8 +1658,10 @@ impl Document {
                 }
                 Some(layer)
             };
-            let Some(layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }) else { return Ok(None) };
-            let Some(tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3) else { return Ok(None) };
+            let Some(layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false) else { return Ok(None) };
+            // a solid fill is a rectangle over the layer too in a shadow's tile, unless the layer is nothing but a rectangle
+            let alone = matches!(&layer[..], [p] if p.filled_pixels().is_some());
+            let Some(tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !alone) else { return Ok(None) };
             // the field of a clipped glass layer is not measured
             if ll.glass && layer.iter().any(|p| !p.clips.is_empty()) {
                 return Ok(None);
@@ -1671,11 +1671,28 @@ impl Document {
             shapes.push(crate::pathraster::svg_shapes(&image.data, &at)?);
         }
         let polys: Vec<_> = layers.iter().flatten().cloned().collect();
-        // a rectangle alone in its group fills the pixels it touches in the field's mask
-        if let ([shape], [drawn]) = (&mut shapes.concat()[..], &polys[..]) {
-            if let Some(whole) = drawn.filled_pixels() {
-                shape.primitive = Some(whole);
-                shapes = vec![vec![shape.clone()]];
+        // a rectangle fills the pixels it touches in the field's mask when it is alone in its group, or in the lowest layer of one lit
+        // layer by layer
+        if shapes.len() == 1 || look.lighting == 2 {
+            if let (Some([shape]), Some([drawn])) = (shapes.first_mut().map(|l| &mut l[..]), layers.first().map(|l| &l[..])) {
+                shape.primitive = drawn.filled_pixels().or(shape.primitive.take());
+            }
+        }
+        // in a group lit as one shape each layer is drawn through the rectangle of its bounds: a side that lies there is taken twice,
+        // unless the group ends there too
+        if shapes.len() > 1 && look.lighting != 2 {
+            let bounds = |polys: &[crate::pathraster::Polygon]| crate::pathraster::extent(polys.iter()).map(crate::pathraster::pixels);
+            let Some(all) = bounds(&polys) else { return Ok(None) };
+            for (shape, layer) in shapes.iter_mut().zip(&layers) {
+                let Some(own) = bounds(layer) else { continue };
+                let beyond = CANVAS as f64;
+                let through = (
+                    if own.0 > all.0 { own.0 } else { -beyond },
+                    if own.1 > all.1 { own.1 } else { -beyond },
+                    if own.2 < all.2 { own.2 } else { 2.0 * beyond },
+                    if own.3 < all.3 { own.3 } else { 2.0 * beyond },
+                );
+                shape.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(through)));
             }
         }
         // the layer rect Xcode draws the group's raster in: the union's bounds on whole pixels (Visor's 204,204,616,624).
