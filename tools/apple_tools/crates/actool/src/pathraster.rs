@@ -68,6 +68,8 @@ pub struct Polygon {
     /// The rectangle a layer's own fill is drawn as, the polygon masking it: where one of its sides lies on the rectangle's, its
     /// coverage is taken twice. A solid fill is drawn so in a shadow's tile.
     pub within: Option<Primitive>,
+    /// The rectangle its layer's canvas cuts it at: its coverage is multiplied by the rectangle's.
+    pub cut: Option<(f64, f64, f64, f64)>,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
@@ -287,9 +289,9 @@ impl Polygon {
         }
     }
 
-    /// The bounds (x0, y0, x1, y1) of its points, cut to its clips'.
+    /// The bounds (x0, y0, x1, y1) of its points, cut to its clips' and its layer's canvas.
     pub fn extent(&self) -> (f64, f64, f64, f64) {
-        self.clips.iter().map(|c| extent_of(&c.0)).fold(self.reach.unwrap_or_else(|| extent_of(&self.rings)), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))
+        self.clips.iter().map(|c| extent_of(&c.0)).chain(self.cut).fold(self.reach.unwrap_or_else(|| extent_of(&self.rings)), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))
     }
 
     /// Whether its outline runs slantwise, by less than 20 degrees, along a side of a `size` canvas within 3 pixels of it, two of
@@ -309,6 +311,13 @@ impl Polygon {
             let along = |near: bool, on: f64, off: f64| near && off > 1e-3 && off < 0.36 * on;
             along(near(p.0) && near(q.0), dy, dx) || along(near(p.1) && near(q.1), dx, dy)
         })
+    }
+
+    /// The rings its light is taken from: they run along the cut its layer's canvas makes.
+    pub fn lit_rings(&self) -> Vec<Vec<(f64, f64)>> {
+        let Some(to) = self.cut else { return self.rings.clone() };
+        let sides = [(0, to.0, true), (1, to.1, true), (0, to.2, false), (1, to.3, false)];
+        self.rings.iter().map(|r| sides.iter().fold(r.clone(), |r, &(axis, at, above)| clip(&r, axis, at, above))).filter(|r| r.len() > 2).collect()
     }
 
     /// Whether the point is painted.
@@ -668,6 +677,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         // the mask keeps analytic shapes and small paths in 8 bits
         let bytes = p.primitive.is_some() || small(p.points.unwrap_or_else(|| extent_of(&p.rings)));
         let c = p.colour.map(h);
+        let cut = p.cut.map(Primitive::upright);
         let (bx, by, bw, bh) = bounds(shapes);
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
@@ -675,7 +685,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
-                let mut a: f64 = p.primitive.iter().filter(|_| merged.is_none()).chain(&p.within).map(|s| s.coverage(x, y, (ox, oy))).product();
+                let mut a: f64 = p.primitive.iter().filter(|_| merged.is_none()).chain(&p.within).chain(cut.iter().filter(|_| merged.is_none())).map(|s| s.coverage(x, y, (ox, oy))).product();
                 if let Some((m, wide, l, t)) = &merged {
                     a *= m[((y + t) * wide + x + l) * 4 + 3];
                 }
@@ -812,6 +822,25 @@ pub fn svg_shapes(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Ve
     let mut out = Vec::new();
     collect(tree.root(), &Reading { at, shapes: true, marks }, &[], 1.0, &mut out)?;
     Ok(out)
+}
+
+/// The shapes cut at an upright rectangle (x0, y0, x1, y1), those it leaves nothing of dropped. One that lies inside it is as it
+/// was, and a rectangle stays one.
+pub fn cut_to(shapes: Vec<Polygon>, to: (f64, f64, f64, f64)) -> Vec<Polygon> {
+    let cut = |p: Polygon| {
+        let b = p.extent();
+        if b.0 >= to.0 && b.1 >= to.1 && b.2 <= to.2 && b.3 <= to.3 {
+            return Some(p);
+        }
+        let left = (b.0.max(to.0), b.1.max(to.1), b.2.min(to.2), b.3.min(to.3));
+        if left.0 >= left.2 || left.1 >= left.3 {
+            return None;
+        }
+        let cut = Polygon { cut: Some(to), ..p };
+        let square = cut.plain_rectangle() && cut.clips.is_empty();
+        Some(if square { Polygon { rings: cut.lit_rings(), reach: Some(left), points: None, primitive: Some(Primitive::upright(left)), cut: None, ..cut } } else { cut })
+    };
+    shapes.into_iter().filter_map(cut).collect()
 }
 
 /// The rings of a clip path of one plain path, and whether its rule is even-odd.
@@ -1265,7 +1294,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     let reach = extent_of(&fine);
                     let points = extent_of(&[path.points().iter().map(|p| map(*p)).collect()]);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
-                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None }
+                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None }
                 };
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
@@ -1602,7 +1631,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -1623,7 +1652,7 @@ mod tests {
     #[test]
     fn a_clipped_shape_s_blend() {
         let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]];
-        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None };
+        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None };
         let red = |clips, store| draw(&[shape(0.7, 1.0, vec![]), shape(0.1, 0.3, clips)], (0, 0, 4, 4), (0, 0), store)[(4 + 1) * 4];
         let clip = vec![(square.clone(), false)];
         assert_eq!((red(vec![], Store::Halves), red(clip.clone(), Store::Halves)), (0.5205078125, 0.52001953125));
@@ -1805,7 +1834,7 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None };
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
         assert_eq!(ring_signs(&p(true, false).rings, false), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, true).rings, true), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, false).rings, false), [1.0, 0.0]);
@@ -1932,7 +1961,7 @@ mod tests {
     #[test]
     fn a_layer_fill_s_rectangle() {
         let square = vec![vec![(1.25, 1.0), (7.0, 1.0), (7.0, 9.0), (1.25, 9.0)]];
-        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None };
+        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
         let filled = Polygon { within: Some(Primitive::upright(plain.extent())), ..plain.clone() };
         let alpha = |p: &Polygon, x: usize| {
             let t = &raster(std::slice::from_ref(p), (0, 0, 10, 10), (0, 0))[(5 * 10 + x) * 8..];
@@ -2062,7 +2091,7 @@ mod tests {
     fn small_paths() {
         let corner = |w: f64, h: f64| {
             let ring = vec![(0.0, 0.0), (w - 2.5, 0.0), (w, 2.5), (w, h), (0.0, h)];
-            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None };
+            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
             let w = w as usize;
             // the edge crosses the row's pixels half way: a corner of one, then a corner of the next left
             let out = draw(&[p], (0, 0, w, 4), (0, 0), Store::Halves);
@@ -2161,6 +2190,18 @@ mod tests {
         assert!(drawn(&both).is_err());
         let filled = all_filled(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">{both}</svg>"##).as_bytes());
         assert!(svg_polygons(&filled, &|x, y| (x, y)).unwrap().iter().all(|p| p.opacity == 1.0));
+    }
+
+    /// A shape is cut at its layer's canvas; one inside is left alone, and one outside dropped.
+    #[test]
+    fn cut_shapes() {
+        let shapes = drawn(r##"<circle cx="10" cy="20" r="15"/><rect x="-5" y="4" width="20" height="8"/><path d="M12 12h9v9z"/><rect x="41" y="4" width="20" height="8"/>"##).unwrap();
+        let cut = cut_to(shapes, (0.0, 0.0, 40.0, 40.0));
+        assert_eq!(cut.len(), 3);
+        assert_eq!((cut[0].extent().0, cut[0].extent().2), (0.0, 25.0));
+        assert!(cut[0].primitive.is_some() && cut[0].lit_rings()[0].iter().filter(|p| p.0 == 0.0).count() == 2);
+        assert!(cut[1].plain_rectangle() && cut[1].extent() == (0.0, 4.0, 15.0, 12.0));
+        assert_eq!(cut[2].rings[0].len(), 3);
     }
 
     /// Shapes whose light at the canvas's edge isn't Xcode's to within a few hundred pixels.

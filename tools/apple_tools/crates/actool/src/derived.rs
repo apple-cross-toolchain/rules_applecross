@@ -40,10 +40,11 @@ type Segment = ((f64, f64), (f64, f64));
 /// The outline of the polygons' union: their edges, cut where they cross one another, less every piece with the union on
 /// both of its sides.
 fn outline(polys: &[Polygon]) -> Vec<Segment> {
-    let filled = |x: f64, y: f64| polys.iter().any(|p| inside(&p.rings, x, y, p.even_odd));
-    let edges: Vec<Segment> = polys
+    let shapes: Vec<_> = polys.iter().map(|p| (p.lit_rings(), p.even_odd)).collect();
+    let filled = |x: f64, y: f64| shapes.iter().any(|(rings, even_odd)| inside(rings, x, y, *even_odd));
+    let edges: Vec<Segment> = shapes
         .iter()
-        .flat_map(|p| &p.rings)
+        .flat_map(|(rings, _)| rings)
         .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
         .filter(|(a, b)| a != b)
         .collect();
@@ -306,7 +307,7 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> 
         let (u, v) = ((i % w) as f64 - 0.5, (i / w) as f64 - 0.5);
         let (l, q) = edges.iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
         let (iu, iv) = (u.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5), v.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5));
-        (if polys.iter().any(|p| inside(&p.rings, iu, iv, p.even_odd)) { l } else { -l }, (q.0 - u, q.1 - v))
+        (if polys.iter().any(|p| inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }, (q.0 - u, q.1 - v))
     };
     // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
     // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner
@@ -484,7 +485,7 @@ mod tests {
     /// Two overlapping squares' outline is their union's, and one inside another leaves nothing.
     #[test]
     fn union_outline() {
-        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None };
+        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
         let length = |p: &[Polygon]| outline(p).iter().map(|(a, b)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()).sum::<f64>();
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(5.0, 5.0, 10.0)]) - 60.0).abs() < 1e-6);
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(2.0, 2.0, 5.0)]) - 40.0).abs() < 1e-6);
@@ -590,7 +591,7 @@ mod tests {
     /// two layers', where the upper one's reaches less than a pixel past its edge.
     #[test]
     fn square_fields() {
-        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None }];
+        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None }];
         let at = |f: &[u8], x: usize, y: usize| {
             let o = ((y + 1) * 98 + x + 1) * 8;
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))

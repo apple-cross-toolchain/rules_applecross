@@ -2036,3 +2036,47 @@ rule that draws has changed since.
 - `U4453x00` (568,690 in Any): off by one or two steps over most of the canvas, 460 pixels
   by more than four. Not explained.
 - `x08`, `x11`, `x32` and `x37` (up to 79,237): not looked into.
+
+## A layer's own canvas, translucent fills and rasters off the icon (2026-12-26)
+
+Found by the untouched check above and read from Xcode 27.2's images of 41 more documents
+of our own. Counts are wrong pixels in Any.
+
+- **A layer is cut at its own canvas**, the SVG's, where scaling or moving it brings that
+  inside the icon. Its light runs along the cut. The coverage of a shape there is its own
+  times that of the rectangle the canvas takes at the layer's exact scale: at nine scales
+  the last column's share of the shape is 3x² - 2x³ of the part x of it that is covered,
+  as an upright rectangle's side is, to within 0.011. Where the layer has a fill of its own the
+  rectangle counts twice: 0.42 and 0.28 for shares of 0.65 and 0.53. The shadow is cut there too.
+  24 documents with a curve cut so had 5,996 to 19,057 wrong pixels with the outline cut
+  by itself, and have 303 to 2,731.
+- **A layer's fill paints its shapes once**: a translucent one isn't darker where they lie
+  over each other. `U4453x10` in Dark went from 63,844 to 1,001.
+- **What lies off the icon is no part of a scaled group's raster**, so its dither starts
+  from the icon's edge, or the raster's extra pixel beyond it. `U4453x08` went from 59,935
+  to 5,590.
+
+### Forty random icons of these kinds, untouched (seed 11033)
+
+The generator is the one of seed 4453. The rules were pushed (3a72a095) before the seed
+was picked; Xcode compiled the icons once, they were compared once, and no rule has
+changed since.
+
+| Images | Before (#689): wrong pixels, exact | With these rules |
+|---|---|---|
+| 118, drawn with glass | 3,129,006, 97.471% | 1,573,888, 98.728% |
+| 2, drawn flat with a warning (every layer hidden) | 731,830, 65.104% | the same |
+| All 120 | 3,860,836, 96.932% | 2,305,718, 98.168% |
+
+24 images are better, 96 the same and none worse. The middle image has 2,630 wrong pixels;
+572,826 in all are off by more than one step. The worst drawn with glass, none of which
+gives a warning:
+
+- `U11033x26` in Any (400,191): off by one step nearly everywhere, 3,130 by more.
+- `U11033x01` (122,829 to 226,053, up to 179 steps in Any): four layers of fills and strokes
+  over each other in a scaled group. Not explained.
+- `U11033x30` (22,622 to 41,516) and `x35` (13,298 to 17,240): an unpainted circle that
+  stands out of its layer's painted shapes. Xcode's images show its glass there, ours
+  don't.
+- `U11033x10` and `x02` in Dark (50,248 and 34,458): not looked into beyond a gradient's
+  shapes being where `x10` differs.
