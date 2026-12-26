@@ -721,7 +721,10 @@ impl Glass<'_> {
         if x >= self.canvas || y >= self.canvas {
             return None;
         }
-        Some(self.rims(x, y, self.groups(x, y)))
+        let c = self.rims(x, y, self.groups(x, y));
+        // the icon's own hairline shows where its layers leave it bare
+        let bare = self.bare(x, y);
+        Some(if bare == 1.0 { self.hairline(x, y, c) } else if bare == 0.0 { c } else { let l = self.hairline(x, y, c); [0, 1, 2].map(|j| h(mix(c[j], l[j], bare))) })
     }
 
     /// The fill, dithered.
@@ -753,6 +756,42 @@ impl Glass<'_> {
             }
             Appearance::Tintable => [0, 1, 2].map(|j| dith(0.0, n[j], 1.0)),
         }
+    }
+
+    /// How much of a pixel this group's layers and those below leave bare.
+    fn bare(&self, x: usize, y: usize) -> f64 {
+        let (lx, ly) = self.layer_origin;
+        let on = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
+        let own = if on { 1.0 - self.layer.px(x - lx, y - ly)[3] } else { 1.0 };
+        own * self.below.as_ref().map_or(1.0, |g| g.bare(x, y))
+    }
+
+    /// The icon's own hairline.
+    fn hairline(&self, x: usize, y: usize, mut c: [f64; 3]) -> [f64; 3] {
+        // the hairline comes before the filter in Dark too: Xcode's images are exact with it there, and off by one on half of the
+        // hairline's pixels with it after
+        if let (true, CanvasRims::Fields(IosFields { hairline: Some(line), .. })) = (self.white_fill, &self.canvas_rims) {
+            if let Some(src) = line.at(x, y) {
+                c = c.map(|v| h(h(1.0 - h(src[3] * WHITE_HAIRLINE)) * v));
+            }
+        }
+        if self.dark_fill {
+            match &self.canvas_rims {
+                CanvasRims::Fields(f) if f.hairline.is_some() => {
+                    if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
+                        let one = h(1.0 - src[3]);
+                        c = [0, 1, 2].map(|j| h(one * c[j] + src[j]));
+                    }
+                }
+                _ => {
+                    let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
+                    if al > 0.0 {
+                        c = c.map(|w| h(w + al * (1.0 - w)));
+                    }
+                }
+            }
+        }
+        c
     }
 
     /// The fill and every group from the lowest to this one: shadow, body, glow and layer rims.
@@ -909,29 +948,6 @@ impl Glass<'_> {
                 }
             }
             CanvasRims::Ios => {}
-        }
-        // the hairline comes before the filter in Dark too: Xcode's images are exact with it there, and off by one on half of the
-        // hairline's pixels with it after
-        if let (true, CanvasRims::Fields(IosFields { hairline: Some(line), .. })) = (self.white_fill, &self.canvas_rims) {
-            if let Some(src) = line.at(x, y) {
-                c = c.map(|v| h(h(1.0 - h(src[3] * WHITE_HAIRLINE)) * v));
-            }
-        }
-        if self.dark_fill {
-            match &self.canvas_rims {
-                CanvasRims::Fields(f) if f.hairline.is_some() => {
-                    if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
-                        let one = h(1.0 - src[3]);
-                        c = [0, 1, 2].map(|j| h(one * c[j] + src[j]));
-                    }
-                }
-                _ => {
-                    let al = hairline_alpha(x as f64 + 0.5, y as f64 + 0.5);
-                    if al > 0.0 {
-                        c = c.map(|w| h(w + al * (1.0 - w)));
-                    }
-                }
-            }
         }
         c
     }
