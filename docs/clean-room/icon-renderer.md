@@ -1967,6 +1967,72 @@ a warning) and `U11959x04` (123,826 in Any, 120,975 in Dark).
 
 The layers' data of all 40 is Xcode's, byte for byte.
 
-Not covered yet, found by three probes run beside this check: a shape without paint
-lights the glass of a layer without a fill of its own too, and is left out here (82,760 to
-289,004 wrong pixels in Any).
+Three probes run beside this check found that a shape without paint lights the glass of
+a layer without a fill of its own too. The next section has it.
+
+## Unpainted shapes, opacity, scales, wide strokes and the canvas's edge (2026-12-26)
+
+Read from Xcode 27.2's flattened images of 104 documents of our own, one thing changed
+at a time, and of nine icons of Logan's own. Counts are wrong pixels of 1,048,576 in Any
+unless they say otherwise.
+
+- **Every shape lights the glass**, whether its layer paints it or not: a `fill="none"`
+  path without a stroke has rims and a glow in the background's colours.
+- **A layer in a fill of its own drops every SVG opacity**: `opacity`, `fill-opacity`
+  and `stroke-opacity`, a shape's or a group's. In one without, a group's opacity is
+  its only shape's; over several shapes it is applied to them as a whole, which isn't
+  measured, so such a layer is drawn flat, with a warning.
+- **A scaled layer is drawn at its scale from the corner rounded down**, not at its size
+  rounded. Fitting a triangle's edges gave 0.7999 and 0.9299 for scales of 0.8 and 0.93
+  about corners of 102.02 and 35.04, where the rounded sizes are 0.79980 and 0.92969.
+  Ten layers at scales whose size isn't whole went from 2,324 to 15,931 wrong pixels to
+  30 to 1,488.
+- **A stroke painted with a gradient is its outline, filled.** The outline is the one
+  Core Graphics' public stroking call returns (`cgstroke`). A curved 5-px stroke had
+  3,104 wrong pixels drawn from its distance, and has 18.
+- **A rounded rectangle's stroke is a line along its curves**, as a circle's is, not the
+  distance from its corners' centres: one of 40 px about corners of 96 had 5,531, and
+  has 867.
+- **A flat end is looked for no further than the pen reaches.** Its line went on without
+  end before, and cut a wide stroke that came back beside it: 60 px wide, 7,526 before
+  and 898 now.
+- **Bounds are taken to the last digit** for round pens and for view boxes that single
+  precision doesn't quite centre: a stroke that ends on a whole pixel started its raster
+  a pixel early, which put the dither out of step (130,683 wrong pixels in one icon).
+- **At the canvas's edge**: shapes may run over it. A side on it, over it or a pixel
+  inside it isn't lit. What lies beyond casts no shadow. Dark's hairline, and Any's over
+  a dark fill, show only where the layers leave the edge bare. Of ten shapes on or over
+  the edge all but the grazing ones have 57 to 1,034 (a corner over it had 5,940).
+
+**Not Xcode's yet**, and said so in a warning: a curve that runs nearly along the edge
+within three pixels of it (a disc touching it: 2,304; one of radius 560 across it:
+11,523), a rectangle one pixel inside two sides (44,312), and a side more than one pixel
+and less than three inside the edge (two pixels: 8,964 for one side, 95,619 for all four;
+one pixel or three on one side: 356 and 412). The last was found by a probe run beside the
+check below, and only its warning was added after it.
+
+### Forty random icons of these kinds, untouched (seed 4453)
+
+The generator now also draws shapes without paint, SVG opacity, strokes with gradients and
+round corners, shapes over the edge and small view boxes. The rules were pushed (cc3894bc)
+before the seed was picked; Xcode compiled the icons once, they were compared once, and no
+rule that draws has changed since.
+
+| Images | Before (#687): wrong pixels, exact | With these rules |
+|---|---|---|
+| 68, drawn with glass before | 2,543,927, 96.432% | 310,058, 99.565% |
+| 52, drawn flat before | 44,059,478, 19.195% | 1,930,588, 96.459% |
+| All 120 | 46,603,405, 62.963% | 2,240,646, 98.219% |
+
+111 images are better, 9 the same and none worse. The middle image has 2,560 wrong pixels;
+528,425 in all are off by more than one step. The worst, none of which gives a warning:
+
+- `U4453x30`, `x34` and `x38` (25,354 to 62,097 in each image but `x30`'s 12,877 in
+  Tintable): a layer that is scaled or moved, with a shape that runs over the SVG's own
+  canvas. Xcode's images show it cut at the layer's canvas, with a rim along the cut. We
+  draw what lies beyond, up to 241 steps off.
+- `U4453x10` in Dark (63,844): several shapes under a fill of 5% opacity, up to 17 steps
+  off. Not explained.
+- `U4453x00` (568,690 in Any): off by one or two steps over most of the canvas, 460 pixels
+  by more than four. Not explained.
+- `x08`, `x11`, `x32` and `x37` (up to 79,237): not looked into.

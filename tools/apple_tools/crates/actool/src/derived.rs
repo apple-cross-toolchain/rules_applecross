@@ -162,7 +162,7 @@ fn sobel(at: impl Fn(i64, i64) -> f64) -> (f64, f64) {
 fn flood(alpha: &[f64], w: usize, exact: &dyn Fn(usize) -> (f64, f64)) -> Vec<Option<f64>> {
     let n = w as i64;
     let within = |x: i64, y: i64| (0..n).contains(&x) && (0..n).contains(&y);
-    let at = |x: i64, y: i64| if within(x, y) { alpha[(y * n + x) as usize] } else { 0.0 };
+    let at = |x: i64, y: i64| alpha[(y.clamp(0, n - 1) * n + x.clamp(0, n - 1)) as usize];
     // each texel's vector to its nearest seed, and that seed's texel
     let mut seeds: Vec<Option<(f64, f64, usize)>> = vec![None; w * w];
     let mut normals = vec![(0.0, 0.0); w * w];
@@ -274,16 +274,39 @@ fn relax(mut plane: Vec<f64>, w: usize, sigma: f64) -> Vec<f64> {
     plane
 }
 
+/// How many pixels in from the canvas's edge a side of a shape isn't lit: a shape there goes on beyond it, as far as its field is
+/// concerned (ten probes with sides on the edge, over it and a pixel inside it; two pixels weren't tried).
+const BORDER: f64 = 1.0;
+
+/// The part of an outline's piece further in than `BORDER`.
+fn off_the_edge((a, b): Segment, size: f64) -> Option<Segment> {
+    let (low, high) = (BORDER + 1e-6, size - BORDER - 1e-6);
+    let (d, mut from, mut to) = ((b.0 - a.0, b.1 - a.1), 0.0f64, 1.0f64);
+    for (p, d) in [(a.0, d.0), (a.1, d.1)] {
+        if d == 0.0 {
+            if p < low || p > high {
+                return None;
+            }
+            continue;
+        }
+        let (s, t) = ((low - p) / d, (high - p) / d);
+        (from, to) = (from.max(s.min(t)), to.min(s.max(t)));
+    }
+    let at = |t: f64| (a.0 + d.0 * t, a.1 + d.1 * t);
+    (from < to).then(|| (if from == 0.0 { a } else { at(from) }, if to == 1.0 { b } else { at(to) }))
+}
+
 /// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
 /// raster they are drawn in.
 pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> {
     let w = size + 2;
-    let edges = outline(polys);
+    let edges: Vec<Segment> = outline(polys).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
     // the signed distance (+ inside) of a texel to the union's outline, and the vector to the nearest point on it
     let exact = |i: usize| {
         let (u, v) = ((i % w) as f64 - 0.5, (i / w) as f64 - 0.5);
         let (l, q) = edges.iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
-        (if polys.iter().any(|p| inside(&p.rings, u, v, p.even_odd)) { l } else { -l }, (q.0 - u, q.1 - v))
+        let (iu, iv) = (u.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5), v.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5));
+        (if polys.iter().any(|p| inside(&p.rings, iu, iv, p.even_odd)) { l } else { -l }, (q.0 - u, q.1 - v))
     };
     // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
     // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner
@@ -294,6 +317,8 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> 
         .filter(|(i, _)| i % (w + a) >= a && i / (w + a) >= b)
         .map(|(_, v)| v)
         .collect();
+    let kept = |k: usize| k.clamp(1 + BORDER as usize, w - 2 - BORDER as usize);
+    let mask: Vec<f64> = (0..w * w).map(|i| mask[kept(i / w) * w + kept(i % w)]).collect();
     let distance: Vec<f64> = flood(&mask, w, &|i| exact(i).1).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| exact(i).0)).collect();
     // the normals are the gradient of a blurred distance
     let red = |d: f64| f(0.5 + f(d / FIELD_SCALE)).clamp(0.0, 1.0);
@@ -645,5 +670,16 @@ mod tests {
         }
         eprintln!("Visor shadow: exact {e0}/{n}, within 1 {e1}/{n}, within 2 {e2}/{n}");
         assert!(e1 * 100 >= n * 90 && e2 * 100 >= n * 98);
+    }
+
+    /// A side on the canvas's edge or a pixel inside it lights nothing, and one that crosses it lights from there on.
+    #[test]
+    fn sides_at_the_canvas_s_edge() {
+        let cut = |a, b| off_the_edge((a, b), 1024.0);
+        assert_eq!(cut((0.0, 100.0), (0.0, 900.0)), None);
+        assert_eq!(cut((1023.0, 100.0), (1023.0, 900.0)), None);
+        assert_eq!(cut((2.0, 100.0), (2.0, 900.0)), Some(((2.0, 100.0), (2.0, 900.0))));
+        let (a, b) = cut((-60.0, 300.0), (500.0, 300.0)).unwrap();
+        assert!((a.0 - 1.0).abs() < 1e-5 && b == (500.0, 300.0));
     }
 }

@@ -1776,7 +1776,9 @@ impl Document {
             scaled |= look.position.scale * ll.position.scale != 1.0;
             let tree = usvg::Tree::from_data(&image.data, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
             let (tw, th) = (tree.size().width() as f64, tree.size().height() as f64);
-            let at = |x: f64, y: f64| (r.0 as f64 + x * r.2 as f64 / tw, r.1 as f64 + y * r.3 as f64 / th);
+            // at the scale itself from the corner rounded down, not at the size rounded (scales of 0.8, 0.93 and 1.05 of a 1,024-pt image)
+            let by = look.position.scale * ll.position.scale;
+            let at = |x: f64, y: f64| (r.0 as f64 + x * by * image.width / tw, r.1 as f64 + y * by * image.height / th);
             // a layer's own fill, or in dark for a light layer the icon's (`layered`), colours its shapes, opaque, an automatic
             // gradient eased over the layer's own rows; tintable draws the greys of a fill and of gradients' stops, and
             // `greys` makes the rest of the raster grey
@@ -1784,8 +1786,9 @@ impl Document {
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             let borrowed = if light { self.light_fill_with_alpha(ll.fill.as_ref())? } else { None };
             let own_fill = if light { Some(borrowed.as_ref().unwrap_or(&self.fill)) } else { ll.fill.as_ref() };
-            let all_filled = own_fill.is_some().then(|| crate::pathraster::all_filled(&image.data));
-            let svg = all_filled.as_deref().unwrap_or(&image.data);
+            // a layer without a fill of its own leaves shapes without paint out of its colours, but not of its light
+            let all_filled = crate::pathraster::all_filled(&image.data);
+            let svg = if own_fill.is_some() { &all_filled } else { &image.data };
             // the layer's polygons laid out by a map from the SVG's units
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool| -> Option<Vec<crate::pathraster::Polygon>> {
                 let mut layer = crate::pathraster::svg_polygons(svg, at).ok()?;
@@ -1815,14 +1818,26 @@ impl Document {
                 let Some(bounds) = crate::pathraster::extent(layer.iter()).map(crate::pathraster::pixels) else { return Ok(None) };
                 layer.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(bounds)));
             }
-            let Some(tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !alone) else { return Ok(None) };
+            let Some(mut tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !alone) else { return Ok(None) };
+            // what lies off the canvas casts no shadow
+            if let Some(b) = crate::pathraster::extent(tile.iter()) {
+                let ((x0, y0), (x1, y1)) = (crate::derived::shadow_point((0.0, 0.0)), crate::derived::shadow_point((CANVAS as f64, CANVAS as f64)));
+                if b.0 < x0 || b.1 < y0 || b.2 > x1 || b.3 > y1 {
+                    // the canvas's sides alone cut it: one that lies on another would be taken twice
+                    let (own, alone) = (crate::pathraster::pixels(b), tile.iter().all(|p| p.within.is_none()));
+                    let far = 4.0 * CANVAS as f64;
+                    let side = |v: f64, edge: f64, cut: bool, out: f64| if cut { edge } else if alone { out } else { v };
+                    let on = (side(own.0, x0, b.0 < x0, -far), side(own.1, y0, b.1 < y0, -far), side(own.2, x1, b.2 > x1, far), side(own.3, y1, b.3 > y1, far));
+                    tile.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(on)));
+                }
+            }
             // the field of a clipped glass layer is not measured
             if ll.glass && layer.iter().any(|p| !p.clips.is_empty()) {
                 return Ok(None);
             }
             layers.push(layer);
             tiles.push(tile);
-            shapes.push(crate::pathraster::svg_shapes(svg, &at)?);
+            shapes.push(crate::pathraster::svg_shapes(&all_filled, &at)?);
         }
         let polys: Vec<_> = layers.iter().flatten().cloned().collect();
         // a rectangle on whole pixels fills them to its corners in the field's mask, where others have the ramp's
@@ -1871,14 +1886,13 @@ impl Document {
             })
         };
         let Some((left, top, right, bottom)) = crate::pathraster::extent(polys.iter()) else { return Ok(None) };
-        if left < 0.0 || top < 0.0 || right > CANVAS as f64 || bottom > CANVAS as f64 {
+        // nothing of it on the canvas
+        if left >= CANVAS as f64 || top >= CANVAS as f64 || right <= 0.0 || bottom <= 0.0 {
             return Ok(None);
         }
         let rows = (top, bottom - top);
         let Some((x0, y0, x1, y1)) = rect(&polys) else { return Ok(None) };
-        if x0 < 0 || y0 < 0 || x1 > CANVAS as i32 || y1 > CANVAS as i32 {
-            return Ok(None);
-        }
+        let (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(CANVAS as i32), y1.min(CANVAS as i32));
         // a layer's own raster's corner; a layer that draws nothing has no field either
         let corners: Vec<_> = layers.iter().map(|l| rect(l).map_or((0, 0), |r| (r.0.max(0) as usize, r.1.max(0) as usize))).collect();
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
@@ -1933,6 +1947,28 @@ impl Document {
         found
     }
 
+    /// Whether a shape lit as glass only grazes the canvas's edge: a curve that runs nearly along it, or a side that stops just
+    /// inside it. The light there is up to some 95,000 pixels off Xcode's (docs/clean-room/icon-renderer.md), which a
+    /// warning says.
+    pub fn grazes(&self, appearance: Appearance) -> bool {
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        self.groups.iter().filter(|g| g.shown(appearance)).any(|g| {
+            let look = &g.looks[k];
+            g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].glass).any(|l| {
+                let of = || {
+                    let image = self.images.iter().find(|i| i.file == l.image && i.svg)?;
+                    let position = l.looks[k].position;
+                    let r = rect(image.width, image.height, look.position, position).ok()?;
+                    let size = usvg::Tree::from_data(&image.data, &usvg::Options::default()).ok()?.size();
+                    let by = look.position.scale * position.scale;
+                    let at = |x: f64, y: f64| (r.0 as f64 + x * by * image.width / size.width() as f64, r.1 as f64 + y * by * image.height / size.height() as f64);
+                    crate::pathraster::svg_shapes(&crate::pathraster::all_filled(&image.data), &at).ok()
+                };
+                of().is_some_and(|shapes| shapes.iter().any(|s| s.grazes(CANVAS as f64)))
+            })
+        })
+    }
+
     /// This actool's glass rendering of an appearance (relaxed): the
     /// document's groups of SVG layers as `glass` models Xcode's composite,
     /// one over another, their inputs derived from the layers' polygons
@@ -1940,8 +1976,7 @@ impl Document {
     /// Xcode's chain after the GPU does (`output`). None for a document
     /// outside what the model covers (PNG layers, translucent layers and
     /// groups, a background without layers, a group part glass and part
-    /// flat, blur, blend modes, a clipped SVG on a glass layer, layers beyond
-    /// the canvas), which keeps the flat rendering.
+    /// flat, blur, blend modes, a clipped SVG on a glass layer), which keeps the flat rendering.
     pub fn render_glass(&self, appearance: Appearance) -> Result<Option<Rgba>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark

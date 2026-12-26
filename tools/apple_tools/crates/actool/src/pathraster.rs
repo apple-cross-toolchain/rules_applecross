@@ -154,7 +154,9 @@ impl Primitive {
                     let l = dx.hypot(dy);
                     let (ux, uy) = if l > 0.0 { (dx / l, dy / l) } else { (0.0, 0.0) };
                     let along = (x - a.0) * ux + (y - a.1) * uy;
-                    let t = along.clamp(if first { f64::NEG_INFINITY } else { 0.0 }, if last { f64::INFINITY } else { l });
+                    // as far as the pen reaches about the end, not into the rest of a line that comes back there
+                    let on = pen + past + 2.0 * pixel;
+                    let t = along.clamp(if first { -on } else { 0.0 }, if last { l + on } else { l });
                     // an end piece shorter than a pixel is cut a pixel further out
                     let out = past + if l < pixel { pixel } else { 0.0 };
                     let [s, e] = cut.unwrap_or([(ux, uy); 2]);
@@ -288,6 +290,25 @@ impl Polygon {
     /// The bounds (x0, y0, x1, y1) of its points, cut to its clips'.
     pub fn extent(&self) -> (f64, f64, f64, f64) {
         self.clips.iter().map(|c| extent_of(&c.0)).fold(self.reach.unwrap_or_else(|| extent_of(&self.rings)), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))
+    }
+
+    /// Whether its outline runs slantwise, by less than 20 degrees, along a side of a `size` canvas within 3 pixels of it, two of
+    /// its bounds lie inside the canvas by no more than a pixel, or one by more than that and less than 3.
+    pub fn grazes(&self, size: f64) -> bool {
+        let b = self.extent();
+        let inset = |v: f64| v > 1e-6 && v <= 1.0;
+        if (inset(b.0) || inset(size - b.2)) && (inset(b.1) || inset(size - b.3)) {
+            return true;
+        }
+        if [b.0, b.1, size - b.2, size - b.3].iter().any(|&v| v > 1.0 + 1e-6 && v < 3.0 - 1e-6) {
+            return true;
+        }
+        let near = |v: f64| v.abs() < 3.0 || (size - v).abs() < 3.0;
+        self.rings.iter().flat_map(|r| r.iter().zip(r.iter().cycle().skip(1))).any(|(p, q)| {
+            let (dx, dy) = ((q.0 - p.0).abs(), (q.1 - p.1).abs());
+            let along = |near: bool, on: f64, off: f64| near && off > 1e-3 && off < 0.36 * on;
+            along(near(p.0) && near(q.0), dy, dx) || along(near(p.1) && near(q.1), dx, dy)
+        })
     }
 
     /// Whether the point is painted.
@@ -733,13 +754,15 @@ pub fn grey_raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (u
 pub fn svg_polygons(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let (tree, marks) = parse(data)?;
     let mut out = Vec::new();
-    collect(tree.root(), &Reading { at, shapes: false, marks }, &[], &mut out)?;
+    collect(tree.root(), &Reading { at, shapes: false, marks }, &[], 1.0, &mut out)?;
     Ok(out)
 }
 
+const OPACITIES: [&str; 3] = ["opacity", "fill-opacity", "stroke-opacity"];
+
 /// An SVG as a layer drawn in a fill of its own has it: every shape filled, a `fill="none"` one too, whether it is stroked or not
 /// painted at all (nine probes: a white outline in Dark, where the layer takes the background's colour, comes out as a solid shape).
-/// The colours mean nothing then.
+/// Their opacities count no more than their colours do (nine more probes).
 pub fn all_filled(data: &[u8]) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(data) else { return data.to_vec() };
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
@@ -748,6 +771,7 @@ pub fn all_filled(data: &[u8]) -> Vec<u8> {
     let styled = |style: &str| -> String {
         let declaration = |d: &str| match d.split_once(':') {
             Some((k, v)) if k.trim() == "fill" && v.trim() == "none" => format!("{k}:#000"),
+            Some((k, _)) if OPACITIES.contains(&k.trim()) => format!("{k}:1"),
             _ => d.to_string(),
         };
         let block = |b: &str| b.split(';').map(declaration).collect::<Vec<_>>().join(";");
@@ -761,6 +785,7 @@ pub fn all_filled(data: &[u8]) -> Vec<u8> {
         for a in n.attributes() {
             match a.name() {
                 "fill" if a.value().trim() == "none" => edits.push((a.range_value(), "#000".into())),
+                k if OPACITIES.contains(&k) => edits.push((a.range_value(), "1".into())),
                 "style" => edits.push((a.range_value(), styled(&text[a.range_value()]))),
                 _ => {}
             }
@@ -785,14 +810,14 @@ pub fn all_filled(data: &[u8]) -> Vec<u8> {
 pub fn svg_shapes(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Vec<Polygon>, String> {
     let (tree, marks) = parse(data)?;
     let mut out = Vec::new();
-    collect(tree.root(), &Reading { at, shapes: true, marks }, &[], &mut out)?;
+    collect(tree.root(), &Reading { at, shapes: true, marks }, &[], 1.0, &mut out)?;
     Ok(out)
 }
 
 /// The rings of a clip path of one plain path, and whether its rule is even-odd.
 fn clip_rings(clip: &usvg::ClipPath, group: usvg::Transform, at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<(Vec<Vec<(f64, f64)>>, bool), String> {
     let (None, [usvg::Node::Path(p)]) = (clip.clip_path(), clip.root().children()) else { return Err("an SVG clip path of more than one path".into()) };
-    let t = group.pre_concat(clip.transform()).pre_concat(p.abs_transform());
+    let t = settled(group.pre_concat(clip.transform()).pre_concat(p.abs_transform()));
     let map = |q: usvg::tiny_skia_path::Point| {
         let (x, y) = (q.x as f64, q.y as f64);
         at(t.sx as f64 * x + t.kx as f64 * y + t.tx as f64, t.ky as f64 * x + t.sy as f64 * y + t.ty as f64)
@@ -1016,6 +1041,13 @@ fn oval(b: usvg::tiny_skia_path::Rect) -> Option<usvg::tiny_skia_path::Path> {
     path.finish()
 }
 
+/// A transform without the rounding error usvg leaves in its translation where it centres a view box in the size (240 less 100 times
+/// 2.4 in single precision): it would put an edge on a whole pixel just before it, and the raster a pixel early.
+fn settled(t: usvg::Transform) -> usvg::Transform {
+    let rest = |v: f32| if v.abs() < 5e-5 { 0.0 } else { v };
+    usvg::Transform { tx: rest(t.tx), ty: rest(t.ty), ..t }
+}
+
 /// What reading an SVG needs at every group.
 struct Reading<'a> {
     /// The SVG's user units to the canvas.
@@ -1181,10 +1213,25 @@ fn inverse(map: &dyn Fn(f64, f64) -> (f64, f64)) -> Option<[f64; 6]> {
     (det.abs() >= 1e-12).then(|| [ia, ib, ic, id, -(ia * o.0 + ic * o.1), -(ib * o.0 + id * o.1)])
 }
 
-fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<Polygon>) -> Result<(), String> {
-    if group.opacity().get() != 1.0 || group.mask().is_some() || !group.filters().is_empty() || group.blend_mode() != usvg::BlendMode::Normal {
-        return Err("an SVG group with opacity, a mask, a filter or a blend mode".into());
+/// Whether a group draws one fill or one stroke and nothing else.
+fn alone(group: &usvg::Group) -> bool {
+    match group.children() {
+        [usvg::Node::Path(p)] => p.fill().is_some() != p.stroke().is_some(),
+        [usvg::Node::Group(g)] => alone(g),
+        _ => false,
     }
+}
+
+fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, out: &mut Vec<Polygon>) -> Result<(), String> {
+    if group.mask().is_some() || !group.filters().is_empty() || group.blend_mode() != usvg::BlendMode::Normal {
+        return Err("an SVG group with a mask, a filter or a blend mode".into());
+    }
+    let opacity = match group.opacity().get() as f64 {
+        1.0 => opacity,
+        // of one shape it is its paint's; one of several is drawn over what is below as a whole
+        own if alone(group) => opacity * own,
+        _ => return Err("an SVG group of several shapes with opacity".into()),
+    };
     let at = reading.at;
     let mut clips = clips.to_vec();
     if let Some(clip) = group.clip_path() {
@@ -1192,13 +1239,13 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
     }
     for node in group.children() {
         match node {
-            usvg::Node::Group(g) => collect(g, reading, &clips, out)?,
+            usvg::Node::Group(g) => collect(g, reading, &clips, opacity, out)?,
             usvg::Node::Path(p) if !p.is_visible() => {}
             usvg::Node::Path(p) => {
                 if p.paint_order() != usvg::PaintOrder::FillAndStroke {
                     return Err("an SVG path painting its stroke first".into());
                 }
-                let t = p.abs_transform();
+                let t = settled(p.abs_transform());
                 let map = |q: usvg::tiny_skia_path::Point| {
                     let (x, y) = (q.x as f64, q.y as f64);
                     at(t.sx as f64 * x + t.kx as f64 * y + t.tx as f64, t.ky as f64 * x + t.sy as f64 * y + t.ty as f64)
@@ -1206,10 +1253,12 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                 let mark = reading.marks.shapes.get(p.id());
                 let shape = mark.and_then(|m| primitive(p.data(), m.0, &map));
                 // its box, where it is upright: the outline's, taken in single precision, may be a rounding error off
-                let upright = mark.and_then(|m| m.1).filter(|b| t.kx == 0.0 && t.ky == 0.0 && b.0 < b.2 && b.1 < b.3).map(|b| {
-                    let place = |x: f64, y: f64| at(t.sx as f64 * x + t.tx as f64, t.sy as f64 * y + t.ty as f64);
-                    extent_of(&[vec![place(b.0, b.1), place(b.2, b.3)]])
-                });
+                let upright = |pen: f64| {
+                    mark.and_then(|m| m.1).filter(|b| t.kx == 0.0 && t.ky == 0.0 && b.0 < b.2 && b.1 < b.3).map(|b| {
+                        let place = |x: f64, y: f64| at(t.sx as f64 * x + t.tx as f64, t.sy as f64 * y + t.ty as f64);
+                        extent_of(&[vec![place(b.0 - pen, b.1 - pen), place(b.2 + pen, b.3 + pen)]])
+                    })
+                };
                 // a polygon of a path, its paint aside: a primitive's rings are its shape for all but coverage
                 let polygon = |path: &usvg::tiny_skia_path::Path, even_odd, primitive: Option<Primitive>| {
                     let fine = rings(path, &map, true);
@@ -1221,12 +1270,24 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
                 let stroke = |s: &usvg::Stroke| -> Result<Polygon, String> {
-                    let own = shape.clone().filter(|_| s.dasharray().is_none()).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
+                    // a rounded rectangle's stroke is drawn along its curves, not from its corners' centres (one of 40 px about corners of
+                    // 96: 867 pixels against 5,531)
+                    let soft = |p: &Primitive| matches!(p.shape, Shape::Box { corner: Some((x, y)), .. } if x > 0.0 && y > 0.0);
+                    let own = shape.clone().filter(|p| s.dasharray().is_none() && !soft(p)).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
                     let round = shape.as_ref().filter(|p| matches!(p.shape, Shape::Box { corner: None, .. })).and_then(|_| oval(p.data().bounds()));
                     let ring = own.or_else(|| line(round.as_ref().unwrap_or(p.data()), s, &map));
                     let outline = stroke_outline(p, s)?;
                     let corners = ring.iter().flat_map(Primitive::square_corners).map(|(x, y)| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32))).collect::<Vec<_>>();
                     let mut drawn = polygon(&outline, false, ring);
+                    // and a whole one's, the pen's half further on each side
+                    if s.dasharray().is_none() {
+                        let half = s.width().get() as f64 / 2.0;
+                        let lines = round_lines(p.data(), s).filter(|_| t.kx == 0.0 && t.ky == 0.0).map(|b| {
+                            let place = |x: f64, y: f64| at(t.sx as f64 * x + t.tx as f64, t.sy as f64 * y + t.ty as f64);
+                            extent_of(&[vec![place(b.0 - half, b.1 - half), place(b.2 + half, b.3 + half)]])
+                        });
+                        drawn.reach = upright(half).or(lines).or(drawn.reach);
+                    }
                     if let (Some(r), false) = (&mut drawn.reach, corners.is_empty()) {
                         let c = extent_of(&[corners]);
                         *r = (r.0.min(c.0), r.1.min(c.1), r.2.max(c.2), r.3.max(c.3));
@@ -1253,13 +1314,18 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
                     }
                 };
                 if let Some(fill) = p.fill() {
-                    let own = |f: Polygon| Polygon { reach: upright.or(f.reach), ..f };
+                    let own = |f: Polygon| Polygon { reach: upright(0.0).or(f.reach), ..f };
                     let (colour, gradient) = paint(fill.paint(), &about(p.data(), mark.is_some()))?;
-                    out.push(Polygon { colour, gradient, opacity: fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
+                    out.push(Polygon { colour, gradient, opacity: opacity * fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
                 }
                 if let Some(s) = p.stroke() {
                     let (colour, gradient) = paint(s.paint(), &about(&stroke_outline(p, s)?, false))?;
-                    out.push(Polygon { colour, gradient, opacity: s.opacity().get() as f64, ..stroke(s)? });
+                    // a gradient fills a stroke's outline, as any path
+                    let drawn = match filled_outline(dashed(p, s)?.as_ref().unwrap_or(p.data()), s) {
+                        Some(o) if gradient.is_some() => polygon(&o, false, None),
+                        _ => stroke(s)?,
+                    };
+                    out.push(Polygon { colour, gradient, opacity: opacity * s.opacity().get() as f64, ..drawn });
                 }
             }
             _ => return Err("an SVG element other than a path".into()),
@@ -1268,14 +1334,80 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, out: &mut Vec<
     Ok(())
 }
 
+/// The box of the points of a path of straight lines alone, where a round pen draws them with round ends and corners: it reaches half
+/// its width further on each side, to the last digit.
+fn round_lines(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke) -> Option<Box4> {
+    use usvg::tiny_skia_path::PathSegment::*;
+    let round = stroke.linecap() == usvg::LineCap::Round && stroke.linejoin() == usvg::LineJoin::Round;
+    let straight = path.segments().all(|s| matches!(s, MoveTo(_) | LineTo(_) | Close));
+    (round && straight).then(|| extent_of(&[path.points().iter().map(|p| (p.x as f64, p.y as f64)).collect()]))
+}
+
+/// The outline Core Graphics' public stroking call gives a path (`cgstroke`), which Xcode fills with a gradient where a stroke is
+/// painted with one: 18 pixels of a curved 5-px stroke differ, against 3,104 for one drawn from its distance.
+fn filled_outline(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke) -> Option<usvg::tiny_skia_path::Path> {
+    use crate::cgraster::{Element, Point};
+    use crate::cgstroke::{Cap, Join, Style};
+    use usvg::tiny_skia_path::{PathBuilder, PathSegment};
+    let to = |p: usvg::tiny_skia_path::Point| Point { x: p.x as f64, y: p.y as f64 };
+    let mut cur = Point { x: 0.0, y: 0.0 };
+    let elements: Vec<_> = path
+        .segments()
+        .map(|s| {
+            let (e, p) = match s {
+                PathSegment::MoveTo(p) => (Element::Move(to(p)), Some(p)),
+                PathSegment::LineTo(p) => (Element::Line(to(p)), Some(p)),
+                PathSegment::QuadTo(c, p) => {
+                    let near = |a: Point, c: Point| Point { x: a.x + (c.x - a.x) * 2.0 / 3.0, y: a.y + (c.y - a.y) * 2.0 / 3.0 };
+                    (Element::Cubic(near(cur, to(c)), near(to(p), to(c)), to(p)), Some(p))
+                }
+                PathSegment::CubicTo(a, b, p) => (Element::Cubic(to(a), to(b), to(p)), Some(p)),
+                PathSegment::Close => (Element::Close, None),
+            };
+            cur = p.map_or(cur, to);
+            e
+        })
+        .collect();
+    let style = Style {
+        join: match stroke.linejoin() {
+            usvg::LineJoin::Round => Join::Round,
+            usvg::LineJoin::Bevel => Join::Bevel,
+            _ => Join::Miter,
+        },
+        cap: match stroke.linecap() {
+            usvg::LineCap::Butt => Cap::Butt,
+            usvg::LineCap::Round => Cap::Round,
+            usvg::LineCap::Square => Cap::Square,
+        },
+        miter_limit: stroke.miterlimit().get() as f64,
+    };
+    let mut out = PathBuilder::new();
+    let (outline, _) = crate::cgstroke::stroke(&elements, stroke.width().get() as f64, &style, false);
+    let f = |p: Point| (p.x as f32, p.y as f32);
+    for e in outline {
+        match e {
+            Element::Move(p) => out.move_to(f(p).0, f(p).1),
+            Element::Line(p) => out.line_to(f(p).0, f(p).1),
+            Element::Cubic(a, b, p) => out.cubic_to(f(a).0, f(a).1, f(b).0, f(b).1, f(p).0, f(p).1),
+            Element::Quadratic(a, p) => out.quad_to(f(a).0, f(a).1, f(p).0, f(p).1),
+            Element::Close => out.close(),
+        }
+    }
+    out.finish()
+}
+
+/// A path cut into its stroke's dashes; None where it has none.
+fn dashed(p: &usvg::Path, stroke: &usvg::Stroke) -> Result<Option<usvg::tiny_skia_path::Path>, String> {
+    match &stroke.to_tiny_skia().dash {
+        Some(d) => Ok(Some(p.data().dash(d, 1.0).ok_or("an SVG stroke whose dashes can't be cut")?)),
+        None => Ok(None),
+    }
+}
+
 /// The outline of a path's stroke, its dashes cut.
 fn stroke_outline(p: &usvg::Path, stroke: &usvg::Stroke) -> Result<usvg::tiny_skia_path::Path, String> {
     let pen = stroke.to_tiny_skia();
-    let dashed = match &pen.dash {
-        Some(d) => Some(p.data().dash(d, 1.0).ok_or("an SVG stroke whose dashes can't be cut")?),
-        None => None,
-    };
-    dashed.as_ref().unwrap_or(p.data()).stroke(&pen, 1.0).ok_or("an SVG stroke with no outline".into())
+    dashed(p, stroke)?.as_ref().unwrap_or(p.data()).stroke(&pen, 1.0).ok_or("an SVG stroke with no outline".into())
 }
 
 /// A gradient's units, its transform applied, to the canvas, its id given.
@@ -1986,5 +2118,57 @@ mod tests {
         let ring = |r: f32| oval(usvg::tiny_skia_path::Rect::from_ltrb(0.0, 0.0, 2.0 * r, 2.0 * r).unwrap()).unwrap();
         let count = |r, pen| (chords(&ring(r), &|p| (p.x as f64, p.y as f64), Split::Stroke(stroke_tolerance(pen)))[0].len() - 2) / 4;
         assert_eq!([(42.6, 14.0), (43.0, 14.0), (42.0, 22.0), (42.2, 30.0), (42.6, 30.0), (62.1, 38.0), (62.6, 38.0)].map(|(r, w)| count(r, w)), [9, 10, 10, 11, 12, 15, 16]);
+    }
+
+    fn drawn(body: &str) -> Result<Vec<Polygon>, String> {
+        let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><defs><linearGradient id="g"><stop stop-color="#fff"/><stop offset="1"/></linearGradient></defs>{body}</svg>"##);
+        svg_polygons(svg.as_bytes(), &|x, y| (x, y))
+    }
+
+    /// A rounded rectangle's stroke is a line along its curves, and a stroke painted with a gradient is its outline, filled.
+    #[test]
+    fn strokes_by_paint_and_shape() {
+        let lines = |body: &str| matches!(drawn(body).unwrap()[0].primitive, Some(Primitive { shape: Shape::Lines { .. }, .. }));
+        assert!(lines(r##"<rect x="100" y="100" width="300" height="200" rx="40" fill="none" stroke="#fff" stroke-width="20"/>"##));
+        assert!(!lines(r##"<rect x="100" y="100" width="300" height="200" fill="none" stroke="#fff" stroke-width="20"/>"##));
+        let painted = |paint: &str| drawn(&format!(r##"<path d="M100 200C100 100 300 100 300 200" fill="none" stroke="{paint}" stroke-width="20"/>"##)).unwrap()[0].primitive.is_some();
+        assert_eq!((painted("#fff"), painted("url(#g)")), (true, false));
+    }
+
+    /// A wide line's flat end goes on past it no further than the pen: the other end of one that comes back there is whole.
+    #[test]
+    fn an_end_cuts_no_other() {
+        let line = drawn(r##"<path d="M300 330C300 220 420 180 540 200C720 230 830 340 800 520C770 700 640 830 470 800C330 775 300 640 300 520" fill="none" stroke="#fff" stroke-width="60"/>"##).unwrap();
+        let inside = |x, y| line[0].primitive.as_ref().unwrap().distance(x, y) > 0.0;
+        assert_eq!([(280.0, 325.0), (320.0, 325.0), (280.0, 525.0), (280.0, 340.0), (280.0, 510.0)].map(|(x, y)| inside(x, y)), [true, true, true, false, false]);
+    }
+
+    /// A round pen's bounds, in a view box that single precision doesn't quite centre: on whole pixels to the last digit.
+    #[test]
+    fn a_round_pen_s_bounds() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="240" height="240"><g stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 28H58"/><rect x="12" y="18" width="46" height="34" rx="6"/></g></svg>"##;
+        for p in svg_polygons(svg, &|x, y| (152.0 + 3.0 * x, 152.0 + 3.0 * y)).unwrap().iter().filter(|p| p.extent().0 < 230.0) {
+            assert_eq!(pixels(p.extent()).0, 224.0);
+        }
+    }
+
+    /// The opacity of a group of one shape is its paint's; of several it is not measured. A layer in a fill of its own drops every one.
+    #[test]
+    fn group_opacity() {
+        let (one, two) = (r##"<path fill="#fff" fill-opacity=".5" d="M0 0H8V8Z"/>"##, r##"<path fill="#fff" d="M20 0H28V8Z"/>"##);
+        assert_eq!(drawn(&format!(r##"<g opacity=".5"><g>{one}</g></g>"##)).unwrap()[0].opacity, 0.25);
+        let both = format!(r##"<g opacity=".5">{one}{two}</g>"##);
+        assert!(drawn(&both).is_err());
+        let filled = all_filled(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">{both}</svg>"##).as_bytes());
+        assert!(svg_polygons(&filled, &|x, y| (x, y)).unwrap().iter().all(|p| p.opacity == 1.0));
+    }
+
+    /// Shapes whose light at the canvas's edge isn't Xcode's to within a few hundred pixels.
+    #[test]
+    fn grazing_shapes() {
+        let grazes = |body: &str| drawn(body).unwrap().iter().any(|p| p.grazes(1024.0));
+        assert!(grazes(r##"<circle cx="200" cy="500" r="200"/>"##) && grazes(r##"<rect x="1" y="1" width="1022" height="1022"/>"##));
+        assert!(!grazes(r##"<circle cx="100" cy="500" r="200"/>"##) && !grazes(r##"<rect width="1024" height="1024"/>"##) && !grazes(r##"<rect x="1" y="300" width="500" height="400"/>"##));
+        assert!(grazes(r##"<rect x="2" y="300" width="500" height="400"/>"##) && !grazes(r##"<rect x="3" y="300" width="500" height="400"/>"##));
     }
 }

@@ -1297,11 +1297,16 @@ fn per_size_icon(o: &Options, out_dir: &Path, platform: &str, icon_name: &str, s
 /// is accepted (`--config=relaxed`).
 fn drawn_flat(o: &Options, doc: &Path, images: &str, why: &str) -> Result<(), String> {
     let what = format!("{}: the {images} may differ from Xcode's: this actool can't draw glass {why} yet, so there is none", doc.display());
-    if o.relax_vector {
+    in_doubt_unless(o.relax_vector, &what)
+}
+
+/// A warning where whatever this actool draws is `accepted`, and `in_doubt`'s say otherwise.
+fn in_doubt_unless(accepted: bool, what: &str) -> Result<(), String> {
+    if accepted {
         eprintln!("warning: {what}");
         return Ok(());
     }
-    in_doubt(&what)
+    in_doubt(what)
 }
 
 /// An Icon Composer document, relaxed: its layers as Xcode compiles them,
@@ -1389,7 +1394,12 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
             Some(f) => Ok(f.get(&format!("ios/{label}"))?.clone()),
             // the glass rendering where the model covers the document, else the flat one
             None => match document.render_glass(appearance)? {
-                Some(r) => Ok(r),
+                Some(r) => {
+                    if document.grazes(appearance) {
+                        in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's where a shape only grazes the icon's edge", doc.display()))?;
+                    }
+                    Ok(r)
+                }
                 None => {
                     let settings = document.unmeasured(appearance);
                     let why = if settings.is_empty() { "the shapes of its layers".to_string() } else { settings.join(", ") };
