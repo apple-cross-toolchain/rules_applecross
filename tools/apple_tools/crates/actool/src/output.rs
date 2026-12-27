@@ -35,6 +35,9 @@ const SRGB_TO_P3: [[f32; 3]; 3] = [[0.8224260807037354, 0.17755700647830963, 1.6
 /// Display P3 to sRGB, linear, as vImage's f32 matrix has it.
 const P3_TO_SRGB: [[f32; 3]; 3] = [[1.2250027656555176, -0.22497552633285522, -2.7233185392105952e-05], [-0.042092215269804, 1.042070746421814, 2.146464066754561e-05], [-0.019624916836619377, -0.07860995084047318, 1.0982348918914795]];
 
+/// Display P3's luminance (Y of its published primaries and D65 white).
+const P3_LUMINANCE: [f32; 3] = [0.22897456, 0.69173852, 0.07928691];
+
 /// A row of a matrix applied as vImage does: the second column's product first, the others fused on in order (1, 0, 2),
 /// each step rounded to f32.
 fn row(r: &[f32; 3], v: [f32; 3]) -> f32 {
@@ -95,7 +98,13 @@ impl Output {
         ((v as i32 + 128 - o).div_euclid(257)).clamp(0, 255) as u8
     }
 
+    /// A Display P3 16-bit pixel in grey: its luminance as sRGB encodes it, as a half's code.
+    pub fn grey_half(&self, p3: [u16; 3]) -> u16 {
+        encode(&self.half_thresholds, row(&P3_LUMINANCE, p3.map(|v| self.p3_linear[v as usize]))) as u16
+    }
+
     /// The 8-bit RGB of a composite's half RGB at a pixel.
+    #[cfg(test)]
     pub fn rgb8(&self, half: [u16; 3], x: usize, y: usize) -> [u8; 3] {
         let s = self.srgb_16(self.p3_16(half));
         [0, 1, 2].map(|k| self.dither_8(s[k], x, y))
@@ -105,6 +114,16 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A grey's half is itself; one a step off grey takes its luminance (Xcode's image of a gradient, pixel for pixel).
+    #[test]
+    fn grey_halves() {
+        let o = Output::load();
+        for h in [0, 0x3000, 0x3555, 0x3800, 0x3A20, 0x3C00] {
+            assert_eq!(o.grey_half(o.p3_16([h; 3])), h);
+        }
+        assert_eq!(o.grey_half(o.p3_16([0x3804, 0x3800, 0x3800])), 0x3801);
+    }
 
     #[test]
     fn tables_load_and_bracket() {

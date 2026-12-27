@@ -730,6 +730,23 @@ pub fn icon_image_gray_csi(name: &str, width: u32, height: u32, scale: u32, ga: 
     csi(&CsiHeader { flags: 0, width, height, scale: scale * 100, pixel_format, color_space, layout: LAYOUT_ICON_IMAGE, name }, &t, &payload)
 }
 
+/// An opaque grey icon image in halves (GA16, colour space 6), the 16-bit
+/// one beside [`icon_image_gray_csi`]'s: `halves` one grey a pixel.
+pub fn icon_image_gray16_csi(name: &str, width: u32, height: u32, scale: u32, halves: &[u16], versions: MlecVersions) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    let row = stride(w);
+    let mut rows = vec![0u8; row * h];
+    for (to, from) in rows.chunks_exact_mut(row).zip(halves.chunks_exact(w)) {
+        for (to, grey) in to.chunks_exact_mut(4).zip(from) {
+            to[..2].copy_from_slice(&grey.to_le_bytes());
+            to[2..].copy_from_slice(&0x3C00u16.to_le_bytes());
+        }
+    }
+    let t = icon_image_tlvs(width, height, row);
+    let payload = lzfse_bitmap(&rows, row, h, versions);
+    csi(&CsiHeader { flags: 0, width, height, scale: scale * 100, pixel_format: b"61AG", color_space: 6, layout: LAYOUT_ICON_IMAGE, name }, &t, &payload)
+}
+
 /// An icon image's TLVs: slices, metrics, composition, 0x3ee and the
 /// bytes per row.
 fn icon_image_tlvs(width: u32, height: u32, bytes_per_row: usize) -> Vec<u8> {
