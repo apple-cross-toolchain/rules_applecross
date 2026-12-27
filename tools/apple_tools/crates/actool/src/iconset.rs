@@ -483,6 +483,8 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
         standalone.sort_by_key(|i| i.dimension2);
         for i in standalone {
             let (w, h) = (i.image.width as u32, i.image.height as u32);
+            // So `icon_bitmap`'s small bitmaps are never macOS ones, whose
+            // coding isn't measured.
             if mac && car::stride(w as usize) * (h as usize) < 16384 {
                 return Err(format!("{}: small standalone images are not supported by this actool for macOS", i.filename));
             }
