@@ -16,12 +16,13 @@
 //! - Lines add up in the rows one starts and ends in; in others a pixel is the
 //!   larger plus a quarter of the smaller.
 //! - A line that turns from flat to steep or back, still to the same side and
-//!   up or down as before, starts half a pixel early.
+//!   up or down as before, starts half a pixel early. A closed path that comes
+//!   back to its start so has that half pixel drawn last.
 //! - Joins and caps are not drawn, but for the caps of a lone line along the
 //!   pixels, which is a filled rectangle.
 //!
-//! Right for 5,771 of 5,772 paths of lines and curves this wasn't made from,
-//! and that one, a level off, hangs on a last bit.
+//! What isn't certain is said to be so: a path that leaves the canvas, or one
+//! where a pixel hangs on a rounding that isn't known.
 
 use crate::cgraster::{lines, Element, Point};
 use crate::cgstroke::Cap;
@@ -221,6 +222,7 @@ pub fn coverage(path: &[Element], width: f64, turned: bool, cap: Cap, w: usize, 
     let off = [l, r, f, t].map(|v| if whole(v) && whole(width / 2.0) { 0.0 } else { NEAR });
     let low = |v: f64| ((v - width / 2.0).floor() as i64).max(0);
     let high = |v: f64, n: usize| ((v + width / 2.0).ceil() as i64).min(n as i64);
+    let short = std::cell::Cell::new(false);
     let draw = |exactly: bool, more: f64, tie: f64| {
         let mut canvas = Canvas { rows: empty.clone(), touched: [low(l - more * off[0]), high(r + more * off[1], w), low(f - more * off[2]), high(t + more * off[3], h)], width: share as i64, off: tie };
         for (p, closed) in &paths {
@@ -246,6 +248,9 @@ pub fn coverage(path: &[Element], width: f64, turned: bool, cap: Cap, w: usize, 
             // drawn last, as wide as a level line.
             if let (true, Some(Some(last)), Some(Some(first))) = (closed, lines.last(), lines.first()) {
                 if first.turns(last) {
+                    // (Where the first is short that piece is another width, of
+                    // the four such of 170 two.)
+                    short.set(short.get() || first.dx.abs().max(first.dy.abs()) < 0.35);
                     canvas.draw(first, first.early(exactly), first.a, Some(2048));
                 }
             }
@@ -259,7 +264,41 @@ pub fn coverage(path: &[Element], width: f64, turned: bool, cap: Cap, w: usize, 
     // off, all of them that and by at most 1/10,000.)
     let rows = draw(false, 0.0, 0.0);
     let sure = inside && plain && rows == draw(true, 0.0, 0.0) && [1.0, -1.0].iter().all(|&v| rows == draw(false, v, 0.0) && rows == draw(false, 0.0, v * TIE));
-    (rows, sure)
+    (rows, sure && !short.get() && !(turned && hangs(path, width, cap, w, h)))
+}
+
+/// `path` with each number that isn't a whole one of 1/1024 `by` roundings more
+/// or less, the same for one number wherever it is: which, `way` picks.
+fn nudged(path: &[Element], by: f64, way: u32) -> Vec<Element> {
+    let off = |v: f64, axis: u64| {
+        if v * 1024.0 == (v * 1024.0).round() {
+            return v;
+        }
+        let bits = (((v * 4096.0).round() as i64 as u64) * 2 + axis).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40;
+        v + v * f64::from(f32::EPSILON) * if bits >> way & 1 == 1 { by } else { -by }
+    };
+    let at = |p: Point| Point { x: off(p.x, 0), y: off(p.y, 1) };
+    path.iter()
+        .map(|e| match *e {
+            Element::Move(p) => Element::Move(at(p)),
+            Element::Line(p) => Element::Line(at(p)),
+            Element::Cubic(a, b, c) => Element::Cubic(at(a), at(b), at(c)),
+            Element::Quadratic(a, b) => Element::Quadratic(at(a), at(b)),
+            Element::Close => Element::Close,
+        })
+        .collect()
+}
+
+/// Whether a level hangs on the last bit of the path's numbers.
+fn hangs(path: &[Element], width: f64, cap: Cap, w: usize, h: usize) -> bool {
+    let rows = coverage(path, width, false, cap, w, h).0;
+    (0..12).any(|way| coverage(&nudged(path, 1.0 + f64::from(way % 2), way), width, false, cap, w, h).0 != rows)
+}
+
+/// Whether it does along curves, where which they are isn't certain: of 5,000
+/// paths of ours scaled by a transform, 6 had a level off.
+pub fn curves_in_doubt(path: &[Element], width: f64, cap: Cap, w: usize, h: usize) -> bool {
+    path.iter().any(|e| matches!(e, Element::Cubic(..) | Element::Quadratic(..))) && hangs(path, width, cap, w, h)
 }
 
 #[cfg(test)]

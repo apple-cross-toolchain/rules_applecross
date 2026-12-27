@@ -1122,6 +1122,8 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                     Some("by a level in a pixel where outlines cross or touch at one place")
                 } else if crate::vector::level_edges_in_doubt(kind, &data, points, at, pixels) {
                     Some("by a level or two in a pixel beside an edge that is almost level")
+                } else if crate::vector::thin_curves_in_doubt(kind, &data, points, at, pixels) {
+                    Some("by a level in a pixel of a curve stroked at most a pixel wide")
                 } else {
                     None
                 };

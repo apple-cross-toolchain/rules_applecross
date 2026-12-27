@@ -142,6 +142,22 @@ pub fn level_edges_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: 
     hangs(kind, data, points, scale, pixels, &crate::cgraster::level_edges_in_doubt)
 }
 
+/// Whether it has a thin stroke along a curve with a level that hangs on a last
+/// bit (cgthin::curves_in_doubt).
+pub fn thin_curves_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, (w, h): (u32, u32)) -> bool {
+    fn any(fills: &[crate::pdf::Fill], scale: f64, w: usize, h: usize) -> bool {
+        fills.iter().any(|f| match (&f.layer, &f.stroke) {
+            (Some(l), _) => any(&l.fills, scale, w, h) || l.mask.as_ref().is_some_and(|m| any(&m.fills, scale, w, h)),
+            (_, Some(s)) => thin(f, scale).is_some_and(|width| crate::cgthin::curves_in_doubt(&scaled(s.thin.as_ref().unwrap_or(&f.path), scale), width, s.style.cap, w, h)),
+            _ => false,
+        })
+    }
+    match kind {
+        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any(&f, 1.0, w as usize, h as usize)),
+        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any(&f, scale, w as usize, h as usize)),
+    }
+}
+
 /// What tells of a shape, its canvas and rule, whether a pixel hangs on
 /// something not certain.
 type Doubt = dyn Fn(&[Vec<crate::cgraster::Point>], usize, usize, crate::cgraster::Rule) -> bool;

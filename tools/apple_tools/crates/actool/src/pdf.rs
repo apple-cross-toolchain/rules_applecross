@@ -1404,8 +1404,8 @@ fn elements(path: &[Segment]) -> Vec<crate::cgraster::Element> {
 }
 
 /// A path through `m` for a thin stroke: a rectangle goes round from the corner
-/// it's written from, whatever its sides' signs (the pixels at the corners of 24
-/// of 30 with a side below zero were another's otherwise).
+/// it's written from, whatever its sides' signs (the corners of 21 images of ours
+/// had other pixels otherwise).
 fn as_written(path: &[Segment], m: &Matrix) -> Vec<Segment> {
     let mut out = Vec::new();
     for (i, s) in path.iter().enumerate() {
