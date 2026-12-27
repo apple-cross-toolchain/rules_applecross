@@ -122,6 +122,11 @@ pub fn compile(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platf
         for entry in listed {
             let Some(color) = entry["color"].as_object() else { continue };
             for k in entry.as_object().unwrap().keys() {
+                // A watch colour's screen-width is ignored, whatever it says
+                // (five probes).
+                if k == "screen-width" && platform == "watch" && entry["idiom"] == "watch" {
+                    continue;
+                }
                 if !["idiom", "appearances", "color"].contains(&k.as_str()) {
                     return unsupported(format!("the {k} key of a colour"));
                 }

@@ -175,10 +175,11 @@ runs of 27.2 choose differently too.
 
 Image payloads under 16 KiB (stride times height) are one LZFSE stream
 (`MLEC` version 2, method 4, the stream's length); larger ones are `KCBC`
-chunks: as many as the bitmap has 8 KiB, at most three, of a whole number
-of rows each, the remainder in a fourth (`MLEC` version 3, or 1 where a pixel isn't opaque; 1 in macOS
-catalogs). Rows are 32-byte aligned (`0x3ef`). Measured over 24 atlas and
-image sizes.
+chunks: as many as the bitmap has 8 KiB, to the nearest, a half up, two or
+three, of a whole number of rows each, the remainder in one more (`MLEC` version 3, or 1 where a pixel isn't opaque; 1 in macOS
+catalogs). A grey icon's is in chunks from 8 KiB. Rows are 32-byte
+aligned (`0x3ef`). Measured over 24 atlas and image sizes, and 38 more
+between 8 and 33 KiB.
 
 ## Icon Composer documents
 
@@ -394,15 +395,30 @@ Each image is a rendition (part 220) of its scale, idiom, subtype and
 subtype a MultiSized Image rendition lists its sizes (in whole points, 83.5
 as 83) with those ranks. An iPhone 60pt@3x image is also written as 90pt@2x
 for subtype 1792 (the derived size counts in the ranking). Watch icons
-take their size's subtype (38mm 320, 42mm 384) as notification-centre and
-quick-look icons; the app launcher's and companion settings' are subtype 0.
+take their role's subtype for the watch size they name (below).
 A single-size watch icon (one universal image for watchOS, 1024 pt, as
 Xcode makes it from watchOS 7) compiles as a watch icon of that size and
 scale 1, subtype 0: one icon image and a MultiSized Image of the one size,
 and the partial Info.plist naming it (three probes and one of the corpus's
 catalogs, watchOS 7 and 10).
-In BITMAPKEYS a subtype is a bit from a list (0: 0, 320: 8, 384: 9, 1792:
-16); size and layer are tracked too.
+In BITMAPKEYS a subtype is a bit from a list (0: 0, 320: 8, 384: 9, 340: 13,
+390: 14, 1792: 16, 430: 23, 484: 24, 502: 28); size and layer are tracked too.
+
+A watch icon's subtype, by role and by the `subtype` its entry names:
+
+| Role | 38mm | 40mm | 41mm | 42mm | 44mm | 45mm | 49mm |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `appLauncher` | 0 | 340 | 430 | | 390 | 484 | 502 |
+| `notificationCenter` | 320 | | | 384 | | 484 | |
+| `quickLook` | 320 | | | 384 | 390 | 484 | 502 |
+
+`companionSettings` (29 pt at 2x and 3x) is subtype 0, and
+`watch-marketing` (1024 pt) idiom 6. The roles and sizes that Xcode calls
+unassigned (15 tried) are left out with its warning. Each subtype's icons
+have atlases of their own; an icon that is its subtype's only one packs with
+the image sets' images there that are as opaque and as grey as it is
+(*Packed images*), and is stored on its own beside others. Icon sets that
+`--app-icon` doesn't name are left out, as for iOS.
 
 A device build's `Assets.car` is the simulator's. Its bundle icons are
 too without `--compress-pngs`; with it, those copied are converted as
@@ -461,10 +477,11 @@ corpus set (`tests/actool_catalog/cases/universal-icon`). A grey icon (every
 pixel R = G = B, whatever the PNG's colour type) is stored as GA8, as
 image sets' are: GA8 atlases named `S.O.1` (rows 32-byte aligned; an
 opaque one's padding is alpha 255, but not the bytes aligning its rows)
-and links of pixel format GA8. Icons under 40 pixels are packed too. An
-opaque GA8 bitmap is chunked from 8 KiB, one chunk more for every 8 KiB
-up to three (one stream at 4,224 bytes, two from 8,192 to 13,888, three
-above); a translucent one as a colour one is (one stream at 11,648 bytes).
+and links of pixel format GA8. Icons under 40 pixels are packed too. A
+GA8 bitmap is chunked from 8 KiB, opaque or translucent, in as many chunks as
+a colour one of its size (*Assets.car*). An earlier measurement here had a
+translucent atlas of 11,648 bytes in one stream, from an Xcode not recorded;
+27.2 writes six like it in two.
 That is the corpus's two grey icon sets, Lynx's (RGB files) and QReader's
 (greyscale PNGs and a colour-mapped one), byte-identical. Sets mixing grey
 and colour icons, grey ones for macOS, and a grey icon under 40 pixels
@@ -1228,7 +1245,10 @@ when the centre stretches rather than tiles; the metrics have the
 cropped size. A resizable image is packed into an atlas by its cropped
 size as any other, its link carrying the slices and, in its `KLNI`, its
 layout in place of 12 (16 probes, grey and colour, and Chrome's tab strip catalog, with a
-dark appearance). Resizable JPEGs and wide-gamut images, other keys and
+dark appearance). Whether it is opaque and whether it is grey, which say how
+it is stored and which atlas it is packed in, is the whole image's, not that
+of the parts kept: a grey image with a coloured pixel cut out is stored in
+colour (48 probes, iOS and watchOS). Resizable JPEGs and wide-gamut images, other keys and
 caps that don't fit are refused.
 
 ### JPEG images
@@ -1505,17 +1525,18 @@ rather than refused, with gradients in PDFs, with images in them, and with clip 
 | gradients in PDFs | 125 | 9 | 1 | 95 | 0 |
 | images in PDFs | 122 | 10 | 1 | 97 | 0 |
 | clip paths in SVGs | 118 | 10 | 1 | 101 | 0 |
+| watchOS (its 13 catalogs alone compiled again) | 110 | 10 | 1 | 109 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
-Why the 122 before the last row are refused. A catalog compiles only when all its causes are gone, so
+Why the 122 after images in PDFs were refused. A catalog compiles only when all its causes are gone, so
 "added" is how many more would compile if the causes were solved in the table's
 order. Those are estimates: a cause can hide another, and what then compiles can
 still differ from Xcode's.
 
 | Cause | Catalogs with it | Added (estimate) |
 | --- | --- | --- |
-| watchOS as the platform | 13 | 13 |
+| watchOS as the platform (since compiled: 8 of the 13; two alone would have with the platform) | 13 | 8 |
 | a gradient with a pixel too close to call | 22 | 6 |
 | clip paths in SVGs | 20 | 7 |
 | PNGs with other colour profiles or sample depths | 12 | 6 |
@@ -2432,7 +2453,7 @@ refused as above. `tests/actool_catalog` keeps a sample with Xcode's output
 ## watchOS, tvOS and visionOS catalogs
 
 Image, colour and data sets compile for watchOS, tvOS and visionOS as for
-iOS, keys and appearance numbers alike, but for:
+iOS, keys and appearance numbers alike, and symbol sets for watchOS, but for:
 - the idioms: `watch`, `tv` and `vision` images and colours take their
   scale and appearance from universal ones, as macOS's `mac` ones do, and
   keep their idiom in their key (5, 3 and 8); other idioms are left out;
@@ -2450,6 +2471,57 @@ iOS, keys and appearance numbers alike, but for:
 The appearance table, for these and iOS, holds the appearances images and
 colours use, Any only when one has none (a dark image alone gives Dark
 alone; this corrects an earlier rule that always added Any).
+
+### What only watchOS has
+
+- **`screen-width`** gives a `watch` image a subtype: `<=145` 320, `>145` 384,
+  `>161` 340 and `>183` 390. Xcode leaves an image with any other value out,
+  with a warning (24 tried); one on a universal image is refused here. Of two
+  images for the same width the first is kept, with a warning, which is
+  refused here. Each subtype has atlases of its own. Colour sets ignore it.
+- **`auto-scaling`** (a property of an image set, `auto`) draws a vector image
+  for every size of watch: its size at 2x, times 0.91 for subtype 320, 1 for
+  340 and 384, 1.1 for 390, 1.06 for 430 and 1.19 for 484 and 502. An SVG's
+  sizes in pixels are rounded up, a PDF's to the nearest. Each has a slice of
+  the size it isn't scaled to. Sizes with an image of their own are left out.
+  A PNG in the place of a `watch` PDF's 2x bitmap leaves no other size.
+  Other platforms ignore the property, and PNGs do.
+- **Xcode's own output varies** for an auto-scaled set with a `watch` vector
+  image for any size and another for one size: the remaining sizes are drawn
+  from the first in some runs and from the second in others. (Eleven random
+  catalogs, each compiled three times: all 33 outputs are what this actool
+  writes with one of the two choices.) This actool always draws them from the
+  first, and warns. With images for single sizes only it is refused.
+- **Vector images of single sizes** stand beside one for any watch, which
+  replaces a universal one.
+- **Symbols** are drawn at 2x only, one bitmap of the medium size at a true
+  size of 16.08778 points (17 times 0.94634), listed as 17.
+
+A PNG beside a PDF without a scale takes its scale's place, on iOS too;
+beside an SVG without one Xcode reports an error.
+Of a universal PNG and a `watch` one at a scale, only the second counts.
+
+Three sets of 300 random watch catalogs (a third of them or more with icons),
+each chosen after the rules before it were pushed, and compared once:
+
+| | The same | Differ, without a warning | The same, with a warning | Differ, with a warning | Refused |
+| --- | --- | --- | --- | --- | --- |
+| first | 236 | 1 | 40 | 15 | 8 |
+| second | 239 | 1 | 38 | 13 | 9 |
+| third | 240 | 1 | 37 | 11 | 11 |
+
+The first two silent differences were rules, corrected since: a PNG in the
+place of an auto-scaled PDF's bitmap, and what a resizable image's greyness is
+taken from. The third is open: a universal PDF's drawing, of a thin polygon
+whose edges nearly meet. It isn't particular to watchOS. The ones with a
+warning that differ are Xcode's own choice above, but for one that also had the
+second's greyness: with the other choice, made set by set, this actool now
+writes Xcode's output for every one of them.
+
+`tests/actool_catalog`'s `watch-*` cases show each, for the simulator and a
+device.
+
+### Probes
 
 Probes of each rule, then 220 random catalogs per platform made after them
 (the last 120 per platform with 3x images among them): every one Xcode's

@@ -15,10 +15,10 @@ extern "C" {
 
 type Encoder = unsafe extern "C" fn(*mut u8, usize, *const u8, usize, *mut c_void) -> usize;
 
-fn run(encoder: Encoder, src: &[u8]) -> Vec<u8> {
+fn run(encoder: Encoder, src: &[u8], room: usize) -> Vec<u8> {
     // A raw block (12-byte header, the input, a 4-byte end marker) is the
     // largest output either encoder produces.
-    let mut dst = vec![0u8; src.len() + 16];
+    let mut dst = vec![0u8; src.len() + 16 + room];
     let mut scratch = vec![0u8; unsafe { lzfse_encode_scratch_size() } + 1];
     let n = unsafe { encoder(dst.as_mut_ptr(), dst.len(), src.as_ptr(), src.len(), scratch.as_mut_ptr().cast()) };
     assert!(n > 0, "LZFSE refused an input of {} bytes", src.len());
@@ -28,7 +28,7 @@ fn run(encoder: Encoder, src: &[u8]) -> Vec<u8> {
 
 /// libcompression's buffer encoder's output for `src`.
 pub fn encode(src: &[u8]) -> Vec<u8> {
-    run(lzfse_encode_buffer, src)
+    run(lzfse_encode_buffer, src, 0)
 }
 
 /// LZVN's encoding of `src`, if its encoder fits it into `capacity` bytes.
@@ -60,7 +60,10 @@ pub fn encode_within(src: &[u8], capacity: usize) -> Option<Vec<u8>> {
 
 /// libcompression's streaming encoder's output for `src` given in one piece.
 pub fn encode_stream(src: &[u8]) -> Vec<u8> {
-    run(lzfse_encode_stream_buffer, src)
+    // The streaming encoder has more room than a raw block takes: a row of
+    // 352 bytes is stored in 361 as LZVN, which gives up short of the end of
+    // its buffer, and 8,064 bytes in 8,096 as LZFSE.
+    run(lzfse_encode_stream_buffer, src, 4096)
 }
 
 /// Decodes `src`, whose decoded size is known to be `size`.

@@ -52,15 +52,21 @@ pub struct DeviceIcons {
 /// icon set's own: its rendition's key, file name and pixels.
 pub struct DeferredIcon {
     pub scale: u32,
-    pub idiom: u16,
+    pub device: car::Device,
     pub identifier: u16,
     pub attrs: Vec<(u16, u16)>,
     pub filename: String,
     pub image: image::Rgba,
 }
 
+/// Icons that pack together: their scale and device, whether they are opaque,
+/// and grey.
+pub type Group = (u32, car::Device, bool, bool);
+
 pub struct Compiled {
     pub renditions: Vec<Rendition>,
+    /// Each group's icons small enough to pack, how many.
+    pub packable: Vec<(Group, usize)>,
     /// The icons left to image sets' atlases (`compile_deferring`).
     pub deferred: Vec<DeferredIcon>,
     /// A macOS app's icon family.
@@ -76,7 +82,7 @@ fn idiom_value(idiom: &str) -> u16 {
     match idiom {
         "iphone" => car::IDIOM_PHONE,
         "watch" => car::IDIOM_WATCH,
-        "ios-marketing" => car::IDIOM_MARKETING,
+        "ios-marketing" | "watch-marketing" => car::IDIOM_MARKETING,
         "car" => car::IDIOM_CAR,
         "mac" => 0,
         _ => car::IDIOM_PAD,
@@ -221,12 +227,12 @@ pub fn compile(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: bo
     compile_full(name, identifier, slots, phone, pad, watch, mac, true, &[])
 }
 
-/// [`compile`], the icons that would be packed at each `defer` (scale,
-/// idiom) left in `deferred` instead, for the image sets' atlases there,
-/// where Xcode packs them with the opaque colour images (three probes);
-/// they must be opaque colour icons.
+/// [`compile`], the small icons of each group in `defer` left in `deferred`
+/// instead, for the image sets' atlases there, where Xcode packs them with
+/// the images as opaque and as grey as they are (iOS's three probes are of
+/// opaque colour ones; watchOS's random catalogs are of all four).
 #[allow(clippy::too_many_arguments)]
-pub fn compile_deferring(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: bool, watch: bool, mac: bool, defer: &[(u32, u16)]) -> Result<Compiled, String> {
+pub fn compile_deferring(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: bool, watch: bool, mac: bool, defer: &[Group]) -> Result<Compiled, String> {
     compile_full(name, identifier, slots, phone, pad, watch, mac, true, defer)
 }
 
@@ -239,12 +245,13 @@ pub fn compile_with(name: &str, identifier: u16, slots: &[Slot], phone: bool, pa
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: bool, watch: bool, mac: bool, icns: bool, defer: &[(u32, u16)]) -> Result<Compiled, String> {
+fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: bool, watch: bool, mac: bool, icns: bool, defer: &[Group]) -> Result<Compiled, String> {
     let mut deferred = Vec::new();
+    let mut packable = Vec::new();
     let wanted = |s: &&Slot| {
         (s.idiom == "iphone" && phone)
             || (s.idiom == "ipad" && pad)
-            || (s.idiom == "watch" && watch)
+            || (matches!(s.idiom, "watch" | "watch-marketing") && watch)
             || (s.idiom == "mac" && mac)
             || (s.idiom == "ios-marketing" && (phone || pad))
             || (s.idiom == "car" && phone)
@@ -364,20 +371,29 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
             a.extend([(car::ATTR_DIMENSION2, i.dimension2), (car::ATTR_IDENTIFIER, identifier), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_ICON_IMAGE)]);
             a
         };
-        // Packed with image sets' images: those under the cap go to them;
-        // larger ones are stored on their own, as here.
-        if !mac && subtype == 0 && defer.contains(&(scale, idiom)) {
-            if wide {
-                return Err(format!("{name}: wide-gamut icons packed with image sets are not supported by this actool"));
-            }
-            let (big, small): (Vec<&Item>, Vec<&Item>) = group.into_iter().partition(|i| i.image.width * i.image.height > cap);
-            for i in small {
-                if !opaque_image(&i.image) || gray {
+        if !mac {
+            for opaque in [false, true] {
+                let small = |i: &&&Item| i.image.width * i.image.height <= cap && opaque_image(&i.image) == opaque;
+                let at = (scale, (idiom, subtype), opaque, gray);
+                let count = group.iter().filter(small).count();
+                if count > 0 {
+                    packable.push((at, count));
+                }
+                // Packed with image sets' images: those under the cap go to
+                // them; larger ones are stored on their own, as here.
+                if !defer.contains(&at) {
+                    continue;
+                }
+                if wide {
+                    return Err(format!("{name}: wide-gamut icons packed with image sets are not supported by this actool"));
+                }
+                if (!opaque || gray) && !watch {
                     return Err(format!("{name}: translucent or grey icons packed with image sets are not supported by this actool"));
                 }
-                deferred.push(DeferredIcon { scale, idiom, identifier, attrs: image_attrs(i), filename: i.filename.clone(), image: i.image.clone() });
+                let (small, rest): (Vec<&Item>, Vec<&Item>) = group.iter().partition(small);
+                deferred.extend(small.into_iter().map(|i| DeferredIcon { scale, device: (idiom, subtype), identifier, attrs: image_attrs(i), filename: i.filename.clone(), image: i.image.clone() }));
+                group = rest;
             }
-            group = big;
         }
         // For iOS, translucent and opaque icons are packed apart, as image
         // sets' are: an opacity's only packable icon is stored on its own
@@ -527,7 +543,7 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
         }
         let phone_icons = Some(DeviceIcons { files: vec![format!("{name}60x60")], named: phone });
         let pad_icons = Some(DeviceIcons { files: vec![format!("{name}60x60"), format!("{name}76x76")], named: pad });
-        return Ok(Compiled { renditions, deferred, icns: None, bundle_files, phone: phone_icons, pad: pad_icons, has_dimension1 });
+        return Ok(Compiled { renditions, packable, deferred, icns: None, bundle_files, phone: phone_icons, pad: pad_icons, has_dimension1 });
     }
     let phone_file = if phone { find("iphone", 60.0) } else { None };
     if let Some(f) = &phone_file {
@@ -563,7 +579,7 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
     } else {
         None
     };
-    Ok(Compiled { renditions, deferred, icns, bundle_files, phone: phone_icons, pad: pad_icons, has_dimension1 })
+    Ok(Compiled { renditions, packable, deferred, icns, bundle_files, phone: phone_icons, pad: pad_icons, has_dimension1 })
 }
 
 pub fn slots(icon_dir: &Path, images: &serde_json::Value) -> Result<Vec<Slot>, String> {
@@ -595,6 +611,7 @@ pub fn slots(icon_dir: &Path, images: &serde_json::Value) -> Result<Vec<Slot>, S
             Some("watch") => "watch",
             Some("mac") => "mac",
             Some("ios-marketing") => "ios-marketing",
+            Some("watch-marketing") => "watch-marketing",
             Some("car") => "car",
             other => return Err(format!("{filename}: the {} idiom is not supported by this actool in a multi-size icon set", other.unwrap_or("missing"))),
         };
@@ -632,8 +649,12 @@ pub fn slots(icon_dir: &Path, images: &serde_json::Value) -> Result<Vec<Slot>, S
             _ if universal_ios => true,
             "iphone" => PHONE.contains(&(size, scale)),
             "ipad" => PAD.contains(&(size, scale)),
-            "ios-marketing" => (size, scale) == (1024.0, 1),
+            "ios-marketing" | "watch-marketing" => (size, scale) == (1024.0, 1),
             "car" => size == 60.0 && (scale == 2 || scale == 3),
+            "watch" => {
+                let slot = (i["role"].as_str().unwrap_or(""), i["subtype"].as_str().unwrap_or(""), size);
+                (WATCH_SLOTS.contains(&slot) && (scale == 2 || single_watch || (slot.0 == "companionSettings" && scale == 3))) || NO_SLOT.contains(&slot)
+            }
             _ => true,
         };
         if !known {
@@ -655,9 +676,19 @@ pub fn slots(icon_dir: &Path, images: &serde_json::Value) -> Result<Vec<Slot>, S
             (_, None, None) if idiom != "watch" => 0,
             ("watch", None, None) if single_watch => 0,
             ("watch", Some("companionSettings"), None) => 0,
+            // The app launcher's 38 mm image is every watch's; others are
+            // their own size's (sixteen probes, one of each slot).
             ("watch", Some("appLauncher"), Some("38mm")) => 0,
             ("watch", Some("notificationCenter" | "quickLook"), Some("38mm")) => 320,
             ("watch", Some("notificationCenter" | "quickLook"), Some("42mm")) => 384,
+            ("watch", Some("appLauncher"), Some("40mm")) => 340,
+            ("watch", Some("appLauncher" | "quickLook"), Some("44mm")) => 390,
+            ("watch", Some("appLauncher"), Some("41mm")) => 430,
+            ("watch", Some("appLauncher" | "notificationCenter" | "quickLook"), Some("45mm")) => 484,
+            ("watch", Some("appLauncher" | "quickLook"), Some("49mm")) => 502,
+            // Not slots of Xcode's: it warns of an unassigned child and
+            // leaves it out (a probe of each).
+            ("watch", role, subtype) if NO_SLOT.contains(&(role.unwrap_or(""), subtype.unwrap_or(""), size)) => continue,
             (_, role, subtype) => return Err(format!("{filename}: role {} and subtype {} are not supported by this actool", role.unwrap_or("none"), subtype.unwrap_or("none"))),
         };
         out.push(Slot { idiom, subtype, size, scale, file: icon_dir.join(filename), filename: filename.to_string(), image: None, universal: universal_ios });
@@ -667,6 +698,47 @@ pub fn slots(icon_dir: &Path, images: &serde_json::Value) -> Result<Vec<Slot>, S
     }
     Ok(out)
 }
+
+/// Watch icons by role, subtype and size that Xcode has no slot for.
+const NO_SLOT: [(&str, &str, f64); 15] = [
+    ("notificationCenter", "49mm", 33.0),
+    ("notificationCenter", "40mm", 28.0),
+    ("notificationCenter", "44mm", 30.0),
+    ("notificationCenter", "44mm", 33.0),
+    ("notificationCenter", "41mm", 24.0),
+    ("notificationCenter", "41mm", 33.0),
+    ("longLook", "38mm", 40.0),
+    ("longLook", "42mm", 44.0),
+    ("appLauncher", "42mm", 40.0),
+    ("appLauncher", "42mm", 50.0),
+    ("appLauncher", "", 44.0),
+    ("quickLook", "40mm", 86.0),
+    ("quickLook", "40mm", 98.0),
+    ("quickLook", "41mm", 98.0),
+    ("quickLook", "41mm", 108.0),
+];
+
+/// Watch icons by role, subtype and size, the slots Xcode has: a set's image
+/// of another size for a slot's role and subtype isn't established.
+const WATCH_SLOTS: [(&str, &str, f64); 16] = [
+    ("notificationCenter", "38mm", 24.0),
+    ("notificationCenter", "42mm", 27.5),
+    ("notificationCenter", "45mm", 33.0),
+    ("companionSettings", "", 29.0),
+    ("appLauncher", "38mm", 40.0),
+    ("appLauncher", "40mm", 44.0),
+    ("appLauncher", "41mm", 46.0),
+    ("appLauncher", "44mm", 50.0),
+    ("appLauncher", "45mm", 51.0),
+    ("appLauncher", "49mm", 54.0),
+    ("quickLook", "38mm", 86.0),
+    ("quickLook", "42mm", 98.0),
+    ("quickLook", "44mm", 108.0),
+    ("quickLook", "45mm", 117.0),
+    ("quickLook", "49mm", 129.0),
+    // A single-size icon's.
+    ("", "", 1024.0),
+];
 
 /// A PNG's width and height from its header; None if it isn't a PNG (its
 /// decoding reports why).

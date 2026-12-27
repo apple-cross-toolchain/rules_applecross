@@ -37,11 +37,23 @@ struct Glyph {
     cap_height: f64,
 }
 
-/// A platform's glyph sizes: (scales, small, medium and large point sizes).
-fn sizes(platform: &str) -> Option<(&'static [u32], [u32; 3])> {
+/// A platform's glyph sizes: its scales, the point sizes its bitmaps are
+/// drawn at and which of them is the medium one, and what a point size
+/// measures in points. watchOS's 17 is 16.08778 points: its glyphs' size,
+/// cap height and metrics agree on it to eight digits (a probe and two of the
+/// surveyed apps' catalogs).
+struct Sizes {
+    scales: &'static [u32],
+    points: &'static [u32],
+    medium: usize,
+    measure: f64,
+}
+
+fn sizes(platform: &str) -> Option<Sizes> {
     match platform {
-        "ios" => Some((&[1, 2, 3], [15, 17, 20])),
-        "macosx" => Some((&[1, 2], [11, 13, 17])),
+        "ios" => Some(Sizes { scales: &[1, 2, 3], points: &[15, 17, 20], medium: 1, measure: 1.0 }),
+        "macosx" => Some(Sizes { scales: &[1, 2], points: &[11, 13, 17], medium: 1, measure: 1.0 }),
+        "watch" => Some(Sizes { scales: &[2], points: &[17], medium: 0, measure: 0.94634 }),
         _ => None,
     }
 }
@@ -75,7 +87,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
     let mut renditions = Vec::new();
     let mut bitmaps = Vec::new();
     for (name, dir) in sets {
-        let Some((scales, points)) = sizes(platform) else {
+        let Some(Sizes { scales, points, medium: medium_index, measure }) = sizes(platform) else {
             return Err(format!("{}: symbol sets for this platform are not supported by this actool", dir.display()));
         };
         let contents = crate::read_json(&dir.join("Contents.json"))?;
@@ -95,8 +107,8 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         let path = dir.join(filename);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not UTF-8", path.display()))?;
-        let medium = points[1] as f64;
-        let glyphs = glyphs(text, medium / 100.0).map_err(|e| format!("{}: {e}", path.display()))?;
+        let medium = points[medium_index] as f64;
+        let glyphs = glyphs(text, medium * measure / 100.0).map_err(|e| format!("{}: {e}", path.display()))?;
         let id = identifier(name);
         facets.push(Facet { name: name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id), (car::ATTR_DEPLOYMENT, DEPLOYMENT)] });
         let glyph_attrs = |part: u16, weight: u16, size: u16| vec![(car::ATTR_GLYPH_WEIGHT, weight), (car::ATTR_GLYPH_SIZE, size), (car::ATTR_DEPLOYMENT, DEPLOYMENT), (car::ATTR_IDENTIFIER, id), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, part)];
@@ -110,7 +122,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             let mut attrs = glyph_attrs(PART_GLYPH, glyph.weight, glyph.size);
             attrs.push((car::ATTR_SCALE, 1));
             let regular = glyph.weight == WEIGHT_REGULAR && glyph.size == SIZE_MEDIUM;
-            renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, medium, regular.then_some(points)) });
+            renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, points[medium_index], measure, if regular { points } else { &[] }) });
         }
         let glyph = glyphs.iter().find(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM).expect("checked");
         for &scale in scales {
@@ -156,7 +168,8 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
 /// the composition, 0x3ee, its metrics (0x3fa) and 0x3fb, then the SVG as
 /// a vector image's is stored (LZFSE-compressed when smaller). `points`:
 /// the platform's point sizes, which Regular-M's metrics list.
-fn glyph_csi(name: &str, glyph: &Glyph, medium: f64, points: Option<[u32; 3]>) -> Vec<u8> {
+fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, points: &[u32]) -> Vec<u8> {
+    let medium = medium_size as f64 * measure;
     let s = medium / 100.0;
     let mut t = Vec::new();
     let tlv = |t: &mut Vec<u8>, kind: u32, data: &[u8]| {
@@ -174,16 +187,14 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium: f64, points: Option<[u32; 3]>) -
     // listed and each one's (Regular-M's alone; probes of iOS's and
     // macOS's).
     let mut m = Vec::new();
-    for v in [3u32, medium as u32] {
+    for v in [3u32, medium_size] {
         m.extend_from_slice(&v.to_le_bytes());
     }
     for v in [glyph.depth, glyph.cap_height * s, 0.0, 0.5 * s, medium * 35.0 / 512.0, 0.5 * s, medium * 35.0 / 512.0] {
         m.extend_from_slice(&(v as f32).to_le_bytes());
     }
-    let points = points.unwrap_or_default();
-    let listed = points.iter().filter(|&&p| p > 0).count() as u32;
-    m.extend_from_slice(&listed.to_le_bytes());
-    for (k, p) in points.iter().enumerate().take(listed as usize) {
+    m.extend_from_slice(&(points.len() as u32).to_le_bytes());
+    for (k, p) in points.iter().enumerate() {
         m.extend_from_slice(&(k as u32).to_le_bytes());
         m.extend_from_slice(&p.to_le_bytes());
     }

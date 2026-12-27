@@ -23,6 +23,19 @@ pub const ATTR_GLYPH_SIZE: u16 = 27;
 /// A Metal GPU family class (iOS texture sets: 1 and 2, beside none).
 pub const ATTR_GRAPHICS_CLASS: u16 = 23;
 
+/// An idiom and its subtype (a watch's size, say), 0 for any.
+pub type Device = (u16, u16);
+
+/// Adds a device's attributes, those that aren't 0.
+pub fn push_device(attrs: &mut Vec<(u16, u16)>, (idiom, subtype): Device) {
+    if idiom != 0 {
+        attrs.push((ATTR_IDIOM, idiom));
+    }
+    if subtype != 0 {
+        attrs.push((ATTR_SUBTYPE, subtype));
+    }
+}
+
 pub const IDIOM_PHONE: u16 = 1;
 pub const IDIOM_PAD: u16 = 2;
 /// CarPlay.
@@ -470,33 +483,38 @@ pub fn subtype_bit(subtype: u16) -> u32 {
         0 => 0,
         320 => 8,
         384 => 9,
+        340 => 13,
+        390 => 14,
         1792 => 16,
+        430 => 23,
+        484 => 24,
+        502 => 28,
         other => panic!("subtype {other} has no known BITMAPKEYS bit"),
     }
+}
+
+/// The chunks of a bitmap of `bytes` that is stored in chunks: as many as it
+/// has 8 KiB, to the nearest, a half up, two or three (2.32 of them two, 2.53
+/// three; grey ones 2.38 two, 2.5 three: 38 sizes).
+fn chunk_count(bytes: usize) -> usize {
+    ((bytes + 4096) / 8192).clamp(2, 3)
 }
 
 /// The payload of an LZFSE-compressed ARGB rendition: an MLEC header and
 /// one LZFSE stream, or for larger bitmaps one KCBC chunk per group of rows,
 /// each its own LZFSE stream. `bgra` rows are `stride` bytes. From 16 KiB
-/// the bitmap is in as many chunks as it has 8 KiB (part chunks counting),
-/// at most three, each a whole number of rows, the remainder in a fourth.
+/// the bitmap is in chunks ([`chunk_count`]), each a whole number of rows,
+/// the remainder in one more.
 fn lzfse_bitmap(bgra: &[u8], stride: usize, height: usize, versions: MlecVersions) -> Vec<u8> {
-    let chunks = if stride * height < CHUNKED_FROM { 1 } else { std::cmp::min(3, (stride * height).div_ceil(8192)) };
+    let bytes = stride * height;
+    let chunks = if bytes < CHUNKED_FROM { 1 } else { chunk_count(bytes) };
     lzfse_bitmap_chunks(bgra, stride, height, versions, chunks)
 }
 
-/// An opaque grey (GA8) bitmap's: chunked from 8 KiB, one chunk more for
-/// every 8 KiB, up to three (the corpus's two grey icon sets: opaque atlases
-/// of 4,224 bytes in one stream, of 8,192 to 13,888 bytes in two, and more
-/// in three). A translucent one's go as a colour one's (one atlas of 11,648
-/// bytes in one stream).
+/// A grey (GA8) bitmap's: in chunks from 8 KiB.
 fn lzfse_gray_bitmap(ga: &[u8], row: usize, height: usize, versions: MlecVersions) -> Vec<u8> {
-    if versions.single == 2 {
-        let chunks = std::cmp::min(3, row * height / 8192 + 1);
-        lzfse_bitmap_chunks(ga, row, height, versions, chunks)
-    } else {
-        lzfse_bitmap(ga, row, height, versions)
-    }
+    let bytes = row * height;
+    lzfse_bitmap_chunks(ga, row, height, versions, if bytes < 8192 { 1 } else { chunk_count(bytes) })
 }
 
 /// [`lzfse_bitmap`] in `chunks` chunks, one a single stream.

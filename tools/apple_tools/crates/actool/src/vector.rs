@@ -59,6 +59,9 @@ pub fn pixels(kind: Kind, points: f64, scale: f64) -> u32 {
     let v = points * scale;
     match kind {
         Kind::Pdf => (v + 0.5).floor() as u32,
+        // At a scale with a fraction (a watch's own, crate::imageset) the
+        // product as it is: 100 points at 2.2 take 221 (four such sizes).
+        Kind::Svg if scale.fract() != 0.0 => v.ceil() as u32,
         Kind::Svg => (v - 1e-9).ceil() as u32,
     }
 }

@@ -800,5 +800,15 @@
     "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
    ]
   }
+ },
+ "watch-pdf": {
+  "watch": {
+   "Assets.car": [
+    "99f374748af55cc0f2ae456f91ae57ba4b4ae985dc0b7e710318c96f32357248"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
  }
 }

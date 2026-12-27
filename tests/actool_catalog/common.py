@@ -38,6 +38,7 @@ PLATFORMS = {
     "sim": ["--platform", "iphonesimulator", "--target-device", "iphone", "--target-device", "ipad", "--minimum-deployment-target", "18.0"],
     "device": ["--platform", "iphoneos", "--target-device", "iphone", "--target-device", "ipad", "--minimum-deployment-target", "16.0", "--compress-pngs"],
     "watch": ["--platform", "watchsimulator", "--target-device", "watch", "--minimum-deployment-target", "10.0"],
+    "watch-device": ["--platform", "watchos", "--target-device", "watch", "--minimum-deployment-target", "10.0", "--compress-pngs"],
     "tv": ["--platform", "appletvsimulator", "--target-device", "tv", "--minimum-deployment-target", "17.0"],
     "vision": ["--platform", "xrsimulator", "--target-device", "vision", "--minimum-deployment-target", "1.0"],
 }

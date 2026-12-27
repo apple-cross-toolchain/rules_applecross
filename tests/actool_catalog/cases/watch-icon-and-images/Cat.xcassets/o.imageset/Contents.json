@@ -1,0 +1,1 @@
+{"images": [{"idiom": "universal", "scale": "2x", "filename": "o_0.png"}, {"idiom": "watch", "scale": "2x", "screen-width": "<=145", "filename": "o_1.png"}, {"idiom": "watch", "scale": "2x", "screen-width": ">161", "filename": "o_2.png"}], "info": {"author": "xcode", "version": 1}}
