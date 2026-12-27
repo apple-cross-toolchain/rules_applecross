@@ -19,7 +19,7 @@
 //!   up or down as before, starts half a pixel early. A closed path that comes
 //!   back to its start so has that half pixel drawn last.
 //! - Joins and caps are not drawn, but for the caps of a lone line along the
-//!   pixels, which is a filled rectangle.
+//!   pixels or of a lone dot, which is a filled rectangle.
 //!
 //! What isn't certain is said to be so: a path that leaves the canvas, or one
 //! where a pixel hangs on a rounding that isn't known.
@@ -204,7 +204,8 @@ pub fn coverage(path: &[Element], width: f64, turned: bool, cap: Cap, w: usize, 
     let plain = !turned && share == share.round() || (share - share.round()).abs() > 1e-6;
     if let [(p, false)] = &paths[..] {
         if let [a, b] = p[..] {
-            if (a.x == b.x) != (a.y == b.y) {
+            // (So is one without a length, a dot, with a cap.)
+            if a.x == b.x && (a.y != b.y || cap != Cap::Butt) || a.x != b.x && a.y == b.y {
                 let (mut l, mut r, mut f, mut t) = (a.x.min(b.x), a.x.max(b.x), a.y.min(b.y), a.y.max(b.y));
                 let (half, end) = (width / 2.0, if cap == Cap::Butt { 0.0 } else { width / 2.0 });
                 let (across, up) = if a.y == b.y { (end, half) } else { (half, end) };

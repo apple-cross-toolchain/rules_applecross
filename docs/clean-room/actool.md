@@ -2258,6 +2258,9 @@ Only what went in and the pixels that came out were used.
 - **A lone line along the pixels** is a filled rectangle, longer by half the
   width at each end for round and square caps. Its start is cut to 1/256 of a
   pixel, its end goes up to 1/8192, and one is taken off (12,400 lines).
+- **A lone line without a length**, a dot, is the same rectangle with a round or a
+  square cap, as wide as high. With a butt cap it isn't painted, nor is one that is
+  closed, written twice or beside another in the same path (3,000 dots).
 - **Several lines** go into one bitmap in the path's order. In the row a line
   starts or ends in its level is added to what is there; in others the pixel
   gets the larger of the two and a quarter of the smaller, rounded.
@@ -2296,8 +2299,8 @@ bit of the curve's places. Of 5,000 own paths, most with curves, under
 transforms that scale by 1.1 to 3.3, 6 had a level off, and it warns of all of
 them, and of 1,421 that were right.
 
-`crates/actool/data/thin_strokes.txt` holds 63 of the paths with CoreGraphics'
-levels, and `tests/actool_vector/cases/thin-strokes` seven images with what Xcode's
+`crates/actool/data/thin_strokes.txt` holds 68 of the paths with CoreGraphics'
+levels, and `tests/actool_vector/cases/thin-strokes` eight images with what Xcode's
 actool makes of them, in the container; not yet confirmed on a Mac.
 
 #### Storage
