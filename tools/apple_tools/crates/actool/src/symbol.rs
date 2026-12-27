@@ -35,6 +35,8 @@ struct Glyph {
     depth: f64,
     /// Its size's distance from baseline to capline, in template units.
     cap_height: f64,
+    /// Its margin guides' widths, in template units.
+    margins: Option<[f64; 2]>,
 }
 
 /// A platform's glyph sizes: its scales, the point sizes its bitmaps are
@@ -64,6 +66,7 @@ fn sizes(platform: &str) -> Option<Sizes> {
 const DEPLOYMENT: u16 = 5;
 const WEIGHT_REGULAR: u16 = 4;
 const SIZE_MEDIUM: u16 = 2;
+const SIZE_LARGE: u16 = 3;
 
 /// The least width and height in points, at the medium size, of a glyph Xcode
 /// draws: the bitmaps of a thinner one are empty at every size and scale. In
@@ -116,16 +119,20 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             return Err(format!("{}: the size of a glyph with a rotated arc isn't known to its last digit; --config=relax_actool_vector accepts it", path.display()));
         }
         // Each glyph is stored as it is, none interpolated; only Regular-M's
-        // lists the platform's point sizes, and only it is drawn (probes of
-        // three to five glyphs of six weights and all three sizes).
+        // lists the platform's point sizes, and only it is drawn, but on macOS
+        // Regular-L's, too, where there is one (44 catalogs of ours of one to 27
+        // glyphs).
+        let is_drawn = |g: &Glyph| g.weight == WEIGHT_REGULAR && (g.size == SIZE_MEDIUM || g.size == SIZE_LARGE && platform == "macosx");
         for glyph in &glyphs {
             let mut attrs = glyph_attrs(PART_GLYPH, glyph.weight, glyph.size);
             attrs.push((car::ATTR_SCALE, 1));
-            let regular = glyph.weight == WEIGHT_REGULAR && glyph.size == SIZE_MEDIUM;
+            let regular = is_drawn(glyph);
             renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, points[medium_index], measure, if regular { points } else { &[] }) });
         }
-        let glyph = glyphs.iter().find(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM).expect("checked");
-        for &scale in scales {
+        // (Regular-M's first, wherever it is in the template.)
+        let mut order: Vec<&Glyph> = glyphs.iter().filter(|g| is_drawn(g)).collect();
+        order.sort_by_key(|g| g.size);
+        for (glyph, &scale) in order.into_iter().flat_map(|g| scales.iter().map(move |s| (g, s))) {
             for (size, &pt) in points.iter().enumerate() {
                 // Its view box's side times (point size × scale) / medium,
                 // rounded up, in doubles and in that order (45 of 45 sizes
@@ -141,7 +148,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 if !exact && !relax_vector {
                     return Err(format!("{}: its glyph has shapes this actool isn't known to draw as CoreGraphics does (strokes along some curves, for one); --config=relax_actool_vector accepts its own drawing", path.display()));
                 }
-                let mut attrs = glyph_attrs(car::PART_IMAGE, WEIGHT_REGULAR, SIZE_MEDIUM);
+                let mut attrs = glyph_attrs(car::PART_IMAGE, WEIGHT_REGULAR, glyph.size);
                 attrs.push((car::ATTR_SCALE, scale as u16));
                 if size > 0 {
                     attrs.push((car::ATTR_DIMENSION2, size as u16));
@@ -152,7 +159,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         // What strict mode accepts without being sure of it.
         let doubts: Vec<&str> = [
             (glyphs.iter().any(|g| g.tied), "the last digit of a size or position halfway between two numbers of six digits"),
-            (glyph.rectangles, "a corner or edge pixel of a rectangle, by one step of 255"),
+            (glyphs.iter().any(|g| is_drawn(g) && g.rectangles), "a corner or edge pixel of a rectangle, by one step of 255"),
         ]
         .into_iter()
         .filter_map(|(doubt, what)| doubt.then_some(what))
@@ -182,15 +189,18 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, points: 
     tlv(&mut t, 0x3ec, &composition);
     tlv(&mut t, 0x3ee, &1u32.to_le_bytes());
     // Three sizes, the medium point size; the glyph's depth below the
-    // baseline, its size's cap height (its guides'), 0, half a unit and
-    // 35/512 of the point size, twice; then the number of point sizes
+    // baseline, its size's cap height (its guides'), 0, then for each side
+    // the width of its margin guide and 35/512 of the point size, which stands
+    // for a width where there are no such guides; then the number of point sizes
     // listed and each one's (Regular-M's alone; probes of iOS's and
     // macOS's).
     let mut m = Vec::new();
     for v in [3u32, medium_size] {
         m.extend_from_slice(&v.to_le_bytes());
     }
-    for v in [glyph.depth, glyph.cap_height * s, 0.0, 0.5 * s, medium * 35.0 / 512.0, 0.5 * s, medium * 35.0 / 512.0] {
+    let usual = medium * 35.0 / 512.0;
+    let [left, right] = glyph.margins.map_or([usual; 2], |m| m.map(|v| v * s));
+    for v in [glyph.depth, glyph.cap_height * s, 0.0, left, usual, right, usual] {
         m.extend_from_slice(&(v as f32).to_le_bytes());
     }
     m.extend_from_slice(&(points.len() as u32).to_le_bytes());
@@ -243,12 +253,60 @@ fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
         if glyphs.iter().any(|g: &Glyph| (g.weight, g.size) == (weight, size)) {
             return Err(format!("an SF Symbols template with two {id} glyphs is not supported by this actool"));
         }
-        glyphs.push(glyph(node, weight, size, baselines[size as usize - 1], cap_heights[size as usize - 1], scale)?);
+        let mut glyph = glyph(node, weight, size, baselines[size as usize - 1], cap_heights[size as usize - 1], scale)?;
+        glyph.margins = margins(guides, id)?;
+        glyphs.push(glyph);
     }
     if !glyphs.iter().any(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM) {
         return Err("an SF Symbols template without a Regular-M glyph, which Xcode requires, is not supported by this actool".into());
     }
     Ok(glyphs)
+}
+
+/// The widths of the left and the right margin guide of the glyph `id`: its own,
+/// or else Regular-M's, Regular-S's or those of no glyph, the first there is both
+/// of (59 catalogs of ours, 41 with guides of a width of its own each).
+fn margins(guides: roxmltree::Node, id: &str) -> Result<Option<[f64; 2]>, String> {
+    let unknown = || String::from("an SF Symbols template with margin guides of this kind is not supported by this actool");
+    for glyph in [&format!("-{id}"), "-Regular-M", "-Regular-S", ""] {
+        let named = |side: &str| {
+            let id = format!("{side}-margin{glyph}");
+            guides.document().descendants().filter(|n| n.attribute("id") == Some(&id)).collect::<Vec<_>>()
+        };
+        match (&named("left")[..], &named("right")[..]) {
+            ([], []) => {}
+            ([left], [right]) => return Ok(Some([margin(guides, *left).ok_or_else(unknown)?, margin(guides, *right).ok_or_else(unknown)?])),
+            _ => return Err(unknown()),
+        }
+    }
+    Ok(None)
+}
+
+/// How wide the margin guide `node` is; None where that isn't known.
+fn margin(guides: roxmltree::Node, node: roxmltree::Node) -> Option<f64> {
+    if !node.ancestors().any(|a| a == guides) || node.ancestors().any(|a| a.has_attribute("transform")) {
+        return None;
+    }
+    let width = match node.tag_name().name() {
+        "line" => return Some(0.5),
+        "rect" => node.attribute("width")?.parse().ok()?,
+        "path" => {
+            let (mut low, mut high) = (f64::MAX, f64::MIN);
+            for command in svgtypes::PathParser::from(node.attribute("d")?) {
+                use svgtypes::PathSegment::*;
+                match command.ok()? {
+                    MoveTo { abs: true, x, .. } | LineTo { abs: true, x, .. } | HorizontalLineTo { abs: true, x } => (low, high) = (low.min(x), high.max(x)),
+                    VerticalLineTo { .. } | ClosePath { .. } => {}
+                    _ => return None,
+                }
+            }
+            high - low
+        }
+        _ => return None,
+    };
+    // (A path without a width is as if it weren't there; whether one of the two
+    // so is, isn't known.)
+    (width > 0.0).then_some(width)
 }
 
 /// A glyph's group of paths at `scale`: its paths rewritten (each
@@ -296,7 +354,7 @@ fn glyph(group: roxmltree::Node, weight: u16, size: u16, baseline: f64, cap_heig
     let (svg, drawn) = (write(g, &paths), write(|v| v.to_string(), &own));
     let tied = [width, height, left, top].into_iter().any(tied);
     let rectangles = own.iter().any(|d| rectangles(d));
-    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height })
+    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height, margins: None })
 }
 
 /// Whether `v` is halfway between two numbers of six digits but for its last

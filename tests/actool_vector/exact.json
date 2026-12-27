@@ -763,6 +763,42 @@
    ]
   }
  },
+ "symbol-large": {
+  "mac": {
+   "Assets.car": [
+    "1833a2430ae4f855ce977987592c98996aff687d74fce0870fcad05b3c5e625c"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "15b83928243567b6fb2fd9d1da9873ab2636b80d0fb5782e765287e6a53f5e0e"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbol-margins": {
+  "mac": {
+   "Assets.car": [
+    "e06493d29596e3449d8ae359cd5a81c6d4eed169c8b6ee0a8ee8d684c3903451"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "9d0701c0fcedc736ee2664d760e973d715c76fc97902e7598811b3b6d0dfbc65"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "symbol-small": {
   "sim": {
    "Assets.car": [
