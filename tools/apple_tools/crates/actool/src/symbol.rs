@@ -390,19 +390,25 @@ fn between(regular: &[Outline], ultralight: &[Outline], k: f64, share: f64) -> S
     format!("<g><path d=\"{paths}\"/></g>")
 }
 
-/// The template's version, as the text of the id `template-version` has it
-/// (whatever else says so isn't read), or 0 without one: the versions the SF
-/// Symbols app has written, each probed.
+/// The template's version: what the whole text of the `<text>` of the id
+/// `template-version` says, whichever groups it is in and whatever `<tspan>`s its
+/// text is in, or 0 without one, or where the id is another element's (outlines
+/// that a design tool made of the text, say): 128 templates of ours. The versions
+/// are those the SF Symbols app has written, each probed.
 fn version(doc: &roxmltree::Document) -> Result<f64, String> {
     let named: Vec<_> = doc.descendants().filter(|n| n.attribute("id") == Some("template-version")).collect();
     let [node] = named[..] else {
         return if named.is_empty() { Ok(0.0) } else { Err("an SF Symbols template with two versions is not supported by this actool".into()) };
     };
-    let noted = node.has_tag_name("text") && node.parent().is_some_and(|p| p.has_tag_name("g") && p.attribute("id") == Some("Notes"));
-    node.text()
-        .filter(|_| noted && node.children().count() == 1)
-        .and_then(|t| t.strip_prefix("Template v."))
-        .filter(|v| ["1.0", "2.0", "3.0", "4.0", "5.0", "6.0", "7.0"].contains(v))
+    if ["path", "rect", "g", "desc", "title", "tspan"].iter().any(|tag| node.has_tag_name(*tag)) {
+        return Ok(0.0);
+    }
+    let placed = node.ancestors().skip(1).filter(|n| n.is_element()).all(|n| n.has_tag_name("svg") || n.has_tag_name("g") && !["Guides", "Symbols"].contains(&n.attribute("id").unwrap_or("")));
+    let plain = node.descendants().skip(1).all(|n| n.is_text() || n.has_tag_name("tspan"));
+    let text: String = node.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
+    text.trim_matches([' ', '\n'])
+        .strip_prefix("Template v.")
+        .filter(|v| node.has_tag_name("text") && placed && plain && ["1.0", "2.0", "3.0", "4.0", "5.0", "6.0", "7.0"].contains(v))
         .and_then(|v| v.parse().ok())
         .ok_or_else(|| "an SF Symbols template whose version isn't written as the SF Symbols app writes 1.0 to 7.0 is not supported by this actool".into())
 }
@@ -814,8 +820,18 @@ mod tests {
         assert_eq!(stored(&says("1.0"), &m), Ok((1.0, Some([0.5, 0.5]))));
         assert_eq!(stored("<text>Template v.3.0</text>", &m), Ok((0.0, Some([0.5, 0.5]))));
         assert_eq!(stored(&says("2.0"), ""), Ok((2.0, None)));
-        for (text, margins) in [(says("3.0"), ""), (says("3.0"), &pair("-Regular-S")[..]), (says("8.0"), &m[..]), (says(""), &m[..]), (says("2.5"), &m[..]), (says("3.0") + &says("3.0"), &m[..]), (says("3.0").replace("Template", "Version"), &m[..]), (says("3.0").replace("text", "desc"), &m[..])] {
+        for (text, margins) in [(says("3.0"), ""), (says("3.0"), &pair("-Regular-S")[..]), (says("8.0"), &m[..]), (says(""), &m[..]), (says("2.5"), &m[..]), (says("3.0") + &says("3.0"), &m[..]), (says("3.0").replace("Template", "Version"), &m[..]), (says("3.0").replace("text", "circle"), &m[..]), (says("3.0").replace("Te", "<a/>Te"), &m[..])] {
             assert!(stored(&text, margins).is_err(), "{text} {margins}");
+        }
+        // Where and how else the version is written.
+        for text in [
+            format!("<g><g id=\"Group\">{}</g></g>", says("4.0")),
+            says("4.0").replace("Template v.4.0", "\n  <tspan x=\"2\"><tspan>Template v.</tspan></tspan><tspan>4.0</tspan>\n"),
+        ] {
+            assert_eq!(stored(&text, &m), Ok((4.0, Some([18.0, 18.0]))), "{text}");
+        }
+        for text in [says("3.0").replace("text", "desc"), String::from(r#"<path id="template-version" d="M1 1L2 1L2 2Z"/>"#), String::from(r#"<text><tspan id="template-version">Template v.4.0</tspan></text>"#)] {
+            assert_eq!(stored(&text, &m), Ok((0.0, Some([0.5, 0.5]))), "{text}");
         }
         let masters = ["Regular-M", "Ultralight-S", "Regular-S", "Black-S"];
         assert!(glyphs(&template(&says("3.0"), &m, &masters), 17.0).is_err());
