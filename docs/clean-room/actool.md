@@ -2299,6 +2299,18 @@ bit of the curve's places. Of 5,000 own paths, most with curves, under
 transforms that scale by 1.1 to 3.3, 6 had a level off, and it warns of all of
 them, and of 1,421 that were right.
 
+Whole images of our own, SVG and PDF, against Xcode's actool in the container, each
+set drawn after the rules were pushed and compared once:
+
+| Set (seed) | Same | Same, with a warning | Different | Refused |
+| --- | --- | --- | --- | --- |
+| 1,200 images (586841958) | 787 | 133 | 3, none with a warning | 277 |
+| 1,200 images (2299543232), after the rule for dots | 811 | 102 | 0 | 287 |
+
+The three were all a lone dot with a cap, which wasn't painted then. The rule for
+it came from the 3,000 dots above, and shapes without a length, a width or a turn
+were added to the generator before the second seed was drawn.
+
 `crates/actool/data/thin_strokes.txt` holds 68 of the paths with CoreGraphics'
 levels, and `tests/actool_vector/cases/thin-strokes` eight images with what Xcode's
 actool makes of them, in the container; not yet confirmed on a Mac.
