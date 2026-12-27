@@ -2414,7 +2414,7 @@ macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
 symbol-weights, symbol-margins, symbol-large, symbol-ties, symbol-clip,
-symbol-version, symbol-variable, symbol-guides, symbol-contents, exact-symbols):
+symbol-version, symbol-version-forms, symbol-variable, symbol-guides, symbol-contents, exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
@@ -2471,8 +2471,14 @@ symbol-version, symbol-variable, symbol-guides, symbol-contents, exact-symbols):
   no style sheet, and refuses the rest.
 - **The version** is the number in the text whose `id` is `template-version`
   (`Template v.5.0`), as the SF Symbols app writes it, and 0 where no element has
-  that `id`, whatever the text says. 1.0 to 7.0 are read, and anything else is
-  refused.
+  that `id`, whatever the text says. Design tools write it otherwise, and Xcode takes
+  the element's whole text, whichever `<tspan>`s it is split into and whichever groups
+  it or the whole template is in; where the `id` is another element's (the text's outlines, a
+  group, a `<desc>`), the version is 0, whatever a text beside it says (128 templates of ours,
+  compiled by Xcode's actool in the container on 2026-12-27; then 240 random ones of a
+  new seed, chosen after the rule was pushed: 210 the same, and the 30 refused are
+  refused by Xcode as well). 1.0 to 7.0 are read, and anything else is
+  refused (`symbol-version-forms`).
 - **Margins.** A glyph's guides are those named after it (`left-margin-Black-S`), or
   else Regular-M's, Regular-S's, or those of no name (`left-margin`), in this
   order; where there are none of these, the metrics have the medium size times
@@ -2489,6 +2495,9 @@ symbol-version, symbol-variable, symbol-guides, symbol-contents, exact-symbols):
   ours without a version and 46 with one, compiled by Xcode's actool in the
   container on 2026-12-27; `symbol-margins`, `symbol-version`.) A pair with one
   missing or of a kind not probed is refused.
+- **Masters in versions 1 and 2.** Ultralight-S, Regular-S and Black-S are glyphs as any
+  others there, each stored as it is, and Regular-M is drawn as itself (120 random templates of
+  those three, Regular-M and up to 23 others, on iOS and macOS: all the same).
 - **Between the masters.** From version 3 on Xcode takes a template of
   Ultralight-S, Regular-S and Black-S for one it can interpolate. It stores the
   three as they are, their metrics starting with 7 instead of 3, Regular-S's with the
