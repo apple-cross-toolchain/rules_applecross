@@ -22,7 +22,7 @@ import tempfile
 from common import HERE, cases, compile_catalog, digests, exact, MISSING, platforms
 
 # The cases with something in them this actool doesn't write exactly.
-REFUSED = {"gradients-in-doubt", "rectangles-in-doubt", "texture", "texture-kinds"}
+REFUSED = {"rectangles-in-doubt", "texture", "texture-kinds"}
 
 # A drawing of each kind strict mode warns of, and part of the warning.
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d"><path fill-rule="%s" d="%s"/></svg>'

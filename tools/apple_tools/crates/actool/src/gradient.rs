@@ -19,7 +19,7 @@
 //!   pattern of 16 by 16 thresholds from the top left pixel of the shape's
 //!   box (`Pattern`).
 
-use std::sync::OnceLock;
+use crate::colorsync::{to_generic, to_srgb};
 
 /// The thresholds' order, 0 to 255: a value's fraction of a level is
 /// rounded up from `(DITHER + 1/2) / 256` on.
@@ -41,39 +41,6 @@ const DITHER: [[u8; 16]; 16] = [
     [201, 25, 231, 173, 86, 128, 63, 36, 92, 175, 69, 161, 13, 139, 81, 109],
     [131, 159, 77, 215, 19, 207, 164, 220, 189, 43, 241, 125, 199, 27, 185, 235],
 ];
-
-/// Generic RGB's and sRGB's colorants, as their profiles hold them, by X, Y
-/// and Z and then red, green and blue, in units of 2^-16.
-const GENERIC: [[f64; 3]; 3] = [[29773.0, 23157.0, 10266.0], [15854.0, 44147.0, 5535.0], [976.0, 5940.0, 47158.0]];
-const SRGB: [[f64; 3]; 3] = [[28578.0, 25241.0, 9376.0], [14581.0, 46981.0, 3972.0], [912.0, 6362.0, 46799.0]];
-
-/// The matrices from linear sRGB to linear Generic RGB and back, each
-/// profile's rows scaled to one white first.
-fn matrices() -> &'static [[[f64; 3]; 3]; 2] {
-    static M: OnceLock<[[[f64; 3]; 3]; 2]> = OnceLock::new();
-    M.get_or_init(|| {
-        let white = |m: [[f64; 3]; 3]| m.map(|r| r.map(|v| v / (r[0] + r[1] + r[2])));
-        let (g, s) = (white(GENERIC), white(SRGB));
-        let product = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| -> [[f64; 3]; 3] { std::array::from_fn(|r| std::array::from_fn(|c| (0..3).map(|k| a[r][k] * b[k][c]).sum())) };
-        [product(crate::colour::invert(&g), s), product(crate::colour::invert(&s), g)]
-    })
-}
-
-fn apply(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
-    m.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
-}
-
-/// An sRGB colour in Generic RGB: gamma 1.8, with a line of slope 16 at its
-/// foot.
-fn to_generic(c: [f64; 3]) -> [f64; 3] {
-    let linear = c.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
-    apply(&matrices()[0], linear).map(|v| v.clamp(0.0, 1.0)).map(|v| v.powf(1.0 / 1.8).min(16.0 * v))
-}
-
-fn to_srgb(c: [f64; 3]) -> [f64; 3] {
-    let linear = c.map(|v| v.powf(1.8).max(v / 16.0));
-    apply(&matrices()[1], linear).map(|v| if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }).map(|v| v.clamp(0.0, 1.0))
-}
 
 /// A colour of a gradient, sRGB unmultiplied and its opacity, 0 to 1, at
 /// its place on the axis.
@@ -103,9 +70,7 @@ pub struct Gradient {
     /// bits of a length that starts a larger one, unless it is exactly that.
     sized: bool,
     circle: Option<Circle>,
-    /// How far from a threshold a value has to be to be sure, in levels: of
-    /// each entry, then of the colours beyond the ends.
-    margins: Vec<f64>,
+    /// How far from a threshold a value has to be to be sure, in levels.
     margin: f64,
 }
 
@@ -139,8 +104,14 @@ impl Axis {
     /// Whether the last bits of our double precision can't change how the
     /// axis rounds.
     fn sure(&self, height: usize, corner: (usize, usize)) -> bool {
-        self.rounded(height, corner).iter().all(|v| (v - 1e-10) as f32 == (v + 1e-10) as f32 || (*v as f32 as f64 - v).abs() < 1e-10)
+        settled(&self.rounded(height, corner))
     }
+}
+
+/// Whether numbers a few last bits off in double precision are the same in
+/// single.
+fn settled(v: &[f64]) -> bool {
+    v.iter().all(|v| (v - 1e-10) as f32 == (v + 1e-10) as f32 || (*v as f32 as f64 - v).abs() < 1e-10)
 }
 
 /// How a place on the axis finds its entry in the table.
@@ -171,6 +142,26 @@ struct Circle {
 }
 
 impl Circle {
+    /// The unit circle's matrix to the pixels of a clip box, from its corner,
+    /// y down: its x's way, its y's, and the centre.
+    fn forward(&self, height: usize, corner: (usize, usize)) -> [f64; 6] {
+        let (b, r) = (&self.back, self.r);
+        let det = b[0] * b[4] - b[1] * b[3];
+        let (u, v) = (self.centre.0 - b[2], self.centre.1 - b[5]);
+        let (x, y) = ((b[4] * u - b[1] * v) / det, (b[0] * v - b[3] * u) / det);
+        [r * b[4] / det, r * b[3] / det, -r * b[1] / det, -r * b[0] / det, x - corner.0 as f64, height as f64 - y - corner.1 as f64]
+    }
+
+    /// The matrix back, by x's, y's and constant multipliers for each: that
+    /// to the pixels is rounded to single precision, and the one found from it
+    /// again. (Found from the entry each pixel took, 0 of 86 million off in
+    /// 280 circles of ours, plain, scaled, turned, skewed and clipped.)
+    fn factors(&self, height: usize, corner: (usize, usize)) -> [[f32; 3]; 2] {
+        let [a, b, c, d, x, y] = self.forward(height, corner).map(|v| v as f32 as f64);
+        let det = a * d - b * c;
+        [[(d / det) as f32, (-c / det) as f32, ((c * y - d * x) / det) as f32], [(-b / det) as f32, (a / det) as f32, ((b * x - a * y) / det) as f32]]
+    }
+
     /// Which of the circles goes through the middle of a pixel, y up: 0 the
     /// focus, 1 the outer one.
     fn place(&self, x: usize, y: usize) -> f32 {
@@ -207,35 +198,17 @@ fn size(length: f64, axis: &Axis) -> (usize, bool) {
 impl Gradient {
     /// `stops` along an axis `length` pixels long.
     pub fn new(stops: &[Stop], length: f64, axis: Axis) -> Gradient {
-        // Black and white convert exactly. Other colours are off by up to
-        // 0.00024 of a level (3,534 values), as ColorSync's powers are
-        // approximate.
-        let pure = stops.iter().all(|s| s.colour[..3] == [0.0; 3]) || stops.iter().all(|s| s.colour[..3] == [1.0; 3]);
-        // A fade from all to nothing of black or white has one table for each
-        // size: in all 256, each way, no entry was more than 0.0000229 off.
-        let full = pure && matches!(stops, [a, b] if [a.at, b.at] == [0.0, 1.0] && a.colour[3] + b.colour[3] == 1.0 && a.colour[3] * b.colour[3] == 0.0);
-        let margin = match (pure, full) {
-            (_, true) => 0.000024,
-            (true, _) => 0.00004,
-            _ => 0.0003,
-        };
         let mut stops: Vec<Stop> = stops.iter().map(|s| Stop { colour: generic(s.colour), at: s.at }).collect();
         // By place, whatever their order (SVG would clamp them).
         stops.sort_by(|a, b| a.at.total_cmp(&b.at));
         let (count, sized) = size(length, &axis);
-        let entries = (0..count).map(|i| out(between(&stops, (i as f64 + 0.5) / count as f64))).collect();
-        // Offsets that aren't exact in single precision move a steep fade's
-        // colours by more than that (a stop at 0.48 did, by 0.00007 between
-        // two only 0.05 apart).
-        let exact = stops.iter().all(|s| s.at as f32 as f64 == s.at);
-        let margins = (0..count)
-            .map(|i| {
-                let at = |off: f64| out(between(&stops, (i as f64 + 0.5) / count as f64 + off));
-                let (low, high) = if exact { ([0.0; 4], [0.0; 4]) } else { (at(-1e-7), at(1e-7)) };
-                margin + low.iter().zip(high).map(|(l, h)| (h - l).abs()).fold(0.0, f64::max)
-            })
-            .collect();
-        Gradient { entries, before: out(stops[0].colour), after: out(stops[stops.len() - 1].colour), axis, opacity: 255, boxes: None, sized, circle: None, margins, margin }
+        // An axis along x or y has the length ours has (some 70 of ours at a
+        // boundary, circles too); 9 of 50 diagonal ones there had another.
+        let sized = sized || axis.along.0 == 0.0 || axis.along.1 == 0.0;
+        // An entry's place is its middle's in single precision.
+        let place = |i: usize| f64::from((i as f32 + 0.5) * (1.0 / count as f32));
+        let entries = (0..count).map(|i| out(between(&stops, place(i)))).collect();
+        Gradient { entries, before: out(between(&stops, 0.0)), after: out(between(&stops, 1.0)), axis, opacity: 255, boxes: None, sized, circle: None, margin: 0.0 }
     }
 
     pub fn radial(stops: &[Stop], length: f64, back: [f64; 6], focus: (f64, f64), centre: (f64, f64), r: f64) -> Gradient {
@@ -277,7 +250,6 @@ impl Gradient {
             boxes: Some(true),
             sized,
             circle: circle.map(|(back, centre, r)| Circle { back, focus: centre, centre, r }),
-            margins: vec![margin; count],
             margin,
         })
     }
@@ -297,35 +269,41 @@ impl Gradient {
         let mut t = 0.5 * step + (row as f32 + 0.5) * down + from;
         let table = Table::new(self.entries.len());
         let thresholds = &DITHER[row % 16];
-        let margin = match self.circle {
-            Some(_) => RADIUS_MARGIN,
-            None if self.axis.sure(height, corner) => 0.0,
-            None => PLACE_MARGIN,
+        // Circles around one centre: the pixel in the unit circle's space,
+        // stepped along the row as `t` is.
+        let round = self.circle.as_ref().filter(|c| c.focus == c.centre);
+        let [along, turned] = round.map_or([[0.0; 3]; 2], |c| c.factors(height, corner));
+        let begin = |f: [f32; 3]| 0.5 * f[0] + (row as f32 + 0.5) * f[1] + f[2];
+        let (mut u, mut v) = (begin(along), begin(turned));
+        let margin = match (&self.circle, round) {
+            (Some(_), None) => RADIUS_MARGIN,
+            (_, Some(c)) if settled(&c.forward(height, corner)) => 0.0,
+            (None, _) if self.axis.sure(height, corner) => 0.0,
+            _ => PLACE_MARGIN,
         };
         // How the pattern's columns go along the row: by one; around one
         // centre, unrotated, 0, 1, 1, 2, 2 and so on; and in a row of one
         // colour 0, 1, 1, 2, then 1, 2, 2, 3 and so on by fours.
-        let mut settled = true;
         let pattern = match &self.circle {
             None if step == 0.0 => Pattern::Fours,
-            Some(c) if c.focus == c.centre && c.back[3] == 0.0 => {
-                // Beyond the circle as a line, not only at its pixels' middles
-                // (one row between the two); such a row is refused.
-                let beyond = (c.back[4] * (height as f64 - 0.5 - y as f64) + c.back[5] - c.centre.1).abs() > c.r;
-                settled = beyond == (0..width).all(|x| c.place(corner.0 + x, height - 1 - y) > 1.0);
-                if beyond {
-                    Pattern::Fours
-                } else {
-                    Pattern::Pairs
-                }
-            }
+            // Beyond the circle as a line, by the row's single precision y (350
+            // circles of ours where that isn't the same as all its pixels
+            // beyond, or it only touches the circle).
+            Some(c) if c.focus == c.centre && c.back[3] == 0.0 => match v.abs() > 1.0 {
+                true => Pattern::Fours,
+                false => Pattern::Pairs,
+            },
             _ => Pattern::Every,
         };
         (0..width)
             .map(|x| {
                 let mut place = t;
                 t += step;
-                if let Some(c) = &self.circle {
+                if round.is_some() {
+                    place = u.mul_add(u, v * v).sqrt();
+                    u += along[0];
+                    v += turned[0];
+                } else if let Some(c) = &self.circle {
                     place = c.place(corner.0 + x, height - 1 - y);
                 }
                 let column = match pattern {
@@ -337,20 +315,20 @@ impl Gradient {
                 let bytes = |c: &[f64; 4]| c.map(|v| (v as f32 + up as f32).floor() as u8);
                 let at = |t: f32| {
                     if t < 0.0 {
-                        return (&self.before, self.margin);
+                        return &self.before;
                     }
                     if t > 1.0 {
-                        return (&self.after, self.margin);
+                        return &self.after;
                     }
                     match table.entry(t) {
-                        0 => (&self.before, self.margin),
-                        i => (&self.entries[i - 1], self.margins[i - 1]),
+                        0 => &self.before,
+                        i => &self.entries[i - 1],
                     }
                 };
-                let (colour, colour_margin) = at(place);
+                let colour = at(place);
                 let pixel = bytes(colour);
-                let near = colour.iter().any(|v| *v != 0.0 && *v != 255.0 && ((v + up) - (v + up).round()).abs() < colour_margin);
-                let sure = self.sized && settled && !near && bytes(at(place - margin).0) == pixel && bytes(at(place + margin).0) == pixel;
+                let near = colour.iter().any(|v| *v != 0.0 && *v != 255.0 && ((v + up) - (v + up).round()).abs() < self.margin);
+                let sure = self.sized && !near && bytes(at(place - margin)) == pixel && bytes(at(place + margin)) == pixel;
                 (pixel, sure)
             })
             .collect()
@@ -358,26 +336,28 @@ impl Gradient {
 }
 
 fn generic(c: [f64; 4]) -> [f64; 4] {
-    let [r, g, b] = to_generic([c[0], c[1], c[2]]);
+    let [r, g, b] = to_generic([c[0] as f32, c[1] as f32, c[2] as f32]).map(f64::from);
     [r, g, b, c[3]]
 }
 
+/// A table's entry in levels, premultiplied, each step in single precision.
 fn out(c: [f64; 4]) -> [f64; 4] {
-    let [r, g, b] = to_srgb([c[0], c[1], c[2]]);
-    [r * c[3] * 255.0, g * c[3] * 255.0, b * c[3] * 255.0, c[3] * 255.0]
+    let [r, g, b] = to_srgb([c[0] as f32, c[1] as f32, c[2] as f32]);
+    let alpha = c[3] as f32 * 255.0;
+    [r * alpha, g * alpha, b * alpha, alpha].map(f64::from)
 }
 
+/// The colour at a place: of stops at one offset the last is the one there.
 fn between(stops: &[Stop], t: f64) -> [f64; 4] {
-    if t <= stops[0].at {
-        return stops[0].colour;
-    }
-    for s in stops.windows(2) {
-        if t <= s[1].at {
-            let u = (t - s[0].at) / (s[1].at - s[0].at);
-            return std::array::from_fn(|i| s[0].colour[i] + (s[1].colour[i] - s[0].colour[i]) * u);
+    match stops.partition_point(|s| s.at <= t) {
+        0 => stops[0].colour,
+        i if i == stops.len() => stops[i - 1].colour,
+        i => {
+            let (a, b) = (&stops[i - 1], &stops[i]);
+            let u = (t - a.at) / (b.at - a.at);
+            std::array::from_fn(|c| a.colour[c].mul_add(1.0 - u, b.colour[c] * u))
         }
     }
-    stops[stops.len() - 1].colour
 }
 
 #[cfg(test)]
@@ -421,6 +401,25 @@ mod tests {
             ((-94.03048953201815, -27.342075714065516), (882.3545878719641, 133.2424898522851), (-127.74300255410583, 430.92356712846424), (179, 57), (472, 210), 894, 560),
         ] {
             assert_eq!(entry(Axis { start, along, across }, 220, corner, pixel, entries), took, "at {pixel:?}");
+        }
+    }
+
+    /// Of stops at one place the last is the colour there, and before the
+    /// first or after the last if they are at an end (nine of ours, drawn by
+    /// CoreGraphics; two of 1,600 SVGs of ours had such at 0).
+    #[test]
+    fn stops_at_one_place() {
+        let stops = |at: &[f64]| -> Vec<Stop> { at.iter().enumerate().map(|(i, at)| Stop { colour: [i as f64; 4], at: *at }).collect() };
+        for (at, t, took) in [
+            (&[0.0, 0.25, 0.25, 1.0][..], 0.25, 2.0),
+            (&[0.0, 0.25, 0.25, 0.25, 1.0], 0.25, 3.0),
+            (&[0.25, 0.25, 1.0], 0.25, 1.0),
+            (&[0.25, 0.25, 0.25, 1.0], 0.0, 0.0),
+            (&[0.0, 0.25, 0.25], 0.25, 2.0),
+            (&[0.0, 0.0, 1.0], 0.0, 1.0),
+            (&[0.0, 1.0, 1.0], 1.0, 2.0),
+        ] {
+            assert_eq!(between(&stops(at), t), [took; 4], "{at:?} at {t}");
         }
     }
 }

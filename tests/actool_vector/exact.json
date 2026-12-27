@@ -17,6 +17,42 @@
    ]
   }
  },
+ "exact-gradients-colour": {
+  "mac": {
+   "Assets.car": [
+    "36ca5a8aa60a1c64ff60f9fdef6cd89796621bed208670da84892f7c40774c51"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "f6bce669246c13f21e248c8fcb867ad9512109bbf711d441868f97ee64a91809"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "exact-gradients-radial": {
+  "mac": {
+   "Assets.car": [
+    "53291a76df67a9651c4b1bf02aa325077f6766e38a35d65d6ad38f5a6962b883"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "94c044112e597c1b339f9333198262e6133a2c6c6a37db61142d2686488c52fb"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-gradients-turned": {
   "mac": {
    "Assets.car": [
@@ -227,24 +263,6 @@
   "sim": {
    "Assets.car": [
     "78bbd1763963bd5d4d6468354a76d825f9de55d4fc3311a83a062bdf9236de32"
-   ],
-   "partial.plist": [
-    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
-   ]
-  }
- },
- "gradients-in-doubt": {
-  "mac": {
-   "Assets.car": [
-    "53291a76df67a9651c4b1bf02aa325077f6766e38a35d65d6ad38f5a6962b883"
-   ],
-   "partial.plist": [
-    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
-   ]
-  },
-  "sim": {
-   "Assets.car": [
-    "94c044112e597c1b339f9333198262e6133a2c6c6a37db61142d2686488c52fb"
    ],
    "partial.plist": [
     "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
