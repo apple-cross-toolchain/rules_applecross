@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="3300" height="2200">
+<g id="Notes"><text x="263" y="322">Template v.3.0</text></g>
+<g id="Guides"><path id="Baseline-S" d="M263 696H3036"/><path id="Capline-S" d="M263 625.541H3036"/><path id="Baseline-M" d="M263 1126H3036"/><path id="Capline-M" d="M263 1055.54H3036"/><path id="Baseline-L" d="M263 1556H3036"/><path id="Capline-L" d="M263 1485.54H3036"/><line id="left-margin-Regular-M" x1="1391" x2="1391" y1="1030.79" y2="1150.12"/><line id="right-margin-Regular-M" x1="1540" x2="1540" y1="1030.79" y2="1150.12"/></g>
+<g id="Symbols"><g id="Regular-M" transform="matrix(1 0 0 1 1391 1126)"><path d="M6.5589 -49.651 a51.5580 51.558 0 1 1 103.12 0 a51.558 51.558 0 1 1 -103.12 0 Z M28.3032 -49.65 a29.814 29.81 0 1 0 59.63 0 a29.814 29.81 0 1 0 -59.6274 0 Z"/></g></g>
+</svg>

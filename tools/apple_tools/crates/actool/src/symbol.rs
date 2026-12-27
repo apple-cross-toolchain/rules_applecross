@@ -74,10 +74,13 @@ const THINNEST: f64 = 1.0;
 /// The template's weights, by the glyph weight attribute's value less one.
 const WEIGHTS: [&str; 9] = ["Ultralight", "Thin", "Light", "Regular", "Medium", "Semibold", "Bold", "Heavy", "Black"];
 
-/// The template's sizes (the glyph size attribute's value less one) and the
-/// distance between each one's Baseline and Capline guides in the SF Symbols
-/// app's templates; others aren't established.
-const SIZES: [(&str, f64); 3] = [("S", 70.459), ("M", 70.46), ("L", 70.46)];
+/// The template's sizes (the glyph size attribute's value less one).
+const SIZES: [&str; 3] = ["S", "M", "L"];
+
+/// The height of capitals for a font size of one, by which the medium size's
+/// guides give the template's: between 0.70458 and 0.70459 (guides made for
+/// sizes near 99.5, 100.5, 300.5 and 1000.5).
+const CAP_HEIGHT: f64 = 0.704585;
 const PART_GLYPH: u16 = 59;
 const LAYOUT_GLYPH: u16 = 1017;
 
@@ -108,7 +111,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: not UTF-8", path.display()))?;
         let medium = points[medium_index] as f64;
-        let glyphs = glyphs(text, medium * measure / 100.0).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (glyphs, em) = glyphs(text, medium * measure).map_err(|e| format!("{}: {e}", path.display()))?;
         let id = identifier(name);
         facets.push(Facet { name: name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id), (car::ATTR_DEPLOYMENT, DEPLOYMENT)] });
         let glyph_attrs = |part: u16, weight: u16, size: u16| vec![(car::ATTR_GLYPH_WEIGHT, weight), (car::ATTR_GLYPH_SIZE, size), (car::ATTR_DEPLOYMENT, DEPLOYMENT), (car::ATTR_IDENTIFIER, id), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, part)];
@@ -122,7 +125,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             let mut attrs = glyph_attrs(PART_GLYPH, glyph.weight, glyph.size);
             attrs.push((car::ATTR_SCALE, 1));
             let regular = glyph.weight == WEIGHT_REGULAR && glyph.size == SIZE_MEDIUM;
-            renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, points[medium_index], measure, if regular { points } else { &[] }) });
+            renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, points[medium_index], measure, em, if regular { points } else { &[] }) });
         }
         let glyph = glyphs.iter().find(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM).expect("checked");
         for &scale in scales {
@@ -168,9 +171,9 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
 /// the composition, 0x3ee, its metrics (0x3fa) and 0x3fb, then the SVG as
 /// a vector image's is stored (LZFSE-compressed when smaller). `points`:
 /// the platform's point sizes, which Regular-M's metrics list.
-fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, points: &[u32]) -> Vec<u8> {
+fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, em: f64, points: &[u32]) -> Vec<u8> {
     let medium = medium_size as f64 * measure;
-    let s = medium / 100.0;
+    let s = medium / em;
     let mut t = Vec::new();
     let tlv = |t: &mut Vec<u8>, kind: u32, data: &[u8]| {
         t.extend_from_slice(&kind.to_le_bytes());
@@ -218,25 +221,31 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, points: 
 }
 
 /// The glyphs of a template, a group of paths for each weight and size it
-/// has, Regular-M among them (Xcode requires it), at `scale` (points per
-/// template unit, the medium size's for every size).
-fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
+/// has, Regular-M among them (Xcode requires it), for `medium` points, and the
+/// template's font size: a unit is the one over the other for every size.
+fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
     let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| format!("not an SVG: {e}"))?;
     let group = |id: &str| doc.descendants().find(|n| n.has_tag_name("g") && n.attribute("id") == Some(id));
     let guides = group("Guides").ok_or("an SF Symbols template without guides is not supported by this actool")?;
-    let guide = |id: &str| -> Option<f64> { guides.children().find(|n| n.attribute("id") == Some(id)).and_then(|n| n.attribute("y1")).and_then(|v| v.parse().ok()) };
     let (mut baselines, mut cap_heights) = ([0.0; 3], [0.0; 3]);
-    for (i, (size, standard)) in SIZES.iter().enumerate() {
-        match (guide(&format!("Baseline-{size}")), guide(&format!("Capline-{size}"))) {
-            (Some(b), Some(c)) if ((b - c) - standard).abs() < 1e-6 => (baselines[i], cap_heights[i]) = (b, b - c),
-            _ => return Err(format!("an SF Symbols template whose {size} guides aren't the SF Symbols app's is not supported by this actool")),
+    for (i, size) in SIZES.iter().enumerate() {
+        let level = |name: &str| guide(guides, &format!("{name}-{size}"));
+        match (level("Baseline"), level("Capline")) {
+            (Some(b), Some(c)) if b > c => (baselines[i], cap_heights[i]) = (b, b - c),
+            _ => return Err(format!("an SF Symbols template whose {size} guides aren't level lines is not supported by this actool")),
         }
     }
+    let em = cap_heights[SIZE_MEDIUM as usize - 1] / CAP_HEIGHT;
+    // (Where the constant's next digit decides it.)
+    if ((em - em.floor()) - 0.5).abs() < 1e-5 * em || em < 1.0 {
+        return Err("an SF Symbols template whose M guides are between two font sizes is not supported by this actool".into());
+    }
+    let (em, scale) = (em.round(), medium / em.round());
     let symbols = group("Symbols").ok_or("an SF Symbols template without symbols is not supported by this actool")?;
     let mut glyphs = Vec::new();
     for node in symbols.children().filter(|n| n.is_element()) {
         let id = node.attribute("id").unwrap_or("");
-        let parsed = id.split_once('-').and_then(|(w, s)| Some((WEIGHTS.iter().position(|&x| x == w)? as u16 + 1, SIZES.iter().position(|&(x, _)| x == s)? as u16 + 1)));
+        let parsed = id.split_once('-').and_then(|(w, s)| Some((WEIGHTS.iter().position(|&x| x == w)? as u16 + 1, SIZES.iter().position(|&x| x == s)? as u16 + 1)));
         let Some((weight, size)) = parsed.filter(|_| node.has_tag_name("g")) else {
             return Err(format!("an SF Symbols template's <{} id=\"{id}\"> other than a glyph of a weight and size is not supported by this actool", node.tag_name().name()));
         };
@@ -248,7 +257,37 @@ fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
     if !glyphs.iter().any(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM) {
         return Err("an SF Symbols template without a Regular-M glyph, which Xcode requires, is not supported by this actool".into());
     }
-    Ok(glyphs)
+    Ok((glyphs, em))
+}
+
+/// How far down the guide `id` is: a level line, alone of its name, neither it
+/// nor what it's in moved. (Another's place is the middle of its box.)
+fn guide(guides: roxmltree::Node, id: &str) -> Option<f64> {
+    let mut named = guides.document().descendants().filter(|n| n.attribute("id") == Some(id));
+    let node = named.next().filter(|n| n.ancestors().any(|a| a == guides) && n.ancestors().all(|a| !a.has_attribute("transform")))?;
+    let number = |name: &str| node.attribute(name)?.parse::<f64>().ok();
+    let y = match node.tag_name().name() {
+        "line" => number("y1").filter(|y| number("y2") == Some(*y)),
+        "path" => {
+            let mut level = None;
+            for command in svgtypes::PathParser::from(node.attribute("d")?) {
+                use svgtypes::PathSegment::*;
+                let y = match command.ok()? {
+                    MoveTo { abs: true, y, .. } if level.is_none() => y,
+                    LineTo { abs: true, y, .. } => y,
+                    LineTo { abs: false, y, .. } if y == 0.0 => continue,
+                    HorizontalLineTo { .. } => continue,
+                    _ => return None,
+                };
+                if *level.get_or_insert(y) != y {
+                    return None;
+                }
+            }
+            level
+        }
+        _ => None,
+    };
+    y.filter(|_| named.next().is_none())
 }
 
 /// A glyph's group of paths at `scale`: its paths rewritten (each

@@ -781,6 +781,24 @@
    ]
   }
  },
+ "symbol-guides": {
+  "mac": {
+   "Assets.car": [
+    "4dc1a2e7e3515ca7d78ad1130d348009f9ba67a74458c102f5d23322031def8d"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "9e2b84174a0aaae18b5cded23246c8cfad8f67d07bd572444a171cf17f0d18be"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "symbol-small": {
   "sim": {
    "Assets.car": [

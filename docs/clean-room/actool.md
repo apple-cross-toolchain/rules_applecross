@@ -2329,19 +2329,26 @@ rotated ellipse, whose last digit isn't established; others need
 macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
-symbol-weights, exact-symbols):
+symbol-weights, symbol-guides, exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
   Semibold, Bold, Heavy, Black: glyph weight 1 to 9) and size (S, M, L:
   glyph size 1 to 3), such as `Black-S`. Xcode requires Regular-M and
   stores every glyph there is as it is: none is interpolated or derived
-  from another, and only Regular-M is drawn. The guides are the SF
-  Symbols app's: each size's Capline above its Baseline, 70.459 units for
-  S and 70.46 for M and L. Regular-M is drawn at the platform's small,
+  from another, and only Regular-M is drawn. Regular-M is drawn at the platform's small,
   medium and large sizes: 15, 17 and 20 points at 1x to 3x on iOS; 11, 13
-  and 17 at 1x and 2x on macOS. A unit is the medium size over 100 points,
-  for every glyph whatever its size.
+  and 17 at 1x and 2x on macOS. A unit is the medium size over the
+  template's font size, for every glyph whatever its size.
+- **The guides.** The template's font size is a whole number, the distance from M's
+  Baseline to its Capline over 0.704585, rounded: 100 for the SF Symbols app's 70.46.
+  (111 symbols of ours in 1x catalogs through Xcode's actool in the container on
+  2026-12-27, the sizes read from the stored metrics; 53 had M's guides near a half,
+  which puts the number between 0.70458 and 0.70459. Within 1/100,000 of it is
+  refused.) S's and L's guides give only their own glyphs' baseline and cap height.
+  Xcode takes a guide of any kind, at the middle of its box, with its transform;
+  strict mode reads level lines and paths, unmoved, and refuses others. All six are
+  required.
 - **Each glyph's SVG** (element 85, part 59, scale 1, layout 1017, flags 4, scale
   100, pixel format `SVG `): `<?xml version="1.0" encoding="UTF-8"?>`, a
   line feed, then `<svg version="1.1" viewBox="0 0 W H"><g id="s"
@@ -2445,8 +2452,7 @@ accepted compiles with one are right. The last column is this actool as it was,
 wrong of accepted: it refused glyphs under 1.1 points and knew neither rule for
 rectangles.
 
-Refused, not established: a template whose guides are another distance
-apart, two glyphs of one weight and size, glyph elements other than paths
+Refused, not established: guides that aren't level lines, two glyphs of one weight and size, glyph elements other than paths
 with only their data, attributes on the glyph group beyond a translation,
 more than one symbol or an idiom other than universal in a set, keys other
 than `info` and `symbols`, tvOS, watchOS and visionOS, symbols beside images
