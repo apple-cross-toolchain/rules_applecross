@@ -375,9 +375,10 @@ toolchain stages that LLVM doesn't provide:
 - `tools/apple_tools/swiftui_macros`: `SwiftUIMacros`
 - `tools/system_tools`: `zip`, `unzip`, and `python3`
 
-These are prebuilt and released here as `ported-tools-<version>`. When a push
-to `main` changes them, the `ported-tools` workflow releases the next patch
-version and opens a PR that moves the toolchain to it.
+These are prebuilt and released here as `ported-tools-<version>`. The
+`ported-tools` workflow, run by hand on `main`, builds them and leaves the next
+patch version as a draft if they have changed. Add its notes and publish it:
+that opens a PR that moves the toolchain to it.
 
 ### Tests
 
