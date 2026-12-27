@@ -2480,6 +2480,7 @@ alone; this corrects an earlier rule that always added Any).
   340 and 384, 1.1 for 390, 1.06 for 430 and 1.19 for 484 and 502. An SVG's
   sizes in pixels are rounded up, a PDF's to the nearest. Each has a slice of
   the size it isn't scaled to. Sizes with an image of their own are left out.
+  A PNG in the place of a `watch` PDF's 2x bitmap leaves no other size.
   Other platforms ignore the property, and PNGs do.
 - **Xcode's own output varies** for an auto-scaled set with a `watch` vector
   image for any size and another for one size: the remaining sizes are drawn

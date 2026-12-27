@@ -1074,8 +1074,9 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
         let mut doubtful: Vec<&String> = Vec::new();
         // Auto-scaled, a bitmap for each size of watch too, but those with an
         // image of their own.
+        // A PNG in the place of its bitmap for any size leaves none to scale.
         let sizes: Vec<(u16, f64)> = match device {
-            (_, 0) if auto => AUTO_SCALES.iter().filter(|a| !sized.contains(&a.0)).copied().collect(),
+            (_, 0) if auto && !bitmaps.iter().any(|b| b.1 == device) => AUTO_SCALES.iter().filter(|a| !sized.contains(&a.0)).copied().collect(),
             (_, subtype) => vec![(subtype, 1.0)],
         };
         for (&scale, &(subtype, factor)) in scales.iter().flat_map(|s| sizes.iter().map(move |z| (s, z))) {
