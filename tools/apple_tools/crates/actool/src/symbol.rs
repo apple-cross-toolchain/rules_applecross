@@ -154,7 +154,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 let pixels = |v: f64| (v * k).ceil() as u32;
                 let (w, h) = (pixels(glyph.width), pixels(glyph.height));
                 let (mut image, mut exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h), !glyph.derived).map_err(|e| format!("{}: {e}", path.display()))?;
-                if glyph.width.min(glyph.height) < THINNEST {
+                if glyph.width.min(glyph.height) < THINNEST && !glyph.derived {
                     image.data.fill(0);
                     exact = true;
                 }
@@ -285,10 +285,7 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         let [Some(ultralight), Some(regular), Some(black)] = outlines else {
             return Err("an SF Symbols template whose glyphs Xcode interpolates between aren't of plain outlines is not supported by this actool".into());
         };
-        let alike = |a: &[Outline], b: &[Outline]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && a.1 == b.1);
-        if regular.iter().any(|r| r.0 != regular[0].0) {
-            return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs whose paths have different fill rules is not supported by this actool".into());
-        }
+        let alike = |a: &[Outline], b: &[Outline]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0);
         if !alike(&ultralight, &regular) || !alike(&black, &regular) {
             return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs whose outlines don't correspond is not supported by this actool".into());
         }
@@ -320,9 +317,9 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
     Ok((glyphs, em))
 }
 
-/// A path as Xcode takes it to interpolate: its other attributes, and its
-/// commands, absolute, and their points.
-type Outline = (String, String, Vec<(f64, f64)>);
+/// A path as Xcode takes it to interpolate: its commands, absolute, and their
+/// points.
+type Outline = (String, Vec<(f64, f64)>);
 
 /// The outlines in `group`, in order; None where one isn't known to be
 /// interpolated point by point (an arc, or a path in a group of its own, which
@@ -336,7 +333,7 @@ fn outlines(group: roxmltree::Node) -> Option<Vec<Outline>> {
             if !n.has_tag_name("path") {
                 return None;
             }
-            let mut out: Outline = (["fill-rule", "clip-rule"].iter().filter_map(|a| Some(format!(" {a}=\"{}\"", n.attribute(*a)?))).collect(), String::new(), Vec::new());
+            let mut out: Outline = (String::new(), Vec::new());
             let (mut at, mut start, mut handle) = ((0.0, 0.0), (0.0, 0.0), None);
             for segment in svgtypes::PathParser::from(n.attribute("d")?) {
                 let segment = segment.ok()?;
@@ -359,8 +356,8 @@ fn outlines(group: roxmltree::Node) -> Option<Vec<Outline>> {
                 if letter == 'M' {
                     start = at;
                 }
-                out.1.push(letter);
-                out.2.extend(points);
+                out.0.push(letter);
+                out.1.extend(points);
             }
             Some(out)
         })
@@ -369,7 +366,8 @@ fn outlines(group: roxmltree::Node) -> Option<Vec<Outline>> {
 
 /// The glyph Xcode draws of a template's masters: each point Regular-S's and
 /// Ultralight-S's `share` of the way to it, `k` times as large (Black-S has no
-/// part in Regular-M and Regular-L), and all its paths filled as one. It isn't
+/// part in Regular-M and Regular-L), and all its paths filled as one, by the
+/// nonzero rule whatever theirs is. It isn't
 /// cut at its box, as a glyph of the template is (250 random templates of one
 /// to three paths). The shares are from the margins Xcode
 /// interpolates for a glyph beside the masters: those of 1e8 units that all but
@@ -379,8 +377,8 @@ fn between(regular: &[Outline], ultralight: &[Outline], k: f64, share: f64) -> S
         .iter()
         .zip(ultralight)
         .map(|(r, u)| {
-            let mut points = r.2.iter().zip(&u.2).map(|(r, u)| (k * (r.0 + share * (u.0 - r.0)), k * (r.1 + share * (u.1 - r.1))));
-            let commands: String = r.1.chars().map(|c| {
+            let mut points = r.1.iter().zip(&u.1).map(|(r, u)| (k * (r.0 + share * (u.0 - r.0)), k * (r.1 + share * (u.1 - r.1))));
+            let commands: String = r.0.chars().map(|c| {
                 let n = match c { 'Z' => 0, 'C' => 3, 'Q' => 2, _ => 1 };
                 let numbers: Vec<String> = points.by_ref().take(n).map(|(x, y)| format!("{x} {y}")).collect();
                 format!("{c}{}", numbers.join(" "))
@@ -388,7 +386,7 @@ fn between(regular: &[Outline], ultralight: &[Outline], k: f64, share: f64) -> S
             commands
         })
         .collect();
-    format!("<g><path{} d=\"{paths}\"/></g>", regular.first().map_or("", |r| &r.0))
+    format!("<g><path d=\"{paths}\"/></g>")
 }
 
 /// The template's version, as the text of the id `template-version` has it
