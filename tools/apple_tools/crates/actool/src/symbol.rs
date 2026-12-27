@@ -129,6 +129,14 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         if glyphs.iter().any(|g| g.turned) && !relax_vector {
             return Err(format!("{}: the size of a glyph with a rotated arc isn't known to its last digit; --config=relax_actool_vector accepts it", path.display()));
         }
+        // (Of 300 random templates 9 differed, a few pixels each, from a cause
+        // not known.)
+        if glyphs.iter().any(|g| g.derived) {
+            if !relax_vector {
+                return Err(format!("{}: an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs, whose Regular-M Xcode interpolates, isn't known to be drawn to the last pixel; --config=relax_actool_vector accepts this actool's drawing", path.display()));
+            }
+            eprintln!("warning: {}: the symbol {name:?} may differ from Xcode's in some pixels of the glyphs interpolated between its masters", path.display());
+        }
         // Each glyph is stored as it is, none interpolated; only Regular-M's
         // lists the platform's point sizes, and only it is drawn, but on macOS
         // Regular-L's, too, where there is one (44 catalogs of ours of one to 27
