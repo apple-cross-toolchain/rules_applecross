@@ -95,7 +95,7 @@ pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -
             }
             // The corners, each path apart; None at a curve.
             let mut shapes: Vec<Vec<(f64, f64)>> = Vec::new();
-            for e in f.clip.iter().flat_map(|c| &c.path).chain(outline(f, scale).0.iter()) {
+            for e in f.clip.iter().flat_map(|c| &c.path).chain(filled(f, scale).iter()) {
                 match *e {
                     Element::Move(p) => shapes.push(vec![(p.x * scale, p.y * scale)]),
                     Element::Line(p) => match shapes.last_mut() {
@@ -155,7 +155,7 @@ fn any_hangs(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32), doubt_o
         if let Some(l) = &f.layer {
             return clip || any_hangs(&l.fills, scale, (w, h), doubt_of) || l.mask.as_ref().is_some_and(|m| any_hangs(&m.fills, scale, (w, h), doubt_of));
         }
-        clip || doubt(&outline(f, scale).0, f.even_odd)
+        clip || doubt(&filled(f, scale), f.even_odd)
     })
 }
 
@@ -298,6 +298,19 @@ fn outline(f: &crate::pdf::Fill, scale: f64) -> (std::borrow::Cow<'_, [crate::cg
     let width = s.width * scale;
     let (path, sure) = crate::cgstroke::stroke(&turned(&scaled(&f.path, scale)), width, &s.style, s.plain);
     (scaled(&turned(&path), 1.0 / scale).into(), sure && width > 1.0 + 1e-4)
+}
+
+/// The width of a stroke that isn't filled as its outline, being at most a
+/// pixel wide at `scale`, where how it's drawn is known (crate::cgthin): in
+/// one colour, through no clip.
+fn thin(f: &crate::pdf::Fill, scale: f64) -> Option<f64> {
+    let plain = f.clip.is_none() && f.gradient.is_none() && f.shading.is_none() && f.whole.is_none() && f.image.is_none();
+    f.stroke.as_ref().map(|s| s.width * scale).filter(|w| *w <= 1.0 && plain)
+}
+
+/// The path a fill or stroke fills, none for a thin one.
+fn filled(f: &crate::pdf::Fill, scale: f64) -> std::borrow::Cow<'_, [crate::cgraster::Element]> {
+    if thin(f, scale).is_some() { Vec::new().into() } else { outline(f, scale).0 }
 }
 
 /// A path at `scale`.
@@ -500,7 +513,8 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             }
             continue;
         }
-        let (path, known) = outline(f, scale);
+        let hair = thin(f, scale).filter(|_| veil.is_none());
+        let (path, known) = if hair.is_some() { (Vec::new().into(), true) } else { outline(f, scale) };
         sure &= known;
         let path = scaled(&path, scale);
         let rule = if f.even_odd { Rule::EvenOdd } else { Rule::NonZero };
@@ -578,6 +592,11 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         let boxed = gradient.is_some_and(|g| g.boxes != Some(false) && (f.shading.is_none() || f.whole.is_some_and(|w| w.rect))) || image.is_some() && f.whole.is_some_and(|w| w.rect);
         let rect = boxed.then(|| clip_rect(&path, width, height, clip)).flatten();
         let (rows, exact) = match (&rect, clip) {
+            _ if hair.is_some() => {
+                let (s, width_of) = (f.stroke.as_ref().unwrap(), hair.unwrap());
+                let (rows, known) = crate::cgthin::coverage(&scaled(s.thin.as_ref().unwrap_or(&f.path), scale), width_of, s.turned, s.style.cap, width, height);
+                (rows, known && clip.is_none())
+            }
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
                 let rule_of = if c.even_odd { Rule::EvenOdd } else { Rule::NonZero };

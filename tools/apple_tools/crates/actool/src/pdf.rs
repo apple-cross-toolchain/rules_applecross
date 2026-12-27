@@ -645,6 +645,11 @@ pub struct Stroke {
     pub mirrored: bool,
     /// Whether there is no CTM, so that the path's numbers are its own.
     pub plain: bool,
+    /// The path as a thin one is drawn along it, where that isn't the fill's
+    /// (`as_written`).
+    pub thin: Option<Vec<crate::cgraster::Element>>,
+    /// Whether the CTM turns, so that the width's last bit isn't known.
+    pub turned: bool,
 }
 
 /// What an ExtGState sets.
@@ -1170,7 +1175,8 @@ impl Drawer<'_> {
             }
             use crate::cgstroke::{Cap, Join, Style};
             let style = Style { join: [Join::Miter, Join::Round, Join::Bevel][state.join as usize], cap: [Cap::Butt, Cap::Round, Cap::Square][state.cap as usize], miter_limit: state.miter };
-            let stroke = Stroke { width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY };
+            let thin = Some(elements(&as_written(path, &state.ctm)));
+            let stroke = Stroke { thin, width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY, turned: b != 0.0 };
             fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         self.masked(state, fills)
@@ -1395,6 +1401,28 @@ fn elements(path: &[Segment]) -> Vec<crate::cgraster::Element> {
         }
     }
     elements
+}
+
+/// A path through `m` for a thin stroke: a rectangle goes round from the corner
+/// it's written from, whatever its sides' signs (the pixels at the corners of 24
+/// of 30 with a side below zero were another's otherwise).
+fn as_written(path: &[Segment], m: &Matrix) -> Vec<Segment> {
+    let mut out = Vec::new();
+    for (i, s) in path.iter().enumerate() {
+        let at = |x: f64, y: f64| apply(m, (x, y));
+        match *s {
+            Segment::Move(..) if matches!(path.get(i + 1), Some(Segment::Rect(..))) => {}
+            Segment::Move(x, y) => out.push(Segment::Move(at(x, y).0, at(x, y).1)),
+            Segment::Line(x, y) => out.push(Segment::Line(at(x, y).0, at(x, y).1)),
+            Segment::Curve(c) => {
+                let (a, b, e) = (at(c[0], c[1]), at(c[2], c[3]), at(c[4], c[5]));
+                out.push(Segment::Curve([a.0, a.1, b.0, b.1, e.0, e.1]));
+            }
+            Segment::Close => out.push(Segment::Close),
+            Segment::Rect(x, y, w, h) => out.extend(closed([(x, y), (x + w, y), (x + w, y + h), (x, y + h)].map(|p| apply(m, p)))),
+        }
+    }
+    out
 }
 
 /// What CoreGraphics strokes one by one for a path: one subpath of lines

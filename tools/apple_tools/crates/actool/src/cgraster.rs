@@ -124,6 +124,40 @@ pub fn polygons(path: &[Element]) -> Vec<Vec<Point>> {
     out
 }
 
+/// The subpaths of `path` as lines, cubics flattened, and whether each is closed.
+pub fn lines(path: &[Element]) -> Vec<(Vec<Point>, bool)> {
+    let mut out: Vec<(Vec<Point>, bool)> = Vec::new();
+    let f = |p: Point| Point { x: (p.x as f32) as f64, y: (p.y as f32) as f64 };
+    for e in path {
+        let p = match *e {
+            Element::Move(p) | Element::Line(p) | Element::Cubic(_, _, p) | Element::Quadratic(_, p) => f(p),
+            Element::Close => {
+                if let Some(last) = out.last_mut() {
+                    last.1 = true;
+                }
+                continue;
+            }
+        };
+        // One goes on from the start of a closed one.
+        match out.last().map(|(points, closed)| (points[0], *closed)) {
+            Some((_, false)) if !matches!(e, Element::Move(_)) => {}
+            Some((start, true)) if !matches!(e, Element::Move(_)) => out.push((vec![start], false)),
+            _ => out.push((vec![p], false)),
+        }
+        let current = &mut out.last_mut().unwrap().0;
+        let from = current[current.len() - 1];
+        match *e {
+            Element::Cubic(a, b, _) => flatten([from, f(a), f(b), p], 0, current),
+            Element::Quadratic(a, _) => flatten_quadratic([from, f(a), p], 0, current),
+            _ => {}
+        }
+        if !matches!(e, Element::Move(_)) {
+            current.push(p);
+        }
+    }
+    out
+}
+
 /// Pushes the points a quadratic is halved at: where the cubic it is would
 /// be, but for rounding.
 fn flatten_quadratic(q: [Point; 3], depth: u32, out: &mut Vec<Point>) {
