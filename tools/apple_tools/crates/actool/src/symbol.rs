@@ -221,7 +221,7 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, points: 
 /// has, Regular-M among them (Xcode requires it), at `scale` (points per
 /// template unit, the medium size's for every size).
 fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
-    let doc = roxmltree::Document::parse(text).map_err(|e| format!("not an SVG: {e}"))?;
+    let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| format!("not an SVG: {e}"))?;
     let group = |id: &str| doc.descendants().find(|n| n.has_tag_name("g") && n.attribute("id") == Some(id));
     let guides = group("Guides").ok_or("an SF Symbols template without guides is not supported by this actool")?;
     let guide = |id: &str| -> Option<f64> { guides.children().find(|n| n.attribute("id") == Some(id)).and_then(|n| n.attribute("y1")).and_then(|v| v.parse().ok()) };

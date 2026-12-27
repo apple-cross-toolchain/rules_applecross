@@ -599,6 +599,24 @@
    ]
   }
  },
+ "svg-doctype": {
+  "mac": {
+   "Assets.car": [
+    "9bfd9864353407ce1993262eef179f132ee02e8064cbb8d63fb09129ba0debcd"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "53a80eb58b29d0085d012a26dfc8e04e0662137986460c105e35bd88f261aedf"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "svg-grey-opaque": {
   "mac": {
    "Assets.car": [

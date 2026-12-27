@@ -2011,6 +2011,17 @@ the same, 162 refused and 611 that differed without a warning, for the byte orde
 The second, with the rules measured again and a new seed, had 2,048 the same (2 with a
 warning), 352 refused and none that differed.
 
+#### Document types in SVGs
+
+An SVG or a symbol may start with a `<!DOCTYPE …>`, as Adobe Illustrator's do. It
+changes nothing by itself, whatever it names. Its entities are put in where they're
+used (a namespace, a colour, a path's `d`, a whole element), and an attribute's
+default value isn't: a path without a `fill` stays black where an `<!ATTLIST>`
+gives it another. 35 catalogs of our own through Xcode's actool in the container on
+2026-12-27: ten kinds of document type, each for an image, a preserved one and a
+symbol, and entities in five places; ours were the same bytes. The case
+`svg-doctype` holds four of them, not yet confirmed on a Mac.
+
 #### Clip paths in SVGs
 
 `crates/actool/src/svgfills.rs`, `through`. Found with SVGs of our own that we drew with
