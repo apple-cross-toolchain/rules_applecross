@@ -88,7 +88,9 @@ fn inter(p: P, u: P, q: P, v: P) -> Option<P> {
 /// The sub-curve on [a, b], by de Casteljau.
 fn sub(q: &[P; 4], a: f64, b: f64) -> [P; 4] {
     let split = |q: &[P; 4], t: f64| -> ([P; 4], [P; 4]) {
-        let l = |p: P, r: P| ((1.0 - t) * p.0 + t * r.0, (1.0 - t) * p.1 + t * r.1);
+        // Between two points that are one it must give that point to the bit:
+        // a missing handle stays missing.
+        let l = |p: P, r: P| (p.0 + (r.0 - p.0) * t, p.1 + (r.1 - p.1) * t);
         let (a1, b1, c1) = (l(q[0], q[1]), l(q[1], q[2]), l(q[2], q[3]));
         let (d1, e1) = (l(a1, b1), l(b1, c1));
         let f = l(d1, e1);
@@ -235,6 +237,9 @@ fn cap(v: P, u: P, d: f64, ct: Cap) -> Vec<El> {
 const PARALLEL: f64 = 1e-4;
 /// How close a piece must be to the true offset, in pixels.
 const TOLERANCE: f64 = 0.1;
+/// CoreGraphics leaves out a line shorter than this: what comes next starts
+/// where it did.
+const SHORT: f64 = 1e-4;
 /// The parameters a piece is compared with the true offset at.
 const SAMPLES: [f64; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
 
@@ -292,14 +297,17 @@ fn sharp(q: &[P; 4]) -> (bool, bool) {
     let dot = |a: P, b: P| a.0 * b.0 + a.1 * b.1;
     let (a, b) = (dot(l[0], l[1]), dot(l[1], l[2]));
     let least = 1e-7 * l.iter().map(|&v| dot(v, v)).fold(0.0, f64::max);
-    (a < 0.0 || b < 0.0, a.abs() > least && b.abs() > least)
+    // With a handle missing there is no corner, whatever the rounding.
+    let clear = |c: f64, i: usize| c.abs() > least || l[i] == (0.0, 0.0) || l[i + 1] == (0.0, 0.0);
+    (a < 0.0 || b < 0.0, clear(a, 0) && clear(b, 1))
 }
 /// Whether the piece `c` is close enough to the true offset of `q`, and
 /// whether that's beyond doubt. At each sample the search for the nearest
 /// point of the piece starts from the same parameter; an end of the piece
-/// that is nearer than that is taken as it is. From there CoreGraphics' search
-/// is a local one, so where the distance has several extrema that don't agree
-/// it isn't known which is found.
+/// that is nearer than that is taken as it is. Where the distance has more
+/// than one minimum inside the piece, which one CoreGraphics' search finds
+/// isn't known: 10 of 6,711 such curves weren't divided as here, and none of
+/// 41,691 with one minimum.
 fn fits(q: &[P; 4], d: f64, c: &[P; 4]) -> (bool, bool) {
     let (mut fit, mut clear) = (true, true);
     for t in SAMPLES {
@@ -316,28 +324,43 @@ fn fits(q: &[P; 4], d: f64, c: &[P; 4]) -> (bool, bool) {
             continue;
         }
         let at: Vec<f64> = (0..=64).map(|i| dist(bez(c, i as f64 / 64.0), p)).collect();
-        let turns: Vec<f64> = at.windows(3).filter(|v| (v[1] - v[0]) * (v[2] - v[1]) <= 0.0).map(|v| v[1]).collect();
+        let minima = at.windows(3).filter(|v| v[1] < v[0] && v[1] <= v[2]).count();
         let least = nearest(|x| bez(c, x), p);
-        clear &= (least - TOLERANCE).abs() > 1e-4;
-        clear &= turns.len() < 2 || turns.iter().all(|&v| (v <= 0.9 * TOLERANCE) == (least <= TOLERANCE));
+        clear &= (least - TOLERANCE).abs() > 1e-4 && minima < 2;
         fit &= least <= TOLERANCE;
     }
     (fit, clear)
 }
-/// The curvature of `q` at 65 parameters, or none where a bend is tighter than
-/// 0.1 px. Around one CoreGraphics puts runs of short lines instead of curves.
-fn bends(q: &[P; 4]) -> Option<Vec<f64>> {
+/// Whether `q` has a bend tighter than 0.04 px. Around one CoreGraphics puts
+/// runs of short lines instead of curves. Towards an end whose handle is
+/// missing every curve bends without limit; that's one only if it also turns
+/// there, by 9 degrees or more in the part tighter than 0.1 px (the least of
+/// four that were drawn so turned 57).
+fn tight(q: &[P; 4]) -> bool {
+    const N: usize = 1000;
     let l = legs(q);
     let (a, b) = (minus(l[1], l[0]), minus(l[2], l[1]));
-    (0..=64)
-        .map(|i| {
-            let t = i as f64 / 64.0;
-            let v = d1(q, t);
-            let w = (6.0 * ((1.0 - t) * a.0 + t * b.0), 6.0 * ((1.0 - t) * a.1 + t * b.1));
-            let bend = cross(v, w) / v.0.hypot(v.1).powi(3);
-            (bend.abs() < 10.0).then_some(bend)
-        })
-        .collect()
+    let missing = [l[0] == (0.0, 0.0), l[2] == (0.0, 0.0)];
+    let mut way = vec![if missing[0] { l[1] } else { l[0] }];
+    let mut bend = vec![if missing[0] { f64::INFINITY } else { 0.0 }];
+    for i in 1..N {
+        let t = i as f64 / N as f64;
+        let v = d1(q, t);
+        let w = (6.0 * ((1.0 - t) * a.0 + t * b.0), 6.0 * ((1.0 - t) * a.1 + t * b.1));
+        way.push(v);
+        bend.push((cross(v, w) / v.0.hypot(v.1).powi(3)).abs());
+    }
+    way.push(if missing[1] { l[1] } else { l[2] });
+    bend.push(if missing[1] { f64::INFINITY } else { 0.0 });
+    // Not a number, where the curve stands still, counts as a bend.
+    if (1..N).any(|i| !(bend[i] < 25.0 || bend[i] < bend[i - 1] || bend[i] < bend[i + 1])) {
+        return true;
+    }
+    let turn = |i: usize| cross(way[i], way[i + 1]).atan2(way[i].0 * way[i + 1].0 + way[i].1 * way[i + 1].1).abs();
+    let first: f64 = (0..N).take_while(|&i| bend[i] > 10.0).map(turn).sum();
+    let last: f64 = (0..N).rev().take_while(|&i| bend[i + 1] > 10.0).map(turn).sum();
+    let limit = 9f64.to_radians();
+    missing[0] && first >= limit || missing[1] && last >= limit
 }
 /// The parameters where x'' or y'' changes sign, in order, to the bit: where
 /// three points are evenly spaced along an axis the sign is one of rounding,
@@ -378,7 +401,6 @@ fn rounding_decides(s: &Seg) -> bool {
 struct Offset<'a> {
     q: &'a [P; 4],
     d: f64,
-    inflected: bool,
     sure: &'a mut bool,
     out: Vec<El>,
 }
@@ -403,12 +425,6 @@ impl Offset<'_> {
         let (fit, certain) = fits(&q, self.d, &c);
         *self.sure &= clear && certain;
         if fit || depth == 4 {
-            // One S-shaped curve with a cusp in its offset was divided
-            // otherwise, of 14,000 with a cusp.
-            *self.sure &= bends(&q).is_some_and(|k| {
-                let ahead = |k: &f64| self.d * k < 1.0;
-                !self.inflected || k.iter().all(ahead) || !k.iter().any(ahead)
-            });
             self.out.push(El::C(c[1], c[2], c[3]));
             return;
         }
@@ -430,8 +446,9 @@ fn seg_off(s: &Seg, d: f64, reversed: bool, sure: &mut bool) -> Vec<El> {
     let l = legs(&q);
     let (a, b) = (cross(l[0], l[1]), cross(l[1], l[2]));
     let mut cuts = vec![0.0];
-    let inflected = a * b <= 0.0;
-    if inflected {
+    // A curve 1e-4 px long that goes back on itself wasn't cut as here.
+    *sure &= !tight(&q) && l.iter().map(|v| v.0.hypot(v.1)).sum::<f64>() >= 1e-2;
+    if a * b <= 0.0 {
         if reversed {
             let own = coord_inflections(&[q[3], q[2], q[1], q[0]]);
             cuts.extend(own.iter().rev().map(|t| 1.0 - t));
@@ -443,9 +460,9 @@ fn seg_off(s: &Seg, d: f64, reversed: bool, sure: &mut bool) -> Vec<El> {
         *sure &= a.abs().max(b.abs()) >= 0.02 && (a * b == 0.0 || a.abs().min(b.abs()) >= 0.02);
     }
     cuts.push(1.0);
-    let mut offset = Offset { q: &q, d, inflected, sure, out: Vec::new() };
+    let mut offset = Offset { q: &q, d, sure, out: Vec::new() };
     for w in cuts.windows(2) {
-        *offset.sure &= w[1] - w[0] >= 1e-2;
+        *offset.sure &= w[1] - w[0] >= 2e-2;
         offset.blunt(w[0], w[1], 0);
     }
     offset.out
@@ -533,12 +550,17 @@ pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> 
     let (mut cur, mut start) = ((0.0, 0.0), (0.0, 0.0));
     // Whether the subpath has any element after its move, and since when.
     let (mut moved, mut drawn) = (false, false);
+    // Whether a line of the subpath was too short to be one. What a subpath of
+    // nothing else becomes isn't known.
+    let mut dropped = false;
     for e in path {
         match *e {
             Element::Move(p) => {
                 if drawn {
+                    sure &= !(dropped && segs.is_empty());
                     subs.push((std::mem::take(&mut segs), false, start));
                 }
+                dropped = false;
                 cur = pt(p);
                 start = cur;
                 (moved, drawn) = (true, false);
@@ -546,10 +568,12 @@ pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> 
             Element::Line(p) => {
                 let p = pt(p);
                 drawn = true;
-                if p != cur {
+                if dist(p, cur) >= SHORT {
                     segs.push(Seg::Line(cur, p));
+                    cur = p;
+                } else {
+                    dropped |= p != cur;
                 }
-                cur = p;
             }
             Element::Quadratic(..) => unreachable!("raised to a cubic first"),
             Element::Cubic(c1, c2, p) => {
@@ -561,9 +585,11 @@ pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> 
                 cur = p;
             }
             Element::Close => {
-                if cur != start {
+                if dist(cur, start) >= SHORT {
                     segs.push(Seg::Line(cur, start));
                 }
+                sure &= !(dropped && segs.is_empty());
+                dropped = false;
                 if drawn || moved {
                     subs.push((std::mem::take(&mut segs), true, start));
                 }
@@ -573,10 +599,11 @@ pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> 
         }
     }
     if drawn {
+        sure &= !(dropped && segs.is_empty());
         subs.push((segs, false, start));
     }
-    // A line so short is what rounding left between two points meant to be one,
-    // and whether CoreGraphics is left with one too isn't known.
+    // Of lines a little longer than those left out, 36 of 3,116 weren't joined
+    // as here.
     sure &= !subs.iter().flat_map(|s| &s.0).any(|s| matches!(s, Seg::Line(a, b) if (b.0 - a.0).hypot(b.1 - a.1) < 1e-3));
     // One line and back: 7 in about 1,000 were a level off in a pixel.
     sure &= !subs.iter().any(|(s, closed, _)| *closed && matches!(s[..], [Seg::Line(..), Seg::Line(..)]));
@@ -602,9 +629,30 @@ pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> 
 mod tests {
     use super::*;
 
+    /// A line too short to be one is left out, and what follows starts before
+    /// it; a subpath of nothing else is in doubt, as is a line just longer.
+    #[test]
+    fn short_lines_are_left_out() {
+        let at = |x: f64, y: f64| Point { x, y };
+        let style = Style { join: Join::Miter, cap: Cap::Square, miter_limit: 10.0 };
+        let start = [Element::Move(at(1.0, 1.0)), Element::Line(at(9.0, 2.0))];
+        let end = [Element::Cubic(at(12.0, 9.0), at(5.0, 14.0), at(2.0, 9.0)), Element::Close];
+        let with = |line: &[Element]| stroke(&[&start[..], line, &end[..]].concat(), 2.0, &style, true);
+        let (plain, sure) = with(&[]);
+        assert!(sure);
+        let (short, sure) = with(&[Element::Line(at(9.00005, 2.0))]);
+        assert!(sure);
+        assert_eq!(format!("{short:?}"), format!("{plain:?}"));
+        let (longer, sure) = with(&[Element::Line(at(9.0002, 2.0))]);
+        assert!(!sure);
+        assert_ne!(longer.len(), plain.len());
+        assert!(!stroke(&[Element::Move(at(1.0, 1.0)), Element::Line(at(1.00005, 1.0))], 2.0, &style, true).1);
+    }
+
     /// Curves of every kind accepted, stroked with butt caps, against the
     /// outlines CoreGraphics' public `CGPath.copy(strokingWithWidth:)` returns
     /// for them. Each line is a width, a cubic, and the outline's elements.
+    /// The last 60 curves have a missing handle.
     #[test]
     fn curves_are_as_coregraphics() {
         let (mut sure_ones, mut all) = (0, 0);
