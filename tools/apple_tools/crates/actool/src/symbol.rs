@@ -41,6 +41,10 @@ struct Glyph {
     across: [f64; 2],
     /// The template's version, 0 where it doesn't say.
     version: f64,
+    /// Whether it's one of a template's three masters.
+    master: bool,
+    /// Whether Xcode only draws it, from the masters (`between`).
+    derived: bool,
 }
 
 /// A platform's glyph sizes: its scales, the point sizes its bitmaps are
@@ -130,10 +134,12 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         // Regular-L's, too, where there is one (44 catalogs of ours of one to 27
         // glyphs).
         let is_drawn = |g: &Glyph| g.weight == WEIGHT_REGULAR && (g.size == SIZE_MEDIUM || g.size == SIZE_LARGE && platform == "macosx");
-        for glyph in &glyphs {
+        // (Regular-S's metrics list the sizes of what is drawn from it.)
+        let sized = |g: &Glyph| if g.master { g.weight == WEIGHT_REGULAR } else { is_drawn(g) };
+        for glyph in glyphs.iter().filter(|g| !g.derived) {
             let mut attrs = glyph_attrs(PART_GLYPH, glyph.weight, glyph.size);
             attrs.push((car::ATTR_SCALE, 1));
-            let regular = is_drawn(glyph);
+            let regular = sized(glyph);
             renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, points[medium_index], measure, em, if regular { points } else { &[] }) });
         }
         // (Regular-M's first, wherever it is in the template.)
@@ -147,7 +153,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 let k = (pt * scale) as f64 / medium;
                 let pixels = |v: f64| (v * k).ceil() as u32;
                 let (w, h) = (pixels(glyph.width), pixels(glyph.height));
-                let (mut image, mut exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h)).map_err(|e| format!("{}: {e}", path.display()))?;
+                let (mut image, mut exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h), !glyph.derived).map_err(|e| format!("{}: {e}", path.display()))?;
                 if glyph.width.min(glyph.height) < THINNEST {
                     image.data.fill(0);
                     exact = true;
@@ -165,7 +171,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         }
         // What strict mode accepts without being sure of it.
         let doubts: Vec<&str> = [
-            (glyphs.iter().any(|g| g.tied), "the last digit of a size or position halfway between two numbers of six digits"),
+            (glyphs.iter().any(|g| g.tied && !g.derived), "the last digit of a size or position halfway between two numbers of six digits"),
             (glyphs.iter().any(|g| is_drawn(g) && g.rectangles), "a corner or edge pixel of a rectangle, by one step of 255"),
         ]
         .into_iter()
@@ -202,7 +208,7 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, em: f64,
     // listed and each one's (Regular-M's alone; probes of iOS's and
     // macOS's).
     let mut m = Vec::new();
-    for v in [3u32, medium_size] {
+    for v in [if glyph.master { 7u32 } else { 3 }, medium_size] {
         m.extend_from_slice(&v.to_le_bytes());
     }
     let usual = medium * 35.0 / 512.0;
@@ -272,6 +278,35 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         glyph.version = version;
         glyphs.push(glyph);
     }
+    let masters = ["Ultralight-S", "Regular-S", "Black-S"];
+    if version >= 3.0 && ids.len() == 3 && masters.iter().all(|id| ids.contains(id)) {
+        let of = |id: &str| symbols.children().find(|n| n.attribute("id") == Some(id)).expect("checked");
+        let outlines = masters.map(|id| outlines(of(id)));
+        let [Some(ultralight), Some(regular), Some(black)] = outlines else {
+            return Err("an SF Symbols template whose glyphs Xcode interpolates between aren't of plain outlines is not supported by this actool".into());
+        };
+        let alike = |a: &[Outline], b: &[Outline]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && a.1 == b.1);
+        if regular.iter().any(|r| r.0 != regular[0].0) {
+            return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs whose paths have different fill rules is not supported by this actool".into());
+        }
+        if !alike(&ultralight, &regular) || !alike(&black, &regular) {
+            return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs whose outlines don't correspond is not supported by this actool".into());
+        }
+        let boxes: Vec<(&str, [f64; 2])> = ids.iter().copied().zip(glyphs.iter().map(|g: &Glyph| g.across)).collect();
+        for (glyph, id) in glyphs.iter_mut().zip(&ids) {
+            if !["left", "right"].iter().all(|side| guides.document().descendants().any(|n| n.attribute("id") == Some(&format!("{side}-margin-{id}")))) {
+                return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs without margin guides for each is not supported by this actool".into());
+            }
+            glyph.margins = margins(guides, id, version, &boxes)?;
+            glyph.master = true;
+        }
+        for (size, k, share) in [(SIZE_MEDIUM, 1.276, 0.1820937003273), (SIZE_LARGE, 1.647, 0.3697913043478)] {
+            let drawn = between(&regular, &ultralight, k, share);
+            let doc = roxmltree::Document::parse(&drawn).map_err(|e| format!("not an SVG: {e}"))?;
+            glyphs.push(Glyph { derived: true, ..glyph(doc.root_element(), WEIGHT_REGULAR, size, 0.0, 0.0, scale)? });
+        }
+        return Ok((glyphs, em));
+    }
     if !glyphs.iter().any(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM) {
         return Err("an SF Symbols template without a Regular-M glyph, which Xcode requires, is not supported by this actool".into());
     }
@@ -283,6 +318,77 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         glyph.margins = margins(guides, id, version, &boxes)?;
     }
     Ok((glyphs, em))
+}
+
+/// A path as Xcode takes it to interpolate: its other attributes, and its
+/// commands, absolute, and their points.
+type Outline = (String, String, Vec<(f64, f64)>);
+
+/// The outlines in `group`, in order; None where one isn't known to be
+/// interpolated point by point (an arc, or a path in a group of its own, which
+/// Xcode draws at another size).
+fn outlines(group: roxmltree::Node) -> Option<Vec<Outline>> {
+    use svgtypes::PathSegment as S;
+    group
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| {
+            if !n.has_tag_name("path") {
+                return None;
+            }
+            let mut out: Outline = (["fill-rule", "clip-rule"].iter().filter_map(|a| Some(format!(" {a}=\"{}\"", n.attribute(*a)?))).collect(), String::new(), Vec::new());
+            let (mut at, mut start, mut handle) = ((0.0, 0.0), (0.0, 0.0), None);
+            for segment in svgtypes::PathParser::from(n.attribute("d")?) {
+                let segment = segment.ok()?;
+                let from = |abs: bool, x: f64, y: f64| if abs { (x, y) } else { (at.0 + x, at.1 + y) };
+                let mirrored = |kind: char| handle.filter(|h: &(char, (f64, f64))| h.0 == kind).map_or(at, |(_, h)| (2.0 * at.0 - h.0, 2.0 * at.1 - h.1));
+                let (letter, points) = match segment {
+                    S::MoveTo { abs, x, y } => ('M', vec![from(abs, x, y)]),
+                    S::LineTo { abs, x, y } => ('L', vec![from(abs, x, y)]),
+                    S::HorizontalLineTo { abs, x } => ('L', vec![(from(abs, x, 0.0).0, at.1)]),
+                    S::VerticalLineTo { abs, y } => ('L', vec![(at.0, from(abs, 0.0, y).1)]),
+                    S::CurveTo { abs, x1, y1, x2, y2, x, y } => ('C', vec![from(abs, x1, y1), from(abs, x2, y2), from(abs, x, y)]),
+                    S::SmoothCurveTo { abs, x2, y2, x, y } => ('C', vec![mirrored('C'), from(abs, x2, y2), from(abs, x, y)]),
+                    S::Quadratic { abs, x1, y1, x, y } => ('Q', vec![from(abs, x1, y1), from(abs, x, y)]),
+                    S::SmoothQuadratic { abs, x, y } => ('Q', vec![mirrored('Q'), from(abs, x, y)]),
+                    S::EllipticalArc { .. } => return None,
+                    S::ClosePath { .. } => ('Z', Vec::new()),
+                };
+                handle = (points.len() > 1).then(|| (letter, points[points.len() - 2]));
+                at = points.last().copied().unwrap_or(start);
+                if letter == 'M' {
+                    start = at;
+                }
+                out.1.push(letter);
+                out.2.extend(points);
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// The glyph Xcode draws of a template's masters: each point Regular-S's and
+/// Ultralight-S's `share` of the way to it, `k` times as large (Black-S has no
+/// part in Regular-M and Regular-L), and all its paths filled as one. It isn't
+/// cut at its box, as a glyph of the template is (250 random templates of one
+/// to three paths). The shares are from the margins Xcode
+/// interpolates for a glyph beside the masters: those of 1e8 units that all but
+/// cancel give them to 12 digits.
+fn between(regular: &[Outline], ultralight: &[Outline], k: f64, share: f64) -> String {
+    let paths: String = regular
+        .iter()
+        .zip(ultralight)
+        .map(|(r, u)| {
+            let mut points = r.2.iter().zip(&u.2).map(|(r, u)| (k * (r.0 + share * (u.0 - r.0)), k * (r.1 + share * (u.1 - r.1))));
+            let commands: String = r.1.chars().map(|c| {
+                let n = match c { 'Z' => 0, 'C' => 3, 'Q' => 2, _ => 1 };
+                let numbers: Vec<String> = points.by_ref().take(n).map(|(x, y)| format!("{x} {y}")).collect();
+                format!("{c}{}", numbers.join(" "))
+            }).collect();
+            commands
+        })
+        .collect();
+    format!("<g><path{} d=\"{paths}\"/></g>", regular.first().map_or("", |r| &r.0))
 }
 
 /// The template's version, as the text of the id `template-version` has it
@@ -432,7 +538,7 @@ fn glyph(group: roxmltree::Node, weight: u16, size: u16, baseline: f64, cap_heig
     let (svg, drawn) = (write(g, &drawing.written), write(|v| v.to_string(), &drawing.own));
     let tied = [width, height, left, top].into_iter().any(tied);
     let rectangles = drawing.paths.iter().any(|d| rectangles(d));
-    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height, margins: None, across: [min_x, max_x], version: 0.0 })
+    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height, margins: None, across: [min_x, max_x], version: 0.0, master: false, derived: false })
 }
 
 /// What a glyph's group holds, as Xcode writes it, and with the template's own

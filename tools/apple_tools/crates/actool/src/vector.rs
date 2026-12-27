@@ -78,7 +78,7 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 /// into a bitmap of `pixels`, transparent where it paints nothing; and
 /// whether everything in it is of a kind measured the same as Xcode's.
 pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
-    render_in(kind, data, points, scale, pixels, false)
+    render_in(kind, data, points, scale, pixels, None)
 }
 
 /// Whether an image has a path of rectangles that touches its lower edge and
@@ -185,13 +185,14 @@ fn hangs(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, 
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to
-/// its size: where the bitmap is rounded up, the top row and right column
+/// its size if `clipped`: where the bitmap is rounded up, the top row and right column
 /// show only the part of a pixel it covers.
-pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
-    render_in(Kind::Svg, svg, points, scale, pixels, true)
+pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), clipped: bool) -> Result<(Rgba, bool), String> {
+    render_in(Kind::Svg, svg, points, scale, pixels, Some(clipped))
 }
 
-fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: bool) -> Result<(Rgba, bool), String> {
+fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: Option<bool>) -> Result<(Rgba, bool), String> {
+    let (glyph, clipped) = (glyph.is_some(), glyph != Some(false));
     let (width, height) = pixels;
     let premultiplied: Vec<u8> = match kind {
         Kind::Svg => {
@@ -203,13 +204,13 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             // Clipped to its size, which shows where that ends inside a pixel
             // (a PDF's page isn't: 146 of 146 plain fills).
             let size = (points.0 * scale, points.1 * scale);
-            let clip = (glyph || size.0.fract() != 0.0 || size.1.fract() != 0.0).then_some(size);
+            let clip = (clipped && (glyph || size.0.fract() != 0.0 || size.1.fract() != 0.0)).then_some(size);
             let own = (tree.size().width() as f64, tree.size().height() as f64);
             let fills = crate::svgfills::fills(data, scale, points.1, glyph).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
             if let Some((fills, known)) = fills {
                 let (drawn, exact) = draw_fills(&fills, 1.0, clip, glyph, width as usize, height as usize);
                 // (A glyph with a cut in doubt isn't warned of, but refused.)
-                let exact = exact && !(glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt));
+                let exact = exact && !(glyph && clipped && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt));
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
