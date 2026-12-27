@@ -22,6 +22,8 @@ struct Glyph {
     /// The same with the template's own numbers, unrounded: what Xcode's
     /// bitmaps are drawn from.
     drawn: String,
+    /// The same as one path of them all, to be filled by the nonzero rule.
+    drawn_as_one: String,
     /// Whether an arc of it is rotated.
     turned: bool,
     /// Whether its size or place is written with a last digit that is a tie.
@@ -41,8 +43,11 @@ struct Glyph {
     across: [f64; 2],
     /// The template's version, 0 where it doesn't say.
     version: f64,
-    /// Whether it's one of a template's three masters.
+    /// Whether its template has the three masters Xcode interpolates between:
+    /// it then draws every glyph as it does those it interpolates.
     master: bool,
+    /// How many times as large its usual margins are.
+    enlarged: f64,
     /// Whether Xcode only draws it, from the masters (`between`).
     derived: bool,
 }
@@ -73,6 +78,7 @@ fn sizes(platform: &str) -> Option<Sizes> {
 /// target probed (iOS 13 to 18, macOS 14).
 const DEPLOYMENT: u16 = 5;
 const WEIGHT_REGULAR: u16 = 4;
+const SIZE_SMALL: u16 = 1;
 const SIZE_MEDIUM: u16 = 2;
 const SIZE_LARGE: u16 = 3;
 
@@ -135,7 +141,8 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         // glyphs).
         let is_drawn = |g: &Glyph| g.weight == WEIGHT_REGULAR && (g.size == SIZE_MEDIUM || g.size == SIZE_LARGE && platform == "macosx");
         // (Regular-S's metrics list the sizes of what is drawn from it.)
-        let sized = |g: &Glyph| if g.master { g.weight == WEIGHT_REGULAR } else { is_drawn(g) };
+        let between = glyphs.iter().any(|g| g.derived && is_drawn(g));
+        let sized = |g: &Glyph| is_drawn(g) || between && (g.weight, g.size) == (WEIGHT_REGULAR, SIZE_SMALL);
         for glyph in glyphs.iter().filter(|g| !g.derived) {
             let mut attrs = glyph_attrs(PART_GLYPH, glyph.weight, glyph.size);
             attrs.push((car::ATTR_SCALE, 1));
@@ -153,8 +160,8 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 let k = (pt * scale) as f64 / medium;
                 let pixels = |v: f64| (v * k).ceil() as u32;
                 let (w, h) = (pixels(glyph.width), pixels(glyph.height));
-                let (mut image, mut exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h), !glyph.derived).map_err(|e| format!("{}: {e}", path.display()))?;
-                if glyph.width.min(glyph.height) < THINNEST && !glyph.derived {
+                let (mut image, mut exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h), !glyph.master).map_err(|e| format!("{}: {e}", path.display()))?;
+                if glyph.width.min(glyph.height) < THINNEST && !glyph.master {
                     image.data.fill(0);
                     exact = true;
                 }
@@ -213,7 +220,8 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, em: f64,
     }
     let usual = medium * 35.0 / 512.0;
     let [left, right] = glyph.margins.map_or([usual; 2], |m| m.map(|v| v * s));
-    for v in [glyph.depth, glyph.cap_height * s, glyph.version, left, usual, right, usual] {
+    let enlarged = usual * glyph.enlarged;
+    for v in [glyph.depth, glyph.cap_height * s, glyph.version, left, enlarged, right, enlarged] {
         m.extend_from_slice(&(v as f32).to_le_bytes());
     }
     m.extend_from_slice(&(points.len() as u32).to_le_bytes());
@@ -279,7 +287,7 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         glyphs.push(glyph);
     }
     let masters = ["Ultralight-S", "Regular-S", "Black-S"];
-    if version >= 3.0 && ids.len() == 3 && masters.iter().all(|id| ids.contains(id)) {
+    if version >= 3.0 && masters.iter().all(|id| ids.contains(id)) {
         let of = |id: &str| symbols.children().find(|n| n.attribute("id") == Some(id)).expect("checked");
         let outlines = masters.map(|id| outlines(of(id)));
         let [Some(ultralight), Some(regular), Some(black)] = outlines else {
@@ -289,26 +297,37 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         if !alike(&ultralight, &regular) || !alike(&black, &regular) {
             return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs whose outlines don't correspond is not supported by this actool".into());
         }
-        let boxes: Vec<(&str, [f64; 2])> = ids.iter().copied().zip(glyphs.iter().map(|g: &Glyph| g.across)).collect();
-        for (glyph, id) in glyphs.iter_mut().zip(&ids) {
-            if !["left", "right"].iter().all(|side| guides.document().descendants().any(|n| n.attribute("id") == Some(&format!("{side}-margin-{id}")))) {
-                return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs without margin guides for each is not supported by this actool".into());
-            }
-            glyph.margins = margins(guides, id, version, &boxes)?;
-            glyph.master = true;
+        // The guides probed: each master's own, with every other glyph's own or
+        // none of theirs, or Regular-M's alone.
+        let guided = |id: &str| ["left", "right"].iter().all(|side| guides.document().descendants().any(|n| n.attribute("id") == Some(&format!("{side}-margin-{id}"))));
+        let guided: Vec<&str> = ids.iter().copied().filter(|id| guided(id)).collect();
+        let own = masters.iter().all(|id| guided.contains(id));
+        if !(own && [3, ids.len()].contains(&guided.len()) || guided == ["Regular-M"]) {
+            return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs without margin guides for each is not supported by this actool".into());
         }
-        for (size, k, share) in [(SIZE_MEDIUM, 1.276, 0.15579937 / 0.8556), (SIZE_LARGE, 1.647, 0.42526 / 1.15)] {
-            let drawn = between(&regular, &ultralight, k, share);
+        let boxes: Vec<(&str, [f64; 2])> = ids.iter().copied().zip(glyphs.iter().map(|g: &Glyph| g.across)).collect();
+        let of_masters = if own { masters.iter().map(|id| margins(guides, id, version, &boxes)).collect::<Result<Vec<_>, _>>()? } else { Vec::new() };
+        for (glyph, id) in glyphs.iter_mut().zip(&ids) {
+            glyph.master = true;
+            glyph.drawn = std::mem::take(&mut glyph.drawn_as_one);
+            glyph.margins = if own && !guided.contains(id) {
+                let shares = shares(glyph.weight, glyph.size);
+                glyph.enlarged = SIZES_BESIDE[glyph.size as usize - 1].0;
+                let at = |side: usize| shares.iter().zip(&of_masters).map(|(s, m)| s * m.expect("its own guides")[side]).sum();
+                Some([at(0), at(1)])
+            } else {
+                margins(guides, id, version, &boxes)?
+            };
+        }
+        for size in [SIZE_MEDIUM, SIZE_LARGE].into_iter().filter(|s| !ids.contains(&["", "Regular-M", "Regular-L"][*s as usize - 1])) {
+            let drawn = between(&regular, &ultralight, shares(WEIGHT_REGULAR, size));
             let doc = roxmltree::Document::parse(&drawn).map_err(|e| format!("not an SVG: {e}"))?;
-            glyphs.push(Glyph { derived: true, ..glyph(doc.root_element(), WEIGHT_REGULAR, size, 0.0, 0.0, scale)? });
+            glyphs.push(Glyph { derived: true, master: true, ..glyph(doc.root_element(), WEIGHT_REGULAR, size, 0.0, 0.0, scale)? });
         }
         return Ok((glyphs, em));
     }
     if !glyphs.iter().any(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM) {
         return Err("an SF Symbols template without a Regular-M glyph, which Xcode requires, is not supported by this actool".into());
-    }
-    if version >= 3.0 && ["Ultralight-S", "Regular-S", "Black-S"].iter().all(|id| ids.contains(id)) {
-        return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs, between which Xcode interpolates others, is not supported by this actool".into());
     }
     let boxes: Vec<(&str, [f64; 2])> = ids.iter().copied().zip(glyphs.iter().map(|g: &Glyph| g.across)).collect();
     for (glyph, id) in glyphs.iter_mut().zip(&ids) {
@@ -364,16 +383,45 @@ fn outlines(group: roxmltree::Node) -> Option<Vec<Outline>> {
         .collect()
 }
 
-/// The glyph Xcode draws of a template's masters: each point Regular-S's and
-/// Ultralight-S's `share` of the way to it, `k` times as large (Black-S has no
-/// part in Regular-M and Regular-L), and all its paths filled as one, by the
+/// For each size, how many times as large as the masters its glyphs are, and the
+/// shares of Ultralight-S and Regular-S in its Ultralight, Regular and Black
+/// (Black-S has what is left). They are from the margins Xcode interpolates for
+/// a glyph beside the masters: those of 1e8 units that all but cancel give
+/// them to 12 digits, which are those of fractions over 23, 31 and small factors
+/// for Regular. Black-L isn't where Medium-L to Heavy-L point to (`BLACK_L`).
+const SIZES_BESIDE: [(f64, [[f64; 2]; 3]); 3] = [
+    (1.0, [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]]),
+    (1.276, [[1.3627863415306, -0.0867863415306], [1.276 * (0.15579937 / 0.8556), 1.276 * (1.0 - 0.15579937 / 0.8556)], [-0.0062334424186, 0.1129001090852]]),
+    (1.647, [[1.8699158466196, -0.2229158466196], [1.647 * (0.42526 / 1.15), 1.647 * (1.0 - 0.42526 / 1.15)], [-0.0263460336781, 0.4771793619781]]),
+];
+
+/// The shares of Ultralight-S and Regular-S in Black-L.
+const BLACK_L: [f64; 2] = [0.0263460336781, 0.4244872946219];
+
+/// How far each weight is from Regular to Ultralight or to Black.
+const WEIGHTS_BESIDE: [f64; 9] = [1.0, 24.0 / 31.0, 1.0 / 3.0, 0.0, 0.18, 0.318, 0.5, 0.764, 1.0];
+
+/// Heavy-S's instead.
+const HEAVY_S: f64 = 1.0 - 0.22422 / 0.95;
+
+/// The shares of Ultralight-S, Regular-S and Black-S in the glyph of a weight and
+/// size that Xcode interpolates from them.
+fn shares(weight: u16, size: u16) -> [f64; 3] {
+    let (k, [ultralight, regular, black]) = SIZES_BESIDE[size as usize - 1];
+    let far = if (weight, size) == (8, SIZE_SMALL) { HEAVY_S } else { WEIGHTS_BESIDE[weight as usize - 1] };
+    let to = if weight < WEIGHT_REGULAR { ultralight } else { black };
+    let [u, r] = if (weight, size) == (9, SIZE_LARGE) { BLACK_L } else { [0, 1].map(|i| regular[i] + far * (to[i] - regular[i])) };
+    [u, r, k - u - r]
+}
+
+/// The glyph Xcode draws of a template's masters by their `shares` (Black-S has
+/// none in Regular-M and Regular-L), all its paths filled as one, by the
 /// nonzero rule whatever theirs is. It isn't
-/// cut at its box, as a glyph of the template is (250 random templates of one
-/// to three paths). The shares are from the margins Xcode
-/// interpolates for a glyph beside the masters: those of 1e8 units that all but
-/// cancel give them to 12 digits, which are those of fractions over 23, 31 and
-/// small factors.
-fn between(regular: &[Outline], ultralight: &[Outline], k: f64, share: f64) -> String {
+/// cut at its box, as a glyph of another template is (250 random templates of one
+/// to three paths), and neither is a glyph beside the masters, which is drawn in the same way (240 more).
+fn between(regular: &[Outline], ultralight: &[Outline], shares: [f64; 3]) -> String {
+    let k = shares[0] + shares[1];
+    let share = shares[0] / k;
     let paths: String = regular
         .iter()
         .zip(ultralight)
@@ -541,9 +589,12 @@ fn glyph(group: roxmltree::Node, weight: u16, size: u16, baseline: f64, cap_heig
         format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg version=\"1.1\" viewBox=\"0 0 {w} {h}\"><g id=\"s\" transform=\"matrix({s} 0 0 {s} {x} {y})\">{paths}</g></svg>\n")
     };
     let (svg, drawn) = (write(g, &drawing.written), write(|v| v.to_string(), &drawing.own));
+    // (A path that starts with a relative move starts from the origin.)
+    let as_one: String = drawing.paths.iter().map(|d| if d.trim_start().starts_with('m') { format!("M0 0{d}") } else { d.clone() }).collect::<Vec<_>>().join(" ");
+    let drawn_as_one = write(|v| v.to_string(), &format!("<path d=\"{as_one}\"/>"));
     let tied = [width, height, left, top].into_iter().any(tied);
     let rectangles = drawing.paths.iter().any(|d| rectangles(d));
-    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height, margins: None, across: [min_x, max_x], version: 0.0, master: false, derived: false })
+    Ok(Glyph { weight, size, svg, drawn, drawn_as_one, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height, margins: None, across: [min_x, max_x], version: 0.0, master: false, enlarged: 1.0, derived: false })
 }
 
 /// What a glyph's group holds, as Xcode writes it, and with the template's own
@@ -834,7 +885,14 @@ mod tests {
             assert_eq!(stored(&text, &m), Ok((0.0, Some([0.5, 0.5]))), "{text}");
         }
         let masters = ["Regular-M", "Ultralight-S", "Regular-S", "Black-S"];
-        assert!(glyphs(&template(&says("3.0"), &m, &masters), 17.0).is_err());
+        let sizes = |ids: &[&str], guides: &str| glyphs(&template(&says("3.0"), guides, ids), 17.0).map(|(g, _)| g.iter().filter(|g| !g.derived).map(|g| g.enlarged).collect::<Vec<_>>());
+        assert_eq!(sizes(&masters, &m), Ok(vec![1.0; 4]));
+        let own: String = masters[1..].iter().map(|id| pair(&format!("-{id}"))).collect();
+        assert_eq!(sizes(&masters, &own), Ok(vec![1.276, 1.0, 1.0, 1.0]));
+        assert!(sizes(&masters, &pair("-Regular-S")).is_err());
+        for (weight, size, expected) in [(2, 1, [0.7741936, 0.2258065, 0.0]), (8, 2, [0.0500726, 0.3325567, 0.8933707]), (3, 3, [1.0293361, 0.6176639, 0.0]), (6, 3, [0.4069915, 0.8596275, 0.3803810]), (9, 3, [0.0263460, 0.4244873, 1.1961666]), (8, 1, [0.0, 0.2360210, 0.7639790])] {
+            assert!(super::shares(weight, size).iter().zip(expected).all(|(a, b)| (a - b).abs() < 2e-7), "{weight} {size}");
+        }
         assert!(glyphs(&template("", &m, &masters), 17.0).is_ok());
         assert!(glyphs(&template(&says("3.0"), &m, &masters[..3]), 17.0).is_ok());
     }
