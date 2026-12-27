@@ -307,7 +307,7 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
     if !glyphs.iter().any(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM) {
         return Err("an SF Symbols template without a Regular-M glyph, which Xcode requires, is not supported by this actool".into());
     }
-    if version > 0.0 && ["Ultralight-S", "Regular-S", "Black-S"].iter().all(|id| ids.contains(id)) {
+    if version >= 3.0 && ["Ultralight-S", "Regular-S", "Black-S"].iter().all(|id| ids.contains(id)) {
         return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs, between which Xcode interpolates others, is not supported by this actool".into());
     }
     let boxes: Vec<(&str, [f64; 2])> = ids.iter().copied().zip(glyphs.iter().map(|g: &Glyph| g.across)).collect();
