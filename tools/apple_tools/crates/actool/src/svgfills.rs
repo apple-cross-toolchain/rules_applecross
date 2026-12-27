@@ -354,7 +354,8 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             }
         })
     };
-    let stroke = match &paint.stroke {
+    let stroke = 'stroke: {
+    match &paint.stroke {
         Some(source) if paint.width > 0.0 => {
             // A similarity, so the stroke keeps one width, over a pixel.
             let [a, b, c, d, ..] = ctm;
@@ -362,17 +363,26 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 return None;
             }
             let width = paint.width * a.hypot(b) * scale;
-            if width <= 1.0 {
-                return None;
-            }
             // Where the last bit matters, it's known without a transform only.
             let plain = ctm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            // One at most a pixel wide isn't outlined (crate::cgthin), and
+            // known in one colour without a clip only.
+            let thin = width <= 1.0;
+            if thin && (paint.through.is_some() || !matches!(source, Source::Colour(..))) {
+                return None;
+            }
             // Outlined as the SVG is, y down, which isn't the outline's mirror
             // image drawn y up.
             // One the transform mirrors is outlined before that: the
             // outline's order decides a level where edges meet (3 of 48
             // mirrored strokes).
             let across = if a * d - b * c < 0.0 { -1.0 } else { 1.0 };
+            if thin {
+                out.1 &= !rounded;
+                let mut fill = painted(source, path.clone(), false, paint.stroke_opacity, None, true)?;
+                fill.stroke = Some(crate::pdf::Stroke { width, style: paint.style, mirrored: false, plain, thin: None, turned: b != 0.0 });
+                break 'stroke Some(fill);
+            }
             let (outline, sure) = crate::cgstroke::stroke(&mirrored(&path, across), width, &paint.style, plain);
             out.1 &= sure && !rounded;
             // A gradient is clipped to the outline by the shape's own rule.
@@ -380,6 +390,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             Some(painted(source, mirrored(&outline, across), even_odd, paint.stroke_opacity, None, true)?)
         }
         _ => None,
+    }
     };
     // A line has no inside.
     let mut fills = Vec::new();

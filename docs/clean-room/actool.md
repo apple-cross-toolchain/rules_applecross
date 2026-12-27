@@ -1686,8 +1686,8 @@ the scan converter's:
   another clip around it, and a mask ("Clip paths in SVGs" below);
 - in PDFs, what goes through more than one clip that isn't a rectangle, or
   through a rectangle after another whose edge shows in it ("Clips" below);
-- strokes a pixel wide or less, strokes of one line closed onto itself (`m l
-  h`), strokes along curves outside the domain below,
+- strokes at most a pixel wide of the kinds "Thin strokes" below leaves out, wider
+  strokes of one line closed onto itself (`m l h`), strokes along curves outside the domain below,
   and in PDFs strokes under a transform that skews or stretches, or adjusted
   (`SA`);
 - any other outline of upright and level sides that near pixels' edges, by the
@@ -2255,6 +2255,90 @@ CoreGraphics' own stroke in every case accepted.
 Compared with Xcode's output, all 1,867 random stroked SVGs that strict mode
 accepts (arcs, quadratics and cubics, with every cap and join, some of them
 transformed) have its bytes.
+
+#### Thin strokes
+
+A stroke at most a pixel wide isn't the fill of an outline: CoreGraphics draws
+each line of it on its own, a pixel wide, and multiplies the levels by the width.
+What follows was measured on 2026-12-27 in macOS 27 in a container: own lines and
+paths drawn by `CGContextStrokePath` and the other public calls into bitmaps of 40
+by 40 pixels, whose levels were compared with a model of ours in whole numbers.
+Only what went in and the pixels that came out were used.
+
+- **Rounding:** every number is rounded by adding a half and cutting towards
+  zero (-5.3 is -4). Places are in 1/4096 of a pixel, taken from single precision.
+  The step from row to row is the line's slope times 4096, the slope the
+  difference across times the single-precision inverse of the one along.
+  (700 lines from pixel corners, then 2,100 from anywhere.)
+- **A line** goes along its longer axis, in rows of pixels where it's steep, and
+  where it's flat in columns likewise, from its lower end. Half its width across a
+  row is 2048 · √(1 + slope²). Each side's places at the row's foot and top are cut
+  to 1/256 of a pixel; the pixel a side starts in is covered by the triangle it cuts
+  off, or by the mean of its two ends where it stays in it. The pixels between
+  have what is left of the width. Where the first row's line touches four pixels
+  the third has the second's level, times the row's part again.
+- **The ends:** the first and the last row's levels are times the part of the
+  row the line covers, each product cut. Caps aren't drawn, nor are joins.
+- **The width** is taken in 1/65536 of a pixel, cut, and each level times that is cut.
+- **A lone line along the pixels** is a filled rectangle, longer by half the
+  width at each end for round and square caps. Its start is cut to 1/256 of a
+  pixel, its end goes up to 1/8192, and one is taken off (12,400 lines).
+- **A lone line without a length**, a dot, is the same rectangle with a round or a
+  square cap, as wide as high. With a butt cap it isn't painted, nor is one that is
+  closed, written twice or beside another in the same path (3,000 dots).
+- **Several lines** go into one bitmap in the path's order. In the row a line
+  starts or ends in its level is added to what is there; in others the pixel
+  gets the larger of the two and a quarter of the smaller, rounded.
+- **A turn:** where a line is steep and the one before it flat, or the other way
+  round, and both go to the same side and both up or both down, the second starts
+  half a pixel earlier along itself. A closed path that comes back to its first
+  line so has that half pixel drawn last, with the width across of a level line. A
+  line without a length in between undoes this; a path that closes where it
+  already is has no such line. (4,164 paths of lines, 2,848 with missing
+  handles, ellipses and repeated points.)
+- **Curves** are halved as a fill's are, and their lines drawn so.
+- **The box:** nothing is painted beyond the pixels that the box of the
+  points, half the width larger, touches.
+- **In a PDF** a rectangle (`re`) is drawn round from the corner it is written
+  from, also where its width or height is below zero. As a fill's it goes from the
+  lowest corner, which gave other pixels at the corners of 21 images of our own.
+
+Refused, as it isn't known:
+
+- a thin stroke through a clip or a mask, or with a gradient;
+- one that leaves the canvas (CoreGraphics cuts it there first; 86 of 300 differ);
+- one under a transform that turns, if a pixel hangs on a last bit of its places,
+  or if its width is a whole number of 1/65536;
+- a line whose half width across is within 2/10,000 of a half, where that decides
+  a pixel. Of 1,600 paths made to have such a line 52 were a level off, and
+  none of the ways to find that number that were tried gives them all;
+- a lone line along the pixels with its end from 1/256 to 1/128 short of a pixel's
+  edge, which is drawn as if it were on it or not (105 of 296);
+- a box with a side on a pixel's edge but for a rounding, if pixels beyond it
+  would be painted;
+- a closed path that turns back into a first line shorter than 0.35 pixels (2 of 4);
+- a width from 1 to 1.0001.
+
+Strict mode warns that a curve may differ by a level where one hangs on the last
+bit of the curve's places. Of 5,000 own paths, most with curves, under
+transforms that scale by 1.1 to 3.3, 6 had a level off, and it warns of all of
+them, and of 1,421 that were right.
+
+Whole images of our own, SVG and PDF, against Xcode's actool in the container, each
+set drawn after the rules were pushed and compared once:
+
+| Set (seed) | Same | Same, with a warning | Different | Refused |
+| --- | --- | --- | --- | --- |
+| 1,200 images (586841958) | 787 | 133 | 3, none with a warning | 277 |
+| 1,200 images (2299543232), after the rule for dots | 811 | 102 | 0 | 287 |
+
+The three were all a lone dot with a cap, which wasn't painted then. The rule for
+it came from the 3,000 dots above, and shapes without a length, a width or a turn
+were added to the generator before the second seed was drawn.
+
+`crates/actool/data/thin_strokes.txt` holds 68 of the paths with CoreGraphics'
+levels, and `tests/actool_vector/cases/thin-strokes` eight images with what Xcode's
+actool makes of them, in the container; not yet confirmed on a Mac.
 
 #### Storage
 
