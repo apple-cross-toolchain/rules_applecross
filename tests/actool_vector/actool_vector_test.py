@@ -30,6 +30,7 @@ DOUBTFUL = {
     "a rectangle's foot": (29, "nonzero", "M6.5118 29h9.48v-8.89h-9.48v8.89zm3.85 3v2h4.11v-2h-4.11z", "a rectangle on its lower edge"),
     "edges on each other": (16, "evenodd", "M12 2L13 15L13 3L5 5L15 4L11 6L13 9z", "outline runs along itself"),
     "a cut": (16, "nonzero", "M8 10L4 5L2 9L10 14L7 2L14 4zM12 7L3 9L4 8L5 12L7 1L2 11L13 12zM13 13L1 6L3 7L3 15z", "cross or touch at one place"),
+    "a near-level edge": (40, "nonzero", "M6.14502 38.47803L39.3359 38.6311L35.5591 38.48511z", "an edge that is almost level"),
 }
 PLAIN = (16, "nonzero", "M2 2L14 3L8 13z", None)
 

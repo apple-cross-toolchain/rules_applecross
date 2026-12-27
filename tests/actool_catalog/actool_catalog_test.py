@@ -4,7 +4,8 @@ output (expected/, from update_expected.py): every file the same, up to
 what Xcode itself varies (tools/xcode_equivalence.py), and refused where
 Xcode reports errors (expected/<case>/<platform>/refused.txt). A case with a
 relax.txt is refused without the variables it names, and compiled as Xcode
-does with them.
+does with them; if expected/ has an unmeasured.txt instead of Xcode's output,
+that it compiles with them is all there is to check.
 
     python3 tests/actool_catalog/actool_catalog_test.py PATH/TO/actool
 """
@@ -38,7 +39,8 @@ def main(argv):
                         continue
                     with tempfile.TemporaryDirectory() as relaxed_out:
                         status, log = compile_catalog(tool, catalog, icon, platform, relaxed_out, relax)
-                        different = differences(expected, relaxed_out) if status == 0 else []
+                        measured = not os.path.exists(os.path.join(expected, "unmeasured.txt"))
+                        different = differences(expected, relaxed_out) if status == 0 and measured else []
                     if status:
                         failures.append("%s %s: refused with %s:\n%s" % (case, platform, " ".join(relax), log))
                     elif different:

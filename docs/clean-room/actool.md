@@ -586,6 +586,9 @@ for Xcode's aren't established, rather than refusing the catalog:
   for a bitmap this actool draws from a vector image.
 - **Bitmap keys:** bitmap keys in CoreFoundation's order for an identifier
   count whose table growth isn't pinned.
+- **An iOS icon set's only small icon** at a scale and idiom image sets have
+  small images at too: stored on its own. Whether Xcode packs it with them, as
+  on watchOS, isn't measured. Up to ported tools 0.0.176 this was silent.
 
 The images and their pixels are the same; only how they're packed or
 encoded may differ from Xcode's. Of 300 probe catalogs of equal images,
@@ -1759,6 +1762,16 @@ How they are drawn:
   Where a pixel hangs on the uncertain part, or on two edges within 2/4096 of a
   pixel of each other, strict mode prints a warning and goes on: of 640 such
   drawings from real SVGs one was a level off.
+- **Near-level edges** (`level_edges_in_doubt`): one that rises less than 1/4096
+  of its width is drawn upright, at its middle. Of 240,000 random thin polygons
+  drawn with CoreGraphics' public API 139 are off, by a level or two in a pixel
+  or two, and all 139 have such an edge; the 233,338 without one are all right.
+  Which way CoreGraphics takes a pixel there isn't known, so strict mode warns
+  where one hangs on it: on 1/4096 of its area where the edge stands or another
+  passes its ends, or on another edge's column crossings that drifted below a cut.
+  With the warnings above that is 136 of the 139, and 2,173 of the other 6,523
+  such polygons. 3 of the 240,000 stay a level off without a warning. A symbol's
+  own bitmap isn't checked for this.
 - **Shapes the canvas cuts to a rectangle** are drawn by CoreGraphics' rectangle
   path, as a rectangle of its own is: always where they go past the top or
   bottom, and past the left or right unless the outline crosses the top's or
@@ -2512,8 +2525,9 @@ each chosen after the rules before it were pushed, and compared once:
 
 The first two silent differences were rules, corrected since: a PNG in the
 place of an auto-scaled PDF's bitmap, and what a resizable image's greyness is
-taken from. The third is open: a universal PDF's drawing, of a thin polygon
-whose edges nearly meet. It isn't particular to watchOS. The ones with a
+taken from. The third was a universal PDF's drawing, of a thin
+polygon with a near-level edge ("Near-level edges" above): strict mode warns of
+it now, and of no other in these sets. The rule behind it is open. The ones with a
 warning that differ are Xcode's own choice above, but for one that also had the
 second's greyness: with the other choice, made set by set, this actool now
 writes Xcode's output for every one of them.
