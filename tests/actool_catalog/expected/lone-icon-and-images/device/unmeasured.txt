@@ -1,1 +1,0 @@
-Where Xcode stores the icon set's only small icon at 2x, beside iPhone image sets' small images at 2x, isn't measured yet.

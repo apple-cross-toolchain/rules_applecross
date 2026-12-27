@@ -119,11 +119,13 @@ pub fn compile_all(
                     (i.scale, i.appearance, i.device, i.deployment) == (scale, appearance, device, deployment) && o == opaque && g == gray && (gamut == 0 || i.extended.is_some())
                 })
                 .collect();
-            // Equal areas by identifier (12 probes of equal-area shapes).
+            // Equal areas by identifier (12 probes of equal-area shapes), an
+            // app icon's after the image sets' (26 probes, iOS and watchOS,
+            // its identifier below theirs).
             // A symbol's equal areas, the smaller size first (two ties of a
             // probe).
             let size = |i: &SetImage| i.attrs.as_ref().and_then(|a| a.iter().find(|x| x.0 == car::ATTR_DIMENSION2)).map_or(0, |x| x.1);
-            group.sort_by_key(|i| (std::cmp::Reverse(i.image.width * i.image.height), i.identifier, size(i)));
+            group.sort_by_key(|i| (std::cmp::Reverse(i.image.width * i.image.height), i.attrs.is_some() && i.deployment == 0, i.identifier, size(i)));
             let cap = crate::stack::PACKING_AREA * scale as usize;
             let (standalone, packable): (Vec<&SetImage>, Vec<&SetImage>) = group.into_iter().partition(|i| i.image.width * i.image.height > cap);
             if gamut == 0 && !packable.is_empty() && deployment == 0 {

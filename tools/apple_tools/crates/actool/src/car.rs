@@ -619,7 +619,7 @@ impl MlecVersions {
 
 pub fn icon_image_csi(name: &str, width: u32, height: u32, scale: u32, bgra: &[u8], versions: MlecVersions) -> Vec<u8> {
     let t = icon_image_tlvs(width, height, stride(width as usize));
-    let payload = lzfse_bitmap(&padded(bgra, width as usize, height as usize), stride(width as usize), height as usize, versions);
+    let payload = icon_bitmap::<4>(&padded(bgra, width as usize, height as usize), stride(width as usize), width as usize, height as usize, versions);
     csi(&CsiHeader { flags: 0, width, height, scale: scale * 100, pixel_format: b"BGRA", color_space: 1, layout: LAYOUT_ICON_IMAGE, name }, &t, &payload)
 }
 
@@ -664,27 +664,42 @@ fn half_rows(halves: &[u16], width: usize, height: usize, row: usize) -> Vec<u8>
     out
 }
 
-/// An iOS icon under 40 pixels wide, its bitmap run-length coded.
-pub fn icon_image_rle_csi(name: &str, width: u32, height: u32, scale: u32, bgra: &[u8], opaque: bool) -> Vec<u8> {
-    let t = icon_image_tlvs(width, height, stride(width as usize));
-    let payload = rle_bitmap(bgra, width as usize, height as usize, opaque);
-    csi(&CsiHeader { flags: 0, width, height, scale: scale * 100, pixel_format: b"BGRA", color_space: 1, layout: LAYOUT_ICON_IMAGE, name }, &t, &payload)
+/// An icon's or an icon atlas's bitmap: LZFSE as [`lzfse_bitmap`], but under
+/// 4 KiB run-length coded, or, where that is no shorter, its rows as they
+/// are (method 0). 78 catalogs of icons of 20 to 120 pixels, colour and grey,
+/// opaque and not, stored on their own or as an atlas's only one: 3,840
+/// bytes (a grey icon of 40 pixels) are run-length coded and 4,096 (a colour
+/// one of 29 in an atlas of 32) are LZFSE; a grey icon whose coding is as
+/// long as its rows is stored as it is, one 2 bytes shorter coded.
+fn icon_bitmap<const BPP: usize>(rows: &[u8], stride: usize, width: usize, height: usize, versions: MlecVersions) -> Vec<u8> {
+    if stride * height >= 4096 {
+        return if BPP == 2 { lzfse_gray_bitmap(rows, stride, height, versions) } else { lzfse_bitmap(rows, stride, height, versions) };
+    }
+    let coded = rle_bitmap::<BPP>(rows, stride, width, height, versions.single);
+    if coded.len() - 16 < stride * height {
+        return coded;
+    }
+    let mut out = b"MLEC".to_vec();
+    for v in [versions.single, 0, (stride * height) as u32] {
+        le32(&mut out, v);
+    }
+    out.extend_from_slice(&rows[..stride * height]);
+    out
 }
 
-/// MLEC method 1 (version 2 opaque, 0 not): after the length, the pixel
-/// format (4, BGRA), width, height and each row's offset (from the format),
+/// MLEC method 1: after the length, the pixel
+/// format (4, BGRA; 3, GA8), width, height and each row's offset (from the format),
 /// then each row's runs: a count with the top bit set and one pixel, or a
 /// count of literal pixels. A row equal to the one above shares its runs.
 /// A run is taken where it spans more bytes than its pixel and two counts
-/// (4 pixels and up); shorter ones are literal.
-pub fn rle_bitmap(bgra: &[u8], width: usize, height: usize, opaque: bool) -> Vec<u8> {
-    const BPP: usize = 4;
+/// (4 pixels and up, 6 grey ones); shorter ones are literal.
+fn rle_bitmap<const BPP: usize>(rows: &[u8], stride: usize, width: usize, height: usize, version: u32) -> Vec<u8> {
     let header = 12 + 4 * height;
     let mut offsets = Vec::with_capacity(height);
     let mut data = Vec::new();
     let mut previous: Option<(&[u8], u32)> = None;
     for y in 0..height {
-        let row = &bgra[y * width * BPP..(y + 1) * width * BPP];
+        let row = &rows[y * stride..y * stride + width * BPP];
         if let Some((above, offset)) = previous {
             if above == row {
                 offsets.push(offset);
@@ -718,7 +733,7 @@ pub fn rle_bitmap(bgra: &[u8], width: usize, height: usize, opaque: bool) -> Vec
         flush(&mut data, &mut literal);
     }
     let mut body = Vec::new();
-    for v in [4u32, width as u32, height as u32] {
+    for v in [if BPP == 2 { 3 } else { 4 }, width as u32, height as u32] {
         le32(&mut body, v);
     }
     for o in offsets {
@@ -726,7 +741,7 @@ pub fn rle_bitmap(bgra: &[u8], width: usize, height: usize, opaque: bool) -> Vec
     }
     body.extend_from_slice(&data);
     let mut out = b"MLEC".to_vec();
-    for v in [if opaque { 2 } else { 0 }, 1, body.len() as u32] {
+    for v in [version, 1, body.len() as u32] {
         le32(&mut out, v);
     }
     out.extend_from_slice(&body);
@@ -743,7 +758,7 @@ pub fn icon_image_gray_csi(name: &str, width: u32, height: u32, scale: u32, ga: 
         rows[y * row..y * row + w * 2].copy_from_slice(&ga[y * w * 2..(y + 1) * w * 2]);
     }
     let t = icon_image_tlvs(width, height, row);
-    let payload = lzfse_gray_bitmap(&rows, row, h, versions);
+    let payload = icon_bitmap::<2>(&rows, row, w, h, versions);
     let (pixel_format, color_space) = Pixels::Gray.format();
     csi(&CsiHeader { flags: 0, width, height, scale: scale * 100, pixel_format, color_space, layout: LAYOUT_ICON_IMAGE, name }, &t, &payload)
 }
@@ -804,7 +819,7 @@ pub fn packed_csi(name: &str, width: u32, height: u32, scale: u32, bgra: &[u8], 
     tlv(&mut t, 0x3ee, &1u32.to_le_bytes());
     let s = stride(width as usize);
     tlv(&mut t, 0x3ef, &(s as u32).to_le_bytes());
-    let payload = lzfse_bitmap(bgra, s, height as usize, versions);
+    let payload = icon_bitmap::<4>(bgra, s, width as usize, height as usize, versions);
     csi(&CsiHeader { flags: 0, width, height, scale: scale * 100, pixel_format: b"BGRA", color_space: 1, layout: LAYOUT_PACKED_IMAGE, name }, &t, &payload)
 }
 
@@ -820,7 +835,7 @@ pub fn packed_gray_csi(name: &str, width: u32, height: u32, scale: u32, ga: &[u8
     composition(&mut t);
     tlv(&mut t, 0x3ee, &1u32.to_le_bytes());
     tlv(&mut t, 0x3ef, &(row as u32).to_le_bytes());
-    let payload = lzfse_gray_bitmap(ga, row, height as usize, versions);
+    let payload = icon_bitmap::<2>(ga, row, width as usize, height as usize, versions);
     let (pixel_format, color_space) = Pixels::Gray.format();
     csi(&CsiHeader { flags: 0, width, height, scale: scale * 100, pixel_format, color_space, layout: LAYOUT_PACKED_IMAGE, name }, &t, &payload)
 }
