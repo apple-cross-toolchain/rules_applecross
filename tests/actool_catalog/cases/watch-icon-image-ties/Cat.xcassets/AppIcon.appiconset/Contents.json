@@ -5,19 +5,15 @@
  },
  "images": [
   {
-   "idiom": "iphone",
-   "size": "20x20",
+   "idiom": "watch",
+   "size": "24x24",
    "scale": "2x",
+   "role": "notificationCenter",
+   "subtype": "38mm",
    "filename": "i0.png"
   },
   {
-   "idiom": "iphone",
-   "size": "60x60",
-   "scale": "3x",
-   "filename": "i1.png"
-  },
-  {
-   "idiom": "ios-marketing",
+   "idiom": "watch-marketing",
    "size": "1024x1024",
    "scale": "1x",
    "filename": "i2.png"

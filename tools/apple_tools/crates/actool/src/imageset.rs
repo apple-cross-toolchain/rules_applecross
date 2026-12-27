@@ -120,8 +120,8 @@ pub fn compile_all(
                 })
                 .collect();
             // Equal areas by identifier (12 probes of equal-area shapes), an
-            // app icon's after the image sets' (12 probes, icons whose
-            // identifier is below and above theirs).
+            // app icon's after the image sets' (26 probes, iOS and watchOS,
+            // its identifier below theirs).
             // A symbol's equal areas, the smaller size first (two ties of a
             // probe).
             let size = |i: &SetImage| i.attrs.as_ref().and_then(|a| a.iter().find(|x| x.0 == car::ATTR_DIMENSION2)).map_or(0, |x| x.1);

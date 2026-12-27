@@ -446,8 +446,8 @@ of their own kind the same way, an icon alone at its scale and idiom too:
 with images of its kind it is packed, even with a single one, and beside
 images of other kinds only it stays on its own. Of images and icons of
 equal area the icons are packed last, whatever their identifiers, on
-watchOS too; up to ported tools 0.0.176 they were taken by identifier,
-without a warning. Universal image sets are indexed apart (seven probes).
+watchOS too (`icon-image-ties`, `watch-icon-image-ties`); ported tools 0.0.27
+to 0.0.176 took them by identifier, without a warning. Universal image sets are indexed apart (seven probes).
 
 That was measured on 2026-12-27 with Xcode 27.2's actool in the Juicebox
 container (macOS 27.0.1), not yet on a Mac: 209 own catalogs of one or two
@@ -455,7 +455,8 @@ small icons (20, 29 and 40 pt, iPhone and iPad, 1x to 3x; opaque, translucent
 and grey ones of both) without image sets, beside one or two of each kind,
 beside all kinds, and beside images of the icon's area (18 of them watch
 icons). All are byte-identical
-(`lone-icon-and-images`, `lone-icon-ties`). That container has no
+(`lone-icon-and-images`), and so are 400 random ones, seed 839199410, drawn
+after the rules were pushed. That container has no
 `pngcrush`, so Xcode's actool leaves out the icons it would copy into a
 device's bundle; where a catalog has one it was compiled without
 `--compress-pngs`, by both.
@@ -525,9 +526,9 @@ run-length coding, opaque or not (3,840 bytes are, a grey icon of 40 pixels;
 4,096 aren't, a colour one of 29 in an atlas of 32), or with method 0, its
 rows as they are, where the coding is no shorter (a grey icon of 29 pixels;
 own images whose coding is as long, 2 bytes shorter and 2 longer;
-`icon-gray-small`, `icon-gray-small-atlas`). Up to ported tools 0.0.176 grey
-icons of 40 pixels were stored in LZFSE instead, without a warning, and so was
-an atlas of one small icon. Method 1: after `MLEC`, the version (2 opaque, 0
+`icon-gray-small`, `icon-gray-small-atlas`). Ported tools 0.0.27 to 0.0.176 stored
+grey icons of 40 pixels in LZFSE instead, without a warning, and so an atlas
+of one small icon (`icon-atlas-small`). Method 1: after `MLEC`, the version (2 opaque, 0
 not), 1 and the length, the pixel format (4, BGRA; 3 for GA8), width,
 height and each row's offset from the format, then each row's runs, a count
 with the top bit set followed by one premultiplied pixel, or a count
