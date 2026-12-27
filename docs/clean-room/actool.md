@@ -1228,7 +1228,10 @@ when the centre stretches rather than tiles; the metrics have the
 cropped size. A resizable image is packed into an atlas by its cropped
 size as any other, its link carrying the slices and, in its `KLNI`, its
 layout in place of 12 (16 probes, grey and colour, and Chrome's tab strip catalog, with a
-dark appearance). Resizable JPEGs and wide-gamut images, other keys and
+dark appearance). Whether it is opaque and whether it is grey, which say how
+it is stored and which atlas it is packed in, is the whole image's, not that
+of the parts kept: a grey image with a coloured pixel cut out is stored in
+colour (48 probes, iOS and watchOS). Resizable JPEGs and wide-gamut images, other keys and
 caps that don't fit are refused.
 
 ### JPEG images

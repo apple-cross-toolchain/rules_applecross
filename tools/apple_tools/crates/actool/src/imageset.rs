@@ -84,13 +84,13 @@ pub fn compile_all(
     read_sets(sets, phone_and_pad, platform, relax_vector, &identifier, &mut out, &mut images)?;
     // Drawn from a vector glyph (flag 4), as a vector image's bitmaps.
     for s in symbols {
-        images.push(SetImage { scale: s.scale, appearance: 0, idiom: 0, identifier: s.identifier, flags: 4, filename: s.filename, image: s.image, extended: None, slicing: None, deployment: s.deployment, attrs: Some(s.attrs), unlinked: false });
+        images.push(SetImage { scale: s.scale, appearance: 0, idiom: 0, identifier: s.identifier, flags: 4, filename: s.filename, image: s.image, extended: None, slicing: None, whole: None, deployment: s.deployment, attrs: Some(s.attrs), unlinked: false });
     }
     for (identifier, image, extended) in data {
-        images.push(SetImage { scale: 1, appearance: 0, idiom: 0, identifier, flags: 0, filename: String::new(), image, extended, slicing: None, deployment: 0, attrs: None, unlinked: true });
+        images.push(SetImage { scale: 1, appearance: 0, idiom: 0, identifier, flags: 0, filename: String::new(), image, extended, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: true });
     }
     for icon in icons {
-        images.push(SetImage { scale: icon.scale, appearance: 0, idiom: icon.idiom, identifier: icon.identifier, flags: 0, filename: icon.filename, image: icon.image, extended: None, slicing: None, deployment: 0, attrs: Some(icon.attrs), unlinked: false });
+        images.push(SetImage { scale: icon.scale, appearance: 0, idiom: icon.idiom, identifier: icon.identifier, flags: 0, filename: icon.filename, image: icon.image, extended: None, slicing: None, whole: None, deployment: 0, attrs: Some(icon.attrs), unlinked: false });
     }
     // Per scale, appearance and idiom (each with atlases of its own, keyed
     // by them),
@@ -823,6 +823,9 @@ struct SetImage {
     extended: Option<Vec<u16>>,
     /// A resizable image's slicing.
     slicing: Option<car::Slicing>,
+    /// Whether a resizable image is opaque and grey as it was before its
+    /// slices were cut out, which Xcode stores and packs it by (48 probes).
+    whole: Option<(bool, bool)>,
     /// A symbol's bitmaps' deployment attribute (its atlases' key too; 0
     /// for every other image), packed apart from other images.
     deployment: u16,
@@ -857,7 +860,7 @@ pub fn sticker_icon(name: &str, dir: &std::path::Path, id: u16) -> Result<Option
         return Err(format!("{}: a sticker icon with colours outside sRGB, or not 1024x768, is not supported by this actool", path.display()));
     }
     // No template rendering intent (flags 0), unlike an image set's.
-    let image = SetImage { scale: 1, appearance: 0, idiom: car::IDIOM_MARKETING, identifier: id, flags: 0, filename: filename.to_string(), image: img, extended: None, slicing: None, deployment: 0, attrs: None, unlinked: false };
+    let image = SetImage { scale: 1, appearance: 0, idiom: car::IDIOM_MARKETING, identifier: id, flags: 0, filename: filename.to_string(), image: img, extended: None, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: false };
     Ok(Some(Compiled {
         facets: vec![Facet { name: name.to_string(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] }],
         renditions: vec![standalone_rendition(&image).map_err(|e| format!("{}: {e}", path.display()))?],
@@ -970,7 +973,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
         if extended.is_some() {
             return Err(format!("{}: a PNG with colours outside sRGB beside vector images is not supported by this actool", path.display()));
         }
-        images.push(SetImage { scale: *scale, appearance: 0, idiom: 0, identifier: id, flags, filename: name.clone(), image, extended: None, slicing: None, deployment: 0, attrs: None, unlinked: false });
+        images.push(SetImage { scale: *scale, appearance: 0, idiom: 0, identifier: id, flags, filename: name.clone(), image, extended: None, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: false });
     }
     for ((appearance, idiom), files) in groups {
         // The platform's: a file without a scale is its 1x.
@@ -1060,7 +1063,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             // corner (y counting from the bottom).
             let slice = (crate::vector::slice_pixels(size.0, scale as f64), crate::vector::slice_pixels(size.1, scale as f64));
             let slicing = (slice != pixels).then(|| car::Slicing { layout: car::LAYOUT_ICON_IMAGE, slices: vec![[0, pixels.1 - slice.1, slice.0, slice.1]] });
-            images.push(SetImage { scale, appearance, idiom, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended: None, slicing, deployment: 0, attrs: None, unlinked: false });
+            images.push(SetImage { scale, appearance, idiom, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended: None, slicing, whole: None, deployment: 0, attrs: None, unlinked: false });
         }
     }
     Ok(())
@@ -1224,6 +1227,7 @@ fn read_sets(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platfor
             if extended.is_some() && img.is_gray() {
                 return Err(format!("{}: a grey image with colours outside sRGB is not supported by this actool", path.display()));
             }
+            let whole = entry.get("resizing").map(|_| (all_opaque(&img), img.is_gray()));
             let (img, slicing) = match entry.get("resizing") {
                 None => (img, None),
                 Some(_) if extended.is_some() => return Err(format!("{}: a resizable image with colours outside sRGB is not supported by this actool", path.display())),
@@ -1232,7 +1236,7 @@ fn read_sets(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platfor
                     (img, Some(slicing))
                 }
             };
-            images.push(SetImage { scale, appearance, idiom, identifier: id, flags, filename: filename.to_string(), image: img, extended, slicing, deployment: 0, attrs: None, unlinked: false });
+            images.push(SetImage { scale, appearance, idiom, identifier: id, flags, filename: filename.to_string(), image: img, extended, slicing, whole, deployment: 0, attrs: None, unlinked: false });
         }
         if !scales.is_empty() {
             out.facets.push(Facet { name: name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] });
@@ -1272,14 +1276,8 @@ fn standalone16(i: &SetImage) -> Result<Rendition, String> {
     Ok(Rendition { attrs: image_attrs16(i), csi: car::dmp2_pixels_csi(&i.filename, w as u32, h as u32, i.scale, i.flags, car::Pixels::Half, opaque, &data, None) })
 }
 
-/// A `dmp2` payload, flagged opaque by the pixels (not the PNG's alpha).
-fn payload(w: usize, h: usize, bgra: &[u8], what: &str) -> Result<Vec<u8>, String> {
-    let opaque = bgra.chunks_exact(4).all(|p| p[3] == 255);
-    dmp2::encode(w, h, bgra, opaque).map_err(|e| format!("{what}: {e}"))
-}
-
 fn is_gray(i: &SetImage) -> bool {
-    i.image.is_gray()
+    i.whole.map_or_else(|| i.image.is_gray(), |w| w.1)
 }
 
 fn standalone_rendition(i: &SetImage) -> Result<Rendition, String> {
@@ -1291,7 +1289,7 @@ fn standalone_rendition(i: &SetImage) -> Result<Rendition, String> {
         let data = dmp2::encode_gray(w, h, &ga, opaque).map_err(|e| format!("{}: {e}", i.filename))?;
         return Ok(Rendition { attrs: image_attrs(i), csi: car::dmp2_pixels_csi(&i.filename, w as u32, h as u32, i.scale, i.flags, car::Pixels::Gray, opaque, &data, i.slicing.as_ref()) });
     }
-    let data = payload(w, h, &i.image.premultiplied_bgra(), &i.filename)?;
+    let data = dmp2::encode(w, h, &i.image.premultiplied_bgra(), is_opaque(i)).map_err(|e| format!("{}: {e}", i.filename))?;
     Ok(Rendition { attrs: image_attrs(i), csi: car::dmp2_pixels_csi(&i.filename, w as u32, h as u32, i.scale, i.flags, car::Pixels::Bgra, true, &data, i.slicing.as_ref()) })
 }
 
@@ -1335,8 +1333,12 @@ fn drawn(i: &SetImage) -> bool {
 
 /// One atlas of a scale's packable images, as `dmp2`, and a link to it per
 /// image.
+fn all_opaque(image: &image::Rgba) -> bool {
+    image.data.chunks_exact(4).all(|p| p[3] == 255)
+}
+
 fn is_opaque(i: &SetImage) -> bool {
-    i.image.data.chunks_exact(4).all(|p| p[3] == 255)
+    i.whole.map_or_else(|| all_opaque(&i.image), |w| w.0)
 }
 
 #[allow(clippy::too_many_arguments)]
