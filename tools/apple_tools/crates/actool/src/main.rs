@@ -7,6 +7,7 @@ mod bom;
 mod car;
 mod cgraster;
 mod cgstroke;
+mod cgthin;
 mod colorset;
 mod colorsync;
 mod colour;
