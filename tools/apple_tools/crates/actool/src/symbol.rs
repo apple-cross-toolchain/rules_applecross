@@ -129,14 +129,6 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         if glyphs.iter().any(|g| g.turned) && !relax_vector {
             return Err(format!("{}: the size of a glyph with a rotated arc isn't known to its last digit; --config=relax_actool_vector accepts it", path.display()));
         }
-        // (Of 300 random templates 9 differed, a few pixels each, from a cause
-        // not known.)
-        if glyphs.iter().any(|g| g.derived) {
-            if !relax_vector {
-                return Err(format!("{}: an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs, whose Regular-M Xcode interpolates, isn't known to be drawn to the last pixel; --config=relax_actool_vector accepts this actool's drawing", path.display()));
-            }
-            eprintln!("warning: {}: the symbol {name:?} may differ from Xcode's in some pixels of the glyphs interpolated between its masters", path.display());
-        }
         // Each glyph is stored as it is, none interpolated; only Regular-M's
         // lists the platform's point sizes, and only it is drawn, but on macOS
         // Regular-L's, too, where there is one (44 catalogs of ours of one to 27
@@ -305,7 +297,7 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
             glyph.margins = margins(guides, id, version, &boxes)?;
             glyph.master = true;
         }
-        for (size, k, share) in [(SIZE_MEDIUM, 1.276, 0.1820937003273), (SIZE_LARGE, 1.647, 0.3697913043478)] {
+        for (size, k, share) in [(SIZE_MEDIUM, 1.276, 0.15579937 / 0.8556), (SIZE_LARGE, 1.647, 0.42526 / 1.15)] {
             let drawn = between(&regular, &ultralight, k, share);
             let doc = roxmltree::Document::parse(&drawn).map_err(|e| format!("not an SVG: {e}"))?;
             glyphs.push(Glyph { derived: true, ..glyph(doc.root_element(), WEIGHT_REGULAR, size, 0.0, 0.0, scale)? });
@@ -379,7 +371,8 @@ fn outlines(group: roxmltree::Node) -> Option<Vec<Outline>> {
 /// cut at its box, as a glyph of the template is (250 random templates of one
 /// to three paths). The shares are from the margins Xcode
 /// interpolates for a glyph beside the masters: those of 1e8 units that all but
-/// cancel give them to 12 digits.
+/// cancel give them to 12 digits, which are those of fractions over 23, 31 and
+/// small factors.
 fn between(regular: &[Outline], ultralight: &[Outline], k: f64, share: f64) -> String {
     let paths: String = regular
         .iter()

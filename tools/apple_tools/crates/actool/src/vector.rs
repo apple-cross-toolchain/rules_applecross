@@ -182,6 +182,34 @@ fn hangs(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, 
     }
 }
 
+/// Whether a glyph drawn of `fills` as `drawn` is another one where its points
+/// are a last bit further to any side: Xcode has the lowest or leftmost point of
+/// a glyph it interpolates itself, which is on the canvas' very edge, a last bit
+/// outside in some templates, where the canvas cuts it, and in others not (of
+/// 1,526 templates of ours whose bitmaps show it 39% of the lowest points and
+/// 69% of the leftmost ones). Which isn't known: the orders of the arithmetic
+/// tried tell no better than always saying the same.
+fn on_an_edge(fills: &[crate::pdf::Fill], drawn: &[u8], (w, h): (u32, u32)) -> bool {
+    use crate::cgraster::{Element, Point};
+    const BIT: f64 = 1e-12;
+    [(BIT, 0.0), (-BIT, 0.0), (0.0, BIT), (0.0, -BIT)].iter().any(|(x, y)| {
+        let by = |p: &Point| Point { x: p.x + x, y: p.y + y };
+        let mut fills = fills.to_vec();
+        for f in &mut fills {
+            for e in &mut f.path {
+                *e = match e {
+                    Element::Move(p) => Element::Move(by(p)),
+                    Element::Line(p) => Element::Line(by(p)),
+                    Element::Cubic(a, b, p) => Element::Cubic(by(a), by(b), by(p)),
+                    Element::Quadratic(a, p) => Element::Quadratic(by(a), by(p)),
+                    Element::Close => Element::Close,
+                };
+            }
+        }
+        draw_fills(&fills, 1.0, None, true, w as usize, h as usize).0 != drawn
+    })
+}
+
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to
@@ -210,7 +238,7 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             if let Some((fills, known)) = fills {
                 let (drawn, exact) = draw_fills(&fills, 1.0, clip, glyph, width as usize, height as usize);
                 // (A glyph with a cut in doubt isn't warned of, but refused.)
-                let exact = exact && !(glyph && clipped && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt));
+                let exact = exact && !(glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt)) && (clipped || !on_an_edge(&fills, &drawn, pixels));
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
