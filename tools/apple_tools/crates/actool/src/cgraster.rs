@@ -278,11 +278,22 @@ fn stepper(pa: i64, pb: i64, qa: i64, qb: i64) -> Vec<(i64, i64)> {
     out
 }
 
+/// What becomes of a column crossing that lies below the cut its piece starts
+/// from, its steps having drifted down: it keeps its y (so CoreGraphics has it,
+/// but for a few beside a near-level edge), or, to see what hangs on it, is
+/// left out, or the steps start anew at a cut.
+#[derive(Clone, Copy)]
+enum Drift {
+    Kept,
+    Dropped,
+    Restarted(i64),
+}
+
 /// An edge's pieces bottom to top, each with its row and the y halfway up
 /// the stretch between points it is of (its own ends can drift past those): from the lower vertex
 /// through its row crossings, the points at `breaks` (ys in units) and its
 /// column crossings to where the row stepper ends.
-fn pieces(bottom: Fixed, top: Fixed, breaks: &[i64]) -> Vec<(Fixed, Fixed, i64, f64)> {
+fn pieces(bottom: Fixed, top: Fixed, breaks: &[i64], drift: Drift) -> Vec<(Fixed, Fixed, i64, f64)> {
     let ((bx, by), (tx, ty)) = (bottom, top);
     let rows = stepper(by, bx, ty, tx);
     let cols: HashMap<i64, i64> = stepper(bx, by, tx, ty).into_iter().collect();
@@ -317,7 +328,14 @@ fn pieces(bottom: Fixed, top: Fixed, breaks: &[i64]) -> Vec<(Fixed, Fixed, i64, 
         }
         let mut prev = a;
         for k in ks {
-            let p = (k * UNIT, cols[&k]);
+            let y = match drift {
+                Drift::Kept => cols[&k],
+                Drift::Dropped if cols[&k] < a.1 => continue,
+                Drift::Dropped => cols[&k],
+                Drift::Restarted(cut) if cut > a.1 => cols[&k],
+                Drift::Restarted(cut) => cut - 1 + floor_div((k * UNIT - xat(cut)).abs() * ((ty - by) * UNIT / (tx - bx).abs()), UNIT),
+            };
+            let p = (k * UNIT, y);
             out.push((prev, p, row, middle));
             prev = p;
         }
@@ -942,6 +960,65 @@ pub fn cuts_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bo
     })
 }
 
+/// Whether a pixel hangs on how an edge is taken that is so near level that it
+/// is drawn upright (`stepped`). Of 240,000 thin polygons 139 are a level off
+/// or two, all of them with such an edge (6,662 have one): in a pixel by 1/4096
+/// of its area, where the edge stands or another passes its ends, or by where
+/// another's column crossings go that drifted below a cut. The rule isn't
+/// known, so this tries those: 3 are neither this nor in another doubt.
+pub fn level_edges_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
+    if sliver(polys) {
+        return false;
+    }
+    let (cut, _) = cut_to_rect(polys, w, h);
+    let polys = cut.as_deref().unwrap_or(polys);
+    if rect_fast(polys, w, h, None).is_some() {
+        return false;
+    }
+    let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
+    // In the order `areas` has them.
+    let edges: Vec<(Fixed, Fixed)> = polys.iter().flat_map(|p| (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()]))).filter(|(a, b)| a.1 != b.1).map(|(a, b)| if a.1 < b.1 { (a, b) } else { (b, a) }).collect();
+    let near_level = |&(b, t): &(Fixed, Fixed)| (t.1 - b.1) * UNIT < (t.0 - b.0).abs();
+    let flat: Vec<(Fixed, Fixed)> = edges.iter().copied().filter(near_level).collect();
+    if flat.is_empty() {
+        return false;
+    }
+    let row_of = |y: i64| floor_div(y, UNIT).clamp(0, h as i64 - 1) as usize;
+    let near = |row: usize| flat.iter().any(|&(b, t)| (row_of(b.1 - 1)..=row_of(t.1 + 1)).contains(&row));
+    let cuts = crossings(&polys);
+    let drawn = |drift: &dyn Fn(usize) -> Drift| areas(&polys, w, h, rule, &cuts.ys, &cuts.swaps, Twins::Known, drift, near).0;
+    let known = drawn(&|_| Drift::Kept);
+    let differs = |other: Vec<Vec<f64>>| other.iter().flatten().zip(known.iter().flatten()).any(|(a, b)| level(*a) != level(*b));
+    // Where an edge passes the lower end of a near-level one that goes on from
+    // one below, past its middle.
+    let anew = |i: usize| {
+        let (c, u) = edges[i];
+        let passed = |&&(b, t): &&(Fixed, Fixed)| {
+            let middle = floor_div(b.0 + t.0, 2) as f64;
+            let x = c.0 as f64 + (u.0 - c.0) as f64 * (b.1 - c.1) as f64 / (u.1 - c.1) as f64;
+            c.1 < b.1 && b.1 < u.1 && middle.min(t.0 as f64) < x && x < middle.max(t.0 as f64) && edges.iter().any(|e| e.1 == b)
+        };
+        flat.iter().filter(passed).map(|f| f.0 .1 + 1).max().map_or(Drift::Kept, Drift::Restarted)
+    };
+    if differs(drawn(&|_| Drift::Dropped)) || differs(drawn(&anew)) {
+        return true;
+    }
+    let hangs = |x: i64, y: i64| {
+        let (column, unit) = (floor_div(x, UNIT), 1.0 / UNIT as f64);
+        (0..w as i64).contains(&column) && {
+            let area = known[row_of(y)][column as usize];
+            level(area + unit) != level(area) || area > unit && level(area - unit) != level(area)
+        }
+    };
+    flat.iter().any(|&(b, t)| {
+        [b.1 - 1, b.1, t.1 - 1, t.1].into_iter().any(|y| {
+            let passing = edges.iter().filter(|e| !near_level(e) && e.0 .1 <= y + 1 && y <= e.1 .1);
+            let mut at = passing.flat_map(|&(c, u)| [y, y + 1].map(|y| c.0 + (y.clamp(c.1, u.1) - c.1) * (u.0 - c.0) / (u.1 - c.1)));
+            hangs(floor_div(b.0 + t.0, 2), y) || hangs(b.0, y) || hangs(t.0, y) || at.any(|x| hangs(x, y))
+        })
+    })
+}
+
 /// Whether CoreGraphics draws nothing of the path: at most 30/4096 of a pixel
 /// wide or high in all (36,000 thin shapes, none wider missing).
 fn sliver(polys: &[Vec<Point>]) -> bool {
@@ -983,6 +1060,19 @@ enum Twins {
 /// whether `Twins`' other ways to take a pair may differ.
 #[allow(clippy::too_many_arguments)]
 fn sweep(polys: &[Vec<Fixed>], w: usize, h: usize, rule: Rule, cuts: &[i64], swaps: &[Swap], twins: Twins, wanted: impl Fn(usize) -> bool) -> (Vec<Vec<u8>>, bool) {
+    let (areas, unsure) = areas(polys, w, h, rule, cuts, swaps, twins, &|_| Drift::Kept, wanted);
+    (areas.into_iter().map(|r| r.into_iter().map(level).collect()).collect(), unsure)
+}
+
+/// The alpha of a pixel so much of which is covered.
+fn level(area: f64) -> u8 {
+    ((area.clamp(0.0, 1.0) * 256.0 + 1e-9).floor() as i64).min(255) as u8
+}
+
+/// `sweep` before the areas become alphas; `drift` is for each edge that isn't
+/// level, in the path's order.
+#[allow(clippy::too_many_arguments)]
+fn areas(polys: &[Vec<Fixed>], w: usize, h: usize, rule: Rule, cuts: &[i64], swaps: &[Swap], twins: Twins, drift: &dyn Fn(usize) -> Drift, wanted: impl Fn(usize) -> bool) -> (Vec<Vec<f64>>, bool) {
     let mut unsure = false;
     // The order edges are read in: the last block of them first (`block`).
     let read = |i: usize| (std::cmp::Reverse(block(i)), i);
@@ -1010,7 +1100,7 @@ fn sweep(polys: &[Vec<Fixed>], w: usize, h: usize, rule: Rule, cuts: &[i64], swa
             }
             let (bottom, top, dir) = if b.1 > a.1 { (a, b, 1) } else { (b, a, -1) };
             let (bottom, top) = stepped(bottom, top);
-            let pieces = pieces(bottom, top, &breaks).into_iter().map(|(a, b, r, m)| (to_f(a), to_f(b), r, m)).collect();
+            let pieces = pieces(bottom, top, &breaks, drift(edges.len())).into_iter().map(|(a, b, r, m)| (to_f(a), to_f(b), r, m)).collect();
             let slope = ((top.0 - bottom.0) * UNIT / (top.1 - bottom.1)) as f64 / u;
             edges.push(Edge { slope, bottom: to_f(bottom), top: to_f(top), dir, pieces });
         }
@@ -1153,8 +1243,7 @@ fn sweep(polys: &[Vec<Fixed>], w: usize, h: usize, rule: Rule, cuts: &[i64], swa
             }
         }
     }
-    let rows = acc.into_iter().map(|r| r.into_iter().map(|v| ((v.clamp(0.0, 1.0) * 256.0 + 1e-9).floor() as i64).min(255) as u8).collect()).collect();
-    (rows, unsure)
+    (acc, unsure)
 }
 
 #[cfg(test)]
@@ -1179,6 +1268,17 @@ mod tests {
         assert!(cuts_in_doubt(&whole, 16, 16, Rule::NonZero));
         assert!(!cuts_in_doubt(&whole[..1], 16, 16, Rule::NonZero));
         assert!(!cuts_in_doubt(&whole[2..], 16, 16, Rule::NonZero));
+    }
+
+    /// CoreGraphics draws this triangle's pixel (6, 1) a level lower than
+    /// `coverage`: its upper edge is so near level that it is drawn upright.
+    /// Not in doubt are the same a little steeper, and a plain near-level edge.
+    #[test]
+    fn near_level_edges_are_in_doubt() {
+        let doubt = |points: &[(f64, f64)]| level_edges_in_doubt(&[points.iter().map(|&(x, y)| p(x / 4096.0, y / 4096.0)).collect()], 40, 12, Rule::NonZero);
+        assert!(doubt(&[(25170.0, 6234.0), (161120.0, 5607.0), (145650.0, 6205.0)]));
+        assert!(!doubt(&[(25170.0, 6236.0), (161120.0, 5607.0), (145650.0, 6205.0)]));
+        assert!(!doubt(&[(8192.0, 8192.0), (40960.0, 8192.0), (40960.0, 24576.0), (8192.0, 24577.0)]));
     }
 
     #[test]

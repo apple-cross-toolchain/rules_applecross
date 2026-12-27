@@ -136,6 +136,12 @@ pub fn cuts_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pi
     hangs(kind, data, points, scale, pixels, &crate::cgraster::cuts_in_doubt)
 }
 
+/// Whether it has a pixel that hangs on a near-level edge
+/// (cgraster::level_edges_in_doubt).
+pub fn level_edges_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> bool {
+    hangs(kind, data, points, scale, pixels, &crate::cgraster::level_edges_in_doubt)
+}
+
 /// What tells of a shape, its canvas and rule, whether a pixel hangs on
 /// something not certain.
 type Doubt = dyn Fn(&[Vec<crate::cgraster::Point>], usize, usize, crate::cgraster::Rule) -> bool;
@@ -766,7 +772,7 @@ pub fn csi(name: &str, kind: Kind, data: &[u8]) -> (Vec<u8>, Option<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{cuts_in_doubt, draw_fills, twins_in_doubt, uneven_at_foot, Kind};
+    use super::{cuts_in_doubt, draw_fills, level_edges_in_doubt, twins_in_doubt, uneven_at_foot, Kind};
 
     #[test]
     fn rectangles_uneven_at_the_foot() {
@@ -810,7 +816,7 @@ mod tests {
             let hex = |c: [u8; 4]| c.map(|b| format!("{b:02x}")).concat();
             let off: Vec<String> = ours.chunks_exact(4).zip(want.chunks_exact(4)).enumerate().map(|(i, (a, b))| (i, [a[0], a[1], a[2], a[3]], [b[2], b[1], b[0], b[3]])).filter(|(_, a, b)| a != b).map(|(i, a, b)| format!("{},{}:{}:{}", i % w, i / w, hex(a), hex(b))).collect();
             let points = (w as f64 / scale as f64, h as f64 / scale as f64);
-            if off.is_empty() || !sure || [twins_in_doubt, cuts_in_doubt].iter().any(|doubt| doubt(Kind::Pdf, &pdf, points, scale as f64, (w as u32, h as u32))) {
+            if off.is_empty() || !sure || [twins_in_doubt, cuts_in_doubt, level_edges_in_doubt].iter().any(|doubt| doubt(Kind::Pdf, &pdf, points, scale as f64, (w as u32, h as u32))) {
                 return None;
             }
             let sha = Sha256::digest(&pdf).iter().map(|b| format!("{b:02x}")).collect::<String>();

@@ -1118,6 +1118,8 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                     Some("by a level in a pixel where a path's outline runs along itself")
                 } else if crate::vector::cuts_in_doubt(kind, &data, points, at, pixels) {
                     Some("by a level in a pixel where outlines cross or touch at one place")
+                } else if crate::vector::level_edges_in_doubt(kind, &data, points, at, pixels) {
+                    Some("by a level or two in a pixel beside an edge that is almost level")
                 } else {
                     None
                 };
