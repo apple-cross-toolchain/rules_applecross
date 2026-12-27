@@ -615,9 +615,8 @@ fn starts(edge: f64, at: usize) -> i64 {
 
 /// `coverage` inside a clip rectangle from the origin to `clip`: each
 /// pixel's coverage times the clip's (its two axes' product over 255,
-/// truncated), again over 255 and truncated (two pixels off of 1.7 million
-/// along the edges of random polygons' and curves' clips); a lone
-/// rectangle's as `rect_fast` has it. And whether it is of a kind measured
+/// truncated), again over 255 and truncated; a lone rectangle's as
+/// `rect_fast` has it. And whether it is of a kind measured
 /// exact. The clip is the shapes' `own` box where they're a glyph's.
 pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (f64, f64), own: bool) -> (Vec<Vec<u8>>, bool) {
     if sliver(polys) {
@@ -635,7 +634,14 @@ pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (
         let sure = !polys.iter().flatten().any(|p| beside(p.x, clip.0) || beside(p.y, clip.1));
         return (r, sure && !doubt && !nearly_aligned(polys, w, h));
     }
-    let (mut rows, known) = coverage(polys, w, h, rule);
+    // Drawn on the pixels the rounded clip touches: where it ends less than
+    // 1/512 of a pixel into the last, that one's left out, and edges are cut
+    // at its near side.
+    let touched = |edge: f64, n: usize| (((edge * 256.0).round() / 256.0).ceil() as usize).clamp(1, n);
+    let (across, up) = (touched(clip.0, w), touched(clip.1, h));
+    let (mut rows, known) = coverage(polys, across, up, rule);
+    rows.iter_mut().for_each(|row| row.resize(w, 0));
+    rows.resize(h, vec![0; w]);
     for (y, row) in rows.iter_mut().enumerate() {
         for (x, a) in row.iter_mut().enumerate() {
             *a = (*a as i64 * (clipped(clip.0, x) * clipped(clip.1, y) / 255) / 255) as u8;
