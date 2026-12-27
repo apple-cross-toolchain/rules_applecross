@@ -10,6 +10,12 @@ thread_local! {
     static HELD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
 
+/// Whether this is one of `map`'s workers, whose thread locals aren't the
+/// main thread's.
+pub fn worker() -> bool {
+    HELD.with(|h| h.borrow().is_some())
+}
+
 /// Prints a line, a worker's once its turn comes.
 pub fn say(line: String) {
     HELD.with(|h| match h.borrow_mut().as_mut() {
@@ -70,6 +76,8 @@ mod tests {
         let items: Vec<u64> = (0..200).collect();
         let slow = |i: &u64| std::thread::sleep(std::time::Duration::from_micros((200 - i) * 5));
         assert_eq!(map(&items, |i| { slow(i); Ok(i * 2) }).unwrap(), items.iter().map(|i| i * 2).collect::<Vec<_>>());
+        assert!(!worker());
+        assert_eq!(map(&items, |_| Ok(worker())).unwrap(), vec![std::thread::available_parallelism().map_or(1, |n| n.get()) > 1; 200]);
         for _ in 0..20 {
             let failing = map(&items, |i| { slow(i); if i % 50 >= 47 { Err(i.to_string()) } else { Ok(()) } });
             assert_eq!(failing, Err("47".into()));

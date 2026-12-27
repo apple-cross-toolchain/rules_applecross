@@ -450,7 +450,7 @@ watchOS too (`icon-image-ties`, `watch-icon-image-ties`); ported tools 0.0.27
 to 0.0.176 took them by identifier, without a warning. Universal image sets are indexed apart (seven probes).
 
 That was measured on 2026-12-27 with Xcode 27.2's actool in the Juicebox
-container (macOS 27.0.1), not yet on a Mac: 209 own catalogs of one or two
+container (macOS 27.0.1): 209 own catalogs of one or two
 small icons (20, 29 and 40 pt, iPhone and iPad, 1x to 3x; opaque, translucent
 and grey ones of both) without image sets, beside one or two of each kind,
 beside all kinds, and beside images of the icon's area (18 of them watch
@@ -460,6 +460,16 @@ after the rules were pushed. That container has no
 `pngcrush`, so Xcode's actool leaves out the icons it would copy into a
 device's bundle; where a catalog has one it was compiled without
 `--compress-pngs`, by both.
+
+The same day on a Mac (macOS 27.0.1, Xcode 27.2): 21 of those catalogs have the
+container's bytes and this actool's; so have 12 with bundle icons, compiled with
+`--compress-pngs`; and the golden cases this added or uses (seven) come out as
+stored. Of 40 watchOS catalogs drawn at random (a fourth set of them) 33 have
+the same bytes in the container and on the Mac, and the other 7 are watch images
+Xcode itself writes one way or another from run to run. Against the Mac's this
+actool has 33 the same (9 with a warning), refuses 1, and 6 differ, each of them
+with the warning that images of watch sizes without their own may differ; none
+differs without one.
 
 For the simulators the bundle's 60pt@2x and 76pt@2x icons are the set's
 files, copied. In the partial Info.plist each target device's entry
@@ -2106,7 +2116,11 @@ one pixel took its next entry: each of 8,000 such places tells the rounding of
 one step. The images then agreed: 7,400 gradients of ours, scaled, turned,
 skewed and clipped, without one pixel off.
 
-**The last bits.** (`crates/actool/src/colorsync.rs`.) How the colours are
+**The last bits.** (`crates/actool/src/colorsync.rs`.) The golden cases
+`exact-gradients-colour` and `-radial` depend on the colour management of the
+macOS Xcode runs on; a Mac and the container, both with 27.0.1, agree. Run
+`tests/actool_vector/update_expected.py` for them again with each new Xcode or
+macOS version. How the colours are
 rounded was found in December 2026 from inputs and outputs alone: float images
 of colours we chose, drawn into float bitmaps of another colour space with
 `CGContextDrawImage`, and gradients of ours drawn into float bitmaps, on macOS

@@ -159,7 +159,10 @@ thread_local! {
 
 /// An asset name's identifier: the hashed one, or the one it was given
 /// instead when that was taken (`assign_identifiers`).
+///
+/// Only on the main thread: a worker's map is empty.
 fn name_identifier(name: &str) -> u16 {
+    assert!(!threads::worker(), "{name}: its identifier asked for on a worker");
     REPLACED_IDENTIFIERS.with(|m| m.borrow().get(name).copied()).unwrap_or_else(|| hashed_identifier(name))
 }
 
@@ -171,6 +174,7 @@ fn name_identifier(name: &str) -> u16 {
 /// time that is taken too. Established over 257 colliding names (probes of
 /// 2026-12-07 and Xcode's compile of a 3,000-image sprite atlas).
 fn assign_identifiers(names: &[String]) {
+    assert!(!threads::worker(), "identifiers given on a worker");
     let mut sorted: Vec<&String> = names.iter().collect();
     sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     sorted.dedup();
