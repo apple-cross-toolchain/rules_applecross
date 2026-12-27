@@ -1,0 +1,13 @@
+{
+ "info": {
+  "author": "xcode",
+  "version": 1
+ },
+ "images": [
+  {
+   "idiom": "iphone",
+   "scale": "2x",
+   "filename": "a.png"
+  }
+ ]
+}

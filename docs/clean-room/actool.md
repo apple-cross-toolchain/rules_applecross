@@ -586,6 +586,9 @@ for Xcode's aren't established, rather than refusing the catalog:
   for a bitmap this actool draws from a vector image.
 - **Bitmap keys:** bitmap keys in CoreFoundation's order for an identifier
   count whose table growth isn't pinned.
+- **An iOS icon set's only small icon** at a scale and idiom image sets have
+  small images at too: stored on its own. Whether Xcode packs it with them, as
+  on watchOS, isn't measured. Up to ported tools 0.0.176 this was silent.
 
 The images and their pixels are the same; only how they're packed or
 encoded may differ from Xcode's. Of 300 probe catalogs of equal images,
