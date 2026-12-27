@@ -317,8 +317,8 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
 
     // Xcode stores grey icons as GA8: their atlases are named `S.O.1`, and
     // even those under 40 pixels are packed (one icon set, QReader's). A
-    // set mixing grey and colour icons, a grey one for macOS and a grey one
-    // stored on its own under 40 pixels are not established.
+    // set mixing grey and colour icons and a grey one for macOS are not
+    // established.
     let gray = icns && items.first().is_some_and(|i| i.image.is_gray());
     if icns && (items.iter().any(|i| i.image.is_gray() != gray) || (gray && mac)) {
         return Err(format!("{name}: grey icons beside colour ones, or for macOS, are not supported by this actool"));
@@ -386,9 +386,6 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
                 }
                 if wide {
                     return Err(format!("{name}: wide-gamut icons packed with image sets are not supported by this actool"));
-                }
-                if (!opaque || gray) && !watch {
-                    return Err(format!("{name}: translucent or grey icons packed with image sets are not supported by this actool"));
                 }
                 let (small, rest): (Vec<&Item>, Vec<&Item>) = group.iter().partition(small);
                 deferred.extend(small.into_iter().map(|i| DeferredIcon { scale, device: (idiom, subtype), identifier, attrs: image_attrs(i), filename: i.filename.clone(), image: i.image.clone() }));
@@ -489,16 +486,10 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
             if mac && car::stride(w as usize) * (h as usize) < 16384 {
                 return Err(format!("{}: small standalone images are not supported by this actool for macOS", i.filename));
             }
-            // Below 40 pixels wide Xcode run-length encodes an iOS icon.
+            let image_version = if mac { version } else { car::MlecVersions::opacity(opaque_image(&i.image)) };
             let csi = if gray {
-                if w < 40 {
-                    return Err(format!("{}: a grey icon under 40 pixels stored on its own is not supported by this actool", i.filename));
-                }
-                car::icon_image_gray_csi(&i.filename, w, h, scale, &ga(i), car::MlecVersions::opacity(opaque_image(&i.image)))
-            } else if !mac && w < 40 {
-                car::icon_image_rle_csi(&i.filename, w, h, scale, &i.image.premultiplied_bgra(), opaque_image(&i.image))
+                car::icon_image_gray_csi(&i.filename, w, h, scale, &ga(i), image_version)
             } else {
-                let image_version = if mac { version } else { car::MlecVersions::opacity(opaque_image(&i.image)) };
                 car::icon_image_csi(&i.filename, w, h, scale, &i.image.premultiplied_bgra(), image_version)
             };
             renditions.push(Rendition { attrs: image_attrs(i), csi });
