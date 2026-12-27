@@ -149,6 +149,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             let regular = sized(glyph);
             renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, points[medium_index], measure, em, if regular { points } else { &[] }) });
         }
+        let mut on_edge = false;
         // (Regular-M's first, wherever it is in the template.)
         let mut order: Vec<&Glyph> = glyphs.iter().filter(|g| is_drawn(g)).collect();
         order.sort_by_key(|g| g.size);
@@ -160,7 +161,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 let k = (pt * scale) as f64 / medium;
                 let pixels = |v: f64| (v * k).ceil() as u32;
                 let (w, h) = (pixels(glyph.width), pixels(glyph.height));
-                let (mut image, mut exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h), !glyph.master).map_err(|e| format!("{}: {e}", path.display()))?;
+                let (mut image, mut exact) = crate::vector::render_glyph(glyph.drawn.as_bytes(), (glyph.width, glyph.height), k, (w, h), !glyph.master, &mut on_edge).map_err(|e| format!("{}: {e}", path.display()))?;
                 if glyph.width.min(glyph.height) < THINNEST && !glyph.master {
                     image.data.fill(0);
                     exact = true;
@@ -180,6 +181,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         let doubts: Vec<&str> = [
             (glyphs.iter().any(|g| g.tied && !g.derived), "the last digit of a size or position halfway between two numbers of six digits"),
             (glyphs.iter().any(|g| is_drawn(g) && g.rectangles), "a corner or edge pixel of a rectangle, by one step of 255"),
+            (on_edge, "a pixel beside a point on the edge of its box, by one step of 255"),
         ]
         .into_iter()
         .filter_map(|(doubt, what)| doubt.then_some(what))
