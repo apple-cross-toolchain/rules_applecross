@@ -1525,17 +1525,18 @@ rather than refused, with gradients in PDFs, with images in them, and with clip 
 | gradients in PDFs | 125 | 9 | 1 | 95 | 0 |
 | images in PDFs | 122 | 10 | 1 | 97 | 0 |
 | clip paths in SVGs | 118 | 10 | 1 | 101 | 0 |
+| watchOS (its 13 catalogs alone compiled again) | 110 | 10 | 1 | 109 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
-Why the 122 before the last row are refused. A catalog compiles only when all its causes are gone, so
+Why the 122 after images in PDFs were refused. A catalog compiles only when all its causes are gone, so
 "added" is how many more would compile if the causes were solved in the table's
 order. Those are estimates: a cause can hide another, and what then compiles can
 still differ from Xcode's.
 
 | Cause | Catalogs with it | Added (estimate) |
 | --- | --- | --- |
-| watchOS as the platform | 13 | 13 |
+| watchOS as the platform (since compiled: 8 of the 13; two alone would have with the platform) | 13 | 8 |
 | a gradient with a pixel too close to call | 22 | 6 |
 | clip paths in SVGs | 20 | 7 |
 | PNGs with other colour profiles or sample depths | 12 | 6 |
@@ -2499,6 +2500,23 @@ alone; this corrects an earlier rule that always added Any).
 A PNG beside a PDF without a scale takes its scale's place, on iOS too;
 beside an SVG without one Xcode reports an error.
 Of a universal PNG and a `watch` one at a scale, only the second counts.
+
+Three sets of 300 random watch catalogs (a third of them or more with icons),
+each chosen after the rules before it were pushed, and compared once:
+
+| | The same | Differ, without a warning | The same, with a warning | Differ, with a warning | Refused |
+| --- | --- | --- | --- | --- | --- |
+| first | 236 | 1 | 40 | 15 | 8 |
+| second | 239 | 1 | 38 | 13 | 9 |
+| third | 240 | 1 | 37 | 11 | 11 |
+
+The first two silent differences were rules, corrected since: a PNG in the
+place of an auto-scaled PDF's bitmap, and what a resizable image's greyness is
+taken from. The third is open: a universal PDF's drawing, of a thin polygon
+whose edges nearly meet. It isn't particular to watchOS. The ones with a
+warning that differ are Xcode's own choice above, but for one that also had the
+second's greyness: with the other choice, made set by set, this actool now
+writes Xcode's output for every one of them.
 
 `tests/actool_catalog`'s `watch-*` cases show each, for the simulator and a
 device.
