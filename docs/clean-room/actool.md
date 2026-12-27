@@ -2329,14 +2329,18 @@ rotated ellipse, whose last digit isn't established; others need
 macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
-symbol-weights, symbol-guides, exact-symbols):
+symbol-weights, symbol-margins, symbol-large, symbol-guides, symbol-contents,
+exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
   Semibold, Bold, Heavy, Black: glyph weight 1 to 9) and size (S, M, L:
   glyph size 1 to 3), such as `Black-S`. Xcode requires Regular-M and
   stores every glyph there is as it is: none is interpolated or derived
-  from another, and only Regular-M is drawn. Regular-M is drawn at the platform's small,
+  from another, and only Regular-M is drawn, on macOS also Regular-L where there
+  is one (44 catalogs of ours of one to 27 glyphs, iOS and macOS, compiled by
+  Xcode's actool in the container on 2026-12-27; `symbol-large` and
+  `symbol-margins` are the same on a Mac). Regular-M is drawn at the platform's small,
   medium and large sizes: 15, 17 and 20 points at 1x to 3x on iOS; 11, 13
   and 17 at 1x and 2x on macOS. A unit is the medium size over the
   template's font size, for every glyph whatever its size.
@@ -2371,16 +2375,30 @@ symbol-weights, symbol-guides, exact-symbols):
   `0x3fb` (1, 0, 0). The metrics: 3, the medium size, then as floats the
   depth below the baseline (the lowest point times s, less the size's
   Baseline guide times s), its size's guides' distance times s,
-  0, then twice 0.5 times s and the medium size times 35/512; then, for
-  Regular-M, 3 and each size's index and points (0 small, 1 medium, 2
+  0, then for the left and the right side each the width of its margin guide
+  times s and the medium size times 35/512; then, for a glyph that is drawn, 3 and each size's index and points (0 small, 1 medium, 2
   large), and for the others 0.
+- **What a glyph holds** is written back as it is: groups in groups, and each
+  element's attributes by name, a path's `d` as below. A group may be moved by
+  `translate(x y)`, which is written as the matrix, or not at all. (55 catalogs of
+  ours, as above.) Xcode keeps other colours, strokes, opacities, transforms, styles
+  and shapes, too, scaling a stroke's width; strict mode reads only groups and paths
+  with an `id`, a black `fill`, `fill-rule`, `clip-rule`, and a `class` where there's
+  no style sheet, and refuses the rest.
+- **Margin guides.** A glyph's are those named after it (`left-margin-Black-S`), or
+  else Regular-M's, Regular-S's, or those of no name (`left-margin`), in this
+  order; where there are none of these, the metrics have the medium size times
+  35/512 instead. Their place isn't used, only their width: 0.5 for a line, however
+  wide its stroke, and a rectangle's or a path's own (120 catalogs of ours, most
+  with guides of a width of their own each; as above). A pair with one missing or
+  of a kind not probed is refused.
 - **Regular-M's bitmaps:** one per size and scale (part 181, `dimension2` 0 to 2 for
   small to large), each `ceil(W x points x scale / medium)` by the same of
   H, computed in doubles. They are grey with alpha (GA8) whatever the
   glyph, flags 4, and packed as image sets' images are, into atlases of
   their own keyed with the deployment attribute 5, beside other symbols'
   bitmaps. Equal areas are taken by identifier, then the smaller size
-  first. Their links name the SVG's file and have a layout of 0 as their
+  first, and Regular-M before Regular-L, whichever is first in the template. Their links name the SVG's file and have a layout of 0 as their
   own.
 - **Regular-M's drawing** takes the template's own numbers, not the rounded
   ones of the SVG stored, at points times scale over the medium size, from
