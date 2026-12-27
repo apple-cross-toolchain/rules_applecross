@@ -1529,6 +1529,7 @@ rather than refused, with gradients in PDFs, with images in them, and with clip 
 | images in PDFs | 122 | 10 | 1 | 97 | 0 |
 | clip paths in SVGs | 118 | 10 | 1 | 101 | 0 |
 | watchOS (its 13 catalogs alone compiled again) | 110 | 10 | 1 | 109 | 0 |
+| gradients in SVGs to the last bit, and near-level edges warned of | 103 | 12 | 1 | 114 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
@@ -2128,6 +2129,11 @@ at one place, and the colour before two at 0); with those, every one accepted
 is Xcode's file byte for byte. The 55 catalogs of the first
 survey, compiled by Xcode on a Mac, are too, all accepted now, and that Xcode's
 files for them on the two systems are the same.
+
+An untouched check: 1,500 more random SVGs, their seed taken from the hash of
+the commit that held the rules (928060194), compiled by Xcode's actool on macOS
+27.0.1 and compared once. 1,498 are Xcode's files byte for byte, 2 are refused,
+none differs. (Before, 51 of 250 gradients between colours were accepted.)
 
 A table's size is refused where the length is within the last bits of a larger
 one and the axis is diagonal (of 50 such of ours 9 had the other). A row is
