@@ -35,6 +35,7 @@ mod stack;
 mod svgfills;
 mod symbol;
 mod texture;
+mod threads;
 mod vector;
 
 use cf::Value;
@@ -87,7 +88,7 @@ fn in_doubt(what: &str) -> Result<(), String> {
     if std::env::var("RULES_APPLECROSS_STRICT_ACTOOL_VECTOR").is_ok_and(|v| v == "1") {
         return Err(format!("{what}; without --config=strict_actool_vector it compiles with a warning"));
     }
-    eprintln!("warning: {what}");
+    threads::say(format!("warning: {what}"));
     Ok(())
 }
 
