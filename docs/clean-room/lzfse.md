@@ -23,6 +23,10 @@ bytes before the data it holds, though matches extend into those bytes. It
 then keeps 256 KiB of history behind the position encoding stopped at, and
 refills: the next window ends 512 KiB after that position.
 
+Its output has more room than a raw block takes, so it can be larger than
+one: a row of 352 bytes is stored in 361 as LZVN, which gives up short of
+the end of its buffer, and 8,064 bytes in 8,096 as LZFSE.
+
 `crates/lzfse/vendor` is the reference implementation with those changes,
 marked. With them, 120 randomized structured inputs of 1 KB to 2 MB
 re-encode byte for byte with both of libcompression's encoders, as do 500

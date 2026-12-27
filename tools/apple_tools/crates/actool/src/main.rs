@@ -512,7 +512,7 @@ fn xcode_identity() -> Result<String, String> {
 fn platform_name(platform: &str) -> Result<&'static str, String> {
     match platform {
         "iphoneos" | "iphonesimulator" => Ok("ios"),
-        "watchsimulator" => Ok("watch"),
+        "watchos" | "watchsimulator" => Ok("watch"),
         "macosx" => Ok("macosx"),
         "appletvos" | "appletvsimulator" => Ok("atv"),
         "xros" | "xrsimulator" => Ok("vision"),
@@ -718,7 +718,7 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
         let icons = iconset::compile_deferring(name, name_identifier(name), slots, phone, pad, watch, mac, defer)?.deferred;
         images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, icons, symbols, packed_data)?;
     }
-    let defer: Vec<(u32, u16)> = deferred_icons.map(|d| d.2).unwrap_or_default();
+    let defer: Vec<iconset::Group> = deferred_icons.map(|d| d.2).unwrap_or_default();
     // A sticker icon set compiles only when --app-icon names it (two
     // probes), for iOS; its name goes in the partial Info.plist.
     if let Some((name, dir)) = scan.sticker_icons.iter().find(|(n, _)| o.app_icon.as_deref() == Some(n.as_str())) {
@@ -765,11 +765,11 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     if let Some(outputs) = stack_icon(o, &out_dir, platform, &scan, &mut outputs)? {
         return Ok(outputs);
     }
-    // Building for iOS without --include-all-app-icons (refused), Xcode
-    // ignores the icon sets --app-icon doesn't name, as if they weren't
-    // there, and all of them without it (three probes).
+    // Building for iOS or watchOS without --include-all-app-icons (refused),
+    // Xcode ignores the icon sets --app-icon doesn't name, as if they weren't
+    // there, and all of them without it (three probes, and two for watchOS).
     for (name, dir) in &scan.icon_sets {
-        if platform != "ios" && o.app_icon.as_deref() != Some(name.as_str()) && !icon_images(dir)?.is_empty() {
+        if !matches!(platform, "ios" | "watch") && o.app_icon.as_deref() != Some(name.as_str()) && !icon_images(dir)?.is_empty() {
             return Err(format!("{}: app icon sets other than --app-icon's are not supported by this actool yet", dir.display()));
         }
     }
@@ -1208,15 +1208,15 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
 /// icons copied as given (simulators and macOS only: devices' CgBI
 /// conversion of them is not established).
 #[allow(clippy::too_many_arguments)]
-/// For `--app-icon`'s icon set of an image per size, the (scale, idiom)s
-/// where its atlases would share the image sets' packed images': there
-/// Xcode packs its icons with the image sets' opaque colour images, its
-/// atlases indexed after theirs (three probes, iPhone image sets beside an
-/// iPhone icon set). The icon set's name, its slots, and those.
+/// For `--app-icon`'s icon set of an image per size, the groups whose
+/// atlases would share the image sets' packed images' scale and device:
+/// there Xcode packs its icons with the image sets' images, its atlases
+/// indexed after theirs (three probes, iPhone image sets beside an iPhone
+/// icon set, and the watch's). The icon set's name, its slots, and those.
 #[allow(clippy::type_complexity)]
-fn per_size_deferral(o: &Options, platform: &str, scan: &Scan, document: bool, phone: bool, pad: bool, images: &imageset::Compiled) -> Result<Option<(String, Vec<iconset::Slot>, Vec<(u32, u16)>)>, String> {
+fn per_size_deferral(o: &Options, platform: &str, scan: &Scan, document: bool, phone: bool, pad: bool, images: &imageset::Compiled) -> Result<Option<(String, Vec<iconset::Slot>, Vec<iconset::Group>)>, String> {
     let Some(name) = o.app_icon.as_deref() else { return Ok(None) };
-    if document || !matches!(o.platform.as_str(), "iphonesimulator" | "iphoneos") {
+    if document || !matches!(platform, "ios" | "watch") {
         return Ok(None);
     }
     let Some((_, dir)) = scan.icon_sets.iter().find(|(n, _)| n == name) else { return Ok(None) };
@@ -1224,13 +1224,16 @@ fn per_size_deferral(o: &Options, platform: &str, scan: &Scan, document: bool, p
     let watch = o.target_devices.iter().any(|d| d == "watch");
     let mac = o.target_devices.iter().any(|d| d == "mac");
     let Ok(compiled) = iconset::compile(name, name_identifier(name), &slots, phone, pad, watch, mac) else { return Ok(None) };
-    let attr = |r: &car::Rendition, k: u16| r.attrs.iter().find(|a| a.0 == k).map_or(0, |a| a.1);
-    let mut defer: Vec<(u32, u16)> = compiled
-        .renditions
+    let taken = |g: &iconset::Group, like: bool| images.packable.iter().any(|p| p.1 == 0 && (p.0, p.2) == (g.0, g.1) && (!like || (p.3, p.4) == (g.2, g.3)));
+    let atlas = |g: &iconset::Group| compiled.packable.iter().any(|(k, n)| (k.0, k.1) == (g.0, g.1) && *n > 1);
+    let mut defer: Vec<iconset::Group> = compiled
+        .packable
         .iter()
-        .filter(|r| attr(r, car::ATTR_ELEMENT) == 9)
-        .map(|r| (attr(r, car::ATTR_SCALE) as u32, attr(r, car::ATTR_IDIOM)))
-        .filter(|(scale, idiom)| images.packable.iter().any(|p| p.1 == 0 && (p.0, p.2) == (*scale, *idiom)))
+        // A watch size's only icon, stored on its own, is packed beside
+        // images as opaque and as grey as it is; on iOS an icon that would
+        // be on its own isn't established, and refused below.
+        .filter(|(g, n)| if platform == "watch" { taken(g, *n == 1) } else { atlas(g) && taken(g, false) })
+        .map(|(g, _)| *g)
         .collect();
     defer.sort();
     defer.dedup();
@@ -1238,18 +1241,18 @@ fn per_size_deferral(o: &Options, platform: &str, scan: &Scan, document: bool, p
 }
 
 #[allow(clippy::too_many_arguments)]
-fn per_size_icon(o: &Options, out_dir: &Path, platform: &str, icon_name: &str, slots: &[iconset::Slot], phone: bool, pad: bool, mut outputs: Vec<PathBuf>, images: imageset::Compiled, defer: &[(u32, u16)]) -> Result<Vec<PathBuf>, String> {
+fn per_size_icon(o: &Options, out_dir: &Path, platform: &str, icon_name: &str, slots: &[iconset::Slot], phone: bool, pad: bool, mut outputs: Vec<PathBuf>, images: imageset::Compiled, defer: &[iconset::Group]) -> Result<Vec<PathBuf>, String> {
     let watch = o.target_devices.iter().any(|d| d == "watch");
     let mac = o.target_devices.iter().any(|d| d == "mac");
     match (o.platform.as_str(), phone || pad, watch, mac) {
-        ("iphonesimulator" | "iphoneos", true, false, false) | ("watchsimulator", false, true, false) | ("macosx", false, false, true) => {}
-        _ => return Err(format!("this actool compiles icon sets with an image per size for iOS, the watchOS simulator and macOS, with their own target devices, not --platform {}", o.platform)),
+        ("iphonesimulator" | "iphoneos", true, false, false) | ("watchos" | "watchsimulator", false, true, false) | ("macosx", false, false, true) => {}
+        _ => return Err(format!("this actool compiles icon sets with an image per size for iOS, watchOS and macOS, with their own target devices, not --platform {}", o.platform)),
     }
     // Its icons at `defer`'s scales and idioms were packed with the image
     // sets' images (per_size_deferral).
     let compiled = iconset::compile_deferring(icon_name, name_identifier(icon_name), slots, phone, pad, watch, mac, defer)?;
     let attr = |r: &car::Rendition, k: u16| r.attrs.iter().find(|a| a.0 == k).map_or(0, |a| a.1);
-    let atlases: Vec<(u32, u16)> = compiled.renditions.iter().filter(|r| attr(r, car::ATTR_ELEMENT) == 9).map(|r| (attr(r, car::ATTR_SCALE) as u32, attr(r, car::ATTR_IDIOM))).collect();
+    let atlases: Vec<(u32, car::Device)> = compiled.renditions.iter().filter(|r| attr(r, car::ATTR_ELEMENT) == 9).map(|r| (attr(r, car::ATTR_SCALE) as u32, (attr(r, car::ATTR_IDIOM), attr(r, car::ATTR_SUBTYPE)))).collect();
     if images.packable.iter().any(|p| p.1 == 0 && atlases.contains(&(p.0, p.2))) {
         return Err(format!("image sets packed at a scale and idiom of the {icon_name} icon set's atlases are not supported by this actool"));
     }
@@ -1338,7 +1341,7 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
     // appearance, translucent colour) are packed with the catalog's images
     // of that group small enough to pack, in an atlas whose pixels can't then
     // be Xcode's (one of the holdout's catalogs).
-    if mac && images.packable.contains(&(2, 0, 0, false, false)) {
+    if mac && images.packable.contains(&(2, 0, (0, 0), false, false)) {
         return Err(format!("{}: an Icon Composer document beside translucent colour images small enough to pack at 2x is not supported by this actool for macOS", doc.display()));
     }
     let mut compiled = imageset::Compiled { facets: layered.facets, renditions: layered.renditions, ..Default::default() };
