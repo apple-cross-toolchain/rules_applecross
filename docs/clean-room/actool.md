@@ -1529,6 +1529,7 @@ rather than refused, with gradients in PDFs, with images in them, and with clip 
 | images in PDFs | 122 | 10 | 1 | 97 | 0 |
 | clip paths in SVGs | 118 | 10 | 1 | 101 | 0 |
 | watchOS (its 13 catalogs alone compiled again) | 110 | 10 | 1 | 109 | 0 |
+| gradients in SVGs to the last bit, and near-level edges warned of | 103 | 12 | 1 | 114 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
@@ -1645,8 +1646,8 @@ Everything else is refused, and `--config=relax_actool_vector` accepts this
 actool's own drawing of it, by resvg (SVGs) and hayro (PDFs) where it isn't
 the scan converter's:
 
-- gradients with a pixel too close to call ("Gradients" below), which is
-  most of those between colours;
+- gradients around a focus off their centre, and the few whose last bits aren't
+  known ("Gradients" below);
 - dashes, text, images but those of "Images in PDFs", and colours and gradients in Display P3 or CMYK in PDFs
   (Xcode stores a page in Display P3 as two bitmaps, one of them in 16 bits);
 - in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out,
@@ -2030,12 +2031,12 @@ Xcode's actool.
 
 - **Colours:** CoreSVG names no colour space, so stops are converted from sRGB
   to Generic RGB (clipped to it), interpolated there unmultiplied, and
-  converted back. Both spaces are computed from the colorants and curves in
-  their public ICC profiles.
+  converted back, all to the last bit ("The last bits" below).
 - **A table of colours:** the axis' length in pixels and two more, rounded up
   to a multiple of 16, at most 4,096, decided in double precision to its last
   bits: a length that near to the next size is refused. The first and last entries are the
-  colours beyond the ends; the `N` between hold the colours at `(i + ½) / N`.
+  colours at 0 and 1; the `N` between hold the colours at `(i + ½) · (1 / N)`,
+  in single precision. Of stops at one place the last is the colour there.
   A pixel whose centre is at `t` takes entry
   `(t + 1/N) · ((S − 1/256) / (1 + 2/N))`, rounded down, `S` the table's size,
   each operation in single precision.
@@ -2044,9 +2045,14 @@ Xcode's actool.
   that way turned by a right angle in the gradient's own space are rounded to
   single precision; the three factors found from them in double precision are
   too; and `t` is stepped along each row in single precision from
-  `(x·½ + y·row) + constant`. A radial one's is the circle through the pixel,
-  from the focus (0) to the outer circle (1); its axis is the radius and the
-  way from the focus to the centre, measured along the gradient's own x.
+  `(x·½ + y·row) + constant`. A radial one's is the pixel's way from the
+  centre in the space where its circle is the unit circle: that space's matrix
+  to the pixels, from the same corner, is rounded to single precision, inverted
+  in double, and rounded again; `x` and `y` are stepped along the row as a
+  linear `t` is, and `t` is the root of `x·x + (y·y)`, the first product fused
+  with the sum. Its axis is the radius and the way from the focus to the centre,
+  measured along the gradient's own x; with the focus off the centre, only the
+  circle through the pixel is known, not its last bits (refused).
 - **Dither:** each premultiplied channel becomes a byte by an ordered pattern
   of 16 by 16 thresholds, 256 different ones, from the top left pixel of the
   shape's box: that of what the canvas' top and bottom leave of the shape, its
@@ -2080,21 +2086,61 @@ one pixel took its next entry: each of 8,000 such places tells the rounding of
 one step. The images then agreed: 7,400 gradients of ours, scaled, turned,
 skewed and clipped, without one pixel off.
 
-What isn't known is the last bits of the colours: ColorSync's powers are
-approximate, so a channel may be 0.00024 of a level from ours, and a radial
-gradient's `t`. A gradient is accepted without the config only when no pixel is
-that close to a threshold or to the next entry. Black and white convert
-exactly, up to single precision: a fade of one of them from opaque to clear has
-one table for each of the 256 sizes, and in all of them, each way, no entry
-fell on the wrong side of a threshold more than 0.0000229 of a level away, so
-0.000024 is kept clear there and 0.00004 in their other fades, and more where
-stops' offsets aren't exact in single precision and the fade is steep. Of our
-269 catalogs 109 are accepted, all of them Xcode's bytes. The rules above for
-boxes, clips and the dither's start came from 1,500 random fades (600, then
-900); those they were checked against are under "Vector images' bitmaps". Of
-gradients between colours few are accepted (51 of 250 in the untouched set),
-though with the config 234 of the 269 are Xcode's bytes all the same, and most
-others a pixel or so off.
+**The last bits.** (`crates/actool/src/colorsync.rs`.) How the colours are
+rounded was found in December 2026 from inputs and outputs alone: float images
+of colours we chose, drawn into float bitmaps of another colour space with
+`CGContextDrawImage`, and gradients of ours drawn into float bitmaps, on macOS
+27.0.1. No binary was read; each number below is the one that reproduces the
+outputs.
+
+- *Powers.* A power is `exp2(g · log2(x))` in single precision. Drawing greys
+  between calibrated RGB spaces of our own gammas (`CGColorSpaceCreateCalibratedRGB`)
+  gives the powers of `x` for chosen `g`; sweeps of `g` show where each output
+  steps, and so `log2(x)` to well below a last bit. With `x = 2^e · m`, `m` from
+  √½ to √2 and `t = m - 1`, it is a polynomial of degree 6 in `t` times `t`,
+  plus `e`, with other coefficients for `t < 0` than above it; its even and
+  odd terms are summed apart, fused, in `t²`. `exp2` is one of degree 5 in the
+  exponent's fraction, by Horner's rule, fused, times the fraction, plus 1. The
+  coefficients were fitted by linear programmes to where the outputs step and
+  their last bits then searched. (An arrangement of the terms can only be ruled
+  out with coefficients fitted to it.) Of 39,895 logarithms and the 389,594
+  powers hardest to tell apart, none is off.
+- *Curves.* sRGB's is `(x · 1/1.055 + 0.055/1.055)^2.4`, fused, and back
+  `(k·y)^(1/2.4) - 0.055` with `k` one last bit above 1.055^2.4; Generic RGB's a
+  gamma of 1.8, never below `x / 16`, and back never above `16 · y`. Greys: none of
+  1,048,576 off, each way.
+- *Matrices.* Green's product first, then red's and blue's, fused. The
+  coefficients start from the two profiles' public colorants; the last bits are
+  those that reproduce the outputs: none of 300,000 random colours is off, each
+  way.
+- *Interpolation.* In double precision, `a · (1 - w) + (b · w)`, the first product
+  fused with the sum, from offsets in double precision; its result is rounded
+  to single and converted. An entry is that times `(opacity · 255)`. Of 6,000
+  random gradients of two to five stops, no entry's float and none of
+  22,272,000 dithered bytes is off.
+- *A radial `t`.* From gradients whose entries are all different colours, which
+  tell the entry each pixel took: none of 86 million pixels is off, of 280
+  circles of ours scaled, turned, skewed and clipped to a path.
+
+The same from Xcode's side: the outputs of its actool (27.2) for 1,600 random
+SVGs of ours with a gradient each, linear and radial, plain, turned, stroked,
+translucent and in groups, compiled on macOS 27.0.1, told two more things (stops
+at one place, and the colour before two at 0); with those, every one accepted
+is Xcode's file byte for byte. The 55 catalogs of the first
+survey, compiled by Xcode on a Mac, are too, all accepted now, and that Xcode's
+files for them on the two systems are the same.
+
+An untouched check: 1,500 more random SVGs, their seed taken from the hash of
+the commit that held the rules (928060194), compiled by Xcode's actool on macOS
+27.0.1 and compared once. 1,498 are Xcode's files byte for byte, 2 are refused,
+none differs. (Before, 51 of 250 gradients between colours were accepted.)
+
+A table's size is refused where the length is within the last bits of a larger
+one and the axis is diagonal (of 50 such of ours 9 had the other). A row is
+beyond the circle where its single-precision `y` is over 1 (350 circles of ours
+that a row only touches, or crosses between two pixels). The rules above for boxes, clips and the dither's
+start came from 1,500 random fades (600, then 900); those they were checked
+against are under "Vector images' bitmaps".
 
 #### Strokes
 

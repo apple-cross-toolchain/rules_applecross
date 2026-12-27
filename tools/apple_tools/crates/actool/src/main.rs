@@ -8,6 +8,7 @@ mod car;
 mod cgraster;
 mod cgstroke;
 mod colorset;
+mod colorsync;
 mod colour;
 mod data_utis;
 mod dataset;
