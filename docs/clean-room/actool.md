@@ -2318,7 +2318,8 @@ rotated ellipse, whose last digit isn't established; others need
 macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
-symbol-weights, symbol-margins, symbol-large, exact-symbols):
+symbol-weights, symbol-margins, symbol-large, symbol-ties, symbol-clip,
+exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
@@ -2371,17 +2372,28 @@ symbol-weights, symbol-margins, symbol-large, exact-symbols):
   H, computed in doubles. They are grey with alpha (GA8) whatever the
   glyph, flags 4, and packed as image sets' images are, into atlases of
   their own keyed with the deployment attribute 5, beside other symbols'
-  bitmaps. Equal areas are taken by identifier, then the smaller size
-  first, and Regular-M before Regular-L, whichever is first in the template. Their links name the SVG's file and have a layout of 0 as their
-  own.
+  bitmaps. Equal areas are taken in the order of the attributes in
+  the platform's key format (below): on macOS by identifier, then the
+  smaller size first, and on iOS by size, then identifier; and Regular-M
+  before Regular-L, whichever is first in the template (136 catalogs of ours
+  of up to seven symbols, compiled for iOS, macOS and watchOS, 364 times in
+  all, by Xcode's actool in the container on 2026-12-27, each the same;
+  `symbol-ties`). Their links name the SVG's file
+  and have a layout of 0 as their own.
 - **Regular-M's drawing** takes the template's own numbers, not the rounded
   ones of the SVG stored, at points times scale over the medium size, from
   the glyph's height down, so the slack is at the top as in any SVG. It is
   clipped to the glyph's own size with antialiasing: each side of the clip is
   rounded to 1/256 px and its coverage taken times 255/256, truncated; the two
   axes' product over 255 is truncated, and so is a pixel's coverage times the
-  clip's over 255. CoreGraphics' own `clip(to:)` gives the same. Along the
-  clip's sides, 2 pixels of about 1.7 million are off. A lone rectangle takes
+  clip's over 255. CoreGraphics' own `clip(to:)` gives the same. The canvas
+  ends with the last pixel the rounded clip touches: where the glyph goes less
+  than 1/512 px into another, its outline is cut at that one's near side, which
+  can change a pixel elsewhere along the edges it cuts by a level
+  (`symbol-clip`; found from four symbols of 1,200 random ones, and 6 of 900
+  others are drawn otherwise for it). Before that was known 2 pixels of about
+  1.7 million were off along the sides of random clips; those weren't drawn
+  again since. A lone rectangle takes
   the clip on each axis first, then multiplies the axes (3 off of about
   182,000 edge pixels).
 - **Their keys** add the deployment (5), glyph weight and glyph size
