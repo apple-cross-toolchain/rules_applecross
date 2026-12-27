@@ -1704,8 +1704,8 @@ the scan converter's:
   98 more, of which 17 were a level off and 81 right;
 - a rectangle with a side in the part of a pixel a canvas ends in;
 - strokes of a `rect` with a side that is all corners (5 of 15 turned ones
-  differed, and 1 of 16 upright ones), and strokes with a line shorter than
-  1/1000 of a pixel, which rounding may have left between two points.
+  differed, and 1 of 16 upright ones), and strokes with a line of 1/10,000
+  to 1/1000 of a pixel (a shorter one is left out, as CoreGraphics does).
 
 **Warned of, not refused:** a path of rectangles with a side on the view's lower
 edge that also goes below it, or whose points on the edge aren't all at one
@@ -2209,12 +2209,31 @@ CoreGraphics' own stroke in every case accepted.
      instead if that is nearer.
 
   Strict mode accepts a curve when none of these decisions is near its limit,
-  the search can't have found another nearest point, no bend is tighter than
-  0.1 px (CoreGraphics puts runs of short lines around those), and an S-shaped
-  curve has no cusp in its offset. All 78,889 such of 200,000 random curves,
-  nearly straight ones, evenly spaced ones and ones with missing handles among
-  them, had CoreGraphics' outline to 1e-5 px. A quadratic's outline is that of
-  the cubic it equals (6,000 of 6,000).
+  the distance the search goes down has one minimum inside the piece, and no
+  bend is tighter than 0.04 px (CoreGraphics puts runs of short lines around
+  those). A quadratic's outline is that of the cubic it equals (6,000 of
+  6,000).
+- **A curve with a missing handle** (a control point on its end) has no corner
+  there, and bends without limit towards that end; neither changes how it is
+  divided. A piece cut from it keeps the handle missing to the last bit, which
+  the outlines picked: with it a rounding off, 5,345 of 20,000 such curves came
+  out divided another way or with other handles. Where one also turns by 9
+  degrees or more in the part tighter than 0.1 px it is refused (the four found
+  to differ so turned 57 degrees or more).
+- **How the limits were found** (2026-12-27, in macOS 27 in a container, by
+  the public `CGPathCreateCopyByStrokingPath` alone): 180,000 random curves of
+  ours, 80,000 of them with a missing handle, with every cap and join, against
+  these rules. Of 26,849 whose only doubt was a bend of 0.025 to 0.2 px none
+  differed. Where the distance had one minimum in every piece none of
+  41,691 differed; where it had more, 10 of 6,711 did, and no way of searching
+  that was tried gives them all. A cusp in the offset of an S-shaped curve,
+  refused before, was behind none of the differences.
+- **A line shorter than 1e-4 px** is left out, and what comes next starts where
+  it did, not where it ended: all 3,147 first, last, middle and closing lines
+  of 3e-5 to 1e-4 beside others that aren't in doubt, and in 4,000 shapes with a
+  line of 1e-9 to 0.1 the limit lies at 1e-4 too. Refused: a subpath of
+  nothing but such a line, and lines up to 1/1000 px (36 of 3,116 were joined
+  another way).
 - **Coordinates:** a pixel's y is height · scale − y · scale, in that order,
   to the last bit, which the images picked: it decides where evenly spaced
   points are cut. How a transform rounds isn't known, so under one strict mode

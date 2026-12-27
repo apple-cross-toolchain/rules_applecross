@@ -489,6 +489,24 @@
    ]
   }
  },
+ "stroke-handles": {
+  "mac": {
+   "Assets.car": [
+    "fb803ff924488aa5f202ce9b01726e62b6839ecd8bd7ec999eceea66ed643481"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "244d874dc6af6c3eb8328e8ff1b572eeef49813439054a7500fa0eccf189ee9f"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "svg": {
   "mac": {
    "Assets.car": [
