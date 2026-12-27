@@ -441,9 +441,24 @@ an image fitting a closed atlas doesn't apply), each keeping its icon key;
 an atlas of icons alone is encoded as the icon set's own are. Nine
 catalogs (opaque, translucent, grey and mixed images, at 2x and 3x, nine
 images, iPad and universal ones) are byte-identical to Xcode 27.2's
-(tests/actool_catalog, `icon-imagesets-*`). Translucent or grey icons
-packed with image sets are refused. Universal image sets are indexed apart
-(seven probes).
+(tests/actool_catalog, `icon-imagesets-*`). Translucent and grey icons join the group
+of their own kind the same way, an icon alone at its scale and idiom too:
+with images of its kind it is packed, even with a single one, and beside
+images of other kinds only it stays on its own. Of images and icons of
+equal area the icons are packed last, whatever their identifiers, on
+watchOS too; up to ported tools 0.0.176 they were taken by identifier,
+without a warning. Universal image sets are indexed apart (seven probes).
+
+That was measured on 2026-12-27 with Xcode 27.2's actool in the Juicebox
+container (macOS 27.0.1), not yet on a Mac: 209 own catalogs of one or two
+small icons (20, 29 and 40 pt, iPhone and iPad, 1x to 3x; opaque, translucent
+and grey ones of both) without image sets, beside one or two of each kind,
+beside all kinds, and beside images of the icon's area (18 of them watch
+icons). All are byte-identical
+(`lone-icon-and-images`, `lone-icon-ties`). That container has no
+`pngcrush`, so Xcode's actool leaves out the icons it would copy into a
+device's bundle; where a catalog has one it was compiled without
+`--compress-pngs`, by both.
 
 For the simulators the bundle's 60pt@2x and 76pt@2x icons are the set's
 files, copied. In the partial Info.plist each target device's entry
@@ -484,8 +499,7 @@ translucent atlas of 11,648 bytes in one stream, from an Xcode not recorded;
 27.2 writes six like it in two.
 That is the corpus's two grey icon sets, Lynx's (RGB files) and QReader's
 (greyscale PNGs and a colour-mapped one), byte-identical. Sets mixing grey
-and colour icons, grey ones for macOS, and a grey icon under 40 pixels
-stored on its own are refused. A watch app's partial Info.plist names the icon only. A
+and colour icons and grey ones for macOS are refused. A watch app's partial Info.plist names the icon only. A
 macOS catalog has no appearance table, key semantics 1, the key format
 (appearance, localization, element, part, size, identifier, dimension2,
 layer, scale) and no idiom or subtype; `NAME.icns` holds the 16pt and
@@ -504,8 +518,16 @@ pixels). Translucent and opaque icons are packed apart, as image sets'
 are: at a scale, each opacity's icons fill their own atlases, and an
 opacity's only packable icon is stored on its own (Flutter's gallery, its
 one opaque iPad icon at 1x standalone beside an atlas of translucent ones).
-Atlases of both opacities at one scale aren't established and are refused. An image under 40 pixels wide is stored with method 1, a
-run-length coding, opaque or not: after `MLEC`, the version (2 opaque, 0
+Atlases of both opacities at one scale aren't established and are refused.
+An icon, or an atlas of icons, of
+fewer than 4,096 bytes (rows aligned to 32) is stored with method 1, a
+run-length coding, opaque or not (3,840 bytes are, a grey icon of 40 pixels;
+4,096 aren't, a colour one of 29 in an atlas of 32), or with method 0, its
+rows as they are, where the coding is no shorter (a grey icon of 29 pixels;
+own images whose coding is as long, 2 bytes shorter and 2 longer;
+`icon-gray-small`, `icon-gray-small-atlas`). Up to ported tools 0.0.176 grey
+icons of 40 pixels were stored in LZFSE instead, without a warning, and so was
+an atlas of one small icon. Method 1: after `MLEC`, the version (2 opaque, 0
 not), 1 and the length, the pixel format (4, BGRA; 3 for GA8), width,
 height and each row's offset from the format, then each row's runs, a count
 with the top bit set followed by one premultiplied pixel, or a count
@@ -586,9 +608,6 @@ for Xcode's aren't established, rather than refusing the catalog:
   for a bitmap this actool draws from a vector image.
 - **Bitmap keys:** bitmap keys in CoreFoundation's order for an identifier
   count whose table growth isn't pinned.
-- **An iOS icon set's only small icon** at a scale and idiom image sets have
-  small images at too: stored on its own. Whether Xcode packs it with them, as
-  on watchOS, isn't measured. Up to ported tools 0.0.176 this was silent.
 
 The images and their pixels are the same; only how they're packed or
 encoded may differ from Xcode's. Of 300 probe catalogs of equal images,

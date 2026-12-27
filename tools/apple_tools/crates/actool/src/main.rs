@@ -1230,10 +1230,10 @@ fn per_size_deferral(o: &Options, platform: &str, scan: &Scan, document: bool, p
     let mut defer: Vec<iconset::Group> = compiled
         .packable
         .iter()
-        // A watch size's only icon, stored on its own, is packed beside
-        // images as opaque and as grey as it is; on iOS an icon that would
-        // be on its own isn't established, and refused in per_size_icon.
-        .filter(|(g, n)| if platform == "watch" { taken(g, *n == 1) } else { atlas(g) && taken(g, false) })
+        // An icon that would be stored on its own, a watch size's or an iOS
+        // scale's only small one, is packed beside images as opaque and as
+        // grey as it is, and stays on its own beside others (12 iOS probes).
+        .filter(|(g, n)| if platform == "watch" { taken(g, *n == 1) } else { atlas(g) && taken(g, false) || *n == 1 && taken(g, true) })
         .map(|(g, _)| *g)
         .collect();
     defer.sort();
@@ -1256,12 +1256,6 @@ fn per_size_icon(o: &Options, out_dir: &Path, platform: &str, icon_name: &str, s
     let atlases: Vec<(u32, car::Device)> = compiled.renditions.iter().filter(|r| attr(r, car::ATTR_ELEMENT) == 9).map(|r| (attr(r, car::ATTR_SCALE) as u32, (attr(r, car::ATTR_IDIOM), attr(r, car::ATTR_SUBTYPE)))).collect();
     if images.packable.iter().any(|p| p.1 == 0 && atlases.contains(&(p.0, p.2))) {
         return Err(format!("image sets packed at a scale and idiom of the {icon_name} icon set's atlases are not supported by this actool"));
-    }
-    // Where the only icon goes that has images to be packed with isn't
-    // established but on watchOS, whose are deferred.
-    let alone = |g: &iconset::Group, n: usize| n == 1 && !defer.contains(g) && images.packable.iter().any(|p| p.1 == 0 && (p.0, p.2) == (g.0, g.1));
-    if platform != "watch" && !relaxed("ACTOOL_STORAGE") && compiled.packable.iter().any(|(g, n)| alone(g, *n)) {
-        return Err(format!("the {icon_name} icon set has one small icon at a scale and idiom image sets have small images at, and where Xcode stores it isn't established for this actool; --config=relax_actool_storage stores it on its own"));
     }
     let cgbi = o.platform == "iphoneos" && o.compress_pngs;
     for (name, file) in &compiled.bundle_files {
