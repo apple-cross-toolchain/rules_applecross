@@ -602,6 +602,32 @@ struct GroupLook {
     position: Position,
 }
 
+/// An image `Document::render_glass` draws, and for the Tintable one its grey.
+pub struct GlassImage {
+    pub image: Rgba,
+    pub grey: Option<Grey>,
+}
+
+/// A Tintable image in grey, as Xcode stores one grey throughout.
+pub struct Grey {
+    /// The furthest apart any pixel's channels are, in the 16-bit sRGB image (of 65,535).
+    pub off: u16,
+    /// Each pixel's half code. (The 8-bit image beside it is the colour one's green.)
+    pub halves: Vec<u16>,
+}
+
+impl Grey {
+    /// Whether Xcode stores the image in grey, None where that isn't settled: every probe grey in all of its pixels is, none
+    /// more than 143 off is, and of those between some are (docs/clean-room/icon-renderer.md).
+    pub fn stored(&self) -> Option<bool> {
+        match self.off {
+            0 => Some(true),
+            1..=150 => None,
+            _ => Some(false),
+        }
+    }
+}
+
 /// A group's inputs of the glass composite (`Document::render_glass`).
 struct GlassGroup {
     origin: (usize, usize),
@@ -1999,7 +2025,7 @@ impl Document {
     /// outside what the model covers (PNG layers, translucent layers and
     /// groups, a background without layers, a group part glass and part
     /// flat, blur, blend modes, a clipped SVG on a glass layer), which keeps the flat rendering.
-    pub fn render_glass(&self, appearance: Appearance) -> Result<Option<Rgba>, String> {
+    pub fn render_glass(&self, appearance: Appearance) -> Result<Option<GlassImage>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black
@@ -2067,14 +2093,21 @@ impl Document {
         // the 8-bit image as Xcode makes it from the composite: Display P3 16-bit, sRGB 16-bit, ordered dither
         let output = crate::output::Output::load();
         let mut data = Vec::with_capacity(size * size * 4);
+        let mut grey = Grey { off: 0, halves: Vec::with_capacity(size * size) };
         for y in 0..size {
             for x in 0..size {
-                let c = glass.pixel(x, y).unwrap_or([0.0; 3]);
-                data.extend(output.rgb8(c.map(crate::colour::to_half), x, y));
+                let p3 = output.p3_16(glass.pixel(x, y).unwrap_or([0.0; 3]).map(crate::colour::to_half));
+                let srgb = output.srgb_16(p3);
+                data.extend(srgb.map(|v| output.dither_8(v, x, y)));
                 data.push(255);
+                if appearance == Appearance::Tinted {
+                    grey.off = grey.off.max(srgb.iter().max().unwrap() - srgb.iter().min().unwrap());
+                    grey.halves.push(output.grey_half(p3));
+                }
             }
         }
-        Ok(Some(Rgba { width: size, height: size, data }))
+        let image = Rgba { width: size, height: size, data };
+        Ok(Some(GlassImage { image, grey: (appearance == Appearance::Tinted).then_some(grey) }))
     }
 
     /// This actool's macOS rendering: the light one inside macOS's rounded
@@ -2238,7 +2271,7 @@ mod tests {
         // the crate's directory at run time (cargo sets it; Bazel's rust_test refuses it compiled in)
         let doc = Path::new(&root).join("../../../../tests/actool_icon/cases/C-Visor/Visor.icon");
         let document = read(&doc, "Visor", Platform { mac: false }).unwrap();
-        let any = document.render_glass(Appearance::Light).unwrap().expect("Visor's document is within the glass model");
+        let any = document.render_glass(Appearance::Light).unwrap().expect("Visor's document is within the glass model").image;
         assert_eq!((any.width, any.height), (1024, 1024));
         let target = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).map(|e| e.path()).find(|p| p.file_name().unwrap().to_str().unwrap().starts_with("pass039-")).unwrap();
         let target = std::fs::read(target).unwrap();
@@ -2265,6 +2298,13 @@ mod tests {
         for a in [Appearance::Dark, Appearance::Tinted] {
             assert!(document.render_glass(a).unwrap().is_some());
         }
+    }
+
+    /// When a Tintable image is stored in grey: at none off, unsettled to the most any grey probe was (143), never from 162.
+    #[test]
+    fn grey_images() {
+        let stored = |off| Grey { off, halves: Vec::new() }.stored();
+        assert_eq!([0, 40, 143, 162, 176].map(stored), [Some(true), None, None, Some(false), Some(false)]);
     }
 
     /// White backgrounds and those just not: the lightness is Display P3's, of the colour to three decimals.

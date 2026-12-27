@@ -1385,18 +1385,21 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
         return finish(o, out_dir, platform, Some(name), rasters.has_dimension1, rasters.renditions, compiled, Kind::MacLayered, outputs);
     }
 
-    // iOS: per target idiom, the 1024 px image of each appearance (opaque,
-    // BGRA even when grey) and the index of its sizes; the bundle's icons
+    // iOS: per target idiom, the 1024 px image of each appearance (opaque
+    // BGRA; a Tintable one grey throughout, two in grey) and the index of its sizes; the bundle's icons
     // from the default appearance's, as an icon set's.
     let mut renditions = Vec::new();
-    let raster = |label: &str, appearance: icon::Appearance| -> Result<image::Rgba, String> {
+    let raster = |label: &str, appearance: icon::Appearance| -> Result<icon::GlassImage, String> {
         match flat {
-            Some(f) => Ok(f.get(&format!("ios/{label}"))?.clone()),
+            Some(f) => Ok(icon::GlassImage { image: f.get(&format!("ios/{label}"))?.clone(), grey: None }),
             // the glass rendering where the model covers the document, else the flat one
             None => match document.render_glass(appearance)? {
                 Some(r) => {
                     if document.grazes(appearance) {
                         in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's where a shape only grazes the icon's edge", doc.display()))?;
+                    }
+                    if r.grey.as_ref().is_some_and(|g| g.stored().is_none()) {
+                        in_doubt_unless(o.relax_vector, &format!("{}: Xcode may store the {label} image, grey but for traces of colour, in grey", doc.display()))?;
                     }
                     Ok(r)
                 }
@@ -1404,14 +1407,14 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                     let settings = document.unmeasured(appearance);
                     let why = if settings.is_empty() { "the shapes of its layers".to_string() } else { settings.join(", ") };
                     drawn_flat(o, doc, &format!("{label} image"), &format!("for {why}"))?;
-                    document.render(appearance)
+                    Ok(icon::GlassImage { image: document.render(appearance)?, grey: None })
                 }
             },
         }
     };
-    let any = raster("any", icon::Appearance::Light)?;
+    let any = raster("any", icon::Appearance::Light)?.image;
     let rasters = [
-        (None, "UIAppearanceAny", any.clone()),
+        (None, "UIAppearanceAny", icon::GlassImage { image: any.clone(), grey: None }),
         (Some(icon::Appearance::Dark.value(false)), "UIAppearanceDark", raster("dark", icon::Appearance::Dark)?),
         (Some(TINTED), "ISAppearanceTintable", raster("tintable", icon::Appearance::Tinted)?),
     ];
@@ -1429,7 +1432,16 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                 attrs.push((car::ATTR_APPEARANCE, *a));
             }
             let filename = icon::raster_name(name, 1024, appearance_name);
-            renditions.push(car::Rendition { attrs, csi: car::icon_image_csi(&filename, 1024, 1024, 1, &image.to_bgra().data, car::MlecVersions::opacity(true)) });
+            let opaque = car::MlecVersions::opacity(true);
+            // One grey throughout is two: grey bytes, and beside them grey halves
+            if let Some(grey) = image.grey.as_ref().filter(|g| g.stored() == Some(true)) {
+                let bytes: Vec<u8> = image.image.data.chunks_exact(4).flat_map(|p| [p[1], 255]).collect();
+                renditions.push(car::Rendition { attrs: attrs.clone(), csi: car::icon_image_gray_csi(&filename, 1024, 1024, 1, &bytes, opaque) });
+                attrs.push((car::ATTR_GAMUT, 1));
+                renditions.push(car::Rendition { attrs, csi: car::icon_image_gray16_csi(&filename, 1024, 1024, 1, &grey.halves, opaque) });
+                continue;
+            }
+            renditions.push(car::Rendition { attrs, csi: car::icon_image_csi(&filename, 1024, 1024, 1, &image.image.to_bgra().data, opaque) });
         }
     }
     let bgra = any.to_bgra();

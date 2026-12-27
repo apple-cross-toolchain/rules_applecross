@@ -2170,10 +2170,38 @@ they were compared once, and no rule has changed since.
 of which gives a warning: `U92218x38` in Dark (135,259) and `U92218x04` in Any and Dark
 (67,946 and 70,419). Not looked into.
 
-**Not done: a Tintable image Xcode stores as grey.** Its catalog has two renditions for
-`U92218x19`, of 8 and of 16 bits a component (pixel formats GA8 and GA16), for each device
-in place of one in colour, which is what this actool always writes. The comparison read
-the second's bytes as colours, and so has every pixel wrong; taken as the halves they are,
-1,479 pixels are more than a level off. 6 of 1,028 of our references are so. Each of 992
-stored in colour has pixels that aren't grey, 1,483 at the least, so an image that is grey
-throughout may be what makes it; ours of this icon has 26,312 that aren't.
+**A Tintable image stored as grey.** For some documents Xcode stores the 1024 Tintable image
+as two grey renditions for each device in place of one in colour: 8 bits of grey and alpha
+(GA8, colour space 2), and beside it halves (GA16, colour space 6, gamut attribute 1). 140
+documents of our own were compiled with Xcode 27.2 to find what the two hold and when they
+are written: one or two groups, plain, gradient and automatic fills, and a hole through to
+the background with glass on and off.
+
+- **What they hold** is settled. The 8-bit one is the green of the image this actool draws,
+  and the 16-bit one the luminance of its Display P3 16-bit image, encoded as sRGB and rounded
+  to a half: every pixel of both in 44 of the 52 grey ones, and of the halves in two of
+  three older references. The other eight (four with a hole and glass, four of two groups)
+  are ones this actool draws a little otherwise: 8 to 161 pixels, and 70,432 with a hole one
+  pixel wide, which isn't looked into.
+- **When** is settled at the ends only. Let *off* be the furthest apart any pixel's channels
+  are in the 16-bit sRGB image, of 65,535:
+
+  | off | groups | grey | colour |
+  | --- | --- | --- | --- |
+  | 0 | any | 6 | 0 |
+  | 1–143 | one, covering the icon | 38 | 0 |
+  | 1–143 | one, with a hole | 4 | 1 |
+  | 1–143 | two | 4 | 35 |
+  | 162 and more | any | 0 | 52 |
+
+  Halves near white are 32 apart, so nothing falls between 143 and 162. What tells the 4 of
+  two groups from the 35 wasn't found: not the largest difference of any two channels, signed
+  or not, in the halves, in Display P3 or in sRGB, encoded or linear or against the pixel's
+  own value; not how many pixels are off; not a colour only the 35 have by our own drawing,
+  nor more unequal pixels in Xcode's; nor the shape, shadow, specular or translucency.
+
+So an image grey in every pixel is written as the two; the six of these are Xcode's in texels,
+headers, attributes and compressed length. One up to 150 off is written in colour, as before, with
+a warning that Xcode may store it in grey, which strict mode refuses. The limit is on the
+difference and not on the share of pixels that differ, because the share says nothing: grey
+probes have up to 63% of theirs off, colour ones as few as 0.25%.
