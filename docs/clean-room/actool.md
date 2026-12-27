@@ -2557,7 +2557,8 @@ symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, sy
   a rounding, and whether Xcode has one inside or just outside isn't known (the interpolated ones,
   above). In a glyph of the template's own it changed two pixels by one step of 255 in 1 of 800 random
   templates; strict mode warns where moving such a point by a last bit changes a pixel (4 of the
-  800, three of them the same as Xcode's).
+  800, three of them the same as Xcode's). In 5,220 random templates such a move changed pixels by one
+  step in 21 bitmaps and by two in one, by no more in any.
 - **Regular-M's bitmaps:** one per size and scale (part 181, `dimension2` 0 to 2 for
   small to large), each `ceil(W x points x scale / medium)` by the same of
   H, computed in doubles. They are grey with alpha (GA8) whatever the

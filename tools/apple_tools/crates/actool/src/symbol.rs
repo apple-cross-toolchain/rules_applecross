@@ -181,7 +181,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         let doubts: Vec<&str> = [
             (glyphs.iter().any(|g| g.tied && !g.derived), "the last digit of a size or position halfway between two numbers of six digits"),
             (glyphs.iter().any(|g| is_drawn(g) && g.rectangles), "a corner or edge pixel of a rectangle, by one step of 255"),
-            (on_edge, "a pixel beside a point on the edge of its box, by one step of 255"),
+            (on_edge, "a pixel beside a point on the edge of its box, by a step or two of 255"),
         ]
         .into_iter()
         .filter_map(|(doubt, what)| doubt.then_some(what))
