@@ -763,6 +763,24 @@
    ]
   }
  },
+ "symbol-beside-masters": {
+  "mac": {
+   "Assets.car": [
+    "e907b5d1c09a2b408dabd07e26b4997c9930bb5d9d958ee68f7fbadacbaa903c"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "2726964e5b5711c82a88edd564a776cee60d264cab7751176585ce9af525022a"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "symbol-clip": {
   "mac": {
    "Assets.car": [

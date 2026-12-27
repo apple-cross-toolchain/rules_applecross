@@ -2414,7 +2414,7 @@ macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
 symbol-weights, symbol-margins, symbol-large, symbol-ties, symbol-clip,
-symbol-version, symbol-version-forms, symbol-variable, symbol-guides, symbol-contents, exact-symbols):
+symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, symbol-guides, symbol-contents, exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
@@ -2525,8 +2525,34 @@ symbol-version, symbol-version-forms, symbol-variable, symbol-guides, symbol-con
   compared once: 533 the same, 1 different with that warning, 66 refused.
   Refused, too: outlines that don't correspond (another number of paths, points or
   kinds of curve: Xcode draws some of these and leaves others without bitmaps),
-  arcs, a path in a group of its own (drawn at another size), a master without margin
-  guides of its own, and any further glyph beside the three (`symbol-variable`).
+  arcs, a path in a group of its own (drawn at another size), and margin guides for only
+  some of the masters (`symbol-variable`).
+- **Glyphs beside the masters**, in the same templates. Each is stored as it is, its
+  metrics starting with 7 as well. Regular-M and, on macOS, Regular-L are drawn from the
+  template's own where it has them and are interpolated where it doesn't; each one that
+  is there lists the point sizes, and Regular-S lists them if one is missing. A
+  template's own are drawn as the interpolated ones are: their paths filled as one by the
+  nonzero rule, not clipped, however thin. Margins: a glyph's own guides, or
+  Regular-M's for all where those are the only ones. Where each master has
+  guides and the others have none, theirs are interpolated and the usual margins beside them are 1.276 or
+  1.647 times as large. The shares of Ultralight-S and Regular-S, Black-S having what is left:
+
+  | | Ultralight | Regular | Black |
+  |---|---|---|---|
+  | S | 1, 0 | 0, 1 | 0, 0 |
+  | M | 1.3627863415306, -0.0867863415306 | 0.2323515616, 1.0436484384 | -0.0062334424186, 0.1129001090852 |
+  | L | 1.8699158466196, -0.2229158466196 | 0.6090462783, 1.0379537217 | 0.0263460336781, 0.4244872946219 |
+
+  The weights between are on the line from Regular: Thin 24/31 and Light 1/3 of the way to
+  Ultralight; Medium 0.18, Semibold 0.318, Bold 0.5 and Heavy 0.764 of the way to
+  Black, but Heavy-S 1 - 0.22422 / 0.95; and in L that line goes to
+  -0.0263460336781, 0.4771793619781, not to Black-L's own. Measured from the margins alone: with 24 further
+  glyphs beside the masters and one master's margin a million units, then two of 1e8 that all but
+  cancel (the table gives all 72 first values to 4e-11). The drawing and the metrics are from 300
+  templates of ours, whose first 60 were of plain shapes only and didn't show the fill rule (Xcode's
+  actool in the container, 2026-12-27). Then 240 templates of
+  a new seed, chosen after the rule was pushed and compared once: 230 the same, 10 refused for a
+  point or a cut in doubt (`symbol-beside-masters`).
 - **Regular-M's bitmaps:** one per size and scale (part 181, `dimension2` 0 to 2 for
   small to large), each `ceil(W x points x scale / medium)` by the same of
   H, computed in doubles. They are grey with alpha (GA8) whatever the
