@@ -2399,7 +2399,7 @@ visionOS:
 
 A symbol set's SF Symbols template (`.symbolset`, an SVG made by the SF
 Symbols app, template v.3.0), a glyph for each weight and size it has,
-Regular-M among them, on iOS and macOS. Xcode 27.2, 19 probe catalogs
+Regular-M among them or the three masters it's drawn from, on iOS and macOS. Xcode 27.2, 19 probe catalogs
 (rectangles, tall and wide glyphs, a
 glyph off its margin, absolute and relative path commands, curves and arcs,
 two paths, two symbol sets, a symbol beside an image set, one 10 units
@@ -2414,14 +2414,14 @@ macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
 symbol-weights, symbol-margins, symbol-large, symbol-ties, symbol-clip,
-symbol-version, symbol-guides, symbol-contents, exact-symbols):
+symbol-version, symbol-variable, symbol-guides, symbol-contents, exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
   Semibold, Bold, Heavy, Black: glyph weight 1 to 9) and size (S, M, L:
-  glyph size 1 to 3), such as `Black-S`. Xcode requires Regular-M and
-  stores every glyph there is as it is: none is interpolated or derived
-  from another, and only Regular-M is drawn, on macOS also Regular-L where there
+  glyph size 1 to 3), such as `Black-S`. Xcode requires Regular-M (or three
+  masters, below) and
+  stores every glyph there is as it is, and only Regular-M is drawn, on macOS also Regular-L where there
   is one (44 catalogs of ours of one to 27 glyphs, iOS and macOS, compiled by
   Xcode's actool in the container on 2026-12-27; `symbol-large` and
   `symbol-margins` are the same on a Mac). Regular-M is drawn at the platform's small,
@@ -2484,15 +2484,40 @@ symbol-version, symbol-guides, symbol-contents, exact-symbols):
   for those of no name), and the glyphs that have none of their own take its
   margins as they are; Xcode refuses guides of a glyph that isn't there. In
   version 1, and without one, a margin is the guide's width instead: 0.5 for a
-  line, however wide its stroke, and a rectangle's or a path's own. (120 catalogs of
+  line, however wide its stroke, and a rectangle's or a path's own. One of no
+  width counts from version 2 on (40 more compiles). (120 catalogs of
   ours without a version and 46 with one, compiled by Xcode's actool in the
   container on 2026-12-27; `symbol-margins`, `symbol-version`.) A pair with one
   missing or of a kind not probed is refused.
 - **Between the masters.** From version 3 on Xcode takes a template of
-  Ultralight-S, Regular-S and Black-S for one it can interpolate: it draws
-  Regular-M's and Regular-L's bitmaps from them where these aren't there, and
-  the metrics start with 7 instead of 3. Not read yet: a template with a version
-  and these three is refused.
+  Ultralight-S, Regular-S and Black-S for one it can interpolate. It stores the
+  three as they are, their metrics starting with 7 instead of 3, Regular-S's with the
+  point sizes, and draws Regular-M, and on macOS Regular-L, from them. Black-S
+  has no part in those two: each point of theirs is Regular-S's and a share of the way
+  to Ultralight-S's, times 1.276 for M (the share 0.15579937 / 0.8556) and 1.647
+  for L (0.42526 / 1.15). The paths are filled as one, by the nonzero rule
+  whatever theirs is, not clipped to the glyph's size, and drawn however thin. How it
+  was measured, all from the outputs of Xcode's actool in the container on
+  2026-12-27 for templates of ours: the shares from the margins Xcode
+  interpolates for further glyphs beside masters whose own are up to 1e8 units and
+  all but cancel, 12 digits, which those fractions have; the drawing from 850 random templates in
+  three sets. The first set of 300 after the rules were written had 54 wrong, 51 of them for the
+  fill rule; the next 9, four without a warning.
+  What was left were two things, neither of them a rule for the drawing, which strict mode now
+  refuses template by template. The lowest or leftmost point lies on the canvas' very
+  edge, and Xcode has it a last bit outside in some templates, where the canvas
+  cuts it: 1,526 simple templates chosen for showing it have the lowest
+  outside in 39% and the leftmost in 69%, and of 21,752 orders of the arithmetic, fitted on half
+  of them, none told the other half better than always giving the more frequent side. So strict
+  mode draws the glyph with its points a last bit further to each side, and
+  refuses it if a pixel changes. The other is a cut in doubt, refused as in any
+  glyph. Of the 850, 787 are now the same, 3 differ in a last digit with the warning for it, and
+  60 are refused. Then 600 templates of a new seed, chosen after the rules were pushed and
+  compared once: 533 the same, 1 different with that warning, 66 refused.
+  Refused, too: outlines that don't correspond (another number of paths, points or
+  kinds of curve: Xcode draws some of these and leaves others without bitmaps),
+  arcs, a path in a group of its own (drawn at another size), a master without margin
+  guides of its own, and any further glyph beside the three (`symbol-variable`).
 - **Regular-M's bitmaps:** one per size and scale (part 181, `dimension2` 0 to 2 for
   small to large), each `ceil(W x points x scale / medium)` by the same of
   H, computed in doubles. They are grey with alpha (GA8) whatever the

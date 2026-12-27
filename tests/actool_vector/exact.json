@@ -899,6 +899,24 @@
    ]
   }
  },
+ "symbol-variable": {
+  "mac": {
+   "Assets.car": [
+    "ad46d032ea5c4a31d0163dc31a19ca44c6fd197418ee8cb6f8c0b1c0586c8309"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "38fc97e2c479e0315fdb907f01e55186723578f92f22629a7bb14d37eaacaf3a"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "symbol-version": {
   "mac": {
    "Assets.car": [
