@@ -2402,7 +2402,8 @@ rotated ellipse, whose last digit isn't established; others need
 macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
-symbol-weights, symbol-margins, symbol-large, exact-symbols):
+symbol-weights, symbol-margins, symbol-large, symbol-ties, symbol-clip,
+symbol-version, exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
@@ -2440,32 +2441,60 @@ symbol-weights, symbol-margins, symbol-large, exact-symbols):
   `0x3fb` (1, 0, 0). The metrics: 3, the medium size, then as floats the
   depth below the baseline (the lowest point times s, less the size's
   Baseline guide times s), its size's guides' distance times s,
-  0, then for the left and the right side each the width of its margin guide
-  times s and the medium size times 35/512; then, for a glyph that is drawn, 3 and each size's index and points (0 small, 1 medium, 2
+  the template's version (below), then for the left and the right side each the
+  margin times s and the medium size times 35/512; then, for a glyph that is drawn, 3 and each size's index and points (0 small, 1 medium, 2
   large), and for the others 0.
-- **Margin guides.** A glyph's are those named after it (`left-margin-Black-S`), or
+- **The version** is the number in the text whose `id` is `template-version`
+  (`Template v.5.0`), as the SF Symbols app writes it, and 0 where no element has
+  that `id`, whatever the text says. 1.0 to 7.0 are read, and anything else is
+  refused.
+- **Margins.** A glyph's guides are those named after it (`left-margin-Black-S`), or
   else Regular-M's, Regular-S's, or those of no name (`left-margin`), in this
   order; where there are none of these, the metrics have the medium size times
-  35/512 instead. Their place isn't used, only their width: 0.5 for a line, however
-  wide its stroke, and a rectangle's or a path's own (120 catalogs of ours, most
-  with guides of a width of their own each; as above). A pair with one missing or
-  of a kind not probed is refused.
+  35/512 instead, and from version 3 on Xcode refuses the template. From version
+  2 on a margin is the distance from the guide to the glyph: on the left from
+  the guide's left side to that of the box of the glyph's points, on the
+  right from the box's right side to the guide's left side, negative where they're
+  the other way round. The glyph is the one the guides are named after (Regular-M
+  for those of no name), and the glyphs that have none of their own take its
+  margins as they are; Xcode refuses guides of a glyph that isn't there. In
+  version 1, and without one, a margin is the guide's width instead: 0.5 for a
+  line, however wide its stroke, and a rectangle's or a path's own. (120 catalogs of
+  ours without a version and 46 with one, compiled by Xcode's actool in the
+  container on 2026-12-27; `symbol-margins`, `symbol-version`.) A pair with one
+  missing or of a kind not probed is refused.
+- **Between the masters.** From version 3 on Xcode takes a template of
+  Ultralight-S, Regular-S and Black-S for one it can interpolate: it draws
+  Regular-M's and Regular-L's bitmaps from them where these aren't there, and
+  the metrics start with 7 instead of 3. Not read yet: a template with a version
+  and these three is refused.
 - **Regular-M's bitmaps:** one per size and scale (part 181, `dimension2` 0 to 2 for
   small to large), each `ceil(W x points x scale / medium)` by the same of
   H, computed in doubles. They are grey with alpha (GA8) whatever the
   glyph, flags 4, and packed as image sets' images are, into atlases of
   their own keyed with the deployment attribute 5, beside other symbols'
-  bitmaps. Equal areas are taken by identifier, then the smaller size
-  first, and Regular-M before Regular-L, whichever is first in the template. Their links name the SVG's file and have a layout of 0 as their
-  own.
+  bitmaps. Equal areas are taken in the order of the attributes in
+  the platform's key format (below): on macOS by identifier, then the
+  smaller size first, and on iOS by size, then identifier; and Regular-M
+  before Regular-L, whichever is first in the template (136 catalogs of ours
+  of up to seven symbols, compiled for iOS, macOS and watchOS, 364 times in
+  all, by Xcode's actool in the container on 2026-12-27, each the same;
+  `symbol-ties`). Their links name the SVG's file
+  and have a layout of 0 as their own.
 - **Regular-M's drawing** takes the template's own numbers, not the rounded
   ones of the SVG stored, at points times scale over the medium size, from
   the glyph's height down, so the slack is at the top as in any SVG. It is
   clipped to the glyph's own size with antialiasing: each side of the clip is
   rounded to 1/256 px and its coverage taken times 255/256, truncated; the two
   axes' product over 255 is truncated, and so is a pixel's coverage times the
-  clip's over 255. CoreGraphics' own `clip(to:)` gives the same. Along the
-  clip's sides, 2 pixels of about 1.7 million are off. A lone rectangle takes
+  clip's over 255. CoreGraphics' own `clip(to:)` gives the same. The canvas
+  ends with the last pixel the rounded clip touches: where the glyph goes less
+  than 1/512 px into another, its outline is cut at that one's near side, which
+  can change a pixel elsewhere along the edges it cuts by a level
+  (`symbol-clip`; found from four symbols of 1,200 random ones, and 6 of 900
+  others are drawn otherwise for it). Before that was known 2 pixels of about
+  1.7 million were off along the sides of random clips; those weren't drawn
+  again since. A lone rectangle takes
   the clip on each axis first, then multiplies the axes (3 off of about
   182,000 edge pixels).
 - **Their keys** add the deployment (5), glyph weight and glyph size

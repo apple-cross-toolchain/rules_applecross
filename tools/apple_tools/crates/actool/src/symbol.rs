@@ -35,8 +35,12 @@ struct Glyph {
     depth: f64,
     /// Its size's distance from baseline to capline, in template units.
     cap_height: f64,
-    /// Its margin guides' widths, in template units.
+    /// Its left and right margins, in template units.
     margins: Option<[f64; 2]>,
+    /// Where it starts and ends across the template.
+    across: [f64; 2],
+    /// The template's version, 0 where it doesn't say.
+    version: f64,
 }
 
 /// A platform's glyph sizes: its scales, the point sizes its bitmaps are
@@ -189,8 +193,8 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, points: 
     tlv(&mut t, 0x3ec, &composition);
     tlv(&mut t, 0x3ee, &1u32.to_le_bytes());
     // Three sizes, the medium point size; the glyph's depth below the
-    // baseline, its size's cap height (its guides'), 0, then for each side
-    // the width of its margin guide and 35/512 of the point size, which stands
+    // baseline, its size's cap height (its guides'), the template's
+    // version, then for each side its margin and 35/512 of the point size, which stands
     // for a width where there are no such guides; then the number of point sizes
     // listed and each one's (Regular-M's alone; probes of iOS's and
     // macOS's).
@@ -200,7 +204,7 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, points: 
     }
     let usual = medium * 35.0 / 512.0;
     let [left, right] = glyph.margins.map_or([usual; 2], |m| m.map(|v| v * s));
-    for v in [glyph.depth, glyph.cap_height * s, 0.0, left, usual, right, usual] {
+    for v in [glyph.depth, glyph.cap_height * s, glyph.version, left, usual, right, usual] {
         m.extend_from_slice(&(v as f32).to_le_bytes());
     }
     m.extend_from_slice(&(points.len() as u32).to_le_bytes());
@@ -243,7 +247,8 @@ fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
         }
     }
     let symbols = group("Symbols").ok_or("an SF Symbols template without symbols is not supported by this actool")?;
-    let mut glyphs = Vec::new();
+    let version = version(&doc)?;
+    let (mut glyphs, mut ids) = (Vec::new(), Vec::new());
     for node in symbols.children().filter(|n| n.is_element()) {
         let id = node.attribute("id").unwrap_or("");
         let parsed = id.split_once('-').and_then(|(w, s)| Some((WEIGHTS.iter().position(|&x| x == w)? as u16 + 1, SIZES.iter().position(|&(x, _)| x == s)? as u16 + 1)));
@@ -253,43 +258,87 @@ fn glyphs(text: &str, scale: f64) -> Result<Vec<Glyph>, String> {
         if glyphs.iter().any(|g: &Glyph| (g.weight, g.size) == (weight, size)) {
             return Err(format!("an SF Symbols template with two {id} glyphs is not supported by this actool"));
         }
+        ids.push(id);
         let mut glyph = glyph(node, weight, size, baselines[size as usize - 1], cap_heights[size as usize - 1], scale)?;
-        glyph.margins = margins(guides, id)?;
+        glyph.version = version;
         glyphs.push(glyph);
     }
     if !glyphs.iter().any(|g| g.weight == WEIGHT_REGULAR && g.size == SIZE_MEDIUM) {
         return Err("an SF Symbols template without a Regular-M glyph, which Xcode requires, is not supported by this actool".into());
     }
+    if version > 0.0 && ["Ultralight-S", "Regular-S", "Black-S"].iter().all(|id| ids.contains(id)) {
+        return Err("an SF Symbols template of Ultralight-S, Regular-S and Black-S glyphs, between which Xcode interpolates others, is not supported by this actool".into());
+    }
+    let boxes: Vec<(&str, [f64; 2])> = ids.iter().copied().zip(glyphs.iter().map(|g: &Glyph| g.across)).collect();
+    for (glyph, id) in glyphs.iter_mut().zip(&ids) {
+        glyph.margins = margins(guides, id, version, &boxes)?;
+    }
     Ok(glyphs)
 }
 
-/// The widths of the left and the right margin guide of the glyph `id`: its own,
-/// or else Regular-M's, Regular-S's or those of no glyph, the first there is both
-/// of (59 catalogs of ours, 41 with guides of a width of its own each).
-fn margins(guides: roxmltree::Node, id: &str) -> Result<Option<[f64; 2]>, String> {
+/// The template's version, as the text of the id `template-version` has it
+/// (whatever else says so isn't read), or 0 without one: the versions the SF
+/// Symbols app has written, each probed.
+fn version(doc: &roxmltree::Document) -> Result<f64, String> {
+    let named: Vec<_> = doc.descendants().filter(|n| n.attribute("id") == Some("template-version")).collect();
+    let [node] = named[..] else {
+        return if named.is_empty() { Ok(0.0) } else { Err("an SF Symbols template with two versions is not supported by this actool".into()) };
+    };
+    let noted = node.has_tag_name("text") && node.parent().is_some_and(|p| p.has_tag_name("g") && p.attribute("id") == Some("Notes"));
+    node.text()
+        .filter(|_| noted && node.children().count() == 1)
+        .and_then(|t| t.strip_prefix("Template v."))
+        .filter(|v| ["1.0", "2.0", "3.0", "4.0", "5.0", "6.0", "7.0"].contains(v))
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| "an SF Symbols template whose version isn't written as the SF Symbols app writes 1.0 to 7.0 is not supported by this actool".into())
+}
+
+/// The left and the right margin of the glyph `id`: its own guides', or else
+/// those of Regular-M's, Regular-S's or of no glyph, the first there is both of.
+/// A template of version 2 or later has a margin from its guide to the box of
+/// the glyph the guide is named after (Regular-M's for one of no glyph), and the
+/// glyphs without guides of their own take it as it is; one of version 1 or of
+/// none has the guides' widths (59 catalogs of ours, 41 with guides of a width of
+/// its own each, and 46 with a version). `boxes`: each glyph's start and end.
+fn margins(guides: roxmltree::Node, id: &str, version: f64, boxes: &[(&str, [f64; 2])]) -> Result<Option<[f64; 2]>, String> {
     let unknown = || String::from("an SF Symbols template with margin guides of this kind is not supported by this actool");
-    for glyph in [&format!("-{id}"), "-Regular-M", "-Regular-S", ""] {
+    for glyph in [id, "Regular-M", "Regular-S", ""] {
         let named = |side: &str| {
-            let id = format!("{side}-margin{glyph}");
+            let id = if glyph.is_empty() { format!("{side}-margin") } else { format!("{side}-margin-{glyph}") };
             guides.document().descendants().filter(|n| n.attribute("id") == Some(&id)).collect::<Vec<_>>()
         };
-        match (&named("left")[..], &named("right")[..]) {
-            ([], []) => {}
-            ([left], [right]) => return Ok(Some([margin(guides, *left).ok_or_else(unknown)?, margin(guides, *right).ok_or_else(unknown)?])),
+        let (left, right) = match (&named("left")[..], &named("right")[..]) {
+            ([], []) => continue,
+            ([left], [right]) => (margin(guides, *left).ok_or_else(unknown)?, margin(guides, *right).ok_or_else(unknown)?),
             _ => return Err(unknown()),
+        };
+        if version >= 2.0 {
+            let of = if glyph.is_empty() { "Regular-M" } else { glyph };
+            let Some((_, [start, end])) = boxes.iter().find(|b| b.0 == of) else {
+                return Err(format!("an SF Symbols template with margin guides for a {of} glyph it doesn't have, which Xcode refuses, is not supported by this actool"));
+            };
+            return Ok(Some([start - left.0, right.0 - end]));
         }
+        // (A path without a width is as if it weren't there; whether one of the
+        // two so is, isn't known.)
+        return if left.1 > 0.0 && right.1 > 0.0 { Ok(Some([left.1, right.1])) } else { Err(unknown()) };
+    }
+    if version >= 3.0 {
+        return Err("an SF Symbols template without margin guides for Regular-M or Regular-S, which Xcode requires, is not supported by this actool".into());
     }
     Ok(None)
 }
 
-/// How wide the margin guide `node` is; None where that isn't known.
-fn margin(guides: roxmltree::Node, node: roxmltree::Node) -> Option<f64> {
+/// Where the margin guide `node` starts, and how wide it is; None where that
+/// isn't known.
+fn margin(guides: roxmltree::Node, node: roxmltree::Node) -> Option<(f64, f64)> {
     if !node.ancestors().any(|a| a == guides) || node.ancestors().any(|a| a.has_attribute("transform")) {
         return None;
     }
-    let width = match node.tag_name().name() {
-        "line" => return Some(0.5),
-        "rect" => node.attribute("width")?.parse().ok()?,
+    let number = |name: &str| node.attribute(name)?.parse::<f64>().ok();
+    match node.tag_name().name() {
+        "line" => Some((number("x1")?.min(number("x2")?), 0.5)),
+        "rect" => Some((number("x")?, number("width")?)),
         "path" => {
             let (mut low, mut high) = (f64::MAX, f64::MIN);
             for command in svgtypes::PathParser::from(node.attribute("d")?) {
@@ -300,13 +349,10 @@ fn margin(guides: roxmltree::Node, node: roxmltree::Node) -> Option<f64> {
                     _ => return None,
                 }
             }
-            high - low
+            (low <= high).then_some((low, high - low))
         }
-        _ => return None,
-    };
-    // (A path without a width is as if it weren't there; whether one of the two
-    // so is, isn't known.)
-    (width > 0.0).then_some(width)
+        _ => None,
+    }
 }
 
 /// A glyph's group of paths at `scale`: its paths rewritten (each
@@ -354,7 +400,7 @@ fn glyph(group: roxmltree::Node, weight: u16, size: u16, baseline: f64, cap_heig
     let (svg, drawn) = (write(g, &paths), write(|v| v.to_string(), &own));
     let tied = [width, height, left, top].into_iter().any(tied);
     let rectangles = own.iter().any(|d| rectangles(d));
-    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height, margins: None })
+    Ok(Glyph { weight, size, svg, drawn, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height, margins: None, across: [min_x, max_x], version: 0.0 })
 }
 
 /// Whether `v` is halfway between two numbers of six digits but for its last
@@ -555,7 +601,39 @@ fn rewrite(d: &str, bounds: &mut Bounds) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{rectangles, tied};
+    use super::{glyphs, rectangles, tied};
+
+    /// A template of the version `text`, with `margins` and a triangle for each of `ids`.
+    fn template(text: &str, margins: &str, ids: &[&str]) -> String {
+        let guides: String = [("S", 696.0, 625.541), ("M", 1126.0, 1055.54), ("L", 1556.0, 1485.54)]
+            .iter()
+            .map(|(size, base, cap)| format!(r#"<line id="Baseline-{size}" x1="263" x2="3036" y1="{base}" y2="{base}"/><line id="Capline-{size}" x1="263" x2="3036" y1="{cap}" y2="{cap}"/>"#))
+            .collect();
+        let shapes: String = ids.iter().map(|id| format!(r#"<g id="{id}" transform="matrix(1 0 0 1 1391 1126)"><path d="M12 -48L52 -30L20 -8Z"/></g>"#)).collect();
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><g id="Notes">{text}</g><g id="Guides">{guides}{margins}</g><g id="Symbols">{shapes}</g></svg>"#)
+    }
+
+    /// The metrics Xcode stores, in units (46 catalogs of ours), and what
+    /// it refuses or isn't known.
+    #[test]
+    fn versions_and_margins() {
+        let says = |v: &str| format!(r#"<text id="template-version">Template v.{v}</text>"#);
+        let pair = |id: &str| format!(r#"<line id="left-margin{id}" x1="1385" x2="1385" y1="1030" y2="1150"/><line id="right-margin{id}" x1="1461" x2="1461" y1="1030" y2="1150"/>"#);
+        let (m, one) = (pair("-Regular-M"), ["Regular-M"]);
+        let stored = |text: &str, margins: &str| glyphs(&template(text, margins, &one), 0.17).map(|g| (g[0].version, g[0].margins));
+        assert_eq!(stored(&says("2.0"), &m), Ok((2.0, Some([18.0, 18.0]))));
+        assert_eq!(stored(&says("5.0"), &pair("")), Ok((5.0, Some([18.0, 18.0]))));
+        assert_eq!(stored(&says("1.0"), &m), Ok((1.0, Some([0.5, 0.5]))));
+        assert_eq!(stored("<text>Template v.3.0</text>", &m), Ok((0.0, Some([0.5, 0.5]))));
+        assert_eq!(stored(&says("2.0"), ""), Ok((2.0, None)));
+        for (text, margins) in [(says("3.0"), ""), (says("3.0"), &pair("-Regular-S")[..]), (says("8.0"), &m[..]), (says(""), &m[..]), (says("2.5"), &m[..]), (says("3.0") + &says("3.0"), &m[..]), (says("3.0").replace("Template", "Version"), &m[..]), (says("3.0").replace("text", "desc"), &m[..])] {
+            assert!(stored(&text, margins).is_err(), "{text} {margins}");
+        }
+        let masters = ["Regular-M", "Ultralight-S", "Regular-S", "Black-S"];
+        assert!(glyphs(&template(&says("3.0"), &m, &masters), 0.17).is_err());
+        assert!(glyphs(&template("", &m, &masters), 0.17).is_ok());
+        assert!(glyphs(&template(&says("3.0"), &m, &masters[..3]), 0.17).is_ok());
+    }
 
     #[test]
     fn paths_of_rectangles() {
