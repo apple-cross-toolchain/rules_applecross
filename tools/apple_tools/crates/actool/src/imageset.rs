@@ -1151,7 +1151,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
         }
         let path = dir.join(name);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let (image, extended) = image::decode_png_extended(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (image, extended) = image::decode_set_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         if extended.is_some() {
             return Err(format!("{}: a PNG with colours outside sRGB beside vector images is not supported by this actool", path.display()));
         }
@@ -1355,6 +1355,8 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
         vector_set(dir, listed, platform, phone_and_pad, relax_vector, flags, preserves, auto, id, out, images)?;
         // A set of other platforms' images has no facet, as one of PNGs.
         if (out.renditions.len(), images.len()) == before {
+            // A universal one alone counts (a probe of every idiom and scale).
+            out.dropped_3x |= own.is_some() && listed.iter().any(|e| vector(e) && e["scale"] == "3x" && e["idiom"] == "universal");
             return Ok(());
         }
         out.facets.push(Facet { name: name.to_string(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] });
@@ -1497,7 +1499,7 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
             out.renditions.push(Rendition { attrs, csi: car::jpeg_csi(filename, width, height, scale, flags, orientation, &stored) });
             continue;
         }
-        let (img, extended) = image::decode_png_extended(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (img, extended) = image::decode_set_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         if extended.is_some() && img.is_gray() {
             return Err(format!("{}: a grey image with colours outside sRGB is not supported by this actool", path.display()));
         }

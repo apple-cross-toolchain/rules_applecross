@@ -77,9 +77,54 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// A PNG's first chunk of a kind before its pixels.
+fn find_chunk<'a>(bytes: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    let mut p = 8;
+    while p + 8 <= bytes.len() {
+        let n = u32::from_be_bytes(bytes[p..p + 4].try_into().unwrap()) as usize;
+        match &bytes[p + 4..p + 8] {
+            k if k == kind => return bytes.get(p + 8..p + 8 + n),
+            b"IDAT" => return None,
+            _ => p = p.checked_add(12 + n)?,
+        }
+    }
+    None
+}
+
+/// What a PNG's `gAMA` and `cHRM` say of its colours, as ImageIO takes them.
+enum Gamma {
+    /// sRGB's: without a `gAMA`, or with an `sRGB` chunk, whatever the others
+    /// say; a `gAMA` within 10 or so of 1/2.2's, 45455; and, of a colour
+    /// image without a `cHRM`, one of 2.2 itself, written the wrong way round.
+    Srgb,
+    /// A gamma in units of 1/100000, with Display P3's chromaticities or
+    /// sRGB's.
+    Other(u32, bool),
+    Unknown,
+}
+
+fn gamma(bytes: &[u8]) -> Gamma {
+    let words = |c: &[u8]| c.chunks_exact(4).map(|v| u32::from_be_bytes(v.try_into().unwrap())).collect::<Vec<_>>();
+    let Some(gamma) = find_chunk(bytes, b"gAMA").map(words) else { return Gamma::Srgb };
+    if find_chunk(bytes, b"sRGB").is_some() {
+        return Gamma::Srgb;
+    }
+    let (Some(&gamma), chromaticities) = (gamma.first(), find_chunk(bytes, b"cHRM").map(words)) else { return Gamma::Unknown };
+    let colour = bytes.get(25).is_some_and(|t| t & 2 != 0);
+    let near = (45445..=45464).contains(&gamma);
+    match chromaticities.as_deref() {
+        // sRGB's, as they are and as Photoshop rounds them.
+        None | Some([31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000] | [31269, 32899, 63999, 33001, 30000, 60000, 15000, 5999]) if near => Gamma::Srgb,
+        None if colour && (219998..=220002).contains(&gamma) => Gamma::Srgb,
+        None | Some([31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000]) => Gamma::Other(gamma, false),
+        Some([31270, 32900, 68000, 32000, 26500, 69000, 15000, 6000]) => Gamma::Other(gamma, true),
+        _ => Gamma::Unknown,
+    }
+}
+
 /// Refuses a PNG Xcode colour-manages: an ICC profile other than the sRGB
 /// ones above, or a gamma, or chromaticities beside one, other than sRGB's
-/// (as ImageIO writes them). Xcode converts those to sRGB before encoding image sets
+/// ([`gamma`]). Xcode converts those to sRGB before encoding image sets
 /// and app icons (Display, Display P3, Generic RGB, opRGB and HD 709
 /// profiles, gamma 1.0, P3 primaries), which isn't established
 /// (docs/clean-room/actool.md).
@@ -88,14 +133,7 @@ pub fn check_color_management(bytes: &[u8]) -> Result<(), String> {
     let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
     let managed = info.icc_profile.as_ref().is_some_and(|p| !IDENTITY_PROFILES.contains(&fnv1a(p)))
-        || info.source_gamma.is_some_and(|g| g.into_scaled() != 45455)
-        // Chromaticities without a gamma change nothing (ImageIO needs both
-        // to describe a colour space: Photoshop's rounded sRGB, P3's and
-        // odd ones, each against the same image without them).
-        || info.source_gamma.is_some() && info.source_chromaticities.is_some_and(|c| {
-            let v = [c.white.0, c.white.1, c.red.0, c.red.1, c.green.0, c.green.1, c.blue.0, c.blue.1].map(|x| x.into_scaled());
-            v != [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000]
-        });
+        || !matches!(gamma(bytes), Gamma::Srgb);
     if managed {
         return Err("this PNG is colour-managed (an ICC profile, or a gamma or chromaticities, other than sRGB's), which Xcode converts in a way not established for this actool".into());
     }
@@ -121,6 +159,17 @@ pub fn decode_png_extended(bytes: &[u8]) -> Result<(Rgba, Option<Vec<u16>>), Str
     let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
     let Some(profile) = info.icc_profile.as_ref().filter(|p| !IDENTITY_PROFILES.contains(&fnv1a(p))) else {
+        let rgb = matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba | png::ColorType::Indexed);
+        // Without a profile: beside sRGB's or a grey one a gamma isn't
+        // established.
+        if let (None, true, Gamma::Other(gamma, p3)) = (&info.icc_profile, rgb, gamma(bytes)) {
+            check_depth(bytes, true)?;
+            let conversion = crate::colour::gamma_conversion(gamma, p3).ok_or("this PNG's gamma is not supported by this actool")?;
+            let mut image = decode_png(bytes)?;
+            let extended = conversion.convert(&mut image.data);
+            check_indexed(info, &extended)?;
+            return Ok((image, extended));
+        }
         check_color_management(bytes)?;
         check_depth(bytes, false)?;
         return Ok((decode_png(bytes)?, None));
@@ -133,7 +182,119 @@ pub fn decode_png_extended(bytes: &[u8]) -> Result<(Rgba, Option<Vec<u16>>), Str
     let conversion = crate::colour::conversion(profile)?;
     let mut image = decode_png(bytes)?;
     let extended = conversion.convert(&mut image.data);
+    check_indexed(info, &extended)?;
     Ok((image, extended))
+}
+
+/// Refuses an indexed PNG with colours outside sRGB: Xcode added no 16-bit
+/// rendition to an opaque one, but one to one with transparency (a probe
+/// each).
+fn check_indexed(info: &png::Info, extended: &Option<Vec<u16>>) -> Result<(), String> {
+    if info.color_type == png::ColorType::Indexed && extended.is_some() {
+        return Err("an indexed PNG with colours outside sRGB is not supported by this actool".into());
+    }
+    Ok(())
+}
+
+/// An image set's 16-bit colour PNG at 8 bits: its samples in sRGB at 16
+/// bits, each dithered by its pixel's place, then the colours premultiplied
+/// (crate::output). A grey one has a 16-bit rendition too, as has one with
+/// colours outside sRGB, which this actool doesn't write.
+fn decode_16_bits(bytes: &[u8]) -> Result<Rgba, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::IDENTITY);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let channels = info.color_type.samples();
+    if channels < 3 || reader.info().trns.is_some() {
+        return Err("a 16-bit PNG that is grey or has a transparent colour is not supported by this actool".into());
+    }
+    let srgb = match &reader.info().icc_profile {
+        Some(p) if !IDENTITY_PROFILES.contains(&fnv1a(p)) => {
+            if !crate::colour::is_display_p3(p) || find_chunk(bytes, b"gAMA").is_some() {
+                return Err("a 16-bit PNG with a profile other than sRGB's and Display P3's is not supported by this actool".into());
+            }
+            false
+        }
+        _ if matches!(gamma(bytes), Gamma::Srgb) => true,
+        _ => return Err("a 16-bit PNG with a gamma is not supported by this actool".into()),
+    };
+    let output = crate::output::Output::load();
+    let (width, height) = (info.width as usize, info.height as usize);
+    let samples: Vec<u16> = buf[..info.buffer_size()].chunks_exact(2).map(|v| u16::from_be_bytes([v[0], v[1]])).collect();
+    let mut data = Vec::with_capacity(4 * width * height);
+    for (at, p) in samples.chunks_exact(channels).enumerate() {
+        let (x, y) = (at % width, at / width);
+        let alpha = *p.get(3).unwrap_or(&65535);
+        let colour = [p[0], p[1], p[2]];
+        let colour = if srgb {
+            colour
+        } else {
+            output.p3_to_srgb(colour, alpha).ok_or("a 16-bit PNG with colours outside sRGB is not supported by this actool: Xcode adds a 16-bit rendition")?
+        };
+        data.extend([colour[0], colour[1], colour[2], alpha].map(|v| output.dither_8(v, x, y)));
+    }
+    let image = Rgba { width, height, data };
+    if image.is_gray() {
+        return Err("a 16-bit PNG whose pixels are all grey is not supported by this actool: Xcode adds a 16-bit rendition".into());
+    }
+    Ok(image)
+}
+
+/// Decodes an image set's PNG: as [`decode_png_extended`], or one of 16 bits
+/// ([`decode_16_bits`]; an icon's is resampled first), or a CgBI one,
+/// whose pixels are stored premultiplied, blue first, and without zlib's
+/// wrapping; its flags say whether it is opaque, whatever its alpha.
+pub fn decode_set_png(bytes: &[u8]) -> Result<(Rgba, Option<Vec<u16>>), String> {
+    if bytes.get(12..16) != Some(b"CgBI") {
+        if bytes.get(24) == Some(&16) {
+            return Ok((decode_16_bits(bytes)?, None));
+        }
+        return decode_png_extended(bytes);
+    }
+    let opaque = match find_chunk(bytes, b"CgBI") {
+        Some([0x50, 0, 0x20, 0x06]) => true,
+        Some([0x50, 0, 0x20, 0x02]) => false,
+        _ => return Err("a CgBI PNG of another kind is not supported by this actool".into()),
+    };
+    let (mut plain, mut data) = (bytes[..8].to_vec(), vec![0x78, 0x9c]);
+    let mut p = 8;
+    while p + 8 <= bytes.len() {
+        let n = u32::from_be_bytes(bytes[p..p + 4].try_into().unwrap()) as usize;
+        let (kind, body) = (&bytes[p + 4..p + 8], p.checked_add(8 + n).and_then(|end| bytes.get(p + 8..end)).ok_or("a CgBI PNG cut short")?);
+        match kind {
+            b"IHDR" if body.get(8..) != Some(&[8, 6, 0, 0, 0]) => return Err("a CgBI PNG other than 8-bit RGBA is not supported by this actool".into()),
+            b"IHDR" => chunk(&mut plain, b"IHDR", body),
+            b"IDAT" => data.extend_from_slice(body),
+            b"iCCP" => return Err("a CgBI PNG with a profile is not supported by this actool".into()),
+            _ => {}
+        }
+        p += 12 + n;
+    }
+    if !matches!(gamma(bytes), Gamma::Srgb) {
+        return Err("a CgBI PNG with a gamma is not supported by this actool".into());
+    }
+    // The decoder doesn't check zlib's checksum.
+    data.extend_from_slice(&[0; 4]);
+    chunk(&mut plain, b"IDAT", &data);
+    chunk(&mut plain, b"IEND", &[]);
+    let mut image = decode_png(&plain)?;
+    for p in image.data.chunks_exact_mut(4) {
+        if opaque {
+            (p[0], p[2], p[3]) = (p[2], p[0], 255);
+            continue;
+        }
+        let a = p[3] as u32;
+        if p[..3].iter().any(|&c| c as u32 > a) {
+            return Err("a CgBI PNG with a colour beyond its alpha is not supported by this actool".into());
+        }
+        // Premultiplied again, it is what it was.
+        let straight = |c: u8| (c as u32 * 255 + a / 2).checked_div(a).unwrap_or(0) as u8;
+        let colour = [straight(p[2]), straight(p[1]), straight(p[0])];
+        p[..3].copy_from_slice(&colour);
+    }
+    Ok((image, None))
 }
 
 /// Refuses a 16-bit PNG but for one that is an 8-bit colour image's: Xcode

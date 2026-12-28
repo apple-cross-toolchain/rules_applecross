@@ -9,6 +9,9 @@
 /// columns), the destination of every conversion.
 const SRGB_COLORANTS: [[i32; 3]; 3] = [[28578, 25241, 9376], [14581, 46981, 3972], [912, 6362, 46799]];
 
+/// Display P3's, by colorant.
+const DISPLAY_P3_COLORANTS: [[i32; 3]; 3] = [[33759, 15807, -69], [19135, 45367, 2745], [10296, 4363, 51385]];
+
 /// sRGB's parameters as a type 3 curve in s15Fixed16, as Apple's profiles
 /// write them.
 const SRGB_PARAMETERS: [f64; 5] = [2.399993896484375, 0.9478607177734375, 0.0521392822265625, 0.077392578125, 0.0404510498046875];
@@ -26,8 +29,9 @@ enum Curve {
     GammaWithToe(f64),
     /// A pure gamma, as BT.709's parametric curve is taken (as 2.4).
     Gamma(f64),
-    /// A gamma of exactly 2.2, on the input widened to 12 bits first.
-    Gamma22,
+    /// A pure gamma on the input widened to 12 bits first: 2.2, and a
+    /// `curv` gamma that isn't taken for a standard one.
+    Widened(f64),
     /// A parametric curve of type 3, `(a x + b)^g` from `d` on and `c x`
     /// below it, in double precision.
     Parametric([f64; 5]),
@@ -38,21 +42,21 @@ impl Curve {
     fn table(self) -> [i64; 256] {
         std::array::from_fn(|v| {
             let l = match self {
-                Curve::Gamma22 => (((257 * v + 8) >> 4) as f64 / 4096.0).powf(2.2),
+                Curve::Widened(g) => (((257 * v + 8) >> 4) as f64 / 4096.0).powf(g),
                 _ => self.linear(v as f64 / 255.0),
             };
             (l * 4096.0 + 0.5).floor() as i64
         })
     }
 
-    /// The linear value for an encoded one, both 0 to 1 (Gamma22 widened
+    /// The linear value for an encoded one, both 0 to 1 (Widened's widened
     /// to 12 bits only in [`Curve::table`]).
     fn linear(self, x: f64) -> f64 {
         match self {
             Curve::Linear => x,
             Curve::GammaWithToe(g) => x.powf(g).max(x / 16.0),
             Curve::Gamma(g) => x.powf(g),
-            Curve::Gamma22 => x.powf(2.2),
+            Curve::Widened(g) => x.powf(g),
             Curve::Parametric([g, a, b, c, d]) => {
                 if x >= d {
                     (a * x + b).max(0.0).powf(g)
@@ -60,6 +64,24 @@ impl Curve {
                     c * x
                 }
             }
+        }
+    }
+
+    /// A gamma in units of 1/256, as a `curv` tag of one entry holds it and
+    /// as ImageIO brings a PNG's `gAMA` to one: near 1.8, 2.2 and 2.4 it is
+    /// taken for those (460 and 461, 561 to 565, 614), and 502 has the toe
+    /// (every one from 128 to 1280, on every grey). 416 gives a value on a
+    /// tie, which isn't rounded as the others are.
+    fn of_gamma(gamma: u16) -> Option<Curve> {
+        match gamma {
+            256 => Some(Curve::Linear),
+            460 | 461 => Some(Curve::GammaWithToe(1.8)),
+            561..=565 => Some(Curve::Widened(2.2)),
+            502 => Some(Curve::GammaWithToe(502.0 / 256.0)),
+            614 => Some(Curve::Widened(2.4)),
+            416 => None,
+            128..=1280 => Some(Curve::Widened(gamma as f64 / 256.0)),
+            _ => None,
         }
     }
 
@@ -74,10 +96,8 @@ impl Curve {
                 let entries: Vec<u16> =
                     (0..n).map(|i| tag.get(12 + 2 * i..14 + 2 * i).map(|b| u16::from_be_bytes([b[0], b[1]]))).collect::<Option<_>>().ok_or_else(truncated)?;
                 match entries[..] {
-                    [] | [256] => Ok(Curve::Linear),
-                    [461] => Ok(Curve::GammaWithToe(1.8)),
-                    [563] => Ok(Curve::Gamma22),
-                    [_] => unsupported("a gamma other than 1.0, 461/256 and 563/256"),
+                    [] => Ok(Curve::Linear),
+                    [gamma] => Curve::of_gamma(gamma).ok_or("this PNG's ICC profile has a gamma that is not supported by this actool".into()),
                     _ if srgb_like(&entries) => Ok(Curve::Parametric(SRGB_PARAMETERS)),
                     _ => unsupported("a curve table other than sRGB's"),
                 }
@@ -92,7 +112,7 @@ impl Curve {
                 let f = |v: i32| v as f64 / 65536.0;
                 if count == 1 {
                     return match f(raw[0]) {
-                        _ if raw[0] == 144179 => Ok(Curve::Gamma22),
+                        _ if raw[0] == 144179 => Ok(Curve::Widened(2.2)),
                         g if (1.0..=3.0).contains(&g) => Ok(Curve::GammaWithToe(g)),
                         _ => unsupported("a gamma outside 1.0 to 3.0"),
                     };
@@ -302,6 +322,27 @@ pub fn conversion(profile: &[u8]) -> Result<Conversion, String> {
     Ok(Conversion { curves, matrix: matrix(&colorants), wide })
 }
 
+/// The conversion of an RGB PNG with a `gAMA`, in units of 1/100000, and
+/// sRGB's chromaticities or Display P3's, where established.
+pub fn gamma_conversion(gamma: u32, display_p3: bool) -> Option<Conversion> {
+    let curve = Curve::of_gamma(u16::try_from((25_600_000 + gamma as u64 / 2) / (gamma as u64).max(1)).ok()?)?;
+    let colorants = if display_p3 { DISPLAY_P3_COLORANTS } else { std::array::from_fn(|c| std::array::from_fn(|r| SRGB_COLORANTS[r][c])) };
+    Some(Conversion { curves: [curve.table(); 3], matrix: matrix(&colorants), wide: wide_gamut(&colorants)? })
+}
+
+/// Whether an RGB profile is Display P3's: its colorants, and sRGB's curve
+/// for every channel.
+pub fn is_display_p3(profile: &[u8]) -> bool {
+    let Some(tags) = tags(profile) else { return false };
+    let tag = |sig: &[u8; 4]| tags.iter().find(|t| &t.0 == sig).map(|t| t.1);
+    let colorant = |sig: &[u8; 4], c: usize| tag(sig).is_some_and(|t| t.get(8..20) == Some(&DISPLAY_P3_COLORANTS[c].map(i32::to_be_bytes).concat()[..]));
+    let curve = |sig: &[u8; 4]| tag(sig).is_some_and(|t| Curve::parse(t) == Ok(Curve::Parametric(SRGB_PARAMETERS)));
+    profile.get(16..24) == Some(b"RGB XYZ ")
+        && [b"A2B0", b"A2B1", b"A2B2"].iter().all(|sig| tag(sig).is_none())
+        && [b"rXYZ", b"gXYZ", b"bXYZ"].iter().enumerate().all(|(c, sig)| colorant(sig, c))
+        && [b"rTRC", b"gTRC", b"bTRC"].iter().all(|sig| curve(sig))
+}
+
 impl Conversion {
     /// Converts unpremultiplied RGBA pixels to sRGB in place, alpha as is
     /// (Xcode premultiplies after converting), and gives the 16-bit
@@ -355,7 +396,21 @@ mod tests {
         let hash = |c: Curve| fnv1a(c.table().iter().flat_map(|&v| (v as u16).to_le_bytes()));
         assert_eq!(hash(Curve::GammaWithToe(1.8)), 0x0d4f_dac5_739e_097b);
         assert_eq!(hash(Curve::Gamma(2.4)), 0x0ccb_b576_eea3_8a40);
-        assert_eq!(hash(Curve::Gamma22), 0x5165_f33f_0e37_2af8);
+        assert_eq!(hash(Curve::Widened(2.2)), 0x5165_f33f_0e37_2af8);
+    }
+
+    /// Gammas converted as CoreGraphics converts them: greys under a `gAMA`
+    /// of 45000 (569/256, not 2.2), of 50000, of 55556 (1.8 with a toe), of 50996
+    /// (502/256, with one too) and of 41694 (2.4).
+    #[test]
+    fn gammas() {
+        for (gamma, want) in [(45000, [0, 8, 46, 87, 109, 201, 254]), (45500, [0, 9, 48, 88, 110, 201, 254]), (50000, [0, 14, 56, 98, 119, 206, 254]), (55556, [1, 21, 66, 108, 129, 210, 254]), (50996, [1, 15, 58, 100, 121, 207, 254]), (41694, [0, 5, 40, 80, 102, 197, 254])] {
+            let mut rgba: Vec<u8> = [1u8, 17, 51, 89, 110, 200, 254].iter().flat_map(|&v| [v, v, v, 255]).collect();
+            assert!(gamma_conversion(gamma, false).unwrap().convert(&mut rgba).is_none());
+            assert_eq!(rgba.chunks_exact(4).map(|p| p[0]).collect::<Vec<_>>(), want, "{gamma}");
+        }
+        assert!(gamma_conversion(61538, false).is_none()); // 416
+        assert!(gamma_conversion(0, false).is_none());
     }
 
     /// The derivation gives the matrices read back from CoreGraphics' float

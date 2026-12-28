@@ -853,8 +853,10 @@ gets the same test with `lzfse_encode_buffer`, which gives up where a
 block won't fit, 8 to 10 bytes short of the buffer's end: 373 of 373
 random images of 4,096 to 16,384 bytes within 70 bytes of mode 1 compiled
 byte-identical (the encoder stored 79 of them as mode 1, and at 9 bytes
-short went either way, as the test predicts). A palette's stream near the
-margin, and an image that would be stored as mode 1 in strips, are not
+short went either way, as the test predicts). A palette's indices
+are compressed with room for the raw pixels: 4,352 random ones of 200 or 256
+colours stay LZFSE blocks longer than themselves (12 probes). A palette's
+stream near the margin, and an image that would be stored as mode 1 in strips, are not
 established and are refused. Greyscale images are given the same test,
 unprobed near the margin.
 
@@ -870,8 +872,8 @@ output for 64x68 images (a 16-level colour cube and a grey ramp) with
 Display P3, Adobe RGB, Generic RGB, ITU-709, ITU-2020, ROMM, DCI-P3, ACEScg
 and sRGB profiles. A wide-gamut profile adds a 16-bit extended-sRGB
 rendition beside the 8-bit one, but only for an image with colours well
-outside sRGB (below). A PNG with `gAMA` other than 1/2.2, or with `cHRM`
-other than sRGB's beside a `gAMA`, is converted too. `cHRM` without `gAMA`
+outside sRGB (below). A PNG with a `gAMA` other than sRGB's is converted too
+([below](#gammas)). `cHRM` without `gAMA`
 changes nothing, whatever its primaries (Photoshop's sRGB rounded to
 31269, 32899, ..., P3's and odd ones, each against the same image without
 it; `tests/actool_catalog/cases/png-chromaticities-alone`), with or
@@ -889,7 +891,10 @@ converted, then premultiplied. Refused:
 - a different curve per channel (below);
 - curves not established (below);
 - profiles beside `gAMA` or `cHRM`;
-- greyscale PNGs with profiles.
+- greyscale PNGs with profiles;
+- indexed PNGs with colours outside sRGB, by a profile or by a gamma and
+  `cHRM`: Xcode adds no 16-bit rendition to an opaque one, but one to one with
+  transparency (a probe each).
 
 What compiled byte-identical against Xcode 27.0:
 - Generic RGB and ITU-709: 50 image sets (gradients, noise, few colours
@@ -909,21 +914,59 @@ What compiled byte-identical against Xcode 27.0:
   rules_xcodeproj's, whose display profile gives its image a 16-bit
   rendition: the 350-catalog comparison went from 98 byte-identical to 101.
 
+### Gammas
+
+How ImageIO takes a PNG's `gAMA` (in units of 1/100000) and `cHRM`, from the
+colour space it gives images of ours (`CGImageGetColorSpace`, 409 of them)
+and their pixels drawn into an 8-bit sRGB `CGContext`:
+
+- An `sRGB` chunk makes it sRGB, whatever the others say, before or after it.
+- Alone, or with sRGB's `cHRM` (also as Photoshop rounds it), a `gAMA` of
+  45445 to 45464 is sRGB's. Alone in a colour image, so is one of 219998 to
+  220002, a gamma written the wrong way round; not in a grey image, nor beside
+  a `cHRM`.
+- Any other is a gamma of `round(25600000 / gAMA) / 256`, converted as the same
+  `curv` gamma of a profile, with sRGB's primaries or, by its `cHRM`, Display
+  P3's: 45000, which some editors write, is 569/256.
+
+A `gAMA` of 0, under 20000 or over 200000, a grey image's, other primaries',
+and one beside a profile that is converted are refused.
+
+123 of our image sets with gammas in colour PNGs, opaque, translucent, indexed
+and beside vector images, and three icon sets, compiled byte-identical.
+
 ### 16-bit PNGs
 
-A 16-bit PNG is compiled when it is an 8-bit colour image's: every sample's
-two bytes alike, not all grey, and no profile to convert. Others are refused.
-Xcode adds a 16-bit rendition (`GRAY-16`) beside the 8-bit one for a grey
-image, RGB pixels that are all grey included, and its 8-bit pixels for finer
-samples are neither the high byte nor the rounded value. 28 probes, an icon
-set and an image set each of 14 images; this actool took the high byte
-before, without an error.
+An image set's 16-bit colour PNG is stored in 8 bits: each sample, not yet
+premultiplied, is dithered by its pixel's place, `floor((v + 128 - o) / 257)`,
+`o` from the tile of 127 by 127 offsets Icon Composer icons are dithered with
+([icon-renderer.md](icon-renderer.md)), alpha as well, and the colours are then
+premultiplied. (139 image sets of ours, of one colour or of random ones.) A Display P3 one's samples are first converted to sRGB's in 16 bits, by
+the same tables and matrix as an icon's. An image of 8-bit samples written twice
+comes out as the 8-bit image.
+
+Refused: a grey one, or one whose pixels are all grey, to which Xcode adds a
+16-bit rendition (`GA16`); a Display P3 one with colours outside sRGB, whose
+16-bit rendition is computed in floating point with a power function of its
+own; other profiles and gammas; a transparent colour (`tRNS`); and an icon
+set's, resampled at 16 bits, unless it is an 8-bit colour image's.
+
+### CgBI PNGs in image sets
+
+An image set may hold a PNG as Xcode writes one into an app (`CgBI`). Its
+pixels are taken as they are stored, premultiplied, blue first; with the flags
+0x50002006 the image is opaque, whatever its alpha says (12 image sets, and
+those in atlases). Other flags, and colours beyond their alpha, are refused.
 
 ### Curves
 
 - `curv` with no entries, or gamma 256/256: linear.
-- `curv` gamma 461/256: 1.8 with the toe (below). Gamma 563/256: the 2.2
-  path (below). Other `curv` gammas aren't established.
+- `curv` gammas 460/256 and 461/256: 1.8 with the toe (below); 502/256: its own
+  gamma with the toe; 561/256 to 565/256: the 2.2 path (below); 614/256: that
+  path with 2.4; any other from 128/256 to 1280/256: that path with its own
+  gamma. (Every one as a `gAMA`, on all 256 greys, 145 of them also on 4,352
+  colours, and 103 as a profile's `curv`. 416/256 has a value on a tie between
+  two, which isn't rounded as the others are, and is refused.)
 - A `curv` table that ColorSync takes for sRGB's curve: sRGB's parametric
   curve, evaluated as type 3 is. A table counts as sRGB's when its linear
   interpolation stays near sRGB's curve everywhere. Tables of 256, 1024 and
