@@ -909,6 +909,44 @@ const DROPPED: &[(&str, &str)] = &[
     ("GCamera", "BurstID MicroVideo MotionPhoto SpecialTypeID"),
 ];
 
+/// Whether an XML text has elements more than 100 deep: the parser calls
+/// itself for each, and a segment holds enough of them to use up its stack.
+/// Only as exact as the parser needs, which stops at what isn't well-formed.
+fn is_deep(mut t: &str) -> bool {
+    let mut depth = 0usize;
+    while let Some(at) = t.find('<') {
+        t = &t[at..];
+        // What may hold tags that aren't any.
+        let other = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")].into_iter().find(|o| t.starts_with(o.0));
+        let len = if let Some((start, end)) = other {
+            t[start.len()..].find(end).map(|e| start.len() + e + end.len())
+        } else {
+            let mut quote = None;
+            t.bytes().position(|b| {
+                match quote {
+                    Some(q) if q == b => quote = None,
+                    None if b == b'"' || b == b'\'' => quote = Some(b),
+                    _ => {}
+                }
+                quote.is_none() && b == b'>'
+            })
+        };
+        let Some(len) = len else { return false };
+        if other.is_none() {
+            if t.starts_with("</") {
+                depth = depth.saturating_sub(1);
+            } else if t.as_bytes()[len - 1] != b'/' {
+                depth += 1;
+            }
+            if depth > 100 {
+                return true;
+            }
+        }
+        t = &t[len..];
+    }
+    false
+}
+
 /// An XMP packet's properties, by where ImageIO writes them.
 fn read_xmp(packet: &[u8]) -> Result<Xmp, String> {
     const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -916,7 +954,11 @@ fn read_xmp(packet: &[u8]) -> Result<Xmp, String> {
     let text = std::str::from_utf8(packet).map_err(|_| cannot())?;
     let at = text.find("<x:xmpmeta").ok_or_else(cannot)?;
     let end = text.find("</x:xmpmeta>").ok_or_else(cannot)? + 12;
-    let doc = roxmltree::Document::parse(text.get(at..end).ok_or_else(cannot)?).map_err(|_| cannot())?;
+    let text = text.get(at..end).ok_or_else(cannot)?;
+    if is_deep(text) {
+        return Err(unsupported("XMP nested this deep"));
+    }
+    let doc = roxmltree::Document::parse(text).map_err(|_| cannot())?;
     let mut seen: Vec<(String, Property)> = Vec::new();
     for d in doc.root_element().children().flat_map(|r| r.children()).filter(|d| d.is_element()) {
         if (d.tag_name().namespace(), d.tag_name().name()) != (Some(RDF), "Description") {
