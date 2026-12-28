@@ -104,6 +104,8 @@ struct Exif {
     compression: bool,
     /// Texts without any that keep others for the entry out.
     blocked: Vec<u16>,
+    /// Texts dropped because they aren't in UTF-8 or go on after a date.
+    broken: Vec<u16>,
     /// The main IFD's orientation when it is one of the eight, else the
     /// thumbnail's.
     orientation: Option<u16>,
@@ -122,6 +124,12 @@ fn merge(exif: Option<&[u8]>, xmp: Option<&[u8]>, photoshop: Option<&[u8]>) -> R
     let p = photoshop.map(read_photoshop).transpose()?;
     if e.blocked.iter().any(|t| main_kind(*t).is_some()) && p.is_some() {
         return Err(unsupported("an empty description, artist or copyright in its Exif, beside Photoshop resources"));
+    }
+    let of_xmp = |t: &u16| {
+        x.main.contains_key(t) || x.exif.contains_key(t) || x.modified.is_some() && [0x132, 0x9290].contains(t) || x.texts.iter().any(|f| f.0.tag() == *t) || x.dates.iter().any(|d| d.0.tag() == *t || [0x9291, 0x9292].contains(t))
+    };
+    if !e.broken.is_empty() && (p.is_some() || e.broken.iter().any(of_xmp)) {
+        return Err(unsupported("a damaged text in its Exif that its XMP or Photoshop resources may replace"));
     }
     if x.touches && p.is_some() {
         return Err(unsupported("an XMP rating or IPTC property without a dataset, beside Photoshop resources"));
@@ -342,8 +350,21 @@ impl<'a> Tiff<'a> {
                 if tag == COPYRIGHT && v[end..].iter().any(|&b| b != 0) {
                     return Err(wrong());
                 }
+                // Of what follows the first NUL, ImageIO tells whether it is
+                // a text, but not strictly, and not in three of the main
+                // IFD's, where a copyright sign may be a single byte.
+                let three = [0x10e, 0x13b, COPYRIGHT].contains(&tag);
                 match std::str::from_utf8(&v[..end]) {
+                    Err(_) if three && v[..end].contains(&0xa9) => return Err(wrong()),
                     Ok("") | Err(_) => None,
+                    Ok(_) if !three && std::str::from_utf8(v).is_err() => return Err(wrong()),
+                    Ok(t) if t.starts_with('\u{feff}') => return Err(wrong()),
+                    Ok(t) if kind == Kind::Date && count != 20 && is_date(t)? => {
+                        if tag == 0x132 || count < 20 {
+                            return Err(wrong());
+                        }
+                        None
+                    }
                     // Blanks are nothing, but in three of the main IFD's.
                     Ok(t) if !matches!(kind, Kind::Date | Kind::Offset) && ![0x10e, 0x13b, COPYRIGHT].contains(&tag) && t.trim_matches(' ').is_empty() => None,
                     Ok(t) if kind == Kind::Date && !is_date(t)? => None,
@@ -358,9 +379,21 @@ impl<'a> Tiff<'a> {
             }
             Kind::Long | Kind::Size if (typ, count) == (4, 1) => Some((4, 1, self.long(v).to_be_bytes().to_vec())),
             Kind::Size if (typ, count) == (3, 1) => Some((4, 1, u32::from(self.short(v)).to_be_bytes().to_vec())),
-            Kind::Rational if (typ, count) == (5, 1) => Some((5, 1, rational(self.long(v).into(), self.long(&v[4..]).into()).ok_or_else(wrong)?)),
-            Kind::Signed if (typ, count) == (10, 1) => Some((10, 1, rational((self.long(v) as i32).into(), (self.long(&v[4..]) as i32).into()).ok_or_else(wrong)?)),
-            Kind::Bytes(n) if (typ, count) == (7, n) => Some((7, n, v.to_vec())),
+            Kind::Rational | Kind::Signed if (typ, count) == (if kind == Kind::Signed { 10 } else { 5 }, 1) => {
+                let (a, b) = (self.long(v), self.long(&v[4..]));
+                let written = match kind {
+                    _ if b == 0 && a != 0 => Some([0, 0, 0, 0, 0, 0, 0, 1].to_vec()),
+                    Kind::Signed => rational((a as i32).into(), (b as i32).into(), i32::MAX as u32),
+                    _ => rational(a.into(), b.into(), u32::MAX),
+                };
+                Some((typ, 1, written.ok_or_else(wrong)?))
+            }
+            Kind::Bytes(n) if (typ, count) == (7, n) => match tag {
+                0x9000 if !v.iter().all(u8::is_ascii_digit) => return Err(wrong()),
+                0x9101 if v != [1, 2, 3, 0] => return Err(wrong()),
+                0xa000 if v != b"0100" => return Err(wrong()),
+                _ => Some((7, n, v.to_vec())),
+            },
             // Its first eight bytes name the character code: text in ASCII is
             // kept, and none, or one without a code, dropped.
             Kind::Comment if typ == 7 => match v.strip_prefix(b"ASCII\0\0\0") {
@@ -372,6 +405,11 @@ impl<'a> Tiff<'a> {
             _ => return Err(wrong()),
         })
     }
+}
+
+/// Whether an entry is a text that is dropped for what it holds.
+fn is_broken((_, typ, _, v): Raw) -> bool {
+    typ == 2 && (std::str::from_utf8(v).is_err() || v.len() > 20 && v[19] == 0 && v[..19].contains(&b':'))
 }
 
 /// Whether a text is a date as Exif has it (`2026:12:28 13:14:15`, its
@@ -386,34 +424,34 @@ fn is_date(t: &str) -> Result<bool, String> {
 }
 
 /// A fraction as ImageIO writes it back: that of its value, the first of its
-/// continued fraction's convergents within 1e-9 of it, relatively (420 of 420
-/// random ones). None for a zero denominator, and a value past 31 bits.
-fn rational(num: i64, den: i64) -> Option<Vec<u8>> {
-    const MAX: f64 = i32::MAX as f64;
+/// continued fraction's convergents within 1e-9 of it, relatively, whose
+/// remainders are exact and quotients rounded (26,314 of 26,314 tried, signed
+/// and not). None for a zero denominator, and for a value past `max`.
+fn rational(num: i64, den: i64, max: u32) -> Option<Vec<u8>> {
     if den == 0 {
         return None;
     }
-    let value = num as f64 / den as f64;
+    let (value, max) = (num as f64 / den as f64, f64::from(max));
     let x = value.abs();
-    if x > MAX {
+    if x > max {
         return None;
     }
     let (mut h, mut h1, mut k, mut k1) = (1f64, 0f64, 0f64, 1f64);
-    let mut y = x;
-    for _ in 0..60 {
-        let q = y.floor();
+    let (mut r0, mut r1) = (x, 1f64);
+    while r1 > 0.0 {
+        let q = (r0 / r1).floor();
         let (nh, nk) = (q * h + h1, q * k + k1);
-        if nh > MAX || nk > MAX {
+        if nh > max || nk > max {
             break;
         }
         (h, h1, k, k1) = (nh, h, nk, k);
-        if (h / k - x).abs() <= 1e-9 * x || y - q <= 1e-300 {
+        if (h / k - x).abs() <= 1e-9 * x {
             break;
         }
-        y = 1.0 / (y - q);
+        (r0, r1) = (r1, r0 % r1);
     }
-    let n = if value < 0.0 { -(h as i64) } else { h as i64 };
-    Some([&(n as i32).to_be_bytes()[..], &(k as i32).to_be_bytes()].concat())
+    let n = if value < 0.0 { -(h as i64) as u32 } else { h as u32 };
+    Some([n.to_be_bytes(), (k as u32).to_be_bytes()].concat())
 }
 
 fn read_exif(b: &[u8]) -> Result<Exif, String> {
@@ -449,7 +487,11 @@ fn read_exif(b: &[u8]) -> Result<Exif, String> {
                 if [0x10e, 0x13b, COPYRIGHT].contains(&e.0) && e.1 == 2 && e.3.first() == Some(&0) {
                     out.blocked.push(e.0);
                 }
-                if let Some(v) = main_kind(e.0).map(|k| t.value(k, e)).transpose()?.flatten() {
+                let value = main_kind(e.0).map(|k| t.value(k, e)).transpose()?.flatten();
+                if value.is_none() && main_kind(e.0).is_some() && is_broken(e) {
+                    out.broken.push(e.0);
+                }
+                if let Some(v) = value {
                     if e.0 == 0x112 {
                         out.orientation = Some(t.short(e.3)).filter(|o| (1..=8).contains(o));
                     }
@@ -471,7 +513,11 @@ fn read_exif(b: &[u8]) -> Result<Exif, String> {
             if exif_kind(e.0) == Some(Kind::Offset) && (e.1, e.2) == (2, 7) && e.3[0] == 0 {
                 out.blocked.push(e.0);
             }
-            if let Some(v) = exif_kind(e.0).map(|k| t.value(k, e)).transpose()?.flatten() {
+            let value = exif_kind(e.0).map(|k| t.value(k, e)).transpose()?.flatten();
+            if value.is_none() && exif_kind(e.0).is_some() && is_broken(e) {
+                out.broken.push(e.0);
+            }
+            if let Some(v) = value {
                 out.exif.insert(e.0, v);
             }
         }
@@ -950,8 +996,8 @@ fn read_xmp(packet: &[u8]) -> Result<Xmp, String> {
                 Kind::Short(1) => Some((3, 1, t.parse::<u16>().ok()?.to_be_bytes().to_vec())),
                 Kind::Orientation => Some((3, 1, t.parse::<u16>().ok().filter(|o| (1..=8).contains(o))?.to_be_bytes().to_vec())),
                 Kind::Long | Kind::Size => Some((4, 1, t.parse::<u32>().ok()?.to_be_bytes().to_vec())),
-                Kind::Rational => t.split_once('/').and_then(|(a, b)| Some((5, 1, rational(a.parse::<u32>().ok()?.into(), b.parse::<u32>().ok()?.into())?))),
-                Kind::Signed => t.split_once('/').and_then(|(a, b)| Some((10, 1, rational(a.parse::<i32>().ok()?.into(), b.parse::<i32>().ok()?.into())?))),
+                Kind::Rational => t.split_once('/').and_then(|(a, b)| Some((5, 1, rational(a.parse::<u32>().ok()?.into(), b.parse::<u32>().ok()?.into(), i32::MAX as u32)?))),
+                Kind::Signed => t.split_once('/').and_then(|(a, b)| Some((10, 1, rational(a.parse::<i32>().ok()?.into(), b.parse::<i32>().ok()?.into(), i32::MAX as u32)?))),
                 Kind::Bytes(4) => Some((7, 4, t.as_bytes().to_vec())).filter(|v| v.2.len() == 4 && v.2.iter().all(u8::is_ascii_digit)),
                 _ => None,
             });
