@@ -230,7 +230,8 @@ pub fn compile(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: bo
 /// [`compile`], the small icons of each group in `defer` left in `deferred`
 /// instead, for the image sets' atlases there, where Xcode packs them with
 /// the images as opaque and as grey as they are (iOS's three probes are of
-/// opaque colour ones; watchOS's random catalogs are of all four).
+/// opaque colour ones; watchOS's and macOS's random catalogs are of all
+/// four).
 #[allow(clippy::too_many_arguments)]
 pub fn compile_deferring(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: bool, watch: bool, mac: bool, defer: &[Group]) -> Result<Compiled, String> {
     compile_full(name, identifier, slots, phone, pad, watch, mac, true, defer)
@@ -260,7 +261,6 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
     if !phone && slots.iter().any(|s| s.idiom == "car") {
         return Err(format!("{name}: CarPlay icons without --target-device iphone are not supported by this actool"));
     }
-    let version = car::MlecVersions::for_platform(if mac { "macosx" } else { "" });
     // Rendition keys: macOS catalogs have no idiom or subtype attribute.
     let group_attrs = |idiom: u16, subtype: u16| if mac { Vec::new() } else { vec![(car::ATTR_IDIOM, idiom), (car::ATTR_SUBTYPE, subtype)] };
     // With no image for any target device, Xcode compiles another device's
@@ -316,12 +316,11 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
     }
 
     // Xcode stores grey icons as GA8: their atlases are named `S.O.1`, and
-    // even those under 40 pixels are packed (one icon set, QReader's). A
-    // set mixing grey and colour icons and a grey one for macOS are not
-    // established.
+    // even those under 40 pixels are packed (one icon set, QReader's), for
+    // macOS too. A set mixing grey and colour icons is not established.
     let gray = icns && items.first().is_some_and(|i| i.image.is_gray());
-    if icns && (items.iter().any(|i| i.image.is_gray() != gray) || (gray && mac)) {
-        return Err(format!("{name}: grey icons beside colour ones, or for macOS, are not supported by this actool"));
+    if icns && items.iter().any(|i| i.image.is_gray() != gray) {
+        return Err(format!("{name}: grey icons beside colour ones are not supported by this actool"));
     }
     let ga = |i: &Item| -> Vec<u8> { i.image.premultiplied_bgra().chunks_exact(4).flat_map(|p| [p[0], p[3]]).collect() };
 
@@ -371,31 +370,29 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
             a.extend([(car::ATTR_DIMENSION2, i.dimension2), (car::ATTR_IDENTIFIER, identifier), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_ICON_IMAGE)]);
             a
         };
-        if !mac {
-            for opaque in [false, true] {
-                let small = |i: &&&Item| i.image.width * i.image.height <= cap && opaque_image(&i.image) == opaque;
-                let at = (scale, (idiom, subtype), opaque, gray);
-                let count = group.iter().filter(small).count();
-                if count > 0 {
-                    packable.push((at, count));
-                }
-                // Packed with image sets' images: those under the cap go to
-                // them; larger ones are stored on their own, as here.
-                if !defer.contains(&at) {
-                    continue;
-                }
-                if wide {
-                    return Err(format!("{name}: wide-gamut icons packed with image sets are not supported by this actool"));
-                }
-                let (small, rest): (Vec<&Item>, Vec<&Item>) = group.iter().partition(small);
-                deferred.extend(small.into_iter().map(|i| DeferredIcon { scale, device: (idiom, subtype), identifier, attrs: image_attrs(i), filename: i.filename.clone(), image: i.image.clone() }));
-                group = rest;
+        for opaque in [false, true] {
+            let small = |i: &&&Item| i.image.width * i.image.height <= cap && opaque_image(&i.image) == opaque;
+            let at = (scale, (idiom, subtype), opaque, gray);
+            let count = group.iter().filter(small).count();
+            if count > 0 {
+                packable.push((at, count));
             }
+            // Packed with image sets' images: those under the cap go to
+            // them; larger ones are stored on their own, as here.
+            if !defer.contains(&at) {
+                continue;
+            }
+            if wide {
+                return Err(format!("{name}: wide-gamut icons packed with image sets are not supported by this actool"));
+            }
+            let (small, rest): (Vec<&Item>, Vec<&Item>) = group.iter().partition(small);
+            deferred.extend(small.into_iter().map(|i| DeferredIcon { scale, device: (idiom, subtype), identifier, attrs: image_attrs(i), filename: i.filename.clone(), image: i.image.clone() }));
+            group = rest;
         }
-        // For iOS, translucent and opaque icons are packed apart, as image
+        // Translucent and opaque icons are packed apart, as image
         // sets' are: an opacity's only packable icon is stored on its own
         // (Flutter's gallery). Both needing atlases is not established.
-        let (translucent, opaque): (Vec<&Item>, Vec<&Item>) = group.into_iter().partition(|i| !mac && !opaque_image(&i.image));
+        let (translucent, opaque): (Vec<&Item>, Vec<&Item>) = group.into_iter().partition(|i| !opaque_image(&i.image));
         let mut standalone = Vec::new();
         let mut atlases: Vec<Vec<&Item>> = Vec::new();
         for part in [translucent, opaque] {
@@ -420,9 +417,6 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
         }
         for (n, atlas) in atlases.iter().enumerate() {
             has_dimension1 |= n > 0;
-            if mac && n > 0 {
-                return Err(format!("{name}: more than one atlas per scale is not supported by this actool for macOS"));
-            }
             let blocks: Vec<(u32, u32)> = atlas.iter().map(|i| (i.image.width as u32, i.image.height as u32)).collect();
             let (positions, (rw, rh)) = pack::pack(&blocks);
             let (aw, ah) = ((rw + 1).div_ceil(2) * 2, (rh + 1).div_ceil(2) * 2);
@@ -437,9 +431,8 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
                 }
             }
             let mut key = vec![(car::ATTR_ELEMENT, car::ELEMENT_PACKED), (car::ATTR_PART, car::PART_PACKED), (car::ATTR_SCALE, scale as u16)];
-            if !mac {
-                key.extend([(car::ATTR_DIMENSION1, n as u16), (car::ATTR_IDIOM, idiom), (car::ATTR_SUBTYPE, subtype)]);
-            }
+            key.push((car::ATTR_DIMENSION1, n as u16));
+            key.extend(group_attrs(idiom, subtype));
             for (i, (x, y)) in atlas.iter().zip(&positions) {
                 let (w, h) = (i.image.width as u32, i.image.height as u32);
                 if gray {
@@ -450,15 +443,12 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
                     renditions.push(Rendition { attrs: image_attrs(i), csi: car::link_csi(&i.filename, (*x, *y, w, h), scale, &key) });
                 }
             }
-            if mac && stride * (ah as usize) < 16384 {
-                return Err(format!("{name}: small atlases are not supported by this actool for macOS"));
-            }
-            // An iOS atlas's name and MLEC version say whether its icons
+            // An atlas's name and MLEC version say whether its icons
             // are all opaque; one mixing opaque and translucent icons is
             // translucent (Flutter's gallery).
-            let opaque = !mac && atlas.iter().all(|i| opaque_image(&i.image));
+            let opaque = atlas.iter().all(|i| opaque_image(&i.image));
             let atlas_name = format!("ZZZZPackedAsset-{scale}.{}.{}-gamut0", opaque as u8, gray as u8);
-            let atlas_version = if mac { version } else { car::MlecVersions::opacity(opaque) };
+            let atlas_version = car::MlecVersions::opacity(opaque);
             let csi = if gray {
                 car::packed_gray_csi(&atlas_name, aw, ah, scale, &pixels, stride, atlas_version)
             } else {
@@ -483,12 +473,7 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
         standalone.sort_by_key(|i| i.dimension2);
         for i in standalone {
             let (w, h) = (i.image.width as u32, i.image.height as u32);
-            // So `icon_bitmap`'s small bitmaps are never macOS ones, whose
-            // coding isn't measured.
-            if mac && car::stride(w as usize) * (h as usize) < 16384 {
-                return Err(format!("{}: small standalone images are not supported by this actool for macOS", i.filename));
-            }
-            let image_version = if mac { version } else { car::MlecVersions::opacity(opaque_image(&i.image)) };
+            let image_version = car::MlecVersions::opacity(opaque_image(&i.image));
             let csi = if gray {
                 car::icon_image_gray_csi(&i.filename, w, h, scale, &ga(i), image_version)
             } else {
@@ -561,7 +546,7 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
     // the order Xcode writes them.
     let icns = if mac && icns {
         let image = |size: f64, scale: u32| -> Result<&image::Rgba, String> {
-            items.iter().find(|i| i.scale == scale && i.dimension2 == rank(size) && sizes.contains(&size)).map(|i| &i.image).ok_or_else(|| format!("{name}: a macOS icon set needs a {size}pt @{scale}x image for this actool"))
+            items.iter().find(|i| sizes.contains(&size) && i.scale == scale && i.dimension2 == rank(size)).map(|i| &i.image).ok_or_else(|| format!("{name}: a macOS icon set needs a {size}pt @{scale}x image for this actool"))
         };
         Some(image::icns(&[
             (b"ic13", image::plain_png(&image(128.0, 2)?.premultiplied_round_trip(), false)),

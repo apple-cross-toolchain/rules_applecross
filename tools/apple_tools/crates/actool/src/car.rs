@@ -609,9 +609,9 @@ pub fn padded(bgra: &[u8], width: usize, height: usize) -> Vec<u8> {
 }
 
 /// An app icon's image at one size (part 220), at `scale`.
-/// MLEC's versions for a bitmap in one stream and in chunks. An iOS icon's
-/// say whether it is opaque (2 and 3) or not (0 and 1); a macOS catalog's
-/// chunks are 1 (docs/clean-room/actool.md).
+/// MLEC's versions for a bitmap in one stream and in chunks. An icon's say
+/// whether it is opaque (2 and 3) or not (0 and 1), on every platform
+/// (docs/clean-room/actool.md).
 #[derive(Clone, Copy)]
 pub struct MlecVersions {
     pub single: u32,
@@ -619,10 +619,6 @@ pub struct MlecVersions {
 }
 
 impl MlecVersions {
-    pub fn for_platform(platform: &str) -> MlecVersions {
-        MlecVersions { single: 2, chunked: if platform == "macosx" { 1 } else { 3 } }
-    }
-
     pub fn opacity(opaque: bool) -> MlecVersions {
         if opaque { MlecVersions { single: 2, chunked: 3 } } else { MlecVersions { single: 0, chunked: 1 } }
     }
