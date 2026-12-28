@@ -1065,6 +1065,8 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
     // A wide-gamut image's 16-bit rendition brings the gamut attribute, after
     // dimension 1 (iOS; macOS catalogs aren't established).
     let has_gamut = renditions.iter().any(|r| r.attrs.iter().any(|a| a.0 == car::ATTR_GAMUT));
+    // An image set's images by language direction bring theirs.
+    let has_direction = renditions.iter().any(|r| r.attrs.iter().any(|a| a.0 == car::ATTR_DIRECTION));
     let mac = matches!(kind, Kind::Mac | Kind::MacLayered);
     if has_gamut && mac {
         return Err("a 16-bit rendition of an image with colours outside sRGB in a macOS catalog is not supported by this actool".into());
@@ -1085,7 +1087,11 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
     let key_format = if mac {
         // dimension1 and dimension2 only when something uses them, as on
         // iOS (one probe and one of the holdout's catalogs).
-        let mut k = vec![car::ATTR_APPEARANCE, car::ATTR_LOCALIZATION, car::ATTR_ELEMENT, car::ATTR_PART, car::ATTR_SIZE, car::ATTR_IDENTIFIER];
+        let mut k = vec![car::ATTR_APPEARANCE, car::ATTR_LOCALIZATION, car::ATTR_ELEMENT, car::ATTR_PART, car::ATTR_SIZE];
+        if has_direction {
+            k.push(car::ATTR_DIRECTION);
+        }
+        k.push(car::ATTR_IDENTIFIER);
         if has_dimension1 {
             k.push(car::ATTR_DIMENSION1);
         }
@@ -1116,6 +1122,9 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
         }
         if has_gamut {
             k.push(car::ATTR_GAMUT);
+        }
+        if has_direction {
+            k.push(car::ATTR_DIRECTION);
         }
         k.extend([car::ATTR_IDENTIFIER, car::ATTR_ELEMENT, car::ATTR_PART]);
         k

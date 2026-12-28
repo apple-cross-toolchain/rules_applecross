@@ -840,7 +840,7 @@ fn extent(polys: &[Vec<crate::cgraster::Point>], ((x0, x1), (y0, y1)): ((usize, 
 /// 1) when that is smaller, a PDF uncompressed (flag 0) as CoreGraphics
 /// writes it again (crate::pdf), or as it is where this actool can't (then
 /// the second value says why).
-pub fn csi(name: &str, kind: Kind, data: &[u8]) -> (Vec<u8>, Option<String>) {
+pub fn csi(name: &str, kind: Kind, data: &[u8], flags: u32) -> (Vec<u8>, Option<String>) {
     let rewritten = match kind {
         Kind::Pdf => Some(crate::pdf::rewrite(data)),
         Kind::Svg => None,
@@ -868,7 +868,7 @@ pub fn csi(name: &str, kind: Kind, data: &[u8]) -> (Vec<u8>, Option<String>) {
     composition.extend_from_slice(&1.0f32.to_le_bytes());
     tlv(&mut t, 0x3ec, &composition);
     tlv(&mut t, 0x3ee, &1u32.to_le_bytes());
-    (data_csi(name, LAYOUT_VECTOR, 4, 0, 0, format, &t, &payload), error)
+    (data_csi(name, LAYOUT_VECTOR, 4 | flags, 0, 0, format, &t, &payload), error)
 }
 
 #[cfg(test)]

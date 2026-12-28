@@ -1,0 +1,5 @@
+sim
+mac
+tv
+watch
+vision
