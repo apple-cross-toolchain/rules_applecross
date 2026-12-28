@@ -892,8 +892,9 @@ converted, then premultiplied. Refused:
 - curves not established (below);
 - profiles beside `gAMA` or `cHRM`;
 - greyscale PNGs with profiles;
-- indexed PNGs with colours outside sRGB: Xcode added no 16-bit rendition to
-  an opaque one, but one to one with transparency (a probe each).
+- indexed PNGs with colours outside sRGB, by a profile or by a gamma and
+  `cHRM`: Xcode adds no 16-bit rendition to an opaque one, but one to one with
+  transparency (a probe each).
 
 What compiled byte-identical against Xcode 27.0:
 - Generic RGB and ITU-709: 50 image sets (gradients, noise, few colours
@@ -933,10 +934,6 @@ and one beside a profile that is converted are refused.
 
 123 of our image sets with gammas in colour PNGs, opaque, translucent, indexed
 and beside vector images, and three icon sets, compiled byte-identical.
-
-An indexed PNG with colours outside sRGB is refused: Xcode adds no 16-bit
-rendition to an opaque one, but one to one with transparency (by a gamma and
-`cHRM`, and by Display P3's profile).
 
 ### 16-bit PNGs
 
