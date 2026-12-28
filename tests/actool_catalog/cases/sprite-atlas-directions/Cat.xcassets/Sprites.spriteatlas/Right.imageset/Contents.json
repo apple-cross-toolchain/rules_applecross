@@ -1,0 +1,26 @@
+{
+ "images": [
+  {
+   "idiom": "universal",
+   "scale": "1x",
+   "filename": "RightR@1x.png",
+   "language-direction": "right-to-left"
+  },
+  {
+   "idiom": "universal",
+   "scale": "2x",
+   "filename": "RightR@2x.png",
+   "language-direction": "right-to-left"
+  },
+  {
+   "idiom": "universal",
+   "scale": "3x",
+   "filename": "RightR@3x.png",
+   "language-direction": "right-to-left"
+  }
+ ],
+ "info": {
+  "author": "xcode",
+  "version": 1
+ }
+}

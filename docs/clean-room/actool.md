@@ -712,7 +712,9 @@ templates, byte-identical for iOS, macOS, tvOS and watchOS:
   (eight zero bytes), `0x3ee` 1, and `0x3f5`, a count, a zero, then each
   image set's name's length and bytes, ignoring case as ASCII lower case
   does (`_x`, `a b`, `a-b`, `a.b`, `a10`, `A2`, `a9`, `alpha`, `Beta`: one
-  probe of 13 names). One list, at 1x, for every scale.
+  probe of 13 names). One list, at 1x, for every scale. An image
+  set that gives no image isn't listed, but for one with a universal 3x image for
+  watchOS (without an appearance), tvOS or visionOS (160 probes).
 - **Its facet:** its name (a namespacing folder's prefix included), element
   9 and its identifier. Its image sets are named with that folder's prefix
   but not the sprite atlas's.
@@ -1314,7 +1316,10 @@ An image's `language-direction` is attribute 4 of its key: 4 for
 - **A device's own image** takes the place of the universal one of its scale,
   appearance and named direction, also where the set isn't keyed by direction.
 - **In atlases** both directions' images pack together, equal areas
-  right-to-left first, then by identifier, a sprite atlas's too.
+  right-to-left first, then by identifier, a sprite atlas's too. A sprite
+  atlas lists its images by direction (none, right-to-left, left-to-right),
+  then by identifier, whatever their sizes (60 random atlases of images that
+  trim to unlike areas).
 - **The key format** has the attribute before the identifier: after every
   other attribute on iOS, after the size on macOS. (Every catalog of
   `tests/actool_catalog` and `tests/actool_vector` with such sets added: icons,
