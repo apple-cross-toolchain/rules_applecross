@@ -2020,7 +2020,7 @@ default value isn't: a path without a `fill` stays black where an `<!ATTLIST>`
 gives it another. 35 catalogs of our own through Xcode's actool in the container on
 2026-12-27: ten kinds of document type, each for an image, a preserved one and a
 symbol, and entities in five places; ours were the same bytes. The case
-`svg-doctype` holds four of them, not yet confirmed on a Mac.
+`svg-doctype` holds four of them; a Mac with Xcode 27.2 (27B52) gives the same bytes.
 
 #### Clip paths in SVGs
 
