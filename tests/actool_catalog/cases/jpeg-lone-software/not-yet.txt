@@ -1,1 +1,0 @@
-as the only entries of its Exif's main IFD, which Xcode drops

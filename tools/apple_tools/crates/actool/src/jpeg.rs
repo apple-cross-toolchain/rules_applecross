@@ -142,21 +142,43 @@ fn merge(exif: Option<&[u8]>, xmp: Option<&[u8]>, photoshop: Option<&[u8]>) -> R
     // A digest that isn't the record's: the record was changed after the
     // XMP, whose properties for it count for nothing.
     if p.as_ref().is_some_and(|p| p.stale) {
-        if x.texts.is_empty() && x.dates.is_empty() && p.as_ref().is_some_and(|p| p.datasets.iter().any(|d| [55, 60, 62, 63, 80, 116, 120].contains(&d.0))) {
-            return Err(unsupported("a date, copyright, caption or byline in an IPTC record with another record's digest"));
-        }
-        // Its own win over the Exif's as well.
-        let given = |id: u8| p.as_ref().is_some_and(|p| p.datasets.iter().any(|d| d.0 == id));
+        // Its own win over the Exif's as well, so they must say the same.
+        let of_record = |id: u8| p.iter().flat_map(|p| &p.datasets).filter(|d| d.0 == id).map(|d| d.1.as_slice()).collect::<Vec<_>>();
         for f in [Field::Copyright, Field::Description, Field::Artist, Field::Original, Field::Digitized] {
             let (one, other) = f.datasets();
-            if (given(one) || given(other)) && (e.main.contains_key(&f.tag()) || e.exif.contains_key(&f.tag())) {
+            let given = [of_record(one), of_record(other)];
+            let of_exif = e.main.get(&f.tag()).or(e.exif.get(&f.tag())).map(|v| &v.2[..v.2.len() - 1]);
+            let same = match (given.each_ref().map(Vec::as_slice), of_exif) {
+                ([[], []], _) => true,
+                ([[d], [t]], Some(v)) if t.len() >= 6 => v.iter().filter(|c| c.is_ascii_digit()).eq(d.iter().chain(&t[..6])),
+                ([[text], []], Some(v)) if !matches!(f, Field::Original | Field::Digitized) => *text == v,
+                _ => false,
+            };
+            if !same && of_exif.is_some() {
                 return Err(unsupported("an IPTC record with another record's digest, beside an Exif entry for the same"));
+            }
+            // XMP's own that the Exif has too is taken out of the Exif.
+            if given.iter().all(Vec::is_empty) && of_exif.is_some_and(|v| x.dates.iter().any(|d| d.0 == f && d.1.exif().as_bytes() == v)) {
+                return Err(unsupported("an IPTC record with another record's digest, beside a date its Exif and XMP share"));
+            }
+            if !same && x.texts.is_empty() && x.dates.is_empty() {
+                return Err(unsupported("a date, copyright, caption or byline in an IPTC record with another record's digest"));
             }
         }
         x.texts.clear();
         x.dates.clear();
     }
     let of_record = |id: u8| p.as_ref().and_then(|p| p.datasets.iter().find(|d| d.0 == id)).map(|d| d.1.as_slice());
+    // A date of the Exif's that is the record's too gives way to XMP's.
+    for (f, _) in &x.dates {
+        let (date, time) = f.datasets();
+        let of_exif = e.exif.get(&f.tag()).map(|v| v.2.iter().copied().filter(u8::is_ascii_digit).collect::<Vec<_>>());
+        if let (Some(v), Some(d), Some(t)) = (of_exif, of_record(date), of_record(time)) {
+            if v.starts_with(d) && d.len() == 8 && t.get(..6) == Some(&v[8..]) {
+                e.exif.remove(&f.tag());
+            }
+        }
+    }
     let own: Vec<u16> = e.main.keys().chain(e.exif.keys()).copied().collect();
 
     // The Exif's own entries come first, then XMP's, then the record's. A
@@ -168,12 +190,20 @@ fn merge(exif: Option<&[u8]>, xmp: Option<&[u8]>, photoshop: Option<&[u8]>) -> R
             second.insert(tag, ascii_value(f));
         }
     };
-    if let Some(d) = x.modified.as_ref().filter(|_| !own.contains(&0x132)) {
-        x.main.insert(0x132, ascii_value(&d.exif()));
-        fraction(&mut second, 0x9290, d);
+    if let Some(d) = &x.modified {
+        let v = ascii_value(&d.exif());
+        if e.main.get(&0x132).is_none_or(|own| *own == v) {
+            x.main.insert(0x132, v);
+            fraction(&mut second, 0x9290, d);
+        }
     }
-    for (f, d) in x.dates.iter().filter(|d| !own.contains(&d.0.tag())) {
-        second.insert(f.tag(), ascii_value(&d.exif()));
+    for (f, d) in &x.dates {
+        let v = ascii_value(&d.exif());
+        // The fraction comes with the same date as well.
+        if e.exif.get(&f.tag()).is_some_and(|own| *own != v) {
+            continue;
+        }
+        second.insert(f.tag(), v);
         fraction(&mut second, if *f == Field::Original { 0x9291 } else { 0x9292 }, d);
     }
     let mut main = std::mem::take(&mut x.main);
@@ -198,7 +228,8 @@ fn merge(exif: Option<&[u8]>, xmp: Option<&[u8]>, photoshop: Option<&[u8]>) -> R
             continue;
         }
         let of_xmp = x.texts.iter().find(|t| t.0 == f).map(|t| t.1.join("; "));
-        let value = of_xmp.or(of_record(f.datasets().0).map(|r| String::from_utf8_lossy(r).into_owned()));
+        let of_record: Vec<_> = p.iter().flat_map(|p| &p.datasets).filter(|d| d.0 == f.datasets().0).map(|d| String::from_utf8_lossy(&d.1)).collect();
+        let value = of_xmp.or(Some(of_record.join("; ")).filter(|v| !v.is_empty()));
         if let (Some(v), false) = (value, main.contains_key(&f.tag())) {
             main.insert(f.tag(), ascii_value(&v));
         }
@@ -1191,7 +1222,19 @@ impl Photoshop<'_> {
         let text = |v: &Value| v.2[..v.2.len() - 1].to_vec();
         for f in [Field::Description, Field::Artist, Field::Copyright] {
             if let Some(v) = main.get(&f.tag()).filter(|_| own.contains(&f.tag())) {
-                set(&mut sets, f.datasets().0, vec![text(v)]);
+                let (id, v) = (f.datasets().0, text(v));
+                // Artists in one entry are several bylines, but for one that
+                // is the record's with another record's digest.
+                let is_record = self.stale && sets.iter().any(|s| s.0 == id && s.1 == [v.as_slice()]);
+                let all: Vec<_> = if f == Field::Artist && !is_record {
+                    String::from_utf8_lossy(&v).split("; ").filter(|t| !t.is_empty()).map(|t| t.as_bytes().to_vec()).collect()
+                } else {
+                    vec![v]
+                };
+                if all.is_empty() {
+                    return Err(unsupported("an artist of only separators in its Exif, beside Photoshop resources"));
+                }
+                set(&mut sets, id, all);
             }
         }
         for f in [Field::Original, Field::Digitized] {
