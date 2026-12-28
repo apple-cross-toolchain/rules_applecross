@@ -324,6 +324,12 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
     if doc.descendants().any(|n| n.attribute("id").is_some_and(of_glyph) && n.parent() != Some(symbols)) {
         return Err("an SF Symbols template with a glyph's id beside its symbols is not supported by this actool".into());
     }
+    // (A class's rule there gives all they hold a stroke, or hides one, and is stored
+    // in some templates and not in others.)
+    let holds = |n: &roxmltree::Node| *n == symbols || n.descendants().skip(1).any(|d| ["Symbols", "Guides"].contains(&d.attribute("id").unwrap_or(""))) || n.attribute("id") == Some("Guides");
+    if doc.descendants().filter(holds).filter_map(|n| n.attribute("class")).flat_map(|c| c.split(' ')).any(|c| sheet.rules.contains_key(c)) {
+        return Err("an SF Symbols template with a class with a rule above its glyphs or guides is not supported by this actool".into());
+    }
     let version = version(&doc)?;
     let classes: std::collections::BTreeSet<&str> = symbols.descendants().filter_map(|n| n.attribute("class")).flat_map(|c| c.split(' ')).collect();
     // Whatever has the class counts, a guide or a note, too; not everywhere, though,
@@ -370,7 +376,7 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         let [Some(ultralight), Some(regular), Some(black)] = outlines else {
             return Err("an SF Symbols template whose glyphs Xcode interpolates between aren't of plain outlines is not supported by this actool".into());
         };
-        if symbols.first_element_child().map_or(Ok(None), |n| stroke_above(n, &sheet))?.is_some() {
+        if symbols.first_element_child().map_or(Ok(None), stroke_above)?.is_some() {
             return Err("an SF Symbols template with a stroke above glyphs Xcode interpolates between is not supported by this actool".into());
         }
         // (Of glyphs whose paths have other classes Xcode interpolates some and
@@ -643,6 +649,10 @@ fn outset<'a>(node: roxmltree::Node<'a, 'a>, sheet: &Sheet<'a>) -> Option<f64> {
     };
     let value = |name: &str| node.ancestors().find_map(|n| own(n, name));
     let hidden = |v: Option<&str>| v.map_or(Some(false), |v| v.parse::<f64>().ok().map(|v| v == 0.0));
+    // (One above it hides it, too; of which kinds, isn't known.)
+    if value("stroke").is_some_and(|v| v != "none") && node.ancestors().skip(1).any(|n| own(n, "opacity").is_some() || own(n, "stroke-opacity").is_some()) {
+        return None;
+    }
     if value("stroke").is_none_or(|v| v == "none") || hidden(own(node, "opacity"))? || hidden(own(node, "stroke-opacity"))? {
         return Some(0.0);
     }
@@ -920,20 +930,10 @@ impl Look<'_> {
 }
 
 /// How wide the stroke is that something above the glyphs gives them, if any.
-fn stroke_above(n: roxmltree::Node, sheet: &Sheet) -> Result<Option<f64>, String> {
+fn stroke_above(n: roxmltree::Node) -> Result<Option<f64>, String> {
     let unknown = || Err(String::from("an SF Symbols template with a stroke of this kind above its glyphs is not supported by this actool"));
     let above = |name: &str| n.ancestors().skip(1).find_map(|a| a.attribute(name));
     if n.ancestors().skip(1).filter_map(|a| a.attribute("style")).any(|s| s.contains("stroke")) {
-        return unknown();
-    }
-    // (A class above them gives them one, too, but the root's and a sheet's after
-    // them; an attribute there is stronger.)
-    let mut classes = n.ancestors().filter(|a| a.is_element() && a.parent().is_some_and(|p| !p.is_root()) && *a != n).flat_map(|a| a.attribute("class").unwrap_or("").split(' '));
-    if !sheet.late && classes.any(|c| sheet.rules.get(c).is_some_and(|rule| rule.keys().any(|k| k.starts_with("stroke")))) {
-        return unknown();
-    }
-    // (With an opacity of 0 it does nothing: whose, isn't known for every kind.)
-    if above("stroke").is_some_and(|s| s != "none") && n.ancestors().skip(1).any(|a| a.has_attribute("opacity") || a.attribute("style").is_some_and(|s| s.contains("opacity")) || a.attribute("class").is_some_and(|c| c.split(' ').any(|c| sheet.rules.get(c).is_some_and(|rule| rule.contains_key("opacity"))))) {
         return unknown();
     }
     match above("stroke") {
@@ -1001,9 +1001,15 @@ fn contents(group: roxmltree::Node, bounds: &mut Bounds, drawing: &mut Drawing, 
         }
         // (A path's box has half its stroke's width more on each side, one above
         // the glyphs too, which isn't drawn.)
-        let above = if path { stroke_above(n, sheet)? } else { None };
+        let above = if path { stroke_above(n)? } else { None };
         if above.is_some() && (look.opacity() == 0.0 || look.0.keys().any(|k| k.starts_with("stroke"))) {
             return Err("a glyph's <path> with a stroke or an opacity of 0 of its own and a stroke above it is not supported by this actool".into());
+        }
+        // (An opacity of 0 above it, or of the path's, hides either: how much of an
+        // opacity does, and whose, isn't known.)
+        let faded = |a: roxmltree::Node| a.has_attribute("opacity") || a.attribute("style").is_some_and(|s| s.contains("opacity"));
+        if (above.is_some() || look.stroke() > 0.0) && n.ancestors().skip(1).any(faded) {
+            return Err("an SF Symbols template with an opacity above its glyphs' strokes is not supported by this actool".into());
         }
         bounds.join(own, above.unwrap_or(look.stroke()) / 2.0);
         if !(path || n.has_tag_name("g") && n.has_children()) || path && n.has_children() {
@@ -1350,19 +1356,13 @@ mod tests {
             assert_eq!((above(attributes, "<g id=\"Symbols\""), above(attributes, "<svg")), (group, root), "{attributes}");
         }
         assert!(glyphs(&template("<g id=\"Regular-M\"/>", "", &["Regular-M"]), 17.0).is_err());
-        // A class above the glyphs gives them a stroke, but the root's and a late
-        // sheet's; one with an opacity of 0 does nothing (923 templates of ours).
-        let ruled = |rule: &str, tag: &str, late: bool| {
-            let (text, sheet) = (template("", "", &["Regular-M"]).replacen(tag, &format!("{tag} class=\"b\""), 1), format!("<style>.b{{{rule}}}</style>"));
-            glyphs(&if late { text.replace("</svg>", &format!("{sheet}</svg>")) } else { text.replace("<g id=\"Notes\">", &format!("{sheet}<g id=\"Notes\">")) }, 17.0).is_ok()
-        };
-        for (rule, tag, late, read) in [
-            ("stroke:#000;stroke-width:3", "<g id=\"Symbols\"", false, false),
-            ("stroke:#000;stroke-width:3", "<g id=\"Symbols\"", true, true),
-            ("stroke:#000;stroke-width:3", "<svg", false, true),
-            ("fill:none;opacity:0", "<g id=\"Symbols\"", false, true),
-        ] {
-            assert_eq!(ruled(rule, tag, late), read, "{rule} {tag} {late}");
+        // A class with a rule above the glyphs or the guides (923 and then 806 templates
+        // of ours), and an opacity above a stroke.
+        for tag in ["<g id=\"Symbols\"", "<g id=\"Guides\"", "<svg"] {
+            for (class, read) in [("b", false), ("c", true)] {
+                let text = template("<style>.b{fill:none}</style>", "", &["Regular-M"]).replacen(tag, &format!("{tag} class=\"{class}\""), 1);
+                assert_eq!(glyphs(&text, 17.0).is_ok(), read, "{tag} {class}");
+            }
         }
         assert!(!above(r#"stroke="black" opacity="0""#, "<g id=\"Symbols\""));
         // A layer's opacity and whether it clears, in a late sheet too.

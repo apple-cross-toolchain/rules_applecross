@@ -2472,13 +2472,13 @@ symbol-classes, symbol-layers, symbol-layers-cleared, symbol-layers-opacity, sym
   stroke and an opacity below 1 (some levels off). The bitmap has a stroke at the width that is
   written, so scaled twice. A glyph's box is that of its paths with half the width of their strokes more on each side,
   unless the opacity is 0. One of the group of all glyphs, or above that, makes it larger in the same way and isn't drawn;
-  a class's rule there does too, but not the root's nor one of a sheet after the glyphs, and with an opacity of 0, there or of
-  the path, it does nothing. Both are refused.
+  a class's rule there does too, and an opacity of 0 above a stroke hides it (923 and then 806 templates). Both are refused.
 - **Classes and style sheets.** A path's classes are written back, those that start with `SFSymbolsPreview` left
   out. A class's rule gives the path its fill, stroke, opacity and width, as attributes; of several classes the
   last one named counts, and the path's own attributes before them. A sheet after the glyphs
   doesn't do this, but is stored. Stored, in `<defs><style>` with every glyph, are the rules of the classes that anything in
-  the template has, a guide or a note as well (13 kinds of place), and `.defaults`' always: sorted by name whatever its
+  the template has, a guide or a note as well (13 kinds of place; one that only the groups of all glyphs or guides or
+  something above them has is stored in some templates and not in others, so refused), and `.defaults`' always: sorted by name whatever its
   case, rules of one class merged, in each the properties SVG has, then the `-sfsymbols-` ones by name.
   Refused are rules for anything but classes, names that differ in case alone, properties whose place in a rule
   isn't known, classes that only something in `<defs>`, after the symbols or `Notes` itself has (stored in some versions and not in others),
