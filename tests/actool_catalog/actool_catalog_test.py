@@ -5,7 +5,9 @@ what Xcode itself varies (tools/xcode_equivalence.py), and refused where
 Xcode reports errors (expected/<case>/<platform>/refused.txt). A case with a
 relax.txt is refused without the variables it names, and compiled as Xcode
 does with them; if expected/ has an unmeasured.txt instead of Xcode's output,
-that it compiles with them is all there is to check.
+that it compiles with them is all there is to check. A case with a not-yet.txt
+is one Xcode compiles and this actool refuses, with the words of that file:
+without the refusal it would write something else.
 
     python3 tests/actool_catalog/actool_catalog_test.py PATH/TO/actool
 """
@@ -32,6 +34,12 @@ def main(argv):
                     if status == 0:
                         failures.append("%s %s: compiled, where Xcode reports errors" % (case, platform))
                     continue
+                not_yet = os.path.join(HERE, "cases", case, "not-yet.txt")
+                if os.path.exists(not_yet):
+                    words = open(not_yet).read().strip()
+                    if status == 0 or words not in log:
+                        failures.append("%s %s: not refused with \"%s\":\n%s" % (case, platform, words, log))
+                    continue
                 relax = relaxations(case)
                 if relax:
                     if status == 0:
@@ -54,7 +62,7 @@ def main(argv):
                     failures.append("%s %s: %s" % (case, platform, "; ".join(different)))
     for f in failures:
         print(f)
-    print("%d of %d compiled as Xcode does" % (count - len(failures), count))
+    print("%d of %d compiled as Xcode does, or refused as expected" % (count - len(failures), count))
     return 1 if failures else 0
 
 

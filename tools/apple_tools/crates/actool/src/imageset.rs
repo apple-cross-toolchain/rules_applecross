@@ -226,6 +226,10 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
     // hold the same values.
     let mut merged: Merged = Vec::new();
     let mut entries: Vec<Entry> = Vec::new();
+    let mut xmp = Xmp::default();
+    // The IPTC record's datasets, when the file has a record, and whether
+    // its digest is another record's.
+    let mut record: Option<(Vec<Dataset>, bool)> = None;
     let mut i = 2;
     loop {
         if i + 4 > j.len() || j[i] != 0xff {
@@ -265,7 +269,12 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             0xee if segment.get(4..9) == Some(b"Adobe") => fill(4, segment.to_vec())?,
             // XMP is dropped: its properties that ImageIO maps to Exif
             // entries must agree with them.
-            0xe1 if segment.get(4..33) == Some(b"http://ns.adobe.com/xap/1.0/\0") => merged.extend(xmp_to_exif(&segment[33..])?),
+            0xe1 if segment.get(4..33) == Some(b"http://ns.adobe.com/xap/1.0/\0") => {
+                let x = xmp_to_exif(&segment[33..])?;
+                merged.extend(x.exif);
+                xmp.main.extend(x.main);
+                xmp.iptc.extend(x.iptc);
+            }
             // Exif with no entries is dropped; other Exif ImageIO writes
             // back as `exif` gives it, its orientation recorded.
             0xe1 if segment.get(4..10) == Some(b"Exif\0\0") => match exif(&segment[10..]) {
@@ -284,10 +293,15 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             // Photoshop's (APP13) of only an empty IPTC record and its
             // digest is dropped (one probe, one of the corpus's); other IPTC
             // is written back as `iptc` gives it.
-            0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") && is_empty_iptc(&segment[18..]) => {}
+            0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") && empty_iptc(&segment[18..]).is_some() => {
+                if empty_iptc(&segment[18..]) == Some(true) {
+                    record.get_or_insert_default();
+                }
+            }
             0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") => {
-                let (resources, needs) = iptc(&segment[18..])?;
+                let (resources, needs, datasets, stale) = iptc(&segment[18..])?;
                 merged.extend(needs);
+                record = Some((datasets, stale));
                 let mut s = vec![0xff, 0xed];
                 s.extend_from_slice(&((resources.len() + 16) as u16).to_be_bytes());
                 s.extend_from_slice(b"Photoshop 3.0\0");
@@ -323,12 +337,55 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             return Err("a JPEG whose XMP or IPTC Xcode would merge into its Exif is not supported by this actool".into());
         }
     }
+    // XMP's creator tool, software and modification date are Exif's too, once
+    // its main IFD has an entry (docs/clean-room/actool.md).
+    if entries.iter().any(|e| e.0 < 0x8769) && xmp.main.iter().any(|tag| !entries.iter().any(|e| e.0 == *tag)) {
+        return Err("a JPEG whose XMP has a creator tool or modification date that Xcode would add to its Exif is not supported by this actool".into());
+    }
+    if let Some((datasets, stale)) = record {
+        let holds = |id: u8, value: &[u8]| datasets.iter().any(|d| d.0 == (2, id) && d.1 == value);
+        // XMP's city, credit, headline and reference join the record, unless
+        // its digest is another's; a headline doesn't replace the record's.
+        let joins = |(id, value): &(u8, String)| !holds(*id, value.as_bytes()) && !(*id == 105 && datasets.iter().any(|d| d.0 == (2, 105)));
+        // Exif's description, artist, copyright and dates join it always.
+        let text = |e: &Entry| String::from_utf8_lossy(&e.3).trim_end_matches('\0').to_string();
+        let digits = |t: &str| t.bytes().filter(u8::is_ascii_digit).map(char::from).collect::<String>();
+        let exif_joins = |e: &Entry| match e.0 {
+            0x10e => !holds(120, text(e).as_bytes()),
+            0x13b => !holds(80, text(e).as_bytes()),
+            0x8298 => !holds(116, text(e).as_bytes()),
+            0x9003 | 0x9004 => {
+                let (date, time) = if e.0 == 0x9003 { (55, 60) } else { (62, 63) };
+                let t = digits(&text(e));
+                !(holds(date, &t.as_bytes()[..8]) && datasets.iter().any(|d| d.0 == (2, time) && d.1.starts_with(&t.as_bytes()[8..])))
+            }
+            _ => false,
+        };
+        if (!stale && xmp.iptc.iter().any(joins)) || entries.iter().any(exif_joins) {
+            return Err("a JPEG whose XMP or Exif Xcode would merge into its IPTC record is not supported by this actool".into());
+        }
+    }
     let (w, h) = size.ok_or("a JPEG without a frame")?;
     Ok((out, w, h, orientation))
 }
 
 /// Exif entries, as tag and value, that XMP or IPTC properties map to.
 type Merged = Vec<(u16, Vec<u8>)>;
+
+/// An IPTC dataset: its record and number, and its value.
+type Dataset = ((u8, u8), Vec<u8>);
+
+/// Where an XMP packet's properties go.
+#[derive(Default)]
+struct Xmp {
+    /// The Exif entries they map to, whatever the file's Exif.
+    exif: Merged,
+    /// The entries they map to when the Exif's main IFD has any.
+    main: Vec<u16>,
+    /// The datasets of the second part of an IPTC record they map to, when
+    /// the file has a record.
+    iptc: Vec<(u8, String)>,
+}
 
 /// 64-bit FNV-1a, to recognise a colour profile.
 fn fnv1a(b: &[u8]) -> u64 {
@@ -338,12 +395,13 @@ fn fnv1a(b: &[u8]) -> u64 {
 /// The Exif entries an XMP packet's properties map to, as ImageIO maps them
 /// (about 20 probes): `xmp:CreateDate` to DateTimeDigitized,
 /// `tiff:Orientation` to the orientation and `exif:PixelXDimension` to the
-/// pixel width. These properties are dropped: the creator tool, the
-/// modification and metadata dates, the document and instance ids and
-/// derivation, the format, Photoshop's colour mode, profile name,
-/// transmission reference, headline, city and credit, and the TIFF
-/// software. Others are refused.
-fn xmp_to_exif(packet: &[u8]) -> Result<Merged, String> {
+/// pixel width. The creator tool, software and modification date map to its
+/// main IFD's entries when it has any, and Photoshop's transmission
+/// reference, headline, city and credit to an IPTC record's datasets. These
+/// properties are dropped: the metadata date, the document and instance ids
+/// and derivation, the format, and Photoshop's colour mode and profile name.
+/// Others are refused.
+fn xmp_to_exif(packet: &[u8]) -> Result<Xmp, String> {
     let unsupported = || "a JPEG with XMP properties this actool hasn't established (which Xcode may turn into Exif and IPTC) is not supported by this actool".to_string();
     let text = std::str::from_utf8(packet).map_err(|_| unsupported())?;
     let (Some(a), Some(b)) = (text.find("<x:xmpmeta"), text.find("</x:xmpmeta>")) else {
@@ -358,8 +416,6 @@ fn xmp_to_exif(packet: &[u8]) -> Result<Merged, String> {
     const TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
     const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
     let dropped = [
-        (XMP, "CreatorTool"),
-        (XMP, "ModifyDate"),
         (XMP, "MetadataDate"),
         (MM, "DocumentID"),
         (MM, "InstanceID"),
@@ -367,13 +423,10 @@ fn xmp_to_exif(packet: &[u8]) -> Result<Merged, String> {
         (DC, "format"),
         (PS, "ColorMode"),
         (PS, "ICCProfile"),
-        (PS, "TransmissionReference"),
-        (PS, "Headline"),
-        (PS, "City"),
-        (PS, "Credit"),
-        (TIFF, "Software"),
     ];
-    let mut out = Vec::new();
+    let main = [(XMP, "CreatorTool", 0x131), (TIFF, "Software", 0x131), (XMP, "ModifyDate", 0x132)];
+    let iptc = [(PS, "City", 90), (PS, "TransmissionReference", 103), (PS, "Headline", 105), (PS, "Credit", 110)];
+    let mut out = Xmp::default();
     for d in doc.descendants().filter(|d| d.tag_name().namespace() == Some(RDF) && d.tag_name().name() == "Description") {
         let attributes = d.attributes().filter(|a| a.namespace() != Some(RDF)).map(|a| (a.namespace().unwrap_or(""), a.name(), Some(a.value())));
         let children = d.children().filter(|c| c.is_element()).map(|c| (c.tag_name().namespace().unwrap_or(""), c.tag_name().name(), c.text()));
@@ -381,8 +434,16 @@ fn xmp_to_exif(packet: &[u8]) -> Result<Merged, String> {
             if dropped.contains(&(ns, name)) {
                 continue;
             }
+            if let Some(m) = main.iter().find(|m| (m.0, m.1) == (ns, name)) {
+                out.main.push(m.2);
+                continue;
+            }
+            if let Some(m) = iptc.iter().find(|m| (m.0, m.1) == (ns, name)) {
+                out.iptc.push((m.2, value.unwrap_or("").to_string()));
+                continue;
+            }
             let value = value.map(str::trim).ok_or_else(unsupported)?;
-            out.push(match (ns, name) {
+            out.exif.push(match (ns, name) {
                 (XMP, "CreateDate") => (0x9004, xmp_date(value).ok_or_else(unsupported)?),
                 (TIFF, "Orientation") => (0x112, value.parse::<u16>().map_err(|_| unsupported())?.to_be_bytes().to_vec()),
                 (EXIF, "PixelXDimension") => (0xa002, value.parse::<u32>().map_err(|_| unsupported())?.to_be_bytes().to_vec()),
@@ -431,12 +492,13 @@ const KEPT_DATASETS: [u8; 35] = [
 /// datasets are taken one, or two in an order established ({2:103, 2:40},
 /// {2:62, 2:63}); a record of one dataset and no header, which ImageIO
 /// keeps beside a rewritten one, and other resources are refused. Also the
-/// Exif entries the record's date and time map to.
-fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
+/// Exif entries the record's date and time map to, the record's datasets
+/// and whether its digest is another record's.
+fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged, Vec<Dataset>, bool), String> {
     let unsupported = |what: &str| format!("a JPEG with {what} (which Xcode rewrites) is not supported by this actool");
     let mut i = 0;
     let mut record = None;
-    let mut digest = false;
+    let mut digest: Option<&[u8]> = None;
     while i < resources.len() {
         let r = resources.get(i..i + 12).ok_or_else(|| unsupported("Photoshop resources this actool can't read"))?;
         if &r[..4] != b"8BIM" || r[6..8] != [0, 0] {
@@ -445,8 +507,8 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
         let len = u32::from_be_bytes([r[8], r[9], r[10], r[11]]) as usize;
         let data = resources.get(i + 12..i + 12 + len).ok_or_else(|| unsupported("Photoshop resources this actool can't read"))?;
         match u16::from_be_bytes([r[4], r[5]]) {
-            0x404 if record.is_none() && !digest => record = Some(data),
-            0x425 if record.is_some() && !digest && len == 16 => digest = true,
+            0x404 if record.is_none() && digest.is_none() => record = Some(data),
+            0x425 if record.is_some() && digest.is_none() && len == 16 => digest = Some(data),
             _ => return Err(unsupported("Photoshop resources other than an IPTC record and its digest")),
         }
         i += 12 + len + len % 2;
@@ -489,7 +551,7 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
     let mut out = b"8BIM\x04\x04\0\0".to_vec();
     out.extend_from_slice(&(new.len() as u32).to_be_bytes());
     out.extend_from_slice(&new);
-    if digest {
+    if digest.is_some() {
         out.extend_from_slice(b"8BIM\x04\x25\0\0\0\0\0\x10");
         out.extend_from_slice(&crate::md5::digest(&new));
     }
@@ -517,7 +579,9 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
         let (d, t) = (std::str::from_utf8(date).unwrap(), std::str::from_utf8(time).unwrap());
         needs.push((0x9004, format!("{}:{}:{} {}:{}:{}\0", &d[..4], &d[4..6], &d[6..8], &t[..2], &t[2..4], &t[4..6]).into_bytes()));
     }
-    Ok((out, needs))
+    let stale = digest.is_some_and(|d| d != crate::md5::digest(record));
+    let datasets = datasets.into_iter().map(|(id, v)| (id, v.to_vec())).collect();
+    Ok((out, needs, datasets, stale))
 }
 
 /// An IFD entry: tag, type, count and its value's bytes.
@@ -606,7 +670,10 @@ fn exif(tiff: &[u8]) -> Option<Exif> {
     if let Some(at) = exif_ifd {
         for (tag, typ, count, v) in read(at)? {
             match (tag, typ, count) {
-                (0x9000 | 0xa000 | 0x9101, 7, 4) | (0x9286, 7, _) => second.push((tag, 7, count, v)),
+                (0x9000 | 0xa000 | 0x9101, 7, 4) => second.push((tag, 7, count, v)),
+                // ImageIO drops a user comment without text or a character
+                // code, and turns a Unicode one into ASCII (nine probes).
+                (0x9286, 7, _) if v.is_ascii() && v.starts_with(b"ASCII\0\0\0") && v.get(8).is_some_and(|&c| c != 0) => second.push((tag, 7, count, v)),
                 (0xa001, 3, 1) => second.push((tag, 3, 1, short(&v).to_be_bytes().to_vec())),
                 (0x9003 | 0x9004, 2, _) => second.push(ascii(tag, &v, true)?),
                 (0xa002 | 0xa003, 3, 1) => second.push((tag, 4, 1, u32::from(short(&v)).to_be_bytes().to_vec())),
@@ -733,24 +800,24 @@ fn kept_rational(num: u32, den: u32) -> Option<Vec<u8>> {
 }
 
 /// Photoshop image resources of only an empty IPTC record (0x404), its
-/// digest (0x425), or both.
-fn is_empty_iptc(resources: &[u8]) -> bool {
+/// digest (0x425), or both: whether the record is there.
+fn empty_iptc(resources: &[u8]) -> Option<bool> {
     let mut i = 0;
     let mut ids = Vec::new();
     while i < resources.len() {
-        let Some(r) = resources.get(i..i + 12) else { return false };
+        let Some(r) = resources.get(i..i + 12) else { return None };
         if &r[..4] != b"8BIM" || r[6..8] != [0, 0] {
-            return false;
+            return None;
         }
         let len = u32::from_be_bytes([r[8], r[9], r[10], r[11]]) as usize;
         let id = u16::from_be_bytes([r[4], r[5]]);
         if id == 0x404 && len != 0 {
-            return false;
+            return None;
         }
         ids.push(id);
         i += 12 + len + len % 2;
     }
-    !ids.is_empty() && ids.iter().all(|id| [0x404, 0x425].contains(id))
+    (!ids.is_empty() && ids.iter().all(|id| [0x404, 0x425].contains(id))).then(|| ids.contains(&0x404))
 }
 
 /// A resizable image's image, cropped to its caps and centre, and its

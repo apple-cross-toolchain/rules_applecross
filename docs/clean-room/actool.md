@@ -1467,12 +1467,25 @@ more than NULs (a copyright's second string).
 XMP is dropped, but ImageIO first maps some of its properties into Exif
 (about 20 probes): `xmp:CreateDate` becomes DateTimeDigitized (its time
 zone dropped), `tiff:Orientation` the orientation, `exif:PixelXDimension`
-the pixel width. These are dropped without effect: the creator tool, the
-modification and metadata dates, the document and instance ids and
-derivation, `dc:format`, Photoshop's colour mode, profile name,
-transmission reference, headline, city and credit, and `tiff:Software`.
-This actool takes XMP whose mapped properties the Exif already holds with
-the same value, and refuses other properties.
+the pixel width. These are dropped without effect: the metadata date, the
+document and instance ids and derivation, `dc:format`, and Photoshop's colour
+mode and profile name. This actool takes XMP whose mapped properties the Exif
+already holds with the same value, and refuses other properties.
+
+Others map only in some files. Ported tools up to 0.0.179 dropped or kept them
+without a warning; this actool refuses the files where Xcode does more (30 of
+4,435 JPEGs of our own; the 275 of them it compiles have Xcode's bytes):
+
+- The creator tool and `tiff:Software` become Exif's software, and the
+  modification date its date, when the Exif's main IFD has an entry and not
+  that one. An Exif of only an Exif IFD gets neither.
+- Photoshop's city, transmission reference, headline and credit join an IPTC
+  record, also an empty one, unless the digest beside it is another record's. A
+  headline doesn't replace the record's.
+- Exif's own description, artist, copyright and dates join the record too,
+  whatever the digest.
+- A user comment is dropped when it has no text, or no `ASCII` character code,
+  and a `UNICODE` one is turned into ASCII (nine probes).
 
 ImageIO rewrites a Photoshop (APP13) IPTC record (about 15 probes, two of
 the corpus's JPEGs): its character set (1:90) becomes UTF-8 and its
