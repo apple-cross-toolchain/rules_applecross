@@ -611,7 +611,13 @@ and every icon set in the examples:
   it was traced, next-fit alone gave Xcode's atlases in 296 of 300 equal
   catalogs and 158 of 200 mixed ones, and a catalog where the next image
   fit the closed atlas was refused. An icon set's icons are packed next-fit
-  (two probes at 3x). A second
+  (two probes at 3x, 560 catalogs for macOS).
+- An appearance's images, an idiom's, those of both, and symbols' bitmaps fill
+  as many atlases as they need, each group's with a dimension1 of its own from
+  0 in the order above, 16-bit ones too: 320 random catalogs of up to 16 image
+  sets with dark, light and high-contrast images on five platforms, up to five
+  atlases for an appearance, and 190 of up to 40 symbols beside image sets, for
+  iOS, macOS and watchOS (`dark-second-atlas`, `symbols-second-atlas`).
 - Within an atlas, Jake Gordon's growing binary-tree packer, with blocks of
   (w + 2, h + 2) placed 2 px in. Each side of the atlas is the root's, plus
   one, rounded up to even.
@@ -1267,10 +1273,9 @@ light or dark, high contrast, or both): its rendition's key has that
 appearance's value, and the catalog's appearance table its name. Each
 appearance has atlases of its own at each scale, with the same names, keyed
 by the appearance too. A link to one names its key by attribute but with the
-appearance last, after the scale. A second atlas for an appearance at one
-scale is refused (seven synthetic probes and four of real images, dark and high
-contrast at each scale; byte-identical or equivalent but for the appearance
-blocks' order).
+appearance last, after the scale (seven synthetic probes and four of real
+images, dark and high contrast at each scale; byte-identical or equivalent but
+for the appearance blocks' order; more atlases for one: *Packed images*).
 
 With both `--target-device iphone` and `ipad`, an image may be for the
 iPhone, iPad or CarPlay idiom: its key has idiom 1, 2 or 4 (none for
@@ -3110,9 +3115,15 @@ Assets.car and an empty partial Info.plist for a catalog of nothing else
 
 ## Image stacks
 
-An iOS build leaves tvOS brand assets and visionOS solid image stacks out
-unless `--app-icon` names them: the Assets.car is the same as without them
-(two probes; a catalog of nothing else compiles to nothing).
+tvOS brand assets that `--app-icon` doesn't name are left out, for every
+platform: the Assets.car is the same as without them (a catalog of nothing
+else compiles to nothing). So are visionOS solid image stacks on the other
+platforms; visionOS compiles every one, named or not, and the partial
+Info.plist names only `--app-icon`'s. Whatever stands beside a stack (image and
+colour sets, more stacks, for visionOS an iOS icon set, which it ignores)
+compiles as without it: 528 random catalogs for tvOS and visionOS and 250 for
+all five platforms (`brand-stack-images`, `brand-stack-unnamed`,
+`solid-stacks-images`).
 
 Xcode checks every stack first, though, on every platform and whether or
 not `--app-icon` names it: a stack listing fewer than two layers is an
