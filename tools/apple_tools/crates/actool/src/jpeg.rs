@@ -42,16 +42,21 @@ pub fn stored(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             };
             match marker {
                 0xe1 if body.starts_with(b"Exif\0\0") => once(&mut exif, &body[6..], "Exif")?,
-                0xe1 if body.starts_with(XMP_HEADER) => once(&mut xmp, &body[XMP_HEADER.len()..], "XMP")?,
+                0xe1 if body.starts_with(XMP_HEADER) && body.get(XMP_HEADER.len()) == Some(&b'<') => once(&mut xmp, &body[XMP_HEADER.len()..], "XMP")?,
+                // Its version may be another, and something may stand before it.
+                0xe1 if body.starts_with(b"http://ns.adobe.com/xap/") => return Err(unsupported("XMP after another header")),
                 0xe1 if body.starts_with(b"http://ns.adobe.com/xmp/extension/") => return Err(unsupported("extended XMP")),
                 0xed if body.starts_with(PHOTOSHOP) => once(&mut photoshop, &body[PHOTOSHOP.len()..], "Photoshop resources")?,
                 // Beside another's, Photoshop's are written differently.
                 0xed => return Err(unsupported("an APP13 segment other than Photoshop's")),
-                // Kept as they are: JFIF and its extension, colour
-                // profiles, whatever they hold, the index of further
-                // pictures, and Adobe's.
+                // One of this length becomes another.
+                0xe0 if body.len() == 16 => return Err(unsupported("an APP0 segment of 16 bytes")),
+                // Kept as they are: JFIF and its extension, Adobe's, and
+                // every APP2 with a name, which ends with a NUL: colour
+                // profiles, the index of further pictures and others.
                 0xe0 | 0xea | 0xee => kept.push((marker, segment(marker, body)?)),
-                0xe2 if body.starts_with(b"ICC_PROFILE\0") || body.starts_with(b"MPF\0") => kept.push((marker, segment(marker, body)?)),
+                0xe2 if body.iter().take(30).any(|&c| c == 0) => kept.push((marker, segment(marker, body)?)),
+                0xe2 if body.len() > 30 && body.contains(&0) => return Err(unsupported("an APP2 segment of so long a name")),
                 // Dropped: comments and every other application's.
                 _ => {}
             }
