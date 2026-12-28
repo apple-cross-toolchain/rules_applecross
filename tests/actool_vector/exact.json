@@ -781,6 +781,24 @@
    ]
   }
  },
+ "symbol-classes": {
+  "mac": {
+   "Assets.car": [
+    "d94b6eabd300f93d3b0b42745aa2827ee6f989006275ce61c038971b18f5c8f9"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "d3575b13d688c9e7b85524104b3cf33cadc76a01dd4e8f4771246e9ee58973d1"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "symbol-clip": {
   "mac": {
    "Assets.car": [
@@ -871,6 +889,60 @@
    ]
   }
  },
+ "symbol-layers": {
+  "mac": {
+   "Assets.car": [
+    "8760cc227248532c402b8e1bb94bdc6abe519ca383f030b1da2d5e22ec517fae"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "7847b6134652dac1eba88140a869f48c1f1123d39e62bf5a872fbcb2f705838f"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbol-layers-cleared": {
+  "mac": {
+   "Assets.car": [
+    "7c50d178010bc202046a96774b8b1898793129813609b495dafd2be1c6a5ac03"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "18928c5fa399c3ed9d62046ef020c9d56aff0674a3c783e4256b944a3a858c7a"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbol-layers-opacity": {
+  "mac": {
+   "Assets.car": [
+    "63dc2a3b689c180ab7df7d462f852563ec25e10617cffbc06a404ad76f28f189"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "0a6330095332604bc2ab317ccd381e1c2ef907ed972bbe20732e2109c59e9d3c"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "symbol-margins": {
   "mac": {
    "Assets.car": [
@@ -893,6 +965,24 @@
   "sim": {
    "Assets.car": [
     "d508aac54e285437e116bc50c7c1aefdf29291f9d0c878dbb05f1d92b5077f96"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
+ "symbol-strokes": {
+  "mac": {
+   "Assets.car": [
+    "403f6d2684985685abd5c244cbc521235f009579a3efb1b7dac6c363467554c2"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "b3a614d44660bc9f9a910b8f40e8db96cba84fa978ef9be8ae4645322676c6aa"
    ],
    "partial.plist": [
     "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"

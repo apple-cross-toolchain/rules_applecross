@@ -2414,7 +2414,8 @@ macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
 symbol-weights, symbol-margins, symbol-large, symbol-ties, symbol-clip,
-symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, symbol-guides, symbol-contents, exact-symbols):
+symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, symbol-guides, symbol-contents,
+symbol-classes, symbol-layers, symbol-layers-cleared, symbol-layers-opacity, symbol-strokes, exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
@@ -2491,6 +2492,10 @@ symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, sy
   `-sfsymbols-clear-behind:true` it first takes away what's behind it, by its whole coverage: each level is d(255 - c)/255, rounded, plus
   c times the opacity in 255ths. Found from 30 and then 128 templates of ours whose layers cross; other
   classes' opacities, and versions 1 to 3, don't do any of it.
+- **Edges in doubt.** A glyph from masters can have a corner on its canvas' edge within the last bit of a
+  tie between two 1/4096 of a pixel, where Xcode's sum may round the other way (a random template, 2026-12-28: a level
+  of 224 at 3x and 20 points, 225 here). Such a glyph, one with a nearly level edge, and one with a thin
+  stroke along a curve (a pixel a level off in 5 of some 150) compile with the warning that it may differ.
 - **By version.** Everything strict mode accepts here (kinds of guides and margins, version texts,
   groups, attributes, masters and glyphs beside them, unused style sheets) was compiled by Xcode in templates
   without a version and of each from 1.0 to 7.0, 355 compiles in all, on 2026-12-28: 5 that Xcode refuses, too, and 350 the

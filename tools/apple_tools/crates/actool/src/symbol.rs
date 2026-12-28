@@ -1360,6 +1360,29 @@ mod tests {
         assert_eq!(tall(&text.replace("line id=", "line stroke=\"red\" id=")), tall(&text));
     }
 
+    /// A glyph drawn from masters with a corner on the canvas' edge at a height
+    /// halfway between two 1/4096 of a pixel: Xcode has the pixel there a level of
+    /// 224 at 3x and 20 points, `render_glyph` 225 (found in a random template).
+    #[test]
+    fn a_corner_between_two_heights() {
+        let masters = [
+            ("Ultralight-S", "M5.01 -53.02L40.84 -50.72L37.84 -11.70L6.51 -13.90Z"),
+            ("Regular-S", "M2.38 -55.65L43.48 -53.35L40.48 -9.07L3.88 -11.27Z"),
+            ("Black-S", "M-1.57 -59.60L47.43 -57.30L44.43 -5.12L-0.07 -7.32Z"),
+        ];
+        let shapes: String = masters.iter().map(|(id, d)| format!(r#"<g id="{id}"><path d="{d}"/></g>"#)).collect();
+        let guides: String = masters.iter().map(|(id, _)| format!(r#"<line id="left-margin-{id}" x1="-9" x2="-9"/><line id="right-margin-{id}" x1="60" x2="60"/>"#)).collect();
+        let text = template(r#"<text id="template-version">Template v.5.0</text>"#, &guides, &[]).replace(r#"<g id="Symbols">"#, &format!(r#"<g id="Symbols">{shapes}"#));
+        let (all, _) = glyphs(&text, 17.0).unwrap();
+        let medium = all.iter().find(|g| g.derived && g.size == super::SIZE_MEDIUM).unwrap();
+        let sure = |points: f64| {
+            let k = points * 3.0 / 17.0;
+            let pixels = ((medium.width * k).ceil() as u32, (medium.height * k).ceil() as u32);
+            crate::vector::render_glyph(medium.drawn[0].svg.as_bytes(), (medium.width, medium.height), k, pixels, false, &mut Default::default()).unwrap().1
+        };
+        assert_eq!([15.0, 17.0, 20.0].map(sure), [true, true, false]);
+    }
+
     #[test]
     fn paths_of_rectangles() {
         for d in [
