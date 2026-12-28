@@ -2469,6 +2469,14 @@ symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, sy
   and shapes, too, scaling a stroke's width; strict mode reads only groups and paths
   with an `id`, a black `fill`, `fill-rule`, `clip-rule`, and a `class` where there's
   no style sheet, and refuses the rest.
+- **Classes and style sheets.** From version 3 on, `0x3fb` says which kinds of layers
+  a template's classes name: 1 for `multicolor-0:white`, 2 for
+  `hierarchical-0:primary`, 3 for both. Classes that start with `SFSymbolsPreview`
+  are left out. A style sheet no glyph uses does nothing if its rules are for
+  classes; one for an element or an `id` is applied, and `.defaults`' is stored
+  whether it's used or not. Strict mode refuses all of these but the unused classes'
+  rules. (More than 300 templates of ours, a change at a time, through Xcode's actool in the
+  container on 2026-12-28.)
 - **The version** is the number in the text whose `id` is `template-version`
   (`Template v.5.0`), as the SF Symbols app writes it, and 0 where no element has
   that `id`, whatever the text says. Design tools write it otherwise, and Xcode takes

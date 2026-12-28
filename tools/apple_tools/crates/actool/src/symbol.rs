@@ -271,6 +271,9 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         return Err("an SF Symbols template whose M guides are between two font sizes is not supported by this actool".into());
     }
     let (em, scale) = (em.round(), medium / em.round());
+    if doc.descendants().filter(|n| n.has_tag_name("style")).any(|n| !of_classes(&n.descendants().filter_map(|t| t.is_text().then(|| t.text())?).collect::<String>())) {
+        return Err("an SF Symbols template whose style sheet has other rules than classes' is not supported by this actool".into());
+    }
     let symbols = group("Symbols").ok_or("an SF Symbols template without symbols is not supported by this actool")?;
     let version = version(&doc)?;
     let (mut glyphs, mut ids) = (Vec::new(), Vec::new());
@@ -608,6 +611,17 @@ struct Drawing {
     paths: Vec<String>,
 }
 
+/// Whether a style sheet has rules of classes alone, which do nothing where no
+/// glyph has them. (One for an element or an `id` is applied, and
+/// `.defaults`' is stored, whether it's used or not.)
+fn of_classes(sheet: &str) -> bool {
+    let name = |c: char| c.is_ascii_alphanumeric() || "-_:".contains(c);
+    let class = |s: &str| s.trim().strip_prefix('.').is_some_and(|s| !s.is_empty() && s.chars().all(name) && !s.eq_ignore_ascii_case("defaults"));
+    let mut rules = sheet.split('}').collect::<Vec<_>>();
+    rules.pop().is_none_or(|rest| rest.trim().is_empty())
+        && rules.iter().all(|rule| rule.split_once('{').is_some_and(|(selectors, body)| !body.contains(['{', '/', '@']) && selectors.split(',').all(class)))
+}
+
 /// Adds what's in `group`: paths and groups of them, each with its attributes as
 /// they are, by name (55 symbols of ours).
 fn contents(group: roxmltree::Node, bounds: &mut Bounds, drawing: &mut Drawing) -> Result<(), String> {
@@ -621,7 +635,9 @@ fn contents(group: roxmltree::Node, bounds: &mut Bounds, drawing: &mut Drawing) 
             let known = match a.name() {
                 "d" => path,
                 "id" => true,
-                "class" => path && !styled,
+                // (Xcode leaves out the previews' classes, and stores which kinds
+                // of layers the others name.)
+                "class" => path && !styled && !["SFSymbolsPreview", "multicolor", "hierarchical"].iter().any(|c| a.value().contains(c)),
                 "fill" => path && ["black", "#000", "#000000"].contains(&a.value()),
                 "fill-rule" | "clip-rule" => path && ["evenodd", "nonzero"].contains(&a.value()),
                 _ => false,
@@ -897,6 +913,26 @@ mod tests {
         }
         assert!(glyphs(&template("", &m, &masters), 17.0).is_ok());
         assert!(glyphs(&template(&says("3.0"), &m, &masters[..3]), 17.0).is_ok());
+    }
+
+    /// Classes Xcode stores as they are, and those it does more with (more
+    /// than 300 templates of ours).
+    #[test]
+    fn classes() {
+        let stored = |class: &str| glyphs(&template("", "", &["Regular-M"]).replace("<path d", &format!("<path class=\"{class}\" d")), 17.0).map(|(g, _)| g[0].svg.contains(&format!("<path class=\"{class}\" d=")));
+        for class in ["", "monochrome-0", "monochrome-1 b"] {
+            assert_eq!(stored(class), Ok(true), "{class}");
+        }
+        for class in ["multicolor-0:tintColor", "monochrome-0 hierarchical-1:primary", "monochrome-0 SFSymbolsPreviewWireframe"] {
+            assert!(stored(class).is_err(), "{class}");
+        }
+        let sheet = |rules: &str| glyphs(&template(&format!("<style>{rules}</style>"), "", &["Regular-M"]), 17.0).is_ok();
+        for rules in ["", " ", ".st0{fill:none;stroke:#000000}", "\n.a, .multicolor-0:white {opacity:0.5}\n.b{}\n"] {
+            assert!(sheet(rules), "{rules}");
+        }
+        for rules in ["path{fill:#00FF00}", "#Regular-M{fill:#00FF00}", ".defaults{-sfsymbols-motion-group:1}", "*{opacity:0.5}", ".a .b{opacity:0.5}", "path.a{}", "/* .a */.a{opacity:0.5}", "@media print{.a{opacity:0.5}}", ".a{opacity:0.5"] {
+            assert!(!sheet(rules), "{rules}");
+        }
     }
 
     #[test]
