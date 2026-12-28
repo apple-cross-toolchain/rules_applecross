@@ -31,6 +31,8 @@ struct Glyph {
     tied: bool,
     /// Whether one of its paths is of rectangles alone.
     rectangles: bool,
+    /// Whether one of them has a stroke along a curve.
+    curved_stroke: bool,
     width: f64,
     height: f64,
     /// Its lowest point's depth below its size's Baseline guide, in points
@@ -213,6 +215,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         let doubts: Vec<&str> = [
             (glyphs.iter().any(|g| g.tied && !g.derived), "the last digit of a size or position halfway between two numbers of six digits"),
             (glyphs.iter().any(|g| is_drawn(g) && g.rectangles), "a corner or edge pixel of a rectangle, by one step of 255"),
+            (glyphs.iter().any(|g| is_drawn(g) && !g.master && g.curved_stroke), "a pixel of a stroke along a curve, by one step of 255"),
             (on_edge, "a pixel beside a point on the edge of its box, by a step or two of 255"),
         ]
         .into_iter()
@@ -312,6 +315,9 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         return Err("an SF Symbols template whose M guides are between two font sizes is not supported by this actool".into());
     }
     let (em, scale) = (em.round(), medium / em.round());
+    if let Some(name) = symbols.ancestors().find_map(above) {
+        return Err(format!("an SF Symbols template with a {name} above its glyphs is not supported by this actool"));
+    }
     // (Of two elements with a glyph's `id` Xcode takes the first, wherever it is.)
     let of_glyph = |id: &str| id.split_once('-').is_some_and(|(w, s)| WEIGHTS.contains(&w) && SIZES.contains(&s));
     if doc.descendants().any(|n| n.attribute("id").is_some_and(of_glyph) && n.parent() != Some(symbols)) {
@@ -319,11 +325,6 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
     }
     let version = version(&doc)?;
     let classes: std::collections::BTreeSet<&str> = symbols.descendants().filter_map(|n| n.attribute("class")).flat_map(|c| c.split(' ')).collect();
-    // (A class matches a rule of the same case alone, but of two such rules Xcode
-    // makes one.)
-    if classes.iter().any(|c| !sheet.rules.contains_key(c) && sheet.rules.keys().any(|k| k.eq_ignore_ascii_case(c))) {
-        return Err(Sheet::UNKNOWN.into());
-    }
     // Whatever has the class counts, a guide or a note, too; not everywhere, though,
     // for what's in `<defs>`, after the symbols or `Notes` itself.
     let odd = |n: &roxmltree::Node| n.ancestors().any(|a| a.has_tag_name("defs")) || n.range().start >= symbols.range().end || n.attribute("id") == Some("Notes");
@@ -332,6 +333,11 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
     let (rare, used) = (named(&rare), named(&used));
     if rare.difference(&used).any(|c| c.contains("-") || sheet.rules.contains_key(&c[..])) {
         return Err("an SF Symbols template with classes beside its guides and symbols is not supported by this actool".into());
+    }
+    // (A class matches a rule of the same case alone, but of two such rules Xcode
+    // makes one.)
+    if used.iter().any(|c| !sheet.rules.contains_key(&c[..]) && sheet.rules.keys().any(|k| k.eq_ignore_ascii_case(c))) {
+        return Err(Sheet::UNKNOWN.into());
     }
     if version >= 4.0 && used.iter().any(|c| c.starts_with(MONOCHROME) && !classes.contains(&c[..])) {
         return Err("an SF Symbols template with classes for monochrome layers its symbols don't have is not supported by this actool".into());
@@ -415,6 +421,29 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         glyph.margins = margins(guides, id, version, &boxes, &sheet)?;
     }
     Ok((glyphs, em))
+}
+
+/// What `node`, the group of a template's glyphs or something that is in, has
+/// that isn't known to do nothing to them, but for a transform, which moves them,
+/// and a stroke, which makes their boxes larger. (In a `style` a transform moves
+/// them too, not always though, and is refused. Everything named here did
+/// nothing in templates of versions 3 and 7, some of it in 2 as well: 214 compiles.)
+fn above(node: roxmltree::Node) -> Option<String> {
+    const NOTHING: [&str; 16] = ["id", "class", "data-name", "fill", "fill-opacity", "fill-rule", "clip-rule", "opacity", "display", "visibility", "color", "clip-path", "mask", "filter", "stroke-width", "stroke-linejoin"];
+    const NOTHING_IN_STYLE: [&str; 5] = ["fill", "fill-rule", "opacity", "display", "enable-background"];
+    const NOTHING_ON_ROOT: [&str; 9] = ["width", "height", "viewBox", "x", "y", "version", "preserveAspectRatio", "enable-background", "overflow"];
+    let root = node.parent().is_some_and(|p| p.is_root());
+    node.attributes().find_map(|a| {
+        let nothing = match (a.namespace(), a.name()) {
+            (Some("http://www.w3.org/XML/1998/namespace"), "space") => true,
+            (Some("http://www.inkscape.org/namespaces/inkscape"), "version") | (Some("http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"), "docname") => root,
+            (Some(_), _) => false,
+            (None, "stroke" | "transform") => true,
+            (None, "style") => return a.value().split(';').map(|d| d.split(':').next().unwrap_or("").trim()).find(|name| !name.is_empty() && !NOTHING_IN_STYLE.contains(name)).map(|name| format!("style of {name}")),
+            (None, name) => NOTHING.contains(&name) || root && NOTHING_ON_ROOT.contains(&name),
+        };
+        (!nothing).then(|| a.name().into())
+    })
 }
 
 /// A path as Xcode takes it to interpolate: its commands, absolute, and their
@@ -728,7 +757,7 @@ fn glyph(group: roxmltree::Node, weight: u16, size: u16, baseline: f64, cap_heig
     let drawn_as_one = if layers.is_empty() { vec![as_one(None)] } else { layers.iter().filter(|l| sheet.opacity(l) > 0.0 || sheet.clears(l)).map(|l| layer(l)).collect() };
     let tied = [width, height, left, top].into_iter().any(tied);
     let rectangles = drawing.paths.iter().any(|(d, _)| rectangles(d));
-    Ok(Glyph { weight, size, svg, drawn, drawn_as_one, turned: bounds.turned, tied, rectangles, width, height, depth, cap_height, margins: None, across: [min_x, max_x], version: 0.0, layers: 0, master: false, enlarged: 1.0, derived: false })
+    Ok(Glyph { weight, size, svg, drawn, drawn_as_one, turned: bounds.turned, tied, rectangles, curved_stroke: drawing.curved_stroke, width, height, depth, cap_height, margins: None, across: [min_x, max_x], version: 0.0, layers: 0, master: false, enlarged: 1.0, derived: false })
 }
 
 /// What a glyph's group holds, as Xcode writes it, and with the template's own
@@ -739,6 +768,7 @@ struct Drawing {
     own: String,
     /// Each with the classes of the monochrome layers it's in.
     paths: Vec<(String, Vec<String>)>,
+    curved_stroke: bool,
 }
 
 /// A style sheet's rules by class: those of one class merged, the last of a
@@ -787,7 +817,7 @@ impl<'a> Sheet<'a> {
         Ok(sheet)
     }
 
-    /// The opacity a layer's class gives it.
+    /// The opacity a layer's class gives it. (A sheet after the glyphs counts here.)
     fn opacity(&self, class: &str) -> f64 {
         self.rules.get(class).and_then(|rule| rule.get("opacity")?.parse::<f64>().ok()).unwrap_or(1.0)
     }
@@ -943,6 +973,8 @@ fn contents(group: roxmltree::Node, bounds: &mut Bounds, drawing: &mut Drawing, 
             };
             attributes.insert(a.name(), (written, a.value().into()));
         }
+        // (Of 229 random catalogs one had a pixel one level off for such a one.)
+        drawing.curved_stroke |= look.stroke() > 0.0 && n.attribute("d").is_some_and(|d| d.contains(|c: char| "cCsSqQtTaA".contains(c)));
         // (Drawn together, the three are some levels off.)
         if look.stroke() > 0.0 && look.0.get("fill") != Some(&"none") && look.opacity() != 1.0 {
             return Err("a glyph's <path> with a fill, a stroke and an opacity is not supported by this actool".into());
@@ -979,8 +1011,11 @@ fn contents(group: roxmltree::Node, bounds: &mut Bounds, drawing: &mut Drawing, 
 /// number and one of them wasn't as Xcode writes it (13.97655, 13.9766 there
 /// and 13.9765 here); what sets it apart isn't known.
 fn tied(v: f64) -> bool {
+    if v == 0.0 {
+        return false;
+    }
     let digits = v.abs() * 10f64.powi(5 - v.abs().log10().floor() as i32);
-    v != 0.0 && (digits.fract() - 0.5).abs() < 1e-7
+    (digits.fract() - 0.5).abs() < 1e-7
 }
 
 /// Whether a path is of upright rectangles alone, or all but upright ones, as
@@ -1240,19 +1275,88 @@ mod tests {
     #[test]
     fn classes() {
         let stored = |class: &str| glyphs(&template("", "", &["Regular-M"]).replace("<path d", &format!("<path class=\"{class}\" d")), 17.0).map(|(g, _)| g[0].svg.contains(&format!("<path class=\"{class}\" d=")));
-        for class in ["", "monochrome-0", "monochrome-1 b"] {
+        for class in ["", "st0", "monochrome-0", "monochrome-1 b"] {
             assert_eq!(stored(class), Ok(true), "{class}");
         }
-        for class in ["multicolor-0:tintColor", "monochrome-0 hierarchical-1:primary", "monochrome-0 SFSymbolsPreviewWireframe"] {
-            assert_ne!(stored(class), Ok(false), "{class}");
+        for (class, left) in [("multicolor-0:tintColor", "multicolor-0:tintColor"), ("monochrome-0 SFSymbolsPreviewWireframe", "monochrome-0")] {
+            let (drawn, _) = glyphs(&template("", "", &["Regular-M"]).replace("<path d", &format!("<path class=\"{class}\" d")), 17.0).unwrap();
+            assert!(drawn[0].svg.contains(&format!("<path class=\"{left}\" d=")), "{class}");
+        }
+        // What's stored of a style sheet: the rules of classes something has.
+        let rules = |sheet: &str, class: &str| glyphs(&template(&format!("<style>{sheet}</style><rect class=\"{class}\"/>"), "", &["Regular-M"]), 17.0).map(|(g, _)| g[0].svg.split("<style>").nth(1).map(|s| s.split("</style>").next().unwrap_or("").to_string()));
+        for (sheet, class, stored) in [
+            (".st9, .st0 {fill:none}", "st0", Some(".st0{fill:none;}")),
+            (".st0{fill:none}", "st1", None),
+            (".b{stroke:#000;fill:none}.A{opacity:0.5}", "b A", Some(".A{opacity:0.5;}.b{fill:none;stroke:#000;}")),
+            (".defaults{-sfsymbols-motion-group:1}", "", Some(".defaults{-sfsymbols-motion-group:1;}")),
+            (".SFSymbolsPreviewWireframe{fill:none}", "SFSymbolsPreviewWireframe", None),
+        ] {
+            assert_eq!(rules(sheet, class), Ok(stored.map(String::from)), "{sheet}");
+        }
+        for (sheet, class) in [(".st0{fill:none}", "ST0"), (".st0{color:red;fill:none}", "st0"), (".st0{-sfsymbols-clipstroke-attachments:1 4 0 1 0 0}", "st0")] {
+            assert!(rules(sheet, class).is_err(), "{sheet}");
         }
         let sheet = |rules: &str| glyphs(&template(&format!("<style>{rules}</style>"), "", &["Regular-M"]), 17.0).is_ok();
         for rules in ["", " ", ".st0{fill:none;stroke:#000000}", "\n.a, .multicolor-0:white {opacity:0.5}\n.b{}\n"] {
             assert!(sheet(rules), "{rules}");
         }
-        for rules in ["path{fill:#00FF00}", "#Regular-M{fill:#00FF00}", ".defaults{-sfsymbols-motion-group:1}", "*{opacity:0.5}", ".a .b{opacity:0.5}", "path.a{}", "/* .a */.a{opacity:0.5}", "@media print{.a{opacity:0.5}}", ".a{opacity:0.5"] {
+        for rules in ["path{fill:#00FF00}", "#Regular-M{fill:#00FF00}", "*{opacity:0.5}", ".a .b{opacity:0.5}", "path.a{}", "/* .a */.a{opacity:0.5}", "@media print{.a{opacity:0.5}}", ".a{opacity:0.5"] {
             assert!(!sheet(rules), "{rules}");
         }
+        // How many times a glyph is drawn: from version 4 on, once for each class of
+        // a monochrome layer.
+        for (version, times) in [("1.0", 1), ("3.0", 1), ("4.0", 2), ("7.0", 2)] {
+            let version = format!(r#"<text id="template-version">Template v.{version}</text>"#);
+            let margins = r#"<line id="left-margin" x1="1385" x2="1385"/><line id="right-margin" x1="1461" x2="1461"/>"#;
+            let of = |class: &str| glyphs(&template(&version, margins, &["Regular-M"]).replace("<path d", &format!("<path class=\"{class}\" d")), 17.0).unwrap().0[0].drawn[0].svg.matches("<path").count();
+            assert_eq!([of("st0"), of("monochrome-0"), of("b monochrome-0 monochrome-1")], [1, 1, times], "{version}");
+        }
+        let above = |attributes: &str, tag: &str| glyphs(&template("", "", &["Regular-M"]).replacen(tag, &format!("{tag} {attributes}"), 1), 17.0).is_ok();
+        for (attributes, group, root) in [
+            (r#"fill="none" fill-rule="nonzero""#, true, true),
+            (r#"opacity="0.5" display="none" clip-path="url(#a)" style="fill:none; enable-background:new 0 0 9 9;""#, true, true),
+            (r#"stroke="none" stroke-width="1""#, true, true),
+            (r#"width="3300" height="2200" viewBox="0 0 3300 2200" x="0px" y="0px" version="1.1" xml:space="preserve""#, false, true),
+            (r#"xmlns:i="http://www.inkscape.org/namespaces/inkscape" i:version="1.2""#, false, true),
+            (r#"xmlns:i="http://www.inkscape.org/namespaces/inkscape" i:label="a""#, false, false),
+            (r#"transform="translate(3 0)""#, true, true),
+            (r#"transform="scale(2)""#, false, false),
+            (r#"style="transform:translate(3px)""#, false, false),
+            (r#"style="fill:none;transform : translate(3px)""#, false, false),
+            (r#"stroke="black""#, true, true),
+            (r#"style="stroke:black""#, false, false),
+            (r#"unknown="1""#, false, false),
+        ] {
+            assert_eq!((above(attributes, "<g id=\"Symbols\""), above(attributes, "<svg")), (group, root), "{attributes}");
+        }
+        assert!(glyphs(&template("<g id=\"Regular-M\"/>", "", &["Regular-M"]), 17.0).is_err());
+    }
+
+    /// Which strokes of guides make a difference to Xcode (555 catalogs of ours).
+    #[test]
+    fn strokes_of_guides() {
+        let says = r#"<text id="template-version">Template v.3.0</text>"#;
+        let margins = |shape: &str, a: &str| ["left", "right"].map(|side| format!(r#"<{shape} id="{side}-margin-Regular-M" {a}/>"#)).concat();
+        let (line, path, rect) = (r#"x1="1385" x2="1385""#, r#"d="M1385 1030V1150""#, r#"x="1385" width="9""#);
+        let of = |text: &str| glyphs(text, 17.0).unwrap().0[0].margins.unwrap().map(|m| (m * 100.0).round() / 100.0);
+        for (shape, at, stroke, more) in [
+            ("line", line, r#"stroke="red" stroke-width="3""#, 0.0),
+            ("path", path, r##"stroke="#00AEEF" stroke-width="0.5""##, 0.25),
+            ("path", path, r#"style="stroke:red""#, 0.5),
+            ("path", path, r#"stroke="none" stroke-width="3" fill="red""#, 0.0),
+            ("path", path, r#"stroke="red" opacity="0""#, 0.0),
+            ("rect", rect, r#"stroke="red" stroke-width="3""#, 1.5),
+            ("rect", rect, "", 0.0),
+        ] {
+            // (Both guides are at the same place here, 18 before the glyph.)
+            let [left, right] = of(&template(says, &margins(shape, &format!("{at} {stroke}")), &["Regular-M"]));
+            assert_eq!([left, right], [18.0 + more, -58.0 - more], "{shape} {stroke}");
+        }
+        // Level guides are taken at their upper edges.
+        let text = template(says, &margins("line", line), &["Regular-M"]);
+        let tall = |text: &str| glyphs(text, 17.0).unwrap().0[0].cap_height;
+        assert_eq!(tall(&text.replace("id=\"Baseline-", "stroke=\"red\" stroke-width=\"3\" id=\"Baseline-")), tall(&text) - 1.5);
+        assert_eq!(tall(&text.replace("line id=", "line stroke=\"red\" id=")), tall(&text));
     }
 
     #[test]
