@@ -1151,7 +1151,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
         }
         let path = dir.join(name);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let (image, extended) = image::decode_png_extended(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (image, extended) = image::decode_set_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         if extended.is_some() {
             return Err(format!("{}: a PNG with colours outside sRGB beside vector images is not supported by this actool", path.display()));
         }
@@ -1497,7 +1497,7 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
             out.renditions.push(Rendition { attrs, csi: car::jpeg_csi(filename, width, height, scale, flags, orientation, &stored) });
             continue;
         }
-        let (img, extended) = image::decode_png_extended(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (img, extended) = image::decode_set_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         if extended.is_some() && img.is_gray() {
             return Err(format!("{}: a grey image with colours outside sRGB is not supported by this actool", path.display()));
         }

@@ -99,10 +99,12 @@ fn smallest_or_raw(width: usize, height: usize, data: &[u8], bpp: u8, chosen: Ve
 }
 
 /// Data compressed as dmp2 stores it: LZFSE from 4096 bytes on, and below
-/// that LZVN, even where its output is larger than the data (which LZFSE
-/// would store uncompressed instead).
+/// that LZVN, even where its output is larger than the data: the encoders are
+/// given room for the raw pixels, more than a palette's indices, so LZFSE
+/// too stores those uncompressed only where it chooses to (12 probes of
+/// random indices, 200 and 256 colours).
 fn compressed(out: &mut Vec<u8>, data: &[u8]) {
-    let z = if data.len() < 4096 { lzfse::encode_lzvn(data, 2 * data.len() + 64).expect("LZVN fits twice its input") } else { lzfse::encode(data) };
+    let z = if data.len() < 4096 { lzfse::encode_lzvn(data, 2 * data.len() + 64).expect("LZVN fits twice its input") } else { lzfse::encode_within(data, 2 * data.len() + 4096).expect("LZFSE fits twice its input") };
     le32(out, z.len() as u32);
     out.extend(z);
 }
