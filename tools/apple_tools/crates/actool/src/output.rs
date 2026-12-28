@@ -107,6 +107,13 @@ impl Output {
         linear.iter().all(|&l| inside(l)).then(|| linear.map(|l| encode(&self.srgb_thresholds, l) as u16))
     }
 
+    /// A Display P3 pixel in linear sRGB, and as 16-bit codes, clipped.
+    pub fn p3_as_srgb(&self, p3: [u16; 3]) -> ([f32; 3], [u16; 3]) {
+        let lin = p3.map(|v| self.p3_linear[v as usize]);
+        let linear = P3_TO_SRGB.map(|r| row(&r, lin));
+        (linear, linear.map(|l| encode(&self.srgb_thresholds, l) as u16))
+    }
+
     /// The dithered 8-bit value of a 16-bit code at a pixel.
     pub fn dither_8(&self, v: u16, x: usize, y: usize) -> u8 {
         let o = self.dither[(y % 127) * 127 + x % 127] as i32;

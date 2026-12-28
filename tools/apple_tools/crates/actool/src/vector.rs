@@ -77,8 +77,73 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 /// The image drawn at `scale` (its size in points, `points`, times it)
 /// into a bitmap of `pixels`, transparent where it paints nothing; and
 /// whether everything in it is of a kind measured the same as Xcode's.
-pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
-    render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default())
+///
+/// And a PDF's second bitmap, in premultiplied half floats, where it has
+/// colours outside sRGB.
+pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, Option<Vec<u16>>, bool), String> {
+    let listed = if kind == Kind::Pdf { crate::pdf::lists_wide(data) } else { Some(false) };
+    if let Some((fills, _)) = (listed != Some(false)).then(|| crate::pdf::fills(data, scale)).flatten() {
+        let (width, height) = pixels;
+        let (page, sure) = draw_deep(&fills, false, scale, width as usize, height as usize);
+        let (bitmaps, certain) = page.bitmaps();
+        match bitmaps {
+            Some((bytes, halves)) if page.known && listed == Some(true) => return Ok((straight(bytes, width, height), Some(halves), sure)),
+            Some(_) => {
+                let (drawn, _) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
+                return Ok((straight(drawn, width, height), None, false));
+            }
+            None => return render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default()).map(|(image, exact)| (image, None, exact && certain && (sure || !page.known))),
+        }
+    }
+    render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default()).map(|(image, exact)| (image, None, exact))
+}
+
+/// The coverage a group's clip leaves, its path in pixels, rows from the bottom,
+/// and whether it's certain.
+fn clipped(clip: &crate::pdf::Through, path: &[crate::cgraster::Element], width: usize, height: usize) -> (Vec<Vec<u8>>, bool) {
+    use crate::cgraster::{clip_rect, coverage, polygons, Rule};
+    match clip.rect.then(|| clip_rect(path, width, height, None)).flatten() {
+        Some((rows, _, known)) => (rows, known),
+        None => coverage(&polygons(path), width, height, if clip.even_odd { Rule::EvenOdd } else { Rule::NonZero }),
+    }
+}
+
+/// A page's or a group's fills in 16 bits (crate::deep), of sRGB if it's a group
+/// of its own, through the coverage they'd have in 8 bits; those not known so,
+/// about as they are, from 8 bits. Also whether the coverage is certain.
+fn draw_deep(fills: &[crate::pdf::Fill], srgb: bool, scale: f64, width: usize, height: usize) -> (crate::deep::Page, bool) {
+    let (mut page, mut sure) = (crate::deep::Page::new(width, height), true);
+    for f in fills {
+        match (&f.layer, f.deep) {
+            (Some(l), _) if !l.direct && l.mask.is_none() => {
+                let through = f.clip.as_ref().map(|c| clipped(c, &scaled(&c.path, scale), width, height));
+                sure &= through.as_ref().is_none_or(|(_, known)| *known);
+                let through = through.map(|(rows, _)| rows.into_iter().rev().flatten().collect::<Vec<u8>>());
+                let (mut group, certain) = draw_deep(&l.fills, srgb || l.srgb, scale, width, height);
+                if l.srgb && !srgb {
+                    group = group.into_p3();
+                }
+                page.paint_page(&group, l.alpha, through.as_deref());
+                // (Through a clip that ends inside a pixel, a few in 100,000 are
+                // a level off.)
+                let whole = through.is_none_or(|t| t.iter().all(|a| matches!(a, 0 | 255)));
+                (page.known, sure) = (page.known && group.known && whole, sure && certain);
+            }
+            (None, Some(colour)) if thin(f, scale).is_none() && f.gradient.is_none() && f.shading.is_none() && f.image.is_none() => {
+                let (alone, certain) = draw_fills(&[crate::pdf::Fill { colour: [255; 4], ..f.clone() }], scale, None, false, width, height);
+                page.paint(if srgb { colour.srgb } else { colour.p3 }, alone.chunks_exact(4).map(|p| p[3]));
+                (page.known, sure) = (page.known && (srgb || colour.known), sure && certain);
+            }
+            _ => {
+                let (alone, _) = draw_fills(std::slice::from_ref(f), scale, None, false, width, height);
+                let mut one = crate::deep::Page::new(width, height);
+                one.pixels.iter_mut().zip(alone.chunks_exact(4)).for_each(|(d, s)| *d = std::array::from_fn(|k| u16::from(s[k]) * 257));
+                page.paint_page(&if srgb { one } else { one.into_p3() }, 1.0, None);
+                page.known = false;
+            }
+        }
+    }
+    (page, sure)
 }
 
 /// Whether an image has a path of rectangles that touches its lower edge and
@@ -119,7 +184,7 @@ pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -
     }
     match kind {
         Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any(&f, 1.0)),
-        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any(&f, scale)),
+        Kind::Pdf => crate::pdf::fills(data, scale).is_some_and(|(f, _)| any(&f, scale)),
     }
 }
 
@@ -147,7 +212,7 @@ pub fn level_edges_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: 
 pub fn thin_curves_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> bool {
     match kind {
         Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| thin_curves(&f, 1.0, pixels)),
-        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| thin_curves(&f, scale, pixels)),
+        Kind::Pdf => crate::pdf::fills(data, scale).is_some_and(|(f, _)| thin_curves(&f, scale, pixels)),
     }
 }
 
@@ -179,7 +244,7 @@ fn any_hangs(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32), doubt_o
 fn hangs(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), doubt: &Doubt) -> bool {
     match kind {
         Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any_hangs(&f, 1.0, pixels, doubt)),
-        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any_hangs(&f, scale, pixels, doubt)),
+        Kind::Pdf => crate::pdf::fills(data, scale).is_some_and(|(f, _)| any_hangs(&f, scale, pixels, doubt)),
     }
 }
 
@@ -280,7 +345,7 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
         // 200.5 x 150.75 and 200.25 x 150.5 points, a PDF's and an SVG's the
         // same).
         Kind::Pdf => {
-            if let Some((fills, _)) = crate::pdf::fills(data) {
+            if let Some((fills, _)) = crate::pdf::fills(data, scale) {
                 let (drawn, exact) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
                 return Ok((straight(drawn, width, height), exact));
             }
@@ -353,7 +418,7 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
                         PathSegment::QuadTo(..) => return None,
                     });
                 }
-                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], gradient: None, shading: None, whole: None, image: None, layer: None });
+                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], deep: None, gradient: None, shading: None, whole: None, image: None, layer: None });
             }
             _ => return None,
         }
@@ -549,11 +614,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             let (layer, known) = apart(&l.fills, canvas, in_mask);
             sure &= known;
             if let Some(c) = &f.clip {
-                let path = scaled(&c.path, scale);
-                let (rows, known) = match c.rect.then(|| clip_rect(&path, width, height, None)).flatten() {
-                    Some((rows, _, known)) => (rows, known),
-                    None => coverage(&polygons(&path), width, height, if c.even_odd { Rule::EvenOdd } else { Rule::NonZero }),
-                };
+                let (rows, known) = clipped(c, &scaled(&c.path, scale), width, height);
                 sure &= known;
                 through.iter_mut().zip(rows.iter().rev().flatten()).for_each(|(t, c)| *t = *c);
                 upright = rect(&c.path);
@@ -912,7 +973,7 @@ mod tests {
             let (pdf, raw) = (std::fs::read(path).unwrap(), std::fs::read(path.with_extension("raw")).unwrap());
             let side = |i: usize| u32::from_le_bytes(raw[i..i + 4].try_into().unwrap()) as usize;
             let (w, h, want) = (side(0), side(4), &raw[8..]);
-            let (fills, _) = crate::pdf::fills(&pdf)?;
+            let (fills, _) = crate::pdf::fills(&pdf, scale as f64)?;
             let (ours, sure) = draw_fills(&fills, scale as f64, None, false, w, h);
             let hex = |c: [u8; 4]| c.map(|b| format!("{b:02x}")).concat();
             let off: Vec<String> = ours.chunks_exact(4).zip(want.chunks_exact(4)).enumerate().map(|(i, (a, b))| (i, [a[0], a[1], a[2], a[3]], [b[2], b[1], b[0], b[3]])).filter(|(_, a, b)| a != b).map(|(i, a, b)| format!("{},{}:{}:{}", i % w, i / w, hex(a), hex(b))).collect();

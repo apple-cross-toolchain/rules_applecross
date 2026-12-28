@@ -17,6 +17,19 @@ const fn f(bits: u32) -> f32 {
     f32::from_bits(bits)
 }
 
+/// Of linear green, red and blue.
+pub type Matrix = [[f32; 3]; 3];
+
+/// The curves of other spaces whose colours were measured on their way to
+/// sRGB: sRGB's own, a gamma of 2.2, and one of 1.8 with a foot (also where a
+/// profile says 461/256).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Curve {
+    Srgb,
+    Gamma22,
+    Gamma18,
+}
+
 /// Of `t`, a significand from √½ to √2 less one: below 0, then from it on.
 const LOG2: [[f32; 7]; 2] = [
     [f(0x3fb8aa3b), f(0xbf38a9f3), f(0x3ef6559b), f(0xbeb66ff3), f(0x3ea80bd4), f(0xbd7a7ec7), f(0x3f126e04)],
@@ -74,6 +87,56 @@ pub fn to_srgb(c: [f32; 3]) -> [f32; 3] {
     let k = f(0x3f918d1e);
     let out = |v: f32| if v <= 0.0031308 { v * 12.92 } else { power(v * k, 1.0 / 2.4) - 0.055 };
     apply(&TO_SRGB, linear).map(|v| out(v).clamp(0.0, 1.0))
+}
+
+fn decode(v: f32) -> f32 {
+    if v <= 0.04045 { v * (1.0 / 12.92) } else { power(v.mul_add((1.0 / 1.055f64) as f32, (0.055 / 1.055f64) as f32), 2.4) }
+}
+
+/// Linear light in sRGB's curve, negative light mirrored, above 1 going on.
+pub fn encode(v: f32) -> f32 {
+    let a = v.abs();
+    let e = if a <= 0.0031308 { a * 12.92 } else { power(a * f(0x3f918d1e), 1.0 / 2.4) - 0.055 };
+    e.copysign(v)
+}
+
+/// sRGB's and Display P3's colorants, by row.
+const SRGB: [[i32; 3]; 3] = [[28578, 25241, 9376], [14581, 46981, 3972], [912, 6362, 46799]];
+const P3: [[i32; 3]; 3] = [[33759, 19135, 10296], [15807, 45367, 4363], [-69, 2745, 51385]];
+
+/// From a space to another, by their colorants: the first's rows scaled so
+/// that white stays white.
+fn between(from: &[[i32; 3]; 3], to: &[[i32; 3]; 3]) -> Matrix {
+    let [from, to] = [from, to].map(|m| m.map(|row| row.map(|v| f64::from(v) / 65536.0)));
+    let inverse = crate::colour::invert(&to);
+    let sum = |row: &[f64; 3]| row[0] + row[1] + row[2];
+    let scaled: [[f64; 3]; 3] = std::array::from_fn(|r| from[r].map(|v| v * sum(&to[r]) / sum(&from[r])));
+    let entry = |r: usize, c: usize| (0..3).map(|k| inverse[r][k] * scaled[k][c]).sum::<f64>() as f32;
+    std::array::from_fn(|r| [entry(r, 1), entry(r, 0), entry(r, 2)])
+}
+
+/// The matrix to linear sRGB from a space of `colorants` (red's, green's and
+/// blue's).
+pub fn to_srgb_from(colorants: &[[i32; 3]; 3]) -> Matrix {
+    between(&std::array::from_fn(|r| std::array::from_fn(|c| colorants[c][r])), &SRGB)
+}
+
+/// A colour of another space in sRGB, not clipped.
+pub fn convert(curve: Curve, to_srgb: &Matrix, c: [f32; 3]) -> [f32; 3] {
+    let linear = c.map(|v| match curve {
+        Curve::Srgb => decode(v),
+        _ if v <= 0.0 => 0.0,
+        Curve::Gamma22 => power(v, 2.2),
+        Curve::Gamma18 if v <= 0.001 => v * 0.0625,
+        Curve::Gamma18 => power(v, 1.8).max(v * 0.0625),
+    });
+    apply(to_srgb, linear).map(encode)
+}
+
+/// A colour in sRGB, also one outside it, in Display P3.
+pub fn srgb_to_p3(c: [f32; 3]) -> [f32; 3] {
+    static MATRIX: std::sync::OnceLock<Matrix> = std::sync::OnceLock::new();
+    apply(MATRIX.get_or_init(|| between(&SRGB, &P3)), c.map(|v| decode(v.abs()).copysign(v))).map(encode)
 }
 
 #[cfg(test)]

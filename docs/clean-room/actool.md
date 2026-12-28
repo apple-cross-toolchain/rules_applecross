@@ -1720,7 +1720,7 @@ Left refused in PDFs, with the number of the survey's image sets that each stops
 being stored: text (`BT` 63, `TL` 12), JPEGs (54), a group whose box is on a tie between
 two digits (33), blend modes (18), layer styles (7), and images' `ImageName` (4) and
 `Intent` (3). Drawing stops others, among them those in colours other than sRGB and grey
-(225 PDFs in 9 catalogs), groups in another colour space (122 in 12), and images cut so
+(225 PDFs in 9 catalogs; since drawn, 193 of 205 image sets), groups in another colour space (122 in 12), and images cut so
 that rows are hidden by sixteens (the open question below).
 
 **What is compiled strictly.** A vector image compiles without a config when
@@ -1817,8 +1817,8 @@ the scan converter's:
 
 - gradients around a focus off their centre, and the few whose last bits aren't
   known ("Gradients" below);
-- dashes, text, images but those of "Images in PDFs", and colours and gradients in Display P3 or CMYK in PDFs
-  (Xcode stores a page in Display P3 as two bitmaps, one of them in 16 bits);
+- dashes, text, images but those of "Images in PDFs", gradients in Display P3, CMYK, and the
+  colours "Colours of other profiles in PDFs" below leaves out, in PDFs;
 - in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out,
   and gradients of those "Gradients in PDFs" does;
 - in SVGs, what goes through a clip and has a gradient, an opacity of its own or
@@ -1862,7 +1862,8 @@ How they are drawn:
   through CoreGraphics' public API into bitmaps on a Mac and reading the
   pixels back (the research is on the branch `coregraphics-fills-research`).
   Xcode draws the two kinds of file the same: a PDF and an SVG of one drawing
-  give byte-identical bitmaps, but where the image's size ends inside a pixel.
+  give byte-identical bitmaps, but where the image's size ends inside a pixel
+  (a PDF's also: "Pages that end inside a pixel" below).
   There an SVG is clipped to its size, its coverage in the last row and column
   scaled by the part left, and a PDF isn't: of 200 random plain fills of each,
   strict mode accepts 149 SVGs and 146 PDFs, and all have Xcode's bytes.
@@ -2032,9 +2033,106 @@ through masks with boxes and matrices of all kinds, 3 are off, in 1 or 2 pixels.
   one it takes over (its colours go there and back); luminosity in RGB; a fill and
   stroke in one through a mask; a turned mask; a mask with a transfer function
   (CoreGraphics leaves parts of some blank, for a reason not found); in a mask, a group
-  through a clip that is also translucent, masked or in a mask by luminosity; a group
-  that doesn't meet what the clip leaves but shares pixels with it (CoreGraphics leaves
-  a trace there).
+  through a clip that is also translucent, masked or in a mask by luminosity; a group,
+  or a path or an image in one, that doesn't meet what the clip leaves but shares pixels
+  with it (CoreGraphics leaves a trace there).
+
+#### Colours of other profiles in PDFs
+
+(`crates/actool/src/deep.rs`, `colorsync.rs`.) Fills and strokes in an ICC space of a
+matrix, whose three channels have one curve: sRGB's (parametric), a gamma of 2.2 or one
+of 1.8, as numbers. Found from Xcode 27.2's bitmaps for some 2,000 pages of ours, with
+profiles we wrote; nothing of Apple's was read but those.
+
+- **To sRGB** a colour goes in single precision, by the arithmetic under "The last bits"
+  in "Gradients": the curve, the matrix, sRGB's curve back. The matrix is the inverse of
+  sRGB's colorants times the profile's, the latter's rows scaled so that white stays
+  white. It's clipped, and premultiplied as other colours are. White comes out just
+  under 1 in red from Display P3's colorants and in green from Generic RGB's, but not from
+  Adobe RGB's, so translucent white is a level down there where the product is at a half
+  (25 pages, of five spaces at five alphas). A profile of sRGB's own colorants and curve changes nothing.
+- **Black and white** of any other profile whose curves go from 0 to 1, a grey one too, are
+  black and opaque white.
+- **Where a page is looked at in 16 bits:** where a profile of a wide gamut (as under
+  "Wide gamut") is listed as a colour space in the resources of the page, or of a form or
+  an image there, painted with or not, or is the output intent's. Lab counts as one. In an
+  indexed space, a separation, a pattern's space, a shading, a tiling pattern, a soft
+  mask, a group's `/CS` or the page's `/Group` it doesn't count (118 pages with the same
+  painting, a profile in one place each).
+- Such a page is **drawn into a 16-bit Display P3 bitmap**. A colour is
+  `floor(v · (alpha · 65535) + 0.5)` there, sRGB's taken to Display P3 first, its coverage
+  the one of 8 bits: `round(s · coverage / 255)`, over `round(d · (65535 - alpha) / 65535)`.
+  A group of the page's own space is drawn the same way apart, and each value multiplied
+  by the opacity, `floor(opacity · 65535 + 0.5)`, over 65535 and rounded.
+- **It has two bitmaps** where a pixel, premultiplied, in sRGB's curve and in 1/4096ths,
+  is -102.5 or less or 4109.5 or more in any channel: as for PNGs. Of 240 pages on either
+  side -102.54 and 4110.23 did, -102.36 and 4109.40 didn't; pages between are refused.
+  Also a page of colours inside sRGB alone can: the pixel where blue ends on white is
+  outside it. Each scale is decided alone.
+- The one in 8 bits is then what Core Image makes of the other ("The 16-bit rendition"):
+  unpremultiplied to 16 bits, to linear light by its table, to sRGB, to a 16-bit
+  code, premultiplied and dithered, alpha too. The second is the linear value in sRGB's
+  curve, mirrored below 0, times alpha, in half floats, and has gamut 1. Its alpha plane
+  (dmp2's mode 2) comes from its own alpha, not the dithered one. Where modes 2 and 3 take
+  the same size it's mode 2 (80 images). It has the slice the one in 8 bits has, which
+  isn't the whole bitmap at some of a watch's own scales (1,310 renditions, 937 of them of
+  watchOS).
+- **Otherwise** the page is drawn in 8 bits, as if no profile were listed.
+- **Refused:** a colour with a product near a half, but for greys; on a page with two
+  bitmaps, colours of other wide profiles than Display P3's, sRGB's where the last bit of
+  the matrix could count (within 0.02 of a half of 1/65535), groups of `/DeviceRGB` (a
+  pixel in 10,000 or so is off), masked groups, groups through a clip that ends inside a
+  pixel (of 107 such pages 13 were a level off in a few pixels, the others right; one
+  along whole pixels only crops), gradients, images and thin strokes; in a soft mask, any
+  such colour; a group in such a space; CMYK. In a macOS catalog, any image with two
+  bitmaps, as for PNGs: Xcode compiles them, in a way not looked at.
+
+Xcode itself isn't repeatable on these: of the same 60 catalogs of 25 pages, compiled
+twice, one to four bitmaps differ (in two we looked at, in pixels next to where an outline
+crosses itself). The checks count those apart where one run has our pixels.
+
+Untouched checks, of random pages of shapes, strokes, clips, groups and alphas in six
+profiles and the device's spaces, drawn after the rules were pushed, compiled twice by
+Xcode and compared once:
+
+| Pages | Accepted | Bitmaps as Xcode's | Bitmaps in one run only | Pages with others |
+|---|---|---|---|---|
+| 1,500 | 1,100 | 3,832 | 0 | 1, and 1 warned of |
+| 1,500 | 1,045 | 3,744 | 3 | 5: in 4 a second bitmap for a blend, a rule since |
+| 1,500 | 1,145 | 4,169 | 1 | 1 |
+| 1,500 | 1,133 | 4,143 | 1 | 0 |
+| 1,500 | 1,107 | 4,017 | 3 | 1 warned of |
+| 1,500 | 1,108 | 3,977 | 0 | 0 |
+| 1,500, 7 in 10 of a size with a fraction, 2 in 5 for a watch's own scales | 1,105 | 6,041 | 1 | 1 |
+
+The last is of the rules as they are now. The two before it lack those for pages that
+end inside a pixel, which their pages, of whole points at whole scales, don't meet, and
+the two before those one more. The four pages left differ in one or two pixels by a
+level, and not by their colours. One is the last set's: a stroke along a line that
+crosses itself, whose coverage is a level off in one pixel of the 16-bit bitmap. Two
+have a path in a group just beside the clip it goes through, on a pixel of the clip's,
+refused since ("Groups and soft masks in PDFs"): 3 more pages of the third and fourth
+sets. The other does so in plain `rg` colours as well: the edge of an even-odd path that
+crosses itself, still open, so rarer cases can remain.
+
+#### Pages that end inside a pixel
+
+A page of whole points does so at a watch's own scales (`auto-scaling`, 2 × 1.06 and the
+like), and one of 20.5 points at 1x. Found from Xcode 27.2's bitmaps for 576 pages of ours,
+each drawn with and without a clip, in forms and groups:
+
+- **Painted straight on the page**, nothing is cut at its edge: fills, strokes, gradients
+  and images all cover the pixel it ends in as they would any other.
+- **A clip to the whole page**, or the box of a form or a group of its size, cuts there as
+  any rectangle does, so the coverage counts twice where the path ends there too; a form in
+  a form, both of the page's size, cuts twice.
+- **What's left of the page around a wider group** isn't such a clip. (In the PDF Xcode
+  keeps it is written as one, out to whole points.)
+
+These were drawn another way before, without a warning: a page of whole points with such
+a clip or box at a watch's own scales, and there also gradients and images that reach
+the page's edge, and gradients over the whole of a page of a size with a fraction at any
+scale. `crates/actool/data/pdf_page_edges.txt` has 16 of the pages with Xcode's pixels.
 
 #### Gradients in PDFs
 

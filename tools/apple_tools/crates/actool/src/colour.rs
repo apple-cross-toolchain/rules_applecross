@@ -228,7 +228,7 @@ fn tags(profile: &[u8]) -> Option<Vec<([u8; 4], &[u8])>> {
 /// or the green primary out, or the colorants toward Display P3's or Adobe
 /// RGB's, it flipped between 0.134467 and 0.134471; the curves and white
 /// point don't count. `None` near the flip.
-fn wide_gamut(colorants: &[[i32; 3]; 3]) -> Option<bool> {
+pub fn wide_gamut(colorants: &[[i32; 3]; 3]) -> Option<bool> {
     let xy = |c: &[i32; 3]| {
         let sum = (c[0] + c[1] + c[2]) as f64;
         (c[0] as f64 / sum, c[1] as f64 / sum)
@@ -328,6 +328,57 @@ pub fn gamma_conversion(gamma: u32, display_p3: bool) -> Option<Conversion> {
     let curve = Curve::of_gamma(u16::try_from((25_600_000 + gamma as u64 / 2) / (gamma as u64).max(1)).ok()?)?;
     let colorants = if display_p3 { DISPLAY_P3_COLORANTS } else { std::array::from_fn(|c| std::array::from_fn(|r| SRGB_COLORANTS[r][c])) };
     Some(Conversion { curves: [curve.table(); 3], matrix: matrix(&colorants), wide: wide_gamut(&colorants)? })
+}
+
+/// The colorants of an RGB profile: red's, green's and blue's.
+pub fn colorants(profile: &[u8]) -> Option<[[i32; 3]; 3]> {
+    let tags = tags(profile).filter(|_| profile.get(16..24) == Some(b"RGB XYZ "))?;
+    let xyz = |sig: &[u8; 4]| tags.iter().find(|t| &t.0 == sig).map(|t| t.1).filter(|t| t.len() >= 20 && &t[..4] == b"XYZ ").map(|t| [8, 12, 16].map(|k| i32::from_be_bytes(t[k..k + 4].try_into().unwrap())));
+    Some([xyz(b"rXYZ")?, xyz(b"gXYZ")?, xyz(b"bXYZ")?])
+}
+
+/// The colorants of an RGB profile of a matrix whose three channels have one
+/// curve, and that, where it's one of those crate::colorsync has.
+pub fn plain_space(profile: &[u8]) -> Option<([[i32; 3]; 3], crate::colorsync::Curve)> {
+    use crate::colorsync::Curve as Known;
+    let tags = tags(profile).filter(|_| profile.get(16..24) == Some(b"RGB XYZ "))?;
+    let tag = |sig: &[u8; 4]| tags.iter().find(|t| &t.0 == sig).map(|t| t.1);
+    if [b"A2B0", b"A2B1", b"A2B2"].iter().any(|sig| tag(sig).is_some()) {
+        return None;
+    }
+    let trc = tag(b"rTRC").filter(|t| Some(*t) == tag(b"gTRC") && Some(*t) == tag(b"bTRC"))?;
+    // (A table near sRGB's curve isn't measured here.)
+    let short = trc.get(..4) == Some(b"para") || trc.get(8..12) == Some(&[0, 0, 0, 1]);
+    let curve = match Curve::parse(trc).ok().filter(|_| short)? {
+        Curve::Parametric(p) if p == SRGB_PARAMETERS => Known::Srgb,
+        Curve::Widened(2.2) => Known::Gamma22,
+        Curve::GammaWithToe(g) if [1.8, 460.0 / 256.0, 461.0 / 256.0].contains(&g) => Known::Gamma18,
+        _ => return None,
+    };
+    Some((colorants(profile)?, curve))
+}
+
+/// Whether a profile's lowest colour is black and its highest white: one of
+/// curves, and of a matrix if it's an RGB one, each curve from 0 to 1.
+pub fn from_black_to_white(profile: &[u8]) -> bool {
+    let Some(tags) = tags(profile) else { return false };
+    let tag = |sig: &[u8; 4]| tags.iter().find(|t| &t.0 == sig).map(|t| t.1);
+    let spans = |sig: &[u8; 4]| {
+        let Some(t) = tag(sig) else { return false };
+        let count = t.get(8..12).map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap()) as usize);
+        match t.get(..4) {
+            Some(b"curv") if count < 2 => true,
+            Some(b"curv") => t.get(12..14) == Some(&[0, 0]) && count.checked_mul(2).and_then(|n| t.get(10 + n..12 + n)) == Some(&[255, 255]),
+            Some(b"para") => t.get(8..10) == Some(&[0, 0]) || Curve::parse(t) == Ok(Curve::Parametric(SRGB_PARAMETERS)),
+            _ => false,
+        }
+    };
+    let curves: &[&[u8; 4]] = match profile.get(16..20) {
+        Some(b"GRAY") => &[b"kTRC"],
+        Some(b"RGB ") => &[b"rTRC", b"gTRC", b"bTRC"],
+        _ => return false,
+    };
+    [b"A2B0", b"A2B1", b"A2B2"].iter().all(|sig| tag(sig).is_none()) && curves.iter().all(|sig| spans(sig))
 }
 
 /// Whether an RGB profile is Display P3's: its colorants, and sRGB's curve

@@ -513,6 +513,10 @@ struct Profile {
     /// Whether a fill in it has the bytes of one in sRGB, for each
     /// component's `floor(v · 255 + 0.5)`.
     srgb: bool,
+    /// How its colours are drawn, where that's known.
+    space: Option<crate::deep::Space>,
+    /// Whether 0 in it is black and 1 white.
+    ends: bool,
 }
 
 /// The SHA-256 of a profile.
@@ -560,7 +564,8 @@ impl Resources {
         if let Some(i) = self.profiles.iter().position(|p| p.data == written) {
             return Ok(i + 2);
         }
-        self.profiles.push(Profile { components, data: written, srgb: sha == SRGB2014_SHA });
+        let space = crate::deep::Space::of(data);
+        self.profiles.push(Profile { components, data: written, srgb: sha == SRGB2014_SHA, space, ends: crate::colour::from_black_to_white(data) });
         Ok(self.profiles.len() + 1)
     }
 }
@@ -588,6 +593,9 @@ pub struct Fill {
     pub stroke: Option<Stroke>,
     /// Premultiplied.
     pub colour: [u8; 4],
+    /// The same in 16 bits of Display P3, where a page with colours outside
+    /// sRGB could be drawn with it (crate::deep).
+    pub deep: Option<crate::deep::Colour>,
     /// Painted with this instead of the colour, in pixels.
     pub gradient: Option<crate::gradient::Gradient>,
     /// Or with this, and what takes its space to the page's.
@@ -606,6 +614,11 @@ pub struct Fill {
 pub struct Layer {
     pub fills: Vec<Fill>,
     pub opacity: u8,
+    /// The same, not rounded.
+    pub alpha: f64,
+    /// Whether it's a group of sRGB's own (`/DeviceRGB`), rather than of the
+    /// space it's painted in.
+    pub srgb: bool,
     pub mask: Option<LayerMask>,
     /// Whether it's one painting straight through its mask, which its coverage
     /// is multiplied with first, rather than a group.
@@ -741,9 +754,13 @@ struct Drawer<'a> {
     through: Vec<([f64; 4], bool)>,
     /// The page's size.
     size: (f64, f64),
+    /// Pixels to a point, a watch's own factor in it.
+    scale: f64,
     resources: &'a Resources,
     /// Those a group's colours come out of as they went in.
     spaces: &'a [usize],
+    /// Whether these are a group's or a mask's.
+    apart: bool,
 }
 
 impl Writer<'_, '_> {
@@ -1159,13 +1176,13 @@ impl Drawer<'_> {
         if let (Colour::Pattern(p), "f" | "f*") = (state.fill.0, op) {
             let pattern = &self.resources.patterns[p];
             let shading = self.shading(pattern.shading, pattern.matrix, state)?;
-            fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
+            fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
         } else if matches!(op, "f" | "f*" | "B" | "B*") {
-            let Some(colour) = self.bytes(state.fill, state.intent) else { return None };
-            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, gradient: None, shading: None, whole: None, image: None, layer: None });
+            let Some((colour, deep)) = self.bytes(state.fill, state.intent) else { return None };
+            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         if matches!(op, "S" | "B" | "B*") {
-            let Some(colour) = self.bytes(state.stroke, state.intent) else { return None };
+            let Some((colour, deep)) = self.bytes(state.stroke, state.intent) else { return None };
             // (Only a similarity keeps one width all round.)
             let [a, b, c, d, ..] = state.ctm;
             let similar = (a * a + b * b - c * c - d * d).abs() <= 1e-12 && (a * c + b * d).abs() <= 1e-12;
@@ -1177,7 +1194,7 @@ impl Drawer<'_> {
             let style = Style { join: [Join::Miter, Join::Round, Join::Bevel][state.join as usize], cap: [Cap::Butt, Cap::Round, Cap::Square][state.cap as usize], miter_limit: state.miter };
             let thin = Some(elements(&as_written(path, &state.ctm)));
             let stroke = Stroke { thin, width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY, turned: b != 0.0 };
-            fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, gradient: None, shading: None, whole: None, image: None, layer: None });
+            fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         self.masked(state, fills)
     }
@@ -1193,6 +1210,13 @@ impl Drawer<'_> {
         known.then(|| (shading.clone(), matrix))
     }
 
+    /// The whole canvas: a page that ends inside a pixel doesn't cut a gradient
+    /// or an image there.
+    fn everything(&self) -> Segment {
+        let side = |v: f64| if (v * self.scale - (v * self.scale).round()).abs() < 1e-4 { v } else { v.ceil() + 1.0 };
+        Segment::Rect(0.0, 0.0, side(self.size.0), side(self.size.1))
+    }
+
     /// A gradient over the clip.
     fn shade(&mut self, state: &State, shading: usize) -> Option<()> {
         let clip = self.clip(state)?;
@@ -1200,8 +1224,8 @@ impl Drawer<'_> {
             return None;
         }
         let shading = self.shading(shading, state.ctm, state)?;
-        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0, self.size.1)]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
+        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
     }
 
     /// An image through the clip.
@@ -1219,9 +1243,8 @@ impl Drawer<'_> {
         if !known || turned(&state.ctm) || image.averaged(&state.ctm) {
             return None;
         }
-        // (A page that ends inside a pixel doesn't cut it there.)
-        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0.ceil(), self.size.1.ceil())]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
+        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
     }
 
     /// Fills of a painting, through the state's mask.
@@ -1232,21 +1255,35 @@ impl Drawer<'_> {
                 return None;
             }
             let mask = self.mask(state)?;
-            fills = vec![Fill { layer: Some(Layer { fills, opacity: 255, mask, direct: true }), ..apart(Vec::new(), 255, None, None) }];
+            fills = vec![Fill { layer: Some(Layer { fills, opacity: 255, alpha: 1.0, srgb: true, mask, direct: true }), ..apart(Vec::new(), 255, None, None) }];
         }
         self.fills.extend(fills);
         Some(())
     }
 
+    /// The rectangle a state paints through. A group's has what's left around it
+    /// out to whole points, which cuts nothing: at a watch's own scale such a
+    /// side can be inside a pixel, and is left out (480 pages of ours).
+    fn rectangle(&self, state: &State) -> Option<[f64; 4]> {
+        let [x, y, w, h] = state.clip_rect?;
+        let Some([a, b, c, d]) = state.within.filter(|_| self.scale.fract() != 0.0 && w > 0.0) else { return state.clip_rect };
+        let far = 1.0 + self.size.0.max(self.size.1).ceil();
+        let (x0, y0) = (if a < x { x.min(0.0) - far } else { x }, if b < y { y.min(0.0) - far } else { y });
+        let (x1, y1) = (if c > x + w { (x + w).max(far) + far } else { x + w }, if d > y + h { (y + h).max(far) + far } else { y + h });
+        Some([x0, y0, x1 - x0, y1 - y0])
+    }
+
     /// The path a state paints through, where that's one at most.
     fn clip(&self, state: &State) -> Option<Option<Through>> {
         // A clip to the whole page changes nothing, unless the page ends inside
-        // a pixel. (Its size comes in float32.)
-        let (w, h) = self.size;
+        // a pixel, as it does too at a watch's own scale. (Its size comes in
+        // float32.)
+        let ((w, h), scale) = (self.size, self.scale);
         let pixels = |v: f64| (v - v.round()).abs() < 1e-4;
-        let whole = |[x, y, across, up]: [f64; 4]| x <= 0.0 && y <= 0.0 && x + across >= w - 1e-4 && y + up >= h - 1e-4 && (pixels(w) || x + across > w.ceil()) && (pixels(h) || y + up > h.ceil());
+        let whole = |[x, y, across, up]: [f64; 4]| x <= 0.0 && y <= 0.0 && x + across >= w - 1e-4 && y + up >= h - 1e-4 && (pixels(w) || x + across > w.ceil()) && (pixels(h) || y + up > h.ceil())
+            && (pixels(w * scale) || (x + across) * scale > (w * scale).ceil()) && (pixels(h * scale) || (y + up) * scale > (h * scale).ceil());
         // One clip at most.
-        Some(match (state.clip.as_slice(), state.clip_rect.filter(|r| !whole(*r))) {
+        Some(match (state.clip.as_slice(), self.rectangle(state).filter(|r| !whole(*r))) {
             ([], None) => None,
             ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, doubt: false }),
             ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false, doubt: false }),
@@ -1263,7 +1300,7 @@ impl Drawer<'_> {
         if mask.transfer.is_some() || mask.luminosity.is_some_and(|s| s != GRAY) || mask.backdrop.iter().any(|v| *v != 0.0) {
             return None;
         }
-        let fills = drawn(&mask.placed, self.size, self.resources, if mask.luminosity.is_some() { &[GRAY] } else { &[GENERIC] })?;
+        let fills = drawn(&mask.placed, self.size, self.scale, self.resources, if mask.luminosity.is_some() { &[GRAY] } else { &[GENERIC] }, true)?;
         // (Other colours' luminosity isn't a mean of their bytes.)
         fn grey(fills: &[Fill]) -> bool {
             fills.iter().all(|f| f.layer.as_ref().map_or(f.colour[0] == f.colour[1] && f.colour[1] == f.colour[2], |l| grey(&l.fills)) && f.shading.as_ref().is_none_or(|(s, _)| s.space == GRAY) && f.image.as_ref().is_none_or(|(i, _)| i.components == 1))
@@ -1295,9 +1332,13 @@ impl Drawer<'_> {
         if self.clipped_twice(state) {
             return None;
         }
-        let fills = drawn(&group.items, self.size, self.resources, self.spaces)?;
+        let fills = drawn(&group.items, self.size, self.scale, self.resources, self.spaces, self.apart)?;
         let mask = self.mask(state)?;
-        self.fills.push(apart(fills, (state.fill.1 * 255.0).round() as u8, mask, clip));
+        let mut layer = apart(fills, (state.fill.1 * 255.0).round() as u8, mask, clip);
+        if let Some(l) = &mut layer.layer {
+            (l.alpha, l.srgb) = (state.fill.1, group.space != GENERIC);
+        }
+        self.fills.push(layer);
         Some(())
     }
 
@@ -1310,7 +1351,7 @@ impl Drawer<'_> {
     /// rectangle counts again too where something was painted through it
     /// without one (25 pages of ours).
     fn clipped_twice(&mut self, state: &State) -> bool {
-        let Some(now) = state.clip_rect else {
+        let Some(now) = self.rectangle(state) else {
             if state.clip.is_empty() {
                 self.through.clear();
             }
@@ -1331,7 +1372,8 @@ impl Drawer<'_> {
         let last = self.through.last_mut().unwrap();
         let again = state.mask.is_some() && last.1;
         last.1 |= state.mask.is_none();
-        let inside = |v: f64| (v - v.round()).abs() > 1e-4;
+        let between = |v: f64| (v - v.round()).abs() > 1e-4;
+        let inside = |v: f64| between(v) || between(v * self.scale);
         let doubt = (state.clip_doubt || again) && sides(now).into_iter().any(inside);
         let around = &self.through[..self.through.len() - 1];
         doubt || around.iter().any(|(r, _)| sides(*r).into_iter().zip(sides(now)).any(|(first, now)| inside(first) && (first - now).abs() < 1.0))
@@ -1340,32 +1382,56 @@ impl Drawer<'_> {
     /// A colour's premultiplied sRGB bytes, where they're known: in single
     /// precision, of 3,000 RGB products near a half and 2,300 opaque ones none
     /// is wrong. Greys go another way there, some a level down, so those are
-    /// left out, but for opaque tenths (`0.5 g`), which are right.
-    fn bytes(&self, (colour, alpha): (Colour, f64), intent: &str) -> Option<[u8; 4]> {
+    /// left out, but for opaque tenths (`0.5 g`), which are right. And the
+    /// colour in 16 bits (crate::deep).
+    fn bytes(&self, (colour, alpha): (Colour, f64), intent: &str) -> Option<([u8; 4], Option<crate::deep::Colour>)> {
+        use crate::deep::Colour as Deep;
         let scaled = |v: f64| f64::from(v.clamp(0.0, 1.0) as f32 * (alpha as f32 * 255.0));
         let byte = |v: f64| (scaled(v) + 0.5).floor() as u8;
-        let clear = |v: f64| (scaled(v).fract() - 0.5).abs() > 1e-4 || alpha == 1.0 && (v * 10.0 - (v * 10.0).round()).abs() < 1e-9;
-        let [r, g, b] = match colour {
-            Colour::Rgb(c) | Colour::Icc(SRGB, _, c) => c.map(byte),
-            Colour::Gray(g) | Colour::Icc(GRAY, _, [g, ..]) if clear(g) => [byte(g); 3],
+        let apart = |v: f64| (scaled(v).fract() - 0.5).abs() > 1e-4;
+        let clear = |v: f64| apart(v) || alpha == 1.0 && (v * 10.0 - (v * 10.0).round()).abs() < 1e-9;
+        let ([r, g, b], deep) = match colour {
+            Colour::Rgb(c) | Colour::Icc(SRGB, _, c) => (c.map(byte), Some(Deep::srgb(c, alpha))),
+            Colour::Gray(g) | Colour::Icc(GRAY, _, [g, ..]) if clear(g) => ([byte(g); 3], Some(Deep::srgb([g; 3], alpha))),
             // (Under the absolute intent another white point shifts it.)
-            Colour::Icc(i, _, c) if i > SRGB.max(GRAY) && self.resources.profiles[i - 2].srgb && intent == INTENTS[0] && c.into_iter().all(clear) => c.map(byte),
-            // (Xcode stores two bitmaps of a page in Display P3, one of them
-            // in 16 bits: one of the app survey's.)
+            Colour::Icc(i, _, c) if i > SRGB.max(GRAY) && intent == INTENTS[0] => {
+                let profile = &self.resources.profiles[i - 2];
+                if profile.srgb {
+                    if !c.into_iter().all(clear) {
+                        return None;
+                    }
+                    (c.map(byte), None)
+                } else if self.apart {
+                    // (Not measured in a mask.)
+                    return None;
+                } else if profile.space.is_none() && profile.ends && (c[0] == 0.0 || c[0] == 1.0 && alpha == 1.0) && (profile.components == 1 || c == [c[0]; 3]) {
+                    ([byte(c[0]); 3], Some(Deep::srgb([c[0]; 3], alpha)))
+                } else {
+                    // (Greys are right too with a product at a half or near
+                    // one: 1,280 of Display P3, and translucent white of each
+                    // space, whose red or green can be just under 1.)
+                    let grey = c == [c[0]; 3];
+                    let (c, deep) = profile.space.as_ref()?.colour(c, alpha)?;
+                    if !grey && !c.into_iter().all(|v| apart(v) || v == 0.0) {
+                        return None;
+                    }
+                    (c.map(byte), deep)
+                }
+            }
             Colour::Gray(_) | Colour::Icc(..) | Colour::Cmyk(_) | Colour::Pattern(_) => return None,
         };
-        Some([r, g, b, byte(1.0)])
+        Some(([r, g, b, byte(1.0)], deep))
     }
 }
 
 /// `fills` as a layer.
 fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Through>) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, mask, direct: false }) }
+    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, alpha: f64::from(opacity) / 255.0, srgb: true, mask, direct: false }) }
 }
 
 /// Items as fills, when every one is of a kind this actool draws.
-fn drawn(items: &[Item], size: (f64, f64), resources: &Resources, spaces: &[usize]) -> Option<Vec<Fill>> {
-    let mut drawer = Drawer { fills: Vec::new(), through: Vec::new(), size, resources, spaces };
+fn drawn(items: &[Item], size: (f64, f64), scale: f64, resources: &Resources, spaces: &[usize], apart: bool) -> Option<Vec<Fill>> {
+    let mut drawer = Drawer { fills: Vec::new(), through: Vec::new(), size, scale, resources, spaces, apart };
     for item in items {
         match item {
             Item::Paint(state, path, op) => drawer.paint(state, path, op)?,
@@ -1845,16 +1911,76 @@ fn hides_layers(pdf: &Pdf) -> bool {
     off || config.contains_key(b"BaseState") || config.contains_key(b"AS")
 }
 
-/// The page of `data` as fills this actool draws as CoreGraphics does, when
-/// that's all it holds, and its height; None otherwise.
-pub fn fills(data: &[u8]) -> Option<(Vec<Fill>, f64)> {
+/// The page of `data` as fills this actool draws as CoreGraphics does at a
+/// scale, when that's all it holds, and its height; None otherwise.
+pub fn fills(data: &[u8], scale: f64) -> Option<(Vec<Fill>, f64)> {
     let page = read(data).ok()?;
     // (What can't be written isn't drawn either.)
     page.write(&[], &[String::new(), String::new()], &|_| Ok(Vec::new())).ok()?;
     if page.beside {
         return None;
     }
-    Some((drawn(&page.items, page.size, &page.resources, &[SRGB, GENERIC])?, page.size.1))
+    Some((drawn(&page.items, page.size, scale, &page.resources, &[SRGB, GENERIC], false)?, page.size.1))
+}
+
+/// Whether Xcode looks for colours outside sRGB in what `data`'s page paints:
+/// where a profile of a wide gamut is listed as a colour space, of the page's,
+/// of a form's or of an image's, painted with or not, or as the output intent's.
+/// In an indexed space, a separation, a shading, a tiling pattern, a soft mask or
+/// a group's space it doesn't count (40 pages of ours, one a place). None where
+/// that isn't known.
+pub fn lists_wide(data: &[u8]) -> Option<bool> {
+    use hayro::hayro_syntax::object::{Array, Dict, Name, Object, Stream};
+    use hayro::hayro_syntax::page::Resources;
+    fn profile(stream: &Stream<'_>) -> Option<bool> {
+        match stream.dict().get::<i64>(b"N")? {
+            1 => Some(false),
+            3 => crate::colour::wide_gamut(&crate::colour::colorants(&stream.decoded().ok()?)?),
+            _ => None,
+        }
+    }
+    fn space(space: Object<'_>) -> Option<bool> {
+        let Object::Array(a) = space else { return matches!(space, Object::Name(_)).then_some(false) };
+        let mut parts = a.flex_iter();
+        match parts.next::<Name>()?.as_ref() {
+            b"ICCBased" => profile(&parts.next::<Stream>()?),
+            b"Lab" => Some(true),
+            b"Indexed" | b"Separation" | b"DeviceN" | b"Pattern" | b"CalRGB" | b"CalGray" => Some(false),
+            _ => None,
+        }
+    }
+    // (One place with a wide one is enough.)
+    let mut found = Some(false);
+    let mut add = |one: Option<bool>| found = if found == Some(true) || one == Some(true) { Some(true) } else { found.and(one) };
+    let pdf = Pdf::new(data.to_vec()).ok()?;
+    let page = pdf.pages().first()?;
+    let listed = |r: &Resources<'_>| r.color_spaces.keys().map(|k| r.color_spaces.get::<Object>(k).and_then(space)).collect::<Vec<_>>();
+    let resources = page.resources();
+    listed(resources).into_iter().for_each(&mut add);
+    for key in resources.x_objects.keys() {
+        let Some(x) = resources.x_objects.get::<Stream>(key) else {
+            add(None);
+            continue;
+        };
+        if x.dict().get::<Name>(b"Subtype").is_some_and(|n| n.as_ref() == b"Image") {
+            add(x.dict().get::<Object>(b"ColorSpace").map_or(Some(false), space));
+        } else if let Some(own) = x.dict().get::<Dict>(b"Resources").map(Resources::new) {
+            listed(&own).into_iter().for_each(&mut add);
+            // (One in another isn't measured.)
+            for inner in own.x_objects.keys().filter_map(|k| own.x_objects.get::<Stream>(k)) {
+                let one = inner.dict().get::<Object>(b"ColorSpace").map_or(Some(false), space);
+                let more = inner.dict().get::<Dict>(b"Resources").map(Resources::new).is_some_and(|r| r.color_spaces.keys().next().is_some() || r.x_objects.keys().next().is_some());
+                add(one.filter(|one| !one && !more));
+            }
+        }
+    }
+    let xref = pdf.xref();
+    if let Some(intents) = xref.get::<Dict<'_>>(xref.root_id()).and_then(|root| root.get::<Array<'_>>(b"OutputIntents")) {
+        for intent in intents.iter::<Dict<'_>>() {
+            add(intent.get::<Stream<'_>>(b"DestOutputProfile").map_or(Some(false), |s| profile(&s)));
+        }
+    }
+    found
 }
 
 /// A page's media box as its file has it (hayro's is in float32).
@@ -2209,11 +2335,19 @@ impl Reader<'_> {
         // What's wholly beside its box and the clips in it isn't kept.
         for item in &mut items {
             if bounds(std::slice::from_ref(item)).is_none() {
-                // (An image is painted on the pixels it shares with its clip,
-                // though, in a way not known here.)
-                if let Item::Image(state, _) = &*item {
-                    let mut left = hull(&transformed(&UNIT_SQUARE, &state.ctm)).expect("a square has corners");
-                    for clip in &state.clips() {
+                // (An image or a path is painted on the pixels it shares with
+                // its clip, though, in a way not known here.)
+                let mut alone = item.clone();
+                let own = match &mut alone {
+                    Item::Image(state, _) => hull(&transformed(&UNIT_SQUARE, &state.ctm)),
+                    Item::Paint(state, ..) => {
+                        state.within = None;
+                        bounds(std::slice::from_ref(&alone))
+                    }
+                    _ => None,
+                };
+                if let Some(mut left) = own {
+                    for clip in &item.state().clips() {
                         left = common(left, sized(hull(&clip.path).unwrap_or([0.0; 4])));
                     }
                     self.beside |= shared(left);
@@ -3374,8 +3508,9 @@ mod tests {
         }
     }
 
-    /// Pages of ours with gradients, groups and masks (data/pdf_gradients.txt)
-    /// and with images (data/pdf_images.txt), drawn and written as CoreGraphics does on macOS 27.2.
+    /// Pages of ours with gradients, groups and masks (data/pdf_gradients.txt),
+    /// with images (data/pdf_images.txt), and that end inside a pixel
+    /// (data/pdf_page_edges.txt), drawn and written as CoreGraphics does on macOS 27.2.
     #[test]
     fn pages_are_coregraphics_s() {
         use sha2::{Digest, Sha256};
@@ -3393,7 +3528,7 @@ mod tests {
             out
         };
         let mut wrong = Vec::new();
-        let pages: Vec<&str> = [include_str!("../data/pdf_gradients.txt"), include_str!("../data/pdf_images.txt")].into_iter().flat_map(|f| f.split("\n\n").skip(1)).collect();
+        let pages: Vec<&str> = [include_str!("../data/pdf_gradients.txt"), include_str!("../data/pdf_images.txt"), include_str!("../data/pdf_page_edges.txt")].into_iter().flat_map(|f| f.split("\n\n").skip(1)).collect();
         for page in &pages {
             let mut lines = page.lines();
             let name = lines.next().unwrap();
@@ -3404,7 +3539,7 @@ mod tests {
             let digest = if kind == "drawn" {
                 let scale: f64 = scale.parse().unwrap();
                 let pixels = |points: f64| crate::vector::pixels(crate::vector::Kind::Pdf, points, scale) as usize;
-                let fills = fills(&file).unwrap_or_else(|| panic!("{name}: not drawn")).0;
+                let fills = fills(&file, scale).unwrap_or_else(|| panic!("{name}: not drawn")).0;
                 let (drawn, sure) = crate::vector::draw_fills(&fills, scale, None, false, pixels(read.size.0), pixels(read.size.1));
                 assert!(sure, "{name}");
                 Sha256::digest(&drawn)
@@ -3432,7 +3567,7 @@ mod tests {
         let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>";
         let drawn = |content: &str| {
             let resources = "/ExtGState << /M << /SMask << /S /Alpha /G 6 0 R >> >> /N << /SMask /None >> >> /XObject << /F 7 0 R /B 8 0 R >>";
-            fills(&pdf_of(content, resources, "", "", &[(group, "0 g 4 4 20 9 re f"), (group, "1 0 0 rg 4 4 m 28 6 l 9 27 l h f"), (group, "1 0 0 rg 40 4 9 9 re f")])).is_some()
+            fills(&pdf_of(content, resources, "", "", &[(group, "0 g 4 4 20 9 re f"), (group, "1 0 0 rg 4 4 m 28 6 l 9 27 l h f"), (group, "1 0 0 rg 40 4 9 9 re f")]), 1.0).is_some()
         };
         let clip = |c: &str, what: &str| format!("q {c} re W n {what} Q ");
         let (part, whole, masked) = ("2.3 3.7 20.6 19.9", "2 3 20 19", "/M gs 1 0 0 rg 4 4 m 28 6 l 9 27 l h f");
@@ -3444,6 +3579,18 @@ mod tests {
             }
         }
         assert!(drawn(&(clip(part, "/M gs /F Do") + &clip(part, masked))));
+    }
+
+    /// A shape in a group beside the clip it goes through, on a pixel of the
+    /// clip's: CoreGraphics leaves a trace there, so it isn't drawn.
+    #[test]
+    fn a_shape_just_beside_its_clip_in_a_group() {
+        let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>";
+        let drawn = |content: &str| fills(&pdf_of("/F Do", "/XObject << /F 6 0 R >>", "", "", &[(group, content)]), 1.0).is_some();
+        let shape = "8 21.5 m 8.75 17.5 l 9 10.75 l 3.75 9.75 l h f";
+        assert!(!drawn(&format!("5.5 21.75 6.25 8.5 re W n {shape}")));
+        assert!(drawn(&format!("5.5 22 6.25 8.5 re W n {shape}")));
+        assert!(drawn(&format!("5.5 21.25 6.25 8.5 re W n {shape}")));
     }
 
     /// Forms, groups and soft masks as CoreGraphics writes them, on macOS
@@ -3576,10 +3723,10 @@ mod tests {
     fn colours_are_in_single_precision() {
         for (red, alpha, byte) in [(0.5588235, 0.2, 29), (0.2124183, 0.6, 33), (0.2990196, 0.4, 31), (0.1495098, 0.8, 31)] {
             let page = pdf(&format!("/A gs {red} 0 1 rg 0 0 4 4 re f"), &format!("/ExtGState << /A << /ca {alpha} >> >>"));
-            assert_eq!(fills(&page).unwrap().0[0].colour[0], byte);
+            assert_eq!(fills(&page, 1.0).unwrap().0[0].colour[0], byte);
         }
-        assert!(fills(&pdf("0.5 g 0 0 4 4 re f", "")).is_some());
-        assert!(fills(&pdf("0.0450980 g 0 0 4 4 re f", "")).is_none());
+        assert!(fills(&pdf("0.5 g 0 0 4 4 re f", ""), 1.0).is_some());
+        assert!(fills(&pdf("0.0450980 g 0 0 4 4 re f", ""), 1.0).is_none());
     }
 
     /// A rectangle clipped to after one around it isn't drawn where that one's
@@ -3587,7 +3734,7 @@ mod tests {
     /// rectangle beside it.
     #[test]
     fn clips_one_after_another() {
-        let drawn = |content: &str| fills(&pdf(content, "")).is_some();
+        let drawn = |content: &str| fills(&pdf(content, ""), 1.0).is_some();
         let first = "q 2 2 9.25 9.25 re W n 0 0 20 20 re f Q ";
         let within = "q 3 3 8 8.1 re W n 0 0 20 20 re f Q ";
         assert!(drawn(first) && drawn(within) && drawn(&format!("{within}{first}")));

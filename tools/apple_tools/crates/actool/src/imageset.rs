@@ -684,7 +684,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             };
             let by = scale as f64 * factor;
             let pixels = (crate::vector::pixels(kind, drawn.0, by), crate::vector::pixels(kind, drawn.1, by));
-            let (image, exact) = crate::vector::render(kind, &data, points, by * drawn.0 / points.0, pixels).map_err(|e| format!("{}: {e}", path.display()))?;
+            let (image, extended, exact) = crate::vector::render(kind, &data, points, by * drawn.0 / points.0, pixels).map_err(|e| format!("{}: {e}", path.display()))?;
             if !exact && !relax {
                 return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (fills, plain strokes and most gradients, in PDFs each through one clip at most); --config=relax_actool_vector accepts its own drawing", path.display()));
             }
@@ -715,7 +715,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             // the bitmap's (twenty images' at each size of watch).
             let slice = (crate::vector::slice_pixels(size.0, scale as f64), crate::vector::slice_pixels(size.1, scale as f64));
             let slicing = (slice != pixels).then(|| car::Slicing { layout: car::LAYOUT_ICON_IMAGE, slices: vec![[0, pixels.1.saturating_sub(slice.1), slice.0, slice.1]] });
-            images.push(SetImage { scale, appearance, device, direction, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended: None, slicing, whole: None, deployment: 0, attrs: None, unlinked: false });
+            images.push(SetImage { scale, appearance, device, direction, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended, slicing, whole: None, deployment: 0, attrs: None, unlinked: false });
         }
     }
     Ok(())
@@ -994,14 +994,20 @@ fn image_attrs16(i: &SetImage) -> Vec<(u16, u16)> {
     attrs
 }
 
+/// The alphas of half floats in 8 bits, which a PNG's image has too, and a
+/// PDF's not always, being dithered.
+fn alpha16(halves: &[u16]) -> Vec<u8> {
+    halves.chunks_exact(4).map(|p| (crate::colour::half_to_f64(p[3]) * 255.0 + 0.5).floor() as u8).collect()
+}
+
 /// An image's 16-bit rendition on its own.
 fn standalone16(i: &SetImage) -> Result<Rendition, String> {
     let (w, h) = (i.image.width, i.image.height);
     let halves = i.extended.as_ref().expect("a 16-bit rendition");
-    let alpha: Vec<u8> = i.image.data.chunks_exact(4).map(|p| p[3]).collect();
+    let alpha = alpha16(halves);
     let opaque = is_opaque(i);
     let data = dmp2::encode16(w, h, halves, &alpha, opaque).map_err(|e| format!("{}: {e}", i.filename))?;
-    Ok(Rendition { attrs: image_attrs16(i), csi: car::dmp2_pixels_csi(&i.filename, w as u32, h as u32, i.scale, i.flags, car::Pixels::Half, opaque, &data, None) })
+    Ok(Rendition { attrs: image_attrs16(i), csi: car::dmp2_pixels_csi(&i.filename, w as u32, h as u32, i.scale, i.flags, car::Pixels::Half, opaque, &data, i.slicing.as_ref()) })
 }
 
 fn is_gray(i: &SetImage) -> bool {
@@ -1157,7 +1163,7 @@ fn pack16(scale: u32, (appearance, device): (u16, car::Device), opaque: bool, in
     for (i, (x, y)) in images.iter().zip(&positions) {
         let (w, h) = (i.image.width, i.image.height);
         let source = i.extended.as_ref().expect("a 16-bit rendition");
-        let source_alpha: Vec<u8> = i.image.data.chunks_exact(4).map(|p| p[3]).collect();
+        let source_alpha = alpha16(source);
         crate::iconset::place_n(&mut halves, aw as usize, 4, ah, source, *x, *y, w as u32, h as u32);
         crate::iconset::place_n(&mut alpha, aw as usize, 1, ah, &source_alpha, *x, *y, w as u32, h as u32);
         if i.unlinked {
@@ -1165,7 +1171,7 @@ fn pack16(scale: u32, (appearance, device): (u16, car::Device), opaque: bool, in
         }
         renditions.push(Rendition {
             attrs: image_attrs16(i),
-            csi: car::link_csi_format(&i.filename, (*x, *y, w as u32, h as u32), scale, i.flags, car::Pixels::Half, &key, None),
+            csi: car::link_csi_format(&i.filename, (*x, *y, w as u32, h as u32), scale, i.flags, car::Pixels::Half, &key, i.slicing.as_ref()),
         });
     }
     let name = format!("ZZZZPackedAsset-{scale}.{}.0-gamut1", opaque as u8);

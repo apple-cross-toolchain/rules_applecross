@@ -15,6 +15,7 @@ mod data_utis;
 mod dataset;
 mod derived;
 mod directions;
+mod deep;
 mod dmp2;
 mod flattened;
 mod glass;
