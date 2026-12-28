@@ -27,6 +27,7 @@ mod image;
 mod output;
 mod pathraster;
 mod imageset;
+mod jpeg;
 mod launchimage;
 mod pdf;
 mod pdfimage;
