@@ -290,6 +290,7 @@ fn glyph_csi(name: &str, glyph: &Glyph, medium_size: u32, measure: f64, em: f64,
 /// has, Regular-M among them (Xcode requires it), for `medium` points, and the
 /// template's font size: a unit is the one over the other for every size.
 fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
+    crate::xml::check_depth(text).map_err(|e| format!("an SVG that is {e}"))?;
     let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| format!("not an SVG: {e}"))?;
     let group = |id: &str| doc.descendants().find(|n| n.has_tag_name("g") && n.attribute("id") == Some(id));
     let guides = group("Guides").ok_or("an SF Symbols template without guides is not supported by this actool")?;
@@ -1259,6 +1260,12 @@ mod tests {
 
     /// The metrics Xcode stores, in units (46 catalogs of ours), and what
     /// it refuses or isn't known.
+    #[test]
+    fn a_deep_template_is_an_error() {
+        let deep = format!("<svg xmlns='http://www.w3.org/2000/svg'>{}{}</svg>", "<g>".repeat(100_000), "</g>".repeat(100_000));
+        assert!(glyphs(&deep, 100.0).err().unwrap().contains("nested more than 100 deep"));
+    }
+
     #[test]
     fn versions_and_margins() {
         let says = |v: &str| format!(r#"<text id="template-version">Template v.{v}</text>"#);

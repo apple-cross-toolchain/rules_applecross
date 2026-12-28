@@ -959,6 +959,7 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
 
 fn parse_svg(data: &[u8]) -> Result<roxmltree::Document<'_>, String> {
     let text = std::str::from_utf8(data).map_err(|_| "an SVG that isn't UTF-8 is not supported by this actool".to_string())?;
+    crate::xml::check_depth(text).map_err(|e| format!("an SVG that is {e}"))?;
     roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| format!("{e}"))
 }
 

@@ -1,1 +1,0 @@
-a creator tool or modification date that Xcode would add to its Exif

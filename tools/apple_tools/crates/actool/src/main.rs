@@ -27,6 +27,7 @@ mod image;
 mod output;
 mod pathraster;
 mod imageset;
+mod jpeg;
 mod launchimage;
 mod pdf;
 mod pdfimage;
@@ -38,6 +39,7 @@ mod symbol;
 mod texture;
 mod threads;
 mod vector;
+mod xml;
 
 use cf::Value;
 use std::path::{Path, PathBuf};

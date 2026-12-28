@@ -1424,111 +1424,98 @@ it holds JFIF, tables, frames (baseline or progressive), a restart
 interval, the scan and the standard 3,144-byte sRGB IEC61966-2.1 profile,
 and drops comments (seven probes, and all 24 of the corpus's JPEGs that hold no more).
 
-Other metadata goes through ImageIO. Ducky (APP12) segments are dropped and
-Adobe (APP14) segments kept as they are (two probes). Exif of no entries
-is dropped (two of the corpus's), and Exif of only an orientation, as
-ImageIO writes it (big-endian, its first IFD at 8), kept as it is, the
-orientation also recorded in the rendition's 0x3ee TLV (1 otherwise; two
-probes). A Photoshop (APP13) segment of only an empty IPTC record, its
-digest or both is dropped (one probe, one of the corpus's), and so is XMP
-without properties (two probes).
+Everything before the first table is metadata, which Xcode has ImageIO write
+again. The rules below come from Xcode 27.2's outputs for about 180,000 JPEGs of
+our own: some 50,000 made to settle one question each, and random ones with
+Exif in both byte orders and any layout, XMP, Photoshop resources, thumbnails,
+GPS, colour profiles and damaged segments. `src/jpeg.rs` follows them, and
+refuses what they don't settle.
 
-Other Exif ImageIO writes back in its own form (18 probes, five of the
-corpus's JPEGs):
-- Big-endian (little-endian Exif is turned round), IFD0 at 8, its entries
-  by tag, then its values of more than four bytes in that order, each
-  padded to an even length, then the Exif IFD the same way. The input's
-  order and layout don't matter.
-- YCbCr positioning is dropped, whatever its value. Pixel dimensions
-  stored as SHORTs become LONGs. Other entries probed (orientation,
-  resolutions and their unit, the Exif and FlashPix versions, components
-  configuration, user comment, colour space, pixel dimensions, however
-  wrong) are kept as they are. No entries are added: Exif without an
-  orientation stays without one.
-- Rationals are turned into a value and back into a fraction: 25400/1000
-  is 127/5, 144/2 72/1, 2/6 1/3, while 7/3, 1000/3 and 333/1000 stay.
-  123456789/1000000 becomes 1355679/10981, a convergent of its continued
-  fraction within 1e-9 of it, 72/0 becomes 0/1 and 4294967295/2
-  2147483647/1.
+In random sets drawn after the code was final, and compared once, none of 20,000
+differed without an error: 9,014 are Xcode's bytes, and 10,986 refused. Of the
+47,000 drawn before, seven did, each since fixed or refused, so rarer cases can
+remain. Most of the 20,000 have only a few dates and texts each, so that Exif,
+XMP and the IPTC record often say the same, as they do in real files. Of the 279
+JPEGs of the surveyed catalogs that Xcode stores as JPEGs, 278 are the same
+bytes and one is refused.
 
-This actool writes Exif of those entries so, and the orientation in the
-TLV as before. It takes rationals only where every earlier convergent of
-the fraction is more than 1e-6 off, so that it is written in lowest
-terms. Other entries, a second IFD (thumbnails), zero denominators and
-terms past a signed 32-bit integer are refused.
+**Segments.** Written by marker, those of one marker in the file's order: APP0,
+Exif, APP2, APP10, Photoshop's (APP13), APP14, then the tables and everything
+after them as they are.
 
-ASCII entries (the image description, make, model, software, artist and
-copyright; the modification, original and digitized dates) are written
-back as their text up to the first NUL and one NUL: `D90\0\0\0` is
-`D90\0`, padded to an even length when stored after the IFD. A date that
-isn't one (`ab`) is dropped; this actool refuses it, and text followed by
-more than NULs (a copyright's second string).
+- Kept byte for byte: APP0, APP10 and APP14 of any content, and APP2 with a NUL in
+  it (every colour profile, whole or not, and `MPF`). An APP0 of 16 bytes is
+  replaced by another, and refused.
+- Dropped: comments, APP2 without a NUL, APP3 to APP9, APP11, APP12, APP15 and
+  APP1 that is neither Exif nor XMP.
+- Refused: a second Exif, XMP or Photoshop segment (Xcode merges some and keeps
+  the last of others), an APP13 that isn't Photoshop's, extended XMP, XMP under
+  another version's header, and metadata after the first table.
 
-XMP is dropped, but ImageIO first maps some of its properties into Exif
-(about 20 probes): `xmp:CreateDate` becomes DateTimeDigitized (its time
-zone dropped), `tiff:Orientation` the orientation, `exif:PixelXDimension`
-the pixel width. These are dropped without effect: the metadata date, the
-document and instance ids and derivation, `dc:format`, and Photoshop's colour
-mode and profile name. This actool takes XMP whose mapped properties the Exif
-already holds with the same value, and refuses other properties.
+**Exif** is written big-endian, the main IFD at 8, its entries by tag and its
+values after them, each padded to an even length, then the Exif IFD and the
+thumbnail's the same way.
 
-Others map only in some files. Ported tools up to 0.0.179 dropped or kept them
-without a warning; this actool refuses the files where Xcode does otherwise:
+- *Entries.* All 65,536 numbers were tried in both IFDs, as a SHORT and as a text.
+  Those in `main_kind` and `exif_kind` are kept, the others dropped, with the
+  maker's note and the interoperability IFD. An IFD of 255 entries or more is
+  ignored by ImageIO, and refused here.
+- *Texts* are kept up to their first NUL. One of only blanks counts as missing,
+  but not as description, artist or copyright. An empty one of these three
+  keeps XMP's out. The sound file's name needs 13 bytes, the image's ID 33, an
+  offset time 7 and a date 20, or they are dropped.
+- *Fractions* become their value and a fraction again: the first convergent of
+  the value's continued fraction within 1e-9 of it, relatively, with exact
+  remainders and rounded quotients (26,314 of 26,314). `72/0` becomes `0/1`.
+- *User comments* are kept with an `ASCII` character code and a text, blanks too;
+  without one of them they are dropped. Other codes are refused.
+- *GPS* is dropped. But of its time and date, one without the other is kept
+  beside another entry, so that is refused. A time far out of range counts as
+  none: an hour of 25 and a minute or second of 61 didn't, a minute of 12,574 did.
+  Beyond the first three it is refused.
+- *Orientation.* Another number than 1 to 8 is written as 1. The rendition's
+  0x3ee TLV has the main IFD's, or the thumbnail's when that isn't one of the
+  eight.
+- *Description, software, date and artist* are kept only beside another entry of
+  the main IFD than these and the copyright. A compression counts, though it is
+  dropped, and so do XMP's `tiff:` properties without an effect.
 
-- Exif's description, software, date and artist are kept only when its main IFD
-  has another entry than these and the copyright: the make, model, orientation, a
-  resolution or its unit alone is enough. (3,698 random JPEGs that hold some of
-  the four: dropped in the 350 without another entry, kept in all others.)
-- Beside such an entry, XMP's creator tool and `tiff:Software` become the
-  software, and its modification date the date, when the Exif has none.
-- Photoshop's city, transmission reference, headline and credit join an IPTC
-  record, unless the digest beside it is another record's. An empty record, or
-  a digest without one, is enough. A headline doesn't replace the record's.
-- Exif's own description, artist, copyright and dates join the record too,
-  whatever the digest.
-- A user comment is dropped when it has no text, or no `ASCII` character code,
-  and a `UNICODE` one is turned into ASCII (nine probes). One of only blanks is
-  kept.
-- Of two Exif or two Photoshop segments, Xcode merges some and keeps the last of
-  others, also when one of them is empty (113 pairs).
-- A fraction of a second in XMP's modification date becomes an Exif entry of its
-  own, also in a file without Exif, unless the Exif has another date (24 probes).
-- The record's creation time takes the time zone of XMP's, or loses its own.
-- The Exif's artist is split at `; ` into bylines, and the record's genre, job
-  title and caption writer are split as well. A text of the record ends at a NUL.
+**XMP** is dropped, but some of its properties fill in entries the Exif lacks.
+479 names from the public specifications (XMP, Exif, IPTC and the applications')
+were each tried in eight forms, as texts, numbers, dates, lists and structures.
+`ENTRIES` and `TEXTS` in the source have those with an effect, `DROPPED` those
+without. Others are refused, as are values of a form that wasn't tried. What
+follows the packet's `x:xmpmeta` doesn't matter (34 tried). Before it, after
+anything but instructions, comments, blanks and NULs, Xcode reads none of the
+XMP; that is refused. Of two properties for one entry, `xmp:CreatorTool`,
+`xmp:ModifyDate`, `xmp:CreateDate`, `photoshop:DateCreated` and the `dc:` ones
+go first. A date's fraction of a second goes to the entry for it, also when the
+Exif has the same date without one.
 
-ImageIO rewrites a Photoshop (APP13) IPTC record (about 15 probes, two of
-the corpus's JPEGs): its character set (1:90) becomes UTF-8 and its
-record version (2:00) 2, written first whatever was there; the other
-datasets follow in an order of ImageIO's own, not the file's ({2:103,
-2:40} as 103 then 40, {2:62, 2:63} as 62 then 63, but all four as 63, 62,
-103, 40); the digest (0x425) is recomputed, the MD5 of the new record;
-other resources stay in place. A record of one dataset and no header is
-kept beside a rewritten one. The record's date and time also become
-DateTimeDigitized. This actool takes at most two datasets besides the
-header, in the orders established, a date and time only when the Exif
-already holds them, only ASCII values, and the record and its digest
-alone; it refuses the rest.
+**Photoshop's resources** are dropped without an IPTC record, unless XMP or Exif
+have something to put in one.
 
-ImageIO writes the metadata back in its own order, whatever the file's:
-JFIF, Exif, the colour profile, Photoshop's, Adobe's, then the tables (six
-probes, two of the corpus's JPEGs). Besides Apple's sRGB profile, the
-ICC's 3,048-byte "sRGB IEC61966-2-1 black scaled" and Facebook's 524-byte
-compact "c2" are kept as they are (one corpus JPEG each), recognised by
-their exact bytes. JPEGs with Adobe RGB or other profiles, which were
-re-encoded, are refused, as is XMP that ImageIO merges into a Photoshop
-IPTC record already present (a corpus JPEG).
-
-The rest of an IPTC record, from our own JPEGs with one or two datasets
-(`tests/actool_catalog/cases/SD004`):
-
-- The padding of a record of odd length comes after the digest's resource, not
-  before it (152 records).
-- 35 of the 255 datasets of the second part come through; ImageIO leaves out the
-  others, so they are refused.
-- The byline (2:80), copyright (2:116) and caption (2:120) are also written to
-  Exif, as Artist, Copyright and ImageDescription. A file whose Exif lacks them is
-  refused.
+- The record is written as character set UTF-8, version 2 and its datasets. 39 of
+  the 255 of the second part come through; the others are refused.
+- XMP's texts and dates replace the record's, and the Exif's own description,
+  artist, copyright and dates replace both, but for a headline, which stays. The
+  record's dates, byline, copyright and caption also go to the Exif.
+- A date of the Exif's that is the record's as well, to the second, gives way to
+  XMP's.
+- An artist in the Exif is split at `; ` into bylines, empty ones left out, and
+  the record's bylines are one artist, joined the same way. The genre, subject
+  codes, supplemental categories, job title and caption writer are split too, and
+  refused with a `; `.
+- A text in the record ends at a NUL; refused.
+- The digest is computed again. If it was another record's, XMP's texts and
+  dates count for nothing, and the record's own go before the Exif's. That is
+  refused, unless both say the same.
+- The padding of a record of odd length comes last of all.
+- A record that is empty, or ends the resources with at most eight bytes, stays
+  as it is, and a new one is added at the end.
+- Two datasets or fewer are written. The order of more is that of a dictionary
+  of ImageIO's, which isn't reproduced: three or more are refused, and pairs
+  other than four.
 
 ### Vector images
 
