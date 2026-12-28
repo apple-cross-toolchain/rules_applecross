@@ -78,7 +78,7 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 /// into a bitmap of `pixels`, transparent where it paints nothing; and
 /// whether everything in it is of a kind measured the same as Xcode's.
 pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
-    render_in(kind, data, points, scale, pixels, false)
+    render_in(kind, data, points, scale, pixels, None, &mut false)
 }
 
 /// Whether an image has a path of rectangles that touches its lower edge and
@@ -182,16 +182,53 @@ fn hangs(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, 
     }
 }
 
+/// Whether a glyph drawn of `fills` as `drawn`, clipped to `clip`, is another one where its points
+/// are a last bit further to any side: Xcode has the lowest or leftmost point of
+/// a glyph it interpolates itself, which is on the canvas' very edge, a last bit
+/// outside in some templates, where the canvas cuts it, and in others not (of
+/// 1,526 templates of ours whose bitmaps show it 39% of the lowest points and
+/// 69% of the leftmost ones). Which isn't known: the orders of the arithmetic
+/// tried tell no better than always saying the same. (A glyph of the template
+/// itself, one with a `clip`, showed the same once in 800, by one step of 255, and
+/// only its points on that edge are moved: the others' places are known.)
+fn on_an_edge(fills: &[crate::pdf::Fill], drawn: &[u8], clip: Option<(f64, f64)>, (w, h): (u32, u32)) -> bool {
+    use crate::cgraster::{Element, Point};
+    const BIT: f64 = 1e-12;
+    [(BIT, 0.0), (-BIT, 0.0), (0.0, BIT), (0.0, -BIT)].iter().any(|(x, y)| {
+        // By how much a coordinate is moved, where the canvas ends at `end`.
+        let moved = |v: f64, by: f64, end: Option<f64>| match end {
+            Some(end) if v.abs() > 1e-9 && (v - end).abs() > 1e-9 => v,
+            _ => v + by,
+        };
+        let by = |p: &Point| Point { x: moved(p.x, *x, clip.map(|c| c.0)), y: moved(p.y, *y, clip.map(|c| c.1)) };
+        let mut fills = fills.to_vec();
+        for f in &mut fills {
+            for e in &mut f.path {
+                *e = match e {
+                    Element::Move(p) => Element::Move(by(p)),
+                    Element::Line(p) => Element::Line(by(p)),
+                    Element::Cubic(a, b, p) => Element::Cubic(by(a), by(b), by(p)),
+                    Element::Quadratic(a, p) => Element::Quadratic(by(a), by(p)),
+                    Element::Close => Element::Close,
+                };
+            }
+        }
+        draw_fills(&fills, 1.0, clip, true, w as usize, h as usize).0 != drawn
+    })
+}
+
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to
-/// its size: where the bitmap is rounded up, the top row and right column
-/// show only the part of a pixel it covers.
-pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
-    render_in(Kind::Svg, svg, points, scale, pixels, true)
+/// its size if `clipped`: where the bitmap is rounded up, the top row and right column
+/// show only the part of a pixel it covers. `on_edge` is set where a clipped
+/// one's point on its edge may be drawn another way.
+pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), clipped: bool, on_edge: &mut bool) -> Result<(Rgba, bool), String> {
+    render_in(Kind::Svg, svg, points, scale, pixels, Some(clipped), on_edge)
 }
 
-fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: bool) -> Result<(Rgba, bool), String> {
+fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: Option<bool>, on_edge: &mut bool) -> Result<(Rgba, bool), String> {
+    let (glyph, clipped) = (glyph.is_some(), glyph != Some(false));
     let (width, height) = pixels;
     let premultiplied: Vec<u8> = match kind {
         Kind::Svg => {
@@ -203,13 +240,16 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             // Clipped to its size, which shows where that ends inside a pixel
             // (a PDF's page isn't: 146 of 146 plain fills).
             let size = (points.0 * scale, points.1 * scale);
-            let clip = (glyph || size.0.fract() != 0.0 || size.1.fract() != 0.0).then_some(size);
+            let clip = (clipped && (glyph || size.0.fract() != 0.0 || size.1.fract() != 0.0)).then_some(size);
             let own = (tree.size().width() as f64, tree.size().height() as f64);
             let fills = crate::svgfills::fills(data, scale, points.1, glyph).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
             if let Some((fills, known)) = fills {
                 let (drawn, exact) = draw_fills(&fills, 1.0, clip, glyph, width as usize, height as usize);
-                // (A glyph with a cut in doubt isn't warned of, but refused.)
-                let exact = exact && !(glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt));
+                // (A glyph with a cut in doubt isn't warned of, but refused, and so is
+                // one that isn't clipped with an edge in doubt.)
+                let edge = glyph && on_an_edge(&fills, &drawn, clip, pixels);
+                *on_edge |= edge && clipped;
+                let exact = exact && !(glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt)) && (clipped || !edge);
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;

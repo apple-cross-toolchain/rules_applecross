@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [<!ENTITY ns_svg "http://www.w3.org/2000/svg"> <!ENTITY red "#c01020"> <!ENTITY way "M2 3h11v9H2z"> <!ENTITY more "&#60;path fill='#0040c0' d='M14 14h6v6h-6z'/>">]>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="&red;" d="&way;"/><path d="M4 15L10 21H4z"/>&more;</svg>

@@ -46,7 +46,7 @@ fn number(n: roxmltree::Node, name: &str) -> Option<f64> {
 /// `glyph` is placed across by one matrix, an image in two steps.
 pub fn fills(data: &[u8], scale: f64, height: f64, glyph: bool) -> Option<(Vec<Fill>, bool)> {
     let text = std::str::from_utf8(data).ok()?;
-    let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: false, ..Default::default() }).ok()?;
+    let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).ok()?;
     let root = doc.root_element();
     if root.tag_name().name() != "svg" || root.attribute("preserveAspectRatio").is_some() {
         return None;
