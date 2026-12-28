@@ -144,11 +144,13 @@ impl Page {
         }
     }
 
-    /// Paints another page, of the same size, through an alpha.
-    pub fn paint_page(&mut self, page: &Page, alpha: f64) {
+    /// Paints another page, of the same size, through an alpha and an 8-bit
+    /// coverage.
+    pub fn paint_page(&mut self, page: &Page, alpha: f64, through: Option<&[u8]>) {
         let by = u64::from(sixteen(1.0, alpha));
-        for (d, s) in self.pixels.iter_mut().zip(&page.pixels).filter(|(_, s)| s[3] != 0) {
-            put(d, s.map(|c| over(u64::from(c) * by, 65535)));
+        for (i, (d, s)) in self.pixels.iter_mut().zip(&page.pixels).enumerate().filter(|(_, (_, s))| s[3] != 0) {
+            let a = through.map_or(255, |t| u64::from(t[i]));
+            put(d, s.map(|c| over(u64::from(over(u64::from(c) * by, 65535)) * a, 255)));
         }
     }
 

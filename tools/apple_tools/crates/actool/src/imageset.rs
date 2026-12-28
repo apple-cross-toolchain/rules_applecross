@@ -1007,7 +1007,7 @@ fn standalone16(i: &SetImage) -> Result<Rendition, String> {
     let alpha = alpha16(halves);
     let opaque = is_opaque(i);
     let data = dmp2::encode16(w, h, halves, &alpha, opaque).map_err(|e| format!("{}: {e}", i.filename))?;
-    Ok(Rendition { attrs: image_attrs16(i), csi: car::dmp2_pixels_csi(&i.filename, w as u32, h as u32, i.scale, i.flags, car::Pixels::Half, opaque, &data, None) })
+    Ok(Rendition { attrs: image_attrs16(i), csi: car::dmp2_pixels_csi(&i.filename, w as u32, h as u32, i.scale, i.flags, car::Pixels::Half, opaque, &data, i.slicing.as_ref()) })
 }
 
 fn is_gray(i: &SetImage) -> bool {
@@ -1171,7 +1171,7 @@ fn pack16(scale: u32, (appearance, device): (u16, car::Device), opaque: bool, in
         }
         renditions.push(Rendition {
             attrs: image_attrs16(i),
-            csi: car::link_csi_format(&i.filename, (*x, *y, w as u32, h as u32), scale, i.flags, car::Pixels::Half, &key, None),
+            csi: car::link_csi_format(&i.filename, (*x, *y, w as u32, h as u32), scale, i.flags, car::Pixels::Half, &key, i.slicing.as_ref()),
         });
     }
     let name = format!("ZZZZPackedAsset-{scale}.{}.0-gamut1", opaque as u8);

@@ -1,0 +1,1 @@
+a 16-bit rendition of an image with colours outside sRGB in a macOS catalog

@@ -754,6 +754,8 @@ struct Drawer<'a> {
     through: Vec<([f64; 4], bool)>,
     /// The page's size.
     size: (f64, f64),
+    /// Pixels to a point, a watch's own factor in it.
+    scale: f64,
     resources: &'a Resources,
     /// Those a group's colours come out of as they went in.
     spaces: &'a [usize],
@@ -1208,6 +1210,13 @@ impl Drawer<'_> {
         known.then(|| (shading.clone(), matrix))
     }
 
+    /// The whole canvas: a page that ends inside a pixel doesn't cut a gradient
+    /// or an image there.
+    fn everything(&self) -> Segment {
+        let side = |v: f64| if (v * self.scale - (v * self.scale).round()).abs() < 1e-4 { v } else { v.ceil() + 1.0 };
+        Segment::Rect(0.0, 0.0, side(self.size.0), side(self.size.1))
+    }
+
     /// A gradient over the clip.
     fn shade(&mut self, state: &State, shading: usize) -> Option<()> {
         let clip = self.clip(state)?;
@@ -1215,7 +1224,7 @@ impl Drawer<'_> {
             return None;
         }
         let shading = self.shading(shading, state.ctm, state)?;
-        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0, self.size.1)]), false, true), |c| (c.path, c.even_odd, c.rect));
+        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
         self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
     }
 
@@ -1234,8 +1243,7 @@ impl Drawer<'_> {
         if !known || turned(&state.ctm) || image.averaged(&state.ctm) {
             return None;
         }
-        // (A page that ends inside a pixel doesn't cut it there.)
-        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0.ceil(), self.size.1.ceil())]), false, true), |c| (c.path, c.even_odd, c.rect));
+        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
         self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
     }
 
@@ -1253,15 +1261,29 @@ impl Drawer<'_> {
         Some(())
     }
 
+    /// The rectangle a state paints through. A group's has what's left around it
+    /// out to whole points, which cuts nothing: at a watch's own scale such a
+    /// side can be inside a pixel, and is left out (480 pages of ours).
+    fn rectangle(&self, state: &State) -> Option<[f64; 4]> {
+        let [x, y, w, h] = state.clip_rect?;
+        let Some([a, b, c, d]) = state.within.filter(|_| self.scale.fract() != 0.0 && w > 0.0) else { return state.clip_rect };
+        let far = 1.0 + self.size.0.max(self.size.1).ceil();
+        let (x0, y0) = (if a < x { x.min(0.0) - far } else { x }, if b < y { y.min(0.0) - far } else { y });
+        let (x1, y1) = (if c > x + w { (x + w).max(far) + far } else { x + w }, if d > y + h { (y + h).max(far) + far } else { y + h });
+        Some([x0, y0, x1 - x0, y1 - y0])
+    }
+
     /// The path a state paints through, where that's one at most.
     fn clip(&self, state: &State) -> Option<Option<Through>> {
         // A clip to the whole page changes nothing, unless the page ends inside
-        // a pixel. (Its size comes in float32.)
-        let (w, h) = self.size;
+        // a pixel, as it does too at a watch's own scale. (Its size comes in
+        // float32.)
+        let ((w, h), scale) = (self.size, self.scale);
         let pixels = |v: f64| (v - v.round()).abs() < 1e-4;
-        let whole = |[x, y, across, up]: [f64; 4]| x <= 0.0 && y <= 0.0 && x + across >= w - 1e-4 && y + up >= h - 1e-4 && (pixels(w) || x + across > w.ceil()) && (pixels(h) || y + up > h.ceil());
+        let whole = |[x, y, across, up]: [f64; 4]| x <= 0.0 && y <= 0.0 && x + across >= w - 1e-4 && y + up >= h - 1e-4 && (pixels(w) || x + across > w.ceil()) && (pixels(h) || y + up > h.ceil())
+            && (pixels(w * scale) || (x + across) * scale > (w * scale).ceil()) && (pixels(h * scale) || (y + up) * scale > (h * scale).ceil());
         // One clip at most.
-        Some(match (state.clip.as_slice(), state.clip_rect.filter(|r| !whole(*r))) {
+        Some(match (state.clip.as_slice(), self.rectangle(state).filter(|r| !whole(*r))) {
             ([], None) => None,
             ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, doubt: false }),
             ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false, doubt: false }),
@@ -1278,7 +1300,7 @@ impl Drawer<'_> {
         if mask.transfer.is_some() || mask.luminosity.is_some_and(|s| s != GRAY) || mask.backdrop.iter().any(|v| *v != 0.0) {
             return None;
         }
-        let fills = drawn(&mask.placed, self.size, self.resources, if mask.luminosity.is_some() { &[GRAY] } else { &[GENERIC] }, true)?;
+        let fills = drawn(&mask.placed, self.size, self.scale, self.resources, if mask.luminosity.is_some() { &[GRAY] } else { &[GENERIC] }, true)?;
         // (Other colours' luminosity isn't a mean of their bytes.)
         fn grey(fills: &[Fill]) -> bool {
             fills.iter().all(|f| f.layer.as_ref().map_or(f.colour[0] == f.colour[1] && f.colour[1] == f.colour[2], |l| grey(&l.fills)) && f.shading.as_ref().is_none_or(|(s, _)| s.space == GRAY) && f.image.as_ref().is_none_or(|(i, _)| i.components == 1))
@@ -1310,7 +1332,7 @@ impl Drawer<'_> {
         if self.clipped_twice(state) {
             return None;
         }
-        let fills = drawn(&group.items, self.size, self.resources, self.spaces, self.apart)?;
+        let fills = drawn(&group.items, self.size, self.scale, self.resources, self.spaces, self.apart)?;
         let mask = self.mask(state)?;
         let mut layer = apart(fills, (state.fill.1 * 255.0).round() as u8, mask, clip);
         if let Some(l) = &mut layer.layer {
@@ -1329,7 +1351,7 @@ impl Drawer<'_> {
     /// rectangle counts again too where something was painted through it
     /// without one (25 pages of ours).
     fn clipped_twice(&mut self, state: &State) -> bool {
-        let Some(now) = state.clip_rect else {
+        let Some(now) = self.rectangle(state) else {
             if state.clip.is_empty() {
                 self.through.clear();
             }
@@ -1350,7 +1372,8 @@ impl Drawer<'_> {
         let last = self.through.last_mut().unwrap();
         let again = state.mask.is_some() && last.1;
         last.1 |= state.mask.is_none();
-        let inside = |v: f64| (v - v.round()).abs() > 1e-4;
+        let between = |v: f64| (v - v.round()).abs() > 1e-4;
+        let inside = |v: f64| between(v) || between(v * self.scale);
         let doubt = (state.clip_doubt || again) && sides(now).into_iter().any(inside);
         let around = &self.through[..self.through.len() - 1];
         doubt || around.iter().any(|(r, _)| sides(*r).into_iter().zip(sides(now)).any(|(first, now)| inside(first) && (first - now).abs() < 1.0))
@@ -1407,8 +1430,8 @@ fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Th
 }
 
 /// Items as fills, when every one is of a kind this actool draws.
-fn drawn(items: &[Item], size: (f64, f64), resources: &Resources, spaces: &[usize], apart: bool) -> Option<Vec<Fill>> {
-    let mut drawer = Drawer { fills: Vec::new(), through: Vec::new(), size, resources, spaces, apart };
+fn drawn(items: &[Item], size: (f64, f64), scale: f64, resources: &Resources, spaces: &[usize], apart: bool) -> Option<Vec<Fill>> {
+    let mut drawer = Drawer { fills: Vec::new(), through: Vec::new(), size, scale, resources, spaces, apart };
     for item in items {
         match item {
             Item::Paint(state, path, op) => drawer.paint(state, path, op)?,
@@ -1888,16 +1911,16 @@ fn hides_layers(pdf: &Pdf) -> bool {
     off || config.contains_key(b"BaseState") || config.contains_key(b"AS")
 }
 
-/// The page of `data` as fills this actool draws as CoreGraphics does, when
-/// that's all it holds, and its height; None otherwise.
-pub fn fills(data: &[u8]) -> Option<(Vec<Fill>, f64)> {
+/// The page of `data` as fills this actool draws as CoreGraphics does at a
+/// scale, when that's all it holds, and its height; None otherwise.
+pub fn fills(data: &[u8], scale: f64) -> Option<(Vec<Fill>, f64)> {
     let page = read(data).ok()?;
     // (What can't be written isn't drawn either.)
     page.write(&[], &[String::new(), String::new()], &|_| Ok(Vec::new())).ok()?;
     if page.beside {
         return None;
     }
-    Some((drawn(&page.items, page.size, &page.resources, &[SRGB, GENERIC], false)?, page.size.1))
+    Some((drawn(&page.items, page.size, scale, &page.resources, &[SRGB, GENERIC], false)?, page.size.1))
 }
 
 /// Whether Xcode looks for colours outside sRGB in what `data`'s page paints:
@@ -3515,7 +3538,7 @@ mod tests {
             let digest = if kind == "drawn" {
                 let scale: f64 = scale.parse().unwrap();
                 let pixels = |points: f64| crate::vector::pixels(crate::vector::Kind::Pdf, points, scale) as usize;
-                let fills = fills(&file).unwrap_or_else(|| panic!("{name}: not drawn")).0;
+                let fills = fills(&file, scale).unwrap_or_else(|| panic!("{name}: not drawn")).0;
                 let (drawn, sure) = crate::vector::draw_fills(&fills, scale, None, false, pixels(read.size.0), pixels(read.size.1));
                 assert!(sure, "{name}");
                 Sha256::digest(&drawn)
@@ -3543,7 +3566,7 @@ mod tests {
         let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>";
         let drawn = |content: &str| {
             let resources = "/ExtGState << /M << /SMask << /S /Alpha /G 6 0 R >> >> /N << /SMask /None >> >> /XObject << /F 7 0 R /B 8 0 R >>";
-            fills(&pdf_of(content, resources, "", "", &[(group, "0 g 4 4 20 9 re f"), (group, "1 0 0 rg 4 4 m 28 6 l 9 27 l h f"), (group, "1 0 0 rg 40 4 9 9 re f")])).is_some()
+            fills(&pdf_of(content, resources, "", "", &[(group, "0 g 4 4 20 9 re f"), (group, "1 0 0 rg 4 4 m 28 6 l 9 27 l h f"), (group, "1 0 0 rg 40 4 9 9 re f")]), 1.0).is_some()
         };
         let clip = |c: &str, what: &str| format!("q {c} re W n {what} Q ");
         let (part, whole, masked) = ("2.3 3.7 20.6 19.9", "2 3 20 19", "/M gs 1 0 0 rg 4 4 m 28 6 l 9 27 l h f");
@@ -3562,7 +3585,7 @@ mod tests {
     #[test]
     fn a_shape_just_beside_its_clip_in_a_group() {
         let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>";
-        let drawn = |content: &str| fills(&pdf_of("/F Do", "/XObject << /F 6 0 R >>", "", "", &[(group, content)])).is_some();
+        let drawn = |content: &str| fills(&pdf_of("/F Do", "/XObject << /F 6 0 R >>", "", "", &[(group, content)]), 1.0).is_some();
         let shape = "8 21.5 m 8.75 17.5 l 9 10.75 l 3.75 9.75 l h f";
         assert!(!drawn(&format!("5.5 21.75 6.25 8.5 re W n {shape}")));
         assert!(drawn(&format!("5.5 22 6.25 8.5 re W n {shape}")));
@@ -3699,10 +3722,10 @@ mod tests {
     fn colours_are_in_single_precision() {
         for (red, alpha, byte) in [(0.5588235, 0.2, 29), (0.2124183, 0.6, 33), (0.2990196, 0.4, 31), (0.1495098, 0.8, 31)] {
             let page = pdf(&format!("/A gs {red} 0 1 rg 0 0 4 4 re f"), &format!("/ExtGState << /A << /ca {alpha} >> >>"));
-            assert_eq!(fills(&page).unwrap().0[0].colour[0], byte);
+            assert_eq!(fills(&page, 1.0).unwrap().0[0].colour[0], byte);
         }
-        assert!(fills(&pdf("0.5 g 0 0 4 4 re f", "")).is_some());
-        assert!(fills(&pdf("0.0450980 g 0 0 4 4 re f", "")).is_none());
+        assert!(fills(&pdf("0.5 g 0 0 4 4 re f", ""), 1.0).is_some());
+        assert!(fills(&pdf("0.0450980 g 0 0 4 4 re f", ""), 1.0).is_none());
     }
 
     /// A rectangle clipped to after one around it isn't drawn where that one's
@@ -3710,7 +3733,7 @@ mod tests {
     /// rectangle beside it.
     #[test]
     fn clips_one_after_another() {
-        let drawn = |content: &str| fills(&pdf(content, "")).is_some();
+        let drawn = |content: &str| fills(&pdf(content, ""), 1.0).is_some();
         let first = "q 2 2 9.25 9.25 re W n 0 0 20 20 re f Q ";
         let within = "q 3 3 8 8.1 re W n 0 0 20 20 re f Q ";
         assert!(drawn(first) && drawn(within) && drawn(&format!("{within}{first}")));
