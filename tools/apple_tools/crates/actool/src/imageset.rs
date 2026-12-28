@@ -31,14 +31,17 @@ impl Compiled {
 /// Small images are packed into an atlas per scale; anything else is
 /// refused.
 /// An image's scale (1 without one) and appearance.
-fn slot(dir: &std::path::Path, entry: &serde_json::Value) -> Result<(u32, u16), String> {
+fn slot(dir: &std::path::Path, entry: &serde_json::Value) -> Result<Slot, String> {
     let scale = match entry["scale"].as_str() {
         None => 1,
         Some(s) => s.strip_suffix('x').and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=3).contains(n)).ok_or_else(|| format!("{}: scale {s} is not supported by this actool", dir.display()))?,
     };
     let appearance = crate::colorset::appearance(entry).ok_or_else(|| format!("{}: the appearances {} are not supported by this actool", dir.display(), entry["appearances"]))?;
-    Ok((scale, appearance))
+    Ok((scale, appearance, direction(entry).unwrap_or(0)))
 }
+
+/// A scale, an appearance and a language direction.
+type Slot = (u32, u16, u16);
 
 /// A symbol's bitmap (crate::symbol), packed as image sets' images are but
 /// apart from them, keyed by its deployment attribute.
@@ -84,13 +87,13 @@ pub fn compile_all(
     read_sets(sets, phone_and_pad, platform, relax_vector, &identifier, &mut out, &mut images)?;
     // Drawn from a vector glyph (flag 4), as a vector image's bitmaps.
     for s in symbols {
-        images.push(SetImage { scale: s.scale, appearance: 0, device: (0, 0), identifier: s.identifier, flags: 4, filename: s.filename, image: s.image, extended: None, slicing: None, whole: None, deployment: s.deployment, attrs: Some(s.attrs), unlinked: false });
+        images.push(SetImage { scale: s.scale, appearance: 0, device: (0, 0), direction: 0, identifier: s.identifier, flags: 4, filename: s.filename, image: s.image, extended: None, slicing: None, whole: None, deployment: s.deployment, attrs: Some(s.attrs), unlinked: false });
     }
     for (identifier, image, extended) in data {
-        images.push(SetImage { scale: 1, appearance: 0, device: (0, 0), identifier, flags: 0, filename: String::new(), image, extended, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: true });
+        images.push(SetImage { scale: 1, appearance: 0, device: (0, 0), direction: 0, identifier, flags: 0, filename: String::new(), image, extended, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: true });
     }
     for icon in icons {
-        images.push(SetImage { scale: icon.scale, appearance: 0, device: icon.device, identifier: icon.identifier, flags: 0, filename: icon.filename, image: icon.image, extended: None, slicing: None, whole: None, deployment: 0, attrs: Some(icon.attrs), unlinked: false });
+        images.push(SetImage { scale: icon.scale, appearance: 0, device: icon.device, direction: 0, identifier: icon.identifier, flags: 0, filename: icon.filename, image: icon.image, extended: None, slicing: None, whole: None, deployment: 0, attrs: Some(icon.attrs), unlinked: false });
     }
     // Per scale, appearance, idiom and subtype (each with atlases of its own, keyed
     // by them),
@@ -128,7 +131,7 @@ pub fn compile_all(
             // of up to seven symbols, half of them for each).
             let size = |i: &SetImage| i.attrs.as_ref().and_then(|a| a.iter().find(|x| x.0 == car::ATTR_DIMENSION2)).map_or(0, |x| x.1);
             let by_key = |i: &SetImage| if i.deployment != 0 && platform != "macosx" { (size(i), i.identifier) } else { (i.identifier, size(i)) };
-            group.sort_by_key(|i| (std::cmp::Reverse(i.image.width * i.image.height), i.attrs.is_some() && i.deployment == 0, by_key(i)));
+            group.sort_by_key(|i| (std::cmp::Reverse(i.image.width * i.image.height), i.attrs.is_some() && i.deployment == 0, i.direction, by_key(i)));
             let cap = crate::stack::PACKING_AREA * scale as usize;
             let (standalone, packable): (Vec<&SetImage>, Vec<&SetImage>) = group.into_iter().partition(|i| i.image.width * i.image.height > cap);
             if gamut == 0 && !packable.is_empty() && deployment == 0 {
@@ -136,7 +139,7 @@ pub fn compile_all(
             }
             let (standalone, packable) = if packable.len() < 2 { (standalone.into_iter().chain(packable).collect::<Vec<_>>(), Vec::new()) } else { (standalone, packable) };
             if !packable.is_empty() {
-                if packable.windows(2).any(|w| w[0].image.width * w[0].image.height == w[1].image.width * w[1].image.height && w[0].identifier == w[1].identifier && w[0].deployment == 0) {
+                if packable.windows(2).any(|w| w[0].image.width * w[0].image.height == w[1].image.width * w[1].image.height && w[0].identifier == w[1].identifier && w[0].direction == w[1].direction && w[0].deployment == 0) {
                     return Err(format!("image sets with equal identifiers and areas in one {scale}x atlas are not supported by this actool"));
                 }
                 // Atlases as Xcode splits them (docs/clean-room/actool.md,
@@ -823,6 +826,8 @@ struct SetImage {
     appearance: u16,
     /// Its idiom's and subtype's (0 for universal and any).
     device: car::Device,
+    /// The language direction's value (0 for any).
+    direction: u16,
     identifier: u16,
     flags: u32,
     filename: String,
@@ -869,13 +874,100 @@ pub fn sticker_icon(name: &str, dir: &std::path::Path, id: u16) -> Result<Option
         return Err(format!("{}: a sticker icon with colours outside sRGB, or not 1024x768, is not supported by this actool", path.display()));
     }
     // No template rendering intent (flags 0), unlike an image set's.
-    let image = SetImage { scale: 1, appearance: 0, device: (car::IDIOM_MARKETING, 0), identifier: id, flags: 0, filename: filename.to_string(), image: img, extended: None, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: false };
+    let image = SetImage { scale: 1, appearance: 0, device: (car::IDIOM_MARKETING, 0), direction: 0, identifier: id, flags: 0, filename: filename.to_string(), image: img, extended: None, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: false };
     Ok(Some(Compiled {
         facets: vec![Facet { name: name.to_string(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] }],
         renditions: vec![standalone_rendition(&image).map_err(|e| format!("{}: {e}", path.display()))?],
         packable: Vec::new(),
         dropped_3x: false,
     }))
+}
+
+/// Added to the CSI flags of the images of a set for one language direction
+/// alone.
+const ONE_WAY: u32 = 64;
+
+/// The direction an entry's `language-direction` names, 0 without one: None
+/// for a value Xcode doesn't know, which it warns of and leaves out.
+fn direction(entry: &serde_json::Value) -> Option<u16> {
+    match entry.get("language-direction") {
+        None => Some(0),
+        Some(v) if v == "right-to-left" => Some(RIGHT_TO_LEFT),
+        Some(v) if v == "left-to-right" => Some(LEFT_TO_RIGHT),
+        Some(_) => None,
+    }
+}
+
+const RIGHT_TO_LEFT: u16 = 4;
+const LEFT_TO_RIGHT: u16 = 5;
+
+/// Whether an entry counts for the directions of its set: one with a file or
+/// without, whose device the platform's catalogs know, at a scale the device
+/// has (1,249 probes).
+fn counts(platform: &str, e: &serde_json::Value) -> bool {
+    let (idiom, scale) = (e["idiom"].as_str().unwrap_or(""), e["scale"].as_str());
+    let own = crate::colorset::own_idiom(platform).map(|o| o.0);
+    let known = idiom == "universal"
+        || match own {
+            None => ["iphone", "ipad", "car", "mac", "watch"].contains(&idiom),
+            Some(own) => idiom == own || ["iphone", "ipad", "mac"].contains(&idiom),
+        };
+    let has = match idiom {
+        "ipad" | "mac" | "tv" => ["1x", "2x"].as_slice(),
+        "car" => &["2x", "3x"],
+        "watch" | "vision" => &["2x"],
+        _ => &["1x", "2x", "3x"],
+    };
+    known
+        && scale.is_none_or(|s| has.contains(&s))
+        && !crate::colorset::own_leaves_out(platform, e)
+        && !(idiom == "watch" && e.get("appearances").is_some())
+        && !matches!(subtype(e, platform), Ok(ScreenWidth::Unknown))
+}
+
+/// The directions of a set's entries that count.
+fn directions(platform: &str, listed: &[serde_json::Value]) -> Vec<u16> {
+    listed.iter().filter(|e| counts(platform, e)).filter_map(direction).collect()
+}
+
+/// The slots the platform's own images take: each one's idiom, slot and
+/// whether it names its scale.
+type OwnSlots = Vec<(String, Slot, bool)>;
+
+fn own_slots(dir: &std::path::Path, listed: &[serde_json::Value], platform: &str, left_out: &impl Fn(&serde_json::Value) -> bool) -> Result<OwnSlots, String> {
+    let present = |e: &&serde_json::Value| e["filename"].as_str().is_some_and(|f| dir.join(f).is_file());
+    listed
+        .iter()
+        .filter(present)
+        .filter(|e| !left_out(e) && e.get("screen-width").is_none() && direction(e).is_some())
+        .filter(|e| e["idiom"].as_str().is_some_and(|i| devices(platform).contains(&i)))
+        .map(|e| Ok((e["idiom"].as_str().expect("checked").to_string(), slot(dir, e)?, e["scale"].is_string())))
+        .collect()
+}
+
+/// The devices whose own images, together, take a universal one's place.
+fn devices(platform: &str) -> &'static [&'static str] {
+    match platform {
+        "macosx" => &["mac"],
+        "watch" => &["watch"],
+        "atv" => &["tv"],
+        "vision" => &["vision"],
+        _ => &["iphone", "ipad", "car"],
+    }
+}
+
+fn replaced(platform: &str, own: &OwnSlots, here: Slot) -> bool {
+    devices(platform).iter().all(|d| own.iter().any(|o| o.0 == *d && o.1 == here))
+}
+
+/// Whether a set's images are keyed by their directions: when each has one.
+fn directed(directions: &[u16]) -> bool {
+    !directions.is_empty() && !directions.contains(&0)
+}
+
+/// Whether they are all for one direction.
+fn one_way(directions: &[u16]) -> bool {
+    directed(directions) && directions.iter().all(|d| *d == directions[0])
 }
 
 /// An image set of vector images (crate::vector): per appearance and idiom
@@ -917,10 +1009,33 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
     let mut bitmaps: Vec<(u32, car::Device, String)> = Vec::new();
     /// A file's kind, bytes and size in points.
     type Read = (crate::vector::Kind, Vec<u8>, (f64, f64));
-    let mut groups: Vec<((u16, car::Device), Files)> = Vec::new();
+    let mut groups: Vec<((u16, car::Device, u16), Files)> = Vec::new();
+    // Whether an entry is of another platform, or at a scale or for an
+    // appearance its device doesn't have.
+    let own = crate::colorset::own_idiom(platform).map(|o| o.0);
+    let left_out = |e: &serde_json::Value| {
+        let (idiom, scale) = (e["idiom"].as_str().unwrap_or(""), e["scale"].as_str());
+        match own {
+            None => ["watch", "mac", "tv", "vision"].contains(&idiom) || (idiom == "ipad" && scale == Some("3x")) || (idiom == "car" && scale == Some("1x")),
+            Some(own) => !["universal", own].contains(&idiom) || (["watch", "vision"].contains(&own) && idiom == own && scale == Some("1x")) || crate::colorset::own_leaves_out(platform, e) || (own == "watch" && e.get("appearances").is_some()),
+        }
+    };
+    let known = ["universal", "iphone", "ipad", "car", "watch", "mac", "tv", "vision"];
+    if let Some(e) = listed.iter().find(|e| e["filename"].as_str().is_some_and(|f| dir.join(f).is_file()) && !e["idiom"].as_str().is_some_and(|i| known.contains(&i))) {
+        return Err(format!("{}: vector images for the idiom {} are not supported by this actool", dir.display(), e["idiom"]));
+    }
+    let directions = directions(platform, listed);
+    let (directed, one_way) = (directed(&directions), one_way(&directions));
+    let flags = if one_way { flags | ONE_WAY } else { flags };
+    // One without a scale and one at 1x don't take each other's place here.
+    let (named, unnamed): (OwnSlots, OwnSlots) = own_slots(dir, listed, platform, &left_out)?.into_iter().partition(|o| o.2);
     for entry in listed {
         let Some(filename) = entry["filename"].as_str() else { continue };
         if !dir.join(filename).is_file() {
+            continue;
+        }
+        let Some(way) = direction(entry) else { continue };
+        if left_out(entry) || (entry["idiom"] == "universal" && replaced(platform, if entry["scale"].is_string() { &named } else { &unnamed }, slot(dir, entry)?)) {
             continue;
         }
         // A PNG at a scale beside a 1x vector image takes that scale's place;
@@ -948,17 +1063,19 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             continue;
         }
         for k in entry.as_object().unwrap().keys() {
-            if !["filename", "idiom", "scale", "appearances", "screen-width"].contains(&k.as_str()) {
+            if !["filename", "idiom", "scale", "appearances", "screen-width", "language-direction"].contains(&k.as_str()) {
                 return Err(format!("{}: the {k} key of a vector image is not supported by this actool", dir.display()));
             }
         }
-        // Universal, or the Mac's own idiom on macOS (keyed as universal).
+        // Universal, or a device of the platform's.
         let idiom = match (entry["idiom"].as_str(), platform) {
             (Some("universal"), _) | (Some("mac"), "macosx") => 0,
             (Some("iphone"), "ios") if phone_and_pad => 1,
             (Some("ipad"), "ios") if phone_and_pad => 2,
-            // Xcode leaves one at 1x out.
-            (Some("watch"), "watch") if entry["scale"] != "1x" => car::IDIOM_WATCH,
+            (Some("car"), "ios") if phone_and_pad => car::IDIOM_CAR,
+            (Some("watch"), "watch") => car::IDIOM_WATCH,
+            (Some("tv"), "atv") => car::IDIOM_TV,
+            (Some("vision"), "vision") => car::IDIOM_VISION,
             _ => return Err(format!("{}: vector images for the idiom {} are not supported by this actool", dir.display(), entry["idiom"])),
         };
         let scale = match entry["scale"].as_str() {
@@ -971,7 +1088,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             ScreenWidth::Unknown => continue,
             ScreenWidth::Subtype(v) => v,
         };
-        let key = (appearance, (idiom, subtype));
+        let key = (appearance, (idiom, subtype), if directed { way } else { 0 });
         let at = match groups.iter().position(|g| g.0 == key) {
             Some(at) => at,
             None => {
@@ -984,16 +1101,6 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             return Err(format!("{}: two vector images for one scale, or one without a scale beside others, for one appearance and idiom are not supported by this actool", dir.display()));
         }
         files.push((scale, filename.to_string()));
-    }
-    // A watch's own vector image takes the universal one's place, one for a
-    // size of watch stands beside it (four probes); files at other scales
-    // than the universal one's aren't established.
-    let own = groups.iter().find(|g| g.0 == (0, (car::IDIOM_WATCH, 0))).map(|g| g.1.iter().map(|f| f.0).collect::<Vec<_>>());
-    if let (Some(own), Some(at)) = (own, groups.iter().position(|g| g.0 == (0, (0, 0)))) {
-        if own != [0] || groups[at].1.iter().map(|f| f.0).ne([0]) {
-            return Err(format!("{}: a watch's vector images beside universal ones, not each one without a scale, are not supported by this actool", dir.display()));
-        }
-        groups.remove(at);
     }
     if let Some(b) = bitmaps.iter().find(|b| b.1.1 != 0 && groups.iter().any(|g| g.0.1 == b.1)) {
         return Err(format!("{}: {} beside a vector image for the same watches is not supported by this actool", dir.display(), b.2));
@@ -1010,6 +1117,15 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
     if auto && groups.iter().any(|g| g.0.1.1 != 0) && groups.iter().any(|g| g.0.1 == (car::IDIOM_WATCH, 0)) {
         crate::in_doubt(&format!("{}: the images of watch sizes without their own may differ from Xcode's, which draws them from a watch size's image in some runs", dir.display()))?;
     }
+    // A watch's image beside another at a different scale or direction, for one
+    // appearance: Xcode draws the sizes of watch from both in some runs and
+    // from one in others, or from either of two watch ones by direction (27
+    // sets, compiled eight and ten times each: these 14 varied and the other
+    // 13 never); here from both, or from the left-to-right one.
+    let used = |g: &&((u16, car::Device, u16), Files)| g.0.1.1 == 0 && g.1.iter().any(|f| f.0 <= 1 || scales.contains(&f.0));
+    if auto && groups.iter().filter(used).any(|g| g.0.1.0 == car::IDIOM_WATCH && groups.iter().filter(used).any(|o| o.0 != g.0 && o.0.0 == g.0.0)) {
+        crate::in_doubt(&format!("{}: the images of the sizes of watch may differ from Xcode's, which draws them from another of its images in some runs", dir.display()))?;
+    }
     // Which of them the other sizes are drawn from varies (nine probes).
     if auto && groups.iter().any(|g| g.0.1.1 != 0) && !groups.iter().any(|g| g.0.1 == (car::IDIOM_WATCH, 0)) {
         return Err(format!("{}: auto-scaled vector images for watch sizes without one for any watch are not supported by this actool", dir.display()));
@@ -1024,7 +1140,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             return Err(format!("{}: error: Image set has a child with bitmap content and the \"Any\" scale. The image set also has children with specific scales and content. Please remove the content with specific scales or change the content of the \"Any\" scale to vector content.", dir.display()));
         }
         let beside_any = ["ios", "watch"].contains(&platform) && any(crate::vector::Kind::Pdf);
-        let universal = groups.iter().all(|g| g.0 == (0, (0, 0))) || (platform == "watch" && groups.iter().all(|g| g.0.0 == 0));
+        let universal = groups.iter().all(|g| g.0 == (0, (0, 0), 0)) || (platform == "watch" && groups.iter().all(|g| g.0.0 == 0));
         if !universal || groups.iter().any(|g| g.1.iter().any(|f| f.0 != if beside_any { 0 } else { 1 })) || (!beside_any && bitmaps.iter().any(|b| b.1 != (0, 0))) {
             return Err(format!("{}: PNGs beside vector images other than universal 1x ones, or PDFs without a scale for iOS and watchOS, are not supported by this actool", dir.display()));
         }
@@ -1039,9 +1155,10 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
         if extended.is_some() {
             return Err(format!("{}: a PNG with colours outside sRGB beside vector images is not supported by this actool", path.display()));
         }
-        images.push(SetImage { scale: *scale, appearance: 0, device: *device, identifier: id, flags, filename: name.clone(), image, extended: None, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: false });
+        images.push(SetImage { scale: *scale, appearance: 0, device: *device, direction: 0, identifier: id, flags, filename: name.clone(), image, extended: None, slicing: None, whole: None, deployment: 0, attrs: None, unlinked: false });
     }
-    for ((appearance, device), files) in groups {
+    let left_to_right: Vec<(u16, car::Device)> = groups.iter().filter(|g| g.0.2 == LEFT_TO_RIGHT).map(|g| (g.0.0, g.0.1)).collect();
+    for ((appearance, device, direction), files) in groups {
         // The platform's: a file without a scale is its 1x.
         let files: Vec<(u32, String)> = files.into_iter().map(|(s, f)| (s.max(1), f)).filter(|(s, _)| scales.contains(s) || *s == 1).collect();
         let used: Vec<&(u32, String)> = files.iter().filter(|(s, _)| scales.contains(s)).collect();
@@ -1056,7 +1173,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             Ok((kind, data, points))
         };
         let stored = |name: &str, kind, data: &[u8]| -> Result<Vec<u8>, String> {
-            let (csi, error) = crate::vector::csi(name, kind, data);
+            let (csi, error) = crate::vector::csi(name, kind, data, flags & ONE_WAY);
             match error {
                 Some(e) if !relax => return Err(format!("{}: can't be stored as Xcode writes it again: {e}; --config=relax_actool_vector stores it as it is", dir.join(name).display())),
                 Some(e) => crate::threads::say(format!("note: {name}: stored as it is, not as Xcode writes it again: {e}")),
@@ -1071,6 +1188,9 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                 attrs.push((car::ATTR_APPEARANCE, appearance));
             }
             car::push_device(&mut attrs, device);
+            if direction != 0 {
+                attrs.push((car::ATTR_DIRECTION, direction));
+            }
             attrs
         };
         if preserves {
@@ -1088,8 +1208,9 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
         // Auto-scaled, a bitmap for each size of watch too, but those with an
         // image of their own.
         // A PNG in the place of its bitmap for any size leaves none to scale.
+        let other_way = device.0 == car::IDIOM_WATCH && direction == RIGHT_TO_LEFT && left_to_right.contains(&(appearance, device));
         let sizes: Vec<(u16, f64)> = match device {
-            (_, 0) if auto && !bitmaps.iter().any(|b| b.1 == device) => AUTO_SCALES.iter().filter(|a| !sized.contains(&a.0)).copied().collect(),
+            (_, 0) if auto && !other_way && !bitmaps.iter().any(|b| b.1 == device) => AUTO_SCALES.iter().filter(|a| !sized.contains(&a.0)).copied().collect(),
             (_, subtype) => vec![(subtype, 1.0)],
         };
         for (&scale, &(subtype, factor)) in scales.iter().flat_map(|s| sizes.iter().map(move |z| (s, z))) {
@@ -1142,7 +1263,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             // the bitmap's (twenty images' at each size of watch).
             let slice = (crate::vector::slice_pixels(size.0, scale as f64), crate::vector::slice_pixels(size.1, scale as f64));
             let slicing = (slice != pixels).then(|| car::Slicing { layout: car::LAYOUT_ICON_IMAGE, slices: vec![[0, pixels.1.saturating_sub(slice.1), slice.0, slice.1]] });
-            images.push(SetImage { scale, appearance, device, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended: None, slicing, whole: None, deployment: 0, attrs: None, unlinked: false });
+            images.push(SetImage { scale, appearance, device, direction, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended: None, slicing, whole: None, deployment: 0, attrs: None, unlinked: false });
         }
     }
     Ok(())
@@ -1230,14 +1351,27 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
     let listed = contents["images"].as_array().map(Vec::as_slice).unwrap_or_default();
     let vector = |e: &serde_json::Value| e["filename"].as_str().is_some_and(|f| crate::vector::Kind::of(f).is_some() && dir.join(f).is_file());
     if listed.iter().any(vector) {
+        let before = (out.renditions.len(), images.len());
         vector_set(dir, listed, platform, phone_and_pad, relax_vector, flags, preserves, auto, id, out, images)?;
+        // A set of other platforms' images has no facet, as one of PNGs.
+        if (out.renditions.len(), images.len()) == before {
+            return Ok(());
+        }
         out.facets.push(Facet { name: name.to_string(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] });
         return Ok(());
     }
     if preserves {
-        return Err(format!("{}: preserves-vector-representation without vector images is not supported by this actool", dir.display()));
+        flags |= 256;
     }
     let present = |e: &&serde_json::Value| e["filename"].as_str().is_some_and(|f| dir.join(f).is_file());
+    // Xcode gives every image of a set the layout of one of them, and cuts
+    // only those of its kind (294 probes of two images each). Which one, and
+    // the slices of the others, aren't established.
+    let mut cuts: Vec<(&serde_json::Value, &serde_json::Value)> = listed.iter().filter(present).map(|e| (&e["resizing"]["mode"], &e["resizing"]["center"]["mode"])).collect();
+    cuts.dedup();
+    if cuts.len() > 1 && !crate::dmp2::storage_relaxed() {
+        return Err(format!("{}: an image set whose images aren't all resizable in one way (their modes, and those of their centers) is not supported by this actool", dir.display()));
+    }
     // Images without a scale (Any) beside images with one: Xcode reports
     // an error, which fails rules_apple's build. It reports it whatever
     // the images' idioms and appearances for iOS, macOS and tvOS (369 of
@@ -1267,11 +1401,9 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
             || crate::colorset::own_leaves_out(platform, e)
             || (own.is_some_and(|(name, _)| ["watch", "vision"].contains(&name) && e["idiom"] == name) && e["scale"] == "1x")
     };
-    // The platform's own images' slots, and whether each names its scale.
-    let own_slots = match own {
-        Some((name, _)) => listed.iter().filter(present).filter(|e| e["idiom"] == name && !left_out(e) && e.get("screen-width").is_none()).map(|e| Ok((slot(dir, e)?, e["scale"].is_string()))).collect::<Result<Vec<_>, String>>()?,
-        None => Vec::new(),
-    };
+    let own_slots = own_slots(dir, listed, platform, &left_out)?;
+    // The images kept: the entry, its file, idiom, subtype and direction.
+    let mut chosen: Vec<(&serde_json::Value, &str, u16, u16, u16)> = Vec::new();
     // No images list is as an empty one (two probes).
     for entry in listed {
         let Some(filename) = entry["filename"].as_str() else { continue };
@@ -1281,7 +1413,7 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
             continue;
         }
         for k in entry.as_object().unwrap().keys() {
-            if !["filename", "idiom", "scale", "appearances", "resizing", "screen-width"].contains(&k.as_str()) {
+            if !["filename", "idiom", "scale", "appearances", "resizing", "screen-width", "language-direction"].contains(&k.as_str()) {
                 return Err(format!("{}: the {k} key of an image is not supported by this actool", dir.display()));
             }
         }
@@ -1289,17 +1421,19 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
             ScreenWidth::Unknown => continue,
             ScreenWidth::Subtype(v) => v,
         };
+        let Some(direction) = direction(entry) else { continue };
         if left_out(entry) {
             out.dropped_3x |= own.is_some() && entry["scale"] == "3x";
             continue;
         }
-        let here = if own.is_some() { Some(slot(dir, entry)?) } else { None };
+        let here = slot(dir, entry)?;
         let idiom = match (entry["idiom"].as_str(), own) {
             (Some(n), Some((name, value))) if n == name => value,
-            (Some("universal"), Some((name, _))) if own_slots.iter().any(|(s, _)| Some(*s) == here) => {
+            (Some("universal"), None) if replaced(platform, &own_slots, here) => continue,
+            (Some("universal"), Some((name, _))) if replaced(platform, &own_slots, here) => {
                 // One of them with a scale and one without: Xcode takes
                 // either, from run to run (one of the holdout's catalogs).
-                if own_slots.iter().any(|(s, named)| Some(*s) == here && *named != entry["scale"].is_string()) {
+                if own_slots.iter().any(|(_, s, named)| *s == here && *named != entry["scale"].is_string()) {
                     return Err(format!("{}: a {name} and a universal image for one scale and appearance, one naming the scale and one not, is not supported by this actool (Xcode takes either at random)", dir.display()));
                 }
                 continue;
@@ -1317,6 +1451,15 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
         if idiom != 0 && own.is_none() && !phone_and_pad {
             return Err(format!("{}: images for a device idiom without both --target-device iphone and ipad are not supported by this actool", dir.display()));
         }
+        chosen.push((entry, filename, idiom, subtype, direction));
+    }
+    let directions = directions(platform, listed);
+    let (directed, one_way) = (directed(&directions), one_way(&directions));
+    if one_way {
+        flags |= ONE_WAY;
+    }
+    for (entry, filename, idiom, subtype, direction) in chosen {
+        let direction = if directed { direction } else { 0 };
         let lower = filename.to_ascii_lowercase();
         let jpeg = lower.ends_with(".jpg") || lower.ends_with(".jpeg");
         if !lower.ends_with(".png") && !jpeg {
@@ -1331,10 +1474,10 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
         if platform == "watch" && appearance != 0 {
             continue;
         }
-        if scales.contains(&(scale, appearance, idiom, subtype)) {
+        if scales.contains(&(scale, appearance, idiom, subtype, direction)) {
             return Err(format!("{}: two images at scale {scale}x for one appearance and idiom", dir.display()));
         }
-        scales.push((scale, appearance, idiom, subtype));
+        scales.push((scale, appearance, idiom, subtype, direction));
         let path = dir.join(filename);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         // A JPEG is stored on its own, as it is but for its comments.
@@ -1348,6 +1491,9 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
                 attrs.push((car::ATTR_APPEARANCE, appearance));
             }
             car::push_device(&mut attrs, (idiom, subtype));
+            if direction != 0 {
+                attrs.push((car::ATTR_DIRECTION, direction));
+            }
             out.renditions.push(Rendition { attrs, csi: car::jpeg_csi(filename, width, height, scale, flags, orientation, &stored) });
             continue;
         }
@@ -1364,7 +1510,7 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
                 (img, Some(slicing))
             }
         };
-        images.push(SetImage { scale, appearance, device: (idiom, subtype), identifier: id, flags, filename: filename.to_string(), image: img, extended, slicing, whole, deployment: 0, attrs: None, unlinked: false });
+        images.push(SetImage { scale, appearance, device: (idiom, subtype), direction, identifier: id, flags, filename: filename.to_string(), image: img, extended, slicing, whole, deployment: 0, attrs: None, unlinked: false });
     }
     if !scales.is_empty() {
         out.facets.push(Facet { name: name.to_string(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] });
@@ -1381,6 +1527,9 @@ fn image_attrs(i: &SetImage) -> Vec<(u16, u16)> {
         attrs.push((car::ATTR_APPEARANCE, i.appearance));
     }
     car::push_device(&mut attrs, i.device);
+    if i.direction != 0 {
+        attrs.push((car::ATTR_DIRECTION, i.direction));
+    }
     attrs
 }
 
@@ -1658,7 +1807,7 @@ pub fn compile_atlases(atlases: &[Atlas], phone_and_pad: bool, platform: &str, i
         scales.dedup();
         for scale in scales {
             let mut group: Vec<(&SetImage, Trim)> = images.iter().filter(|i| i.scale == scale).map(|i| (i, trim(&i.image))).collect();
-            group.sort_by_key(|(i, t)| (std::cmp::Reverse(t.w * t.h), i.identifier));
+            group.sort_by_key(|(i, t)| (std::cmp::Reverse(t.w * t.h), i.direction, i.identifier));
             explicit_packs(scale, id, &group, &mut out.renditions)?;
         }
     }
@@ -1771,7 +1920,36 @@ fn explicit_pack(scale: u32, id: u16, index: u16, group: &[(&SetImage, Trim)], p
 
 #[cfg(test)]
 mod tests {
-    use super::atlas_runs;
+    use super::{atlas_runs, directed, directions, one_way};
+
+    #[test]
+    fn directions_are_used_when_every_entry_that_counts_has_one() {
+        let set = |platform: &str, other: serde_json::Value| {
+            let listed = [serde_json::json!({"idiom": "universal", "scale": "2x", "filename": "r.png", "language-direction": "right-to-left"}), other];
+            let found = directions(platform, &listed);
+            (directed(&found), one_way(&found))
+        };
+        // An entry without a direction, of devices and at scales that count
+        // and that don't (1,249 probes).
+        for (platform, idiom, scale, counts) in [
+            ("ios", "universal", "3x", true),
+            ("ios", "ipad", "2x", true),
+            ("ios", "ipad", "3x", false),
+            ("ios", "car", "1x", false),
+            ("ios", "tv", "1x", false),
+            ("ios", "watch", "2x", true),
+            ("macosx", "watch", "2x", false),
+            ("macosx", "iphone", "3x", true),
+            ("atv", "tv", "1x", true),
+            ("watch", "watch", "1x", false),
+            ("vision", "vision", "2x", true),
+        ] {
+            assert_eq!(set(platform, serde_json::json!({"idiom": idiom, "scale": scale})), (!counts, !counts), "{platform} {idiom} {scale}");
+        }
+        // The other direction, without a file, and one Xcode doesn't know.
+        assert_eq!(set("ios", serde_json::json!({"idiom": "universal", "language-direction": "left-to-right"})), (true, false));
+        assert_eq!(set("ios", serde_json::json!({"idiom": "universal", "language-direction": "up"})), (true, true));
+    }
 
     #[test]
     fn explicit_atlases_split_as_xcodes_do() {

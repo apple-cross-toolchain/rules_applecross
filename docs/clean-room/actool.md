@@ -1260,6 +1260,14 @@ image, the 60 pt @3x image the iPhone XR's icon is made from, and the iPad
 bundle icon's; rules_apple's `app_icons_ios_with_bad_size`). Other idioms'
 are refused, as is a single-size icon's 1024 px image of another size.
 
+A universal image is left out where the iPhone, the iPad and CarPlay all have
+one of their own at its scale, for its appearance and language direction (two
+random catalogs, and `all-devices-images`); two of the three leave it.
+
+`preserves-vector-representation` on a set of PNGs or JPEGs adds 256 to the
+flags of its images, stored or linked, and changes nothing else (58 probes,
+`preserves-without-vectors`).
+
 A colour set may share its name with an image set or a data set: both keep
 their renditions, and the name leads to the image or the data, whichever comes
 first (12 catalogs, `SD010`). An app that looks the image up by name finds it. Other
@@ -1273,6 +1281,47 @@ translucent, single-colour, tiled and noisy images, 20 to 420 px, with and
 without an app icon, simulator and device, deployment targets 13 to 18,
 with and without `--compress-pngs`) and six images of over 4 MiB were
 byte-identical.
+
+### Language directions
+
+An image's `language-direction` is attribute 4 of its key: 4 for
+`right-to-left`, 5 for `left-to-right` (182 probes on five platforms).
+
+- **When it is used:** only when every entry of the set names a direction;
+  one without makes them all images for any direction, keyed as if none named
+  one. Two at one scale, for one appearance and idiom, are then two images for
+  one place. Xcode takes either: of plain and left-to-right images at 1x, 2x
+  and 3x it stored the plain one at 1x and 2x and the other at 3x. Refused.
+- **Images for one direction alone** have 64 added to their flags, and so has
+  a vector image's Vector rendition (4 becomes 68).
+- **Which entries count:** those without a file too, but only of a device the
+  platform's catalogs know, at a scale the device has, or none:
+
+  | Device | Its scales | Counts for |
+  | --- | --- | --- |
+  | `universal`, `iphone` | 1x, 2x, 3x | every platform |
+  | `ipad`, `mac` | 1x, 2x | every platform |
+  | `car` | 2x, 3x | iOS |
+  | `watch` | 2x | iOS and watchOS, without an appearance |
+  | `tv` | 1x, 2x | tvOS |
+  | `vision` | 2x | visionOS, but for light and dark |
+
+  A `watch` entry of an unknown `screen-width` doesn't count, nor does one
+  with a direction Xcode doesn't know, which it leaves out with a warning.
+  (1,249 probes: a right-to-left image beside one other entry, of each
+  device, scale and appearance, with a file and without, for no direction,
+  the other one and an unknown one.)
+- **A device's own image** takes the place of the universal one of its scale,
+  appearance and named direction, also where the set isn't keyed by direction.
+- **In atlases** both directions' images pack together, equal areas
+  right-to-left first, then by identifier, a sprite atlas's too.
+- **The key format** has the attribute before the identifier: after every
+  other attribute on iOS, after the size on macOS. (Every catalog of
+  `tests/actool_catalog` and `tests/actool_vector` with such sets added: icons,
+  symbols, wide-gamut images, image stacks and second atlases.)
+- **BITMAPKEYS** has a mask of the directions used, as of scales and idioms.
+
+`tests/actool_catalog/cases/directions` has a set of each kind.
 
 ### Resizable images
 
@@ -1293,6 +1342,10 @@ it is stored and which atlas it is packed in, is the whole image's, not that
 of the parts kept: a grey image with a coloured pixel cut out is stored in
 colour (48 probes, iOS and watchOS). Resizable JPEGs and wide-gamut images, other keys and
 caps that don't fit are refused.
+
+Where a set's images are resized by unlike modes, or only some are, Xcode
+gives them all the layout of one of them and leaves others uncut (294 probes
+of two and three images). Which one isn't known: refused.
 
 ### JPEG images
 
@@ -2401,9 +2454,21 @@ visionOS:
   times `t` (a 32-point PDF at 3x drawn at 1x is 11 pixels); an SVG at its
   size times `t`, Xcode not dividing by `f` (a 64-point SVG at 2x is a
   128-pixel bitmap), with a slice of its size over `f` times `t`.
-- **Device idioms** (`iphone`, `ipad`) are keyed by idiom, the Vector
-  renditions too; a universal file beside an iPad one is kept for the
-  universal idiom.
+- **Device idioms** are keyed by idiom, the Vector renditions too: `iphone`,
+  `ipad` and `car` on iOS, `tv`, `watch` and `vision` on their platforms;
+  `mac` on macOS is keyed as universal. Which are left out, and which take a
+  universal file's place, is as for PNGs ([Image sets](#image-sets)): a file
+  at a scale its device doesn't have (an iPad's at 3x, CarPlay's at 1x) isn't
+  read for any other scale either (212 probes, `device-vectors`). watchOS
+  leaves out `watch` ones for an appearance.
+  A universal file without a scale isn't replaced by a device's at 1x, nor
+  the other way round.
+- **Auto-scaled on watchOS**, a `watch` image beside a universal one of another
+  scale or direction, or two `watch` ones by direction: Xcode draws the sizes
+  of watch from both in some runs and from one in others, or from either of
+  the two `watch` ones (27 sets, each compiled eight or ten times: these 14
+  varied, the other 13 never). Drawn from both, or from the left-to-right
+  `watch` one, with a warning.
 
 ### Symbol sets
 

@@ -1502,7 +1502,7 @@ impl Document {
             facets.push(facet(&image.facet, car::PART_IMAGE));
             let id = name_identifier(&image.facet);
             let csi = if image.svg {
-                let mut csi = crate::vector::csi("image.svg", crate::vector::Kind::Svg, &image.data).0;
+                let mut csi = crate::vector::csi("image.svg", crate::vector::Kind::Svg, &image.data, 0).0;
                 if self.svg_p3 {
                     csi[28..32].copy_from_slice(&3u32.to_le_bytes());
                 }
