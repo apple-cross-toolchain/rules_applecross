@@ -1355,6 +1355,8 @@ fn read_set(name: &str, dir: &std::path::Path, id: u16, phone_and_pad: bool, pla
         vector_set(dir, listed, platform, phone_and_pad, relax_vector, flags, preserves, auto, id, out, images)?;
         // A set of other platforms' images has no facet, as one of PNGs.
         if (out.renditions.len(), images.len()) == before {
+            // A universal one alone counts (a probe of every idiom and scale).
+            out.dropped_3x |= own.is_some() && listed.iter().any(|e| vector(e) && e["scale"] == "3x" && e["idiom"] == "universal");
             return Ok(());
         }
         out.facets.push(Facet { name: name.to_string(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_IMAGE), (car::ATTR_IDENTIFIER, id)] });
