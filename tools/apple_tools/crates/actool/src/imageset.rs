@@ -1792,6 +1792,11 @@ pub fn compile_atlases(atlases: &[Atlas], phone_and_pad: bool, platform: &str, i
         // (`_x` first, `a10`, `A2`, `a9`, `alpha`, `Beta`: a probe of 13
         // names); other names' order isn't established.
         let mut names: Vec<&str> = own.facets.iter().map(|f| f.name.as_str()).collect();
+        for (name, dir) in &atlas.members {
+            if !names.contains(&name.as_str()) && listed_without_images(platform, dir)? {
+                names.push(name);
+            }
+        }
         if let Some(n) = names.iter().find(|n| !n.is_ascii()) {
             return Err(format!("{}: the name {n} (not ASCII) in a sprite atlas is not supported by this actool", atlas.dir.display()));
         }
@@ -1812,6 +1817,24 @@ pub fn compile_atlases(atlases: &[Atlas], phone_and_pad: bool, platform: &str, i
         }
     }
     Ok(out)
+}
+
+/// Whether a sprite atlas lists the name of an image set that gives it no
+/// image: for watchOS, tvOS and visionOS, one with a universal image at 3x,
+/// which is left out (160 probes of a set without images, for each reason);
+/// for watchOS, only one without an appearance. Beside a 3x image of the
+/// platform's own, which may take its place, it isn't established.
+fn listed_without_images(platform: &str, dir: &std::path::Path) -> Result<bool, String> {
+    let Some((own, _)) = crate::colorset::own_idiom(platform).filter(|_| platform != "macosx") else { return Ok(false) };
+    let contents = read_json(&dir.join("Contents.json"))?;
+    let at_3x = |idiom: &str| {
+        let of = |e: &&serde_json::Value| e["idiom"] == idiom && e["scale"] == "3x" && direction(e).is_some() && e["filename"].as_str().is_some_and(|f| dir.join(f).is_file());
+        contents["images"].as_array().into_iter().flatten().filter(of).any(|e| platform != "watch" || e.get("appearances").is_none())
+    };
+    if at_3x("universal") && at_3x(own) {
+        return Err(format!("{}: a universal image and a {own} one at 3x, without others, in a sprite atlas are not supported by this actool", dir.display()));
+    }
+    Ok(at_3x("universal"))
 }
 
 /// An image trimmed to the rectangle of its pixels that aren't fully
@@ -1909,9 +1932,11 @@ fn explicit_pack(scale: u32, id: u16, index: u16, group: &[(&SetImage, Trim)], p
             ),
         });
     }
-    // Its images' keys, by identifier.
+    // Its images' keys, by direction and then identifier, whatever their
+    // sizes (60 probes).
     let mut members: Vec<Vec<(u16, u16)>> = group.iter().map(|(i, _)| image_attrs(i)).collect();
-    members.sort_by_key(|k| k.iter().find(|a| a.0 == car::ATTR_IDENTIFIER).map(|a| a.1));
+    let value = |k: &[(u16, u16)], of: u16| k.iter().find(|a| a.0 == of).map_or(0, |a| a.1);
+    members.sort_by_key(|k| (value(k, car::ATTR_DIRECTION), value(k, car::ATTR_IDENTIFIER)));
     let name = format!("ZZZZExplicitlyPackedAsset-{scale}.0.0-gamut0");
     let data = dmp2::encode(aw as usize, ah as usize, &pixels, false).map_err(|e| format!("{name}: {e}"))?;
     renditions.push(Rendition { attrs: key, csi: car::explicit_packed_csi(&name, aw, ah, scale, &members, &data) });
