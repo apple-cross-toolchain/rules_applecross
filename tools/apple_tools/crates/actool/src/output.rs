@@ -92,6 +92,21 @@ impl Output {
         [0, 1, 2].map(|k| encode(&self.srgb_thresholds, row(&P3_TO_SRGB[k], lin)) as u16)
     }
 
+    /// A Display P3 pixel of an image as sRGB 16-bit codes, unless a colour
+    /// of it, premultiplied, is so far outside sRGB that Xcode adds a 16-bit
+    /// rendition: from 103/4096 below 0 and 14/4096 above 1 on for an 8-bit
+    /// image (crate::colour), a 4096th less allowed here.
+    pub fn p3_to_srgb(&self, p3: [u16; 3], alpha: u16) -> Option<[u16; 3]> {
+        let lin = [0, 1, 2].map(|k| self.p3_linear[p3[k] as usize]);
+        let inside = |l: f32| {
+            let a = l.abs() as f64;
+            let e = if a <= 0.0031308 { 12.92 * a } else { 1.055 * a.powf(1.0 / 2.4) - 0.055 };
+            (-101.0..=4108.0).contains(&(e.copysign(l as f64) * alpha as f64 / 65535.0 * 4096.0))
+        };
+        let linear = P3_TO_SRGB.map(|r| row(&r, lin));
+        linear.iter().all(|&l| inside(l)).then(|| linear.map(|l| encode(&self.srgb_thresholds, l) as u16))
+    }
+
     /// The dithered 8-bit value of a 16-bit code at a pixel.
     pub fn dither_8(&self, v: u16, x: usize, y: usize) -> u8 {
         let o = self.dither[(y % 127) * 127 + x % 127] as i32;
