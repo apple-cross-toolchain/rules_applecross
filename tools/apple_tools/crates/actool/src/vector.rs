@@ -77,8 +77,37 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 /// The image drawn at `scale` (its size in points, `points`, times it)
 /// into a bitmap of `pixels`, transparent where it paints nothing; and
 /// whether everything in it is of a kind measured the same as Xcode's.
-pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
-    render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default())
+///
+/// And a PDF's second bitmap, in premultiplied half floats, where it has
+/// colours outside sRGB.
+pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, Option<Vec<u16>>, bool), String> {
+    if let Some((fills, _)) = (kind == Kind::Pdf).then(|| crate::pdf::fills(data)).flatten().filter(|(f, _)| crate::deep::outside(f)) {
+        let (width, height) = pixels;
+        if let Some(page) = draw_deep(&fills, scale, width as usize, height as usize) {
+            let ((bitmaps, certain), sure) = (page.0.bitmaps(), page.1);
+            if let Some((bytes, halves)) = bitmaps {
+                return Ok((straight(bytes, width, height), Some(halves), sure));
+            }
+            let (drawn, exact) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
+            return Ok((straight(drawn, width, height), None, certain && sure && exact));
+        }
+        let (drawn, _) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
+        return Ok((straight(drawn, width, height), None, false));
+    }
+    render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default()).map(|(image, exact)| (image, None, exact))
+}
+
+/// A page's fills in 16 bits (crate::deep), if each is a plain one of a known
+/// colour: through the coverage they'd have in 8 bits.
+fn draw_deep(fills: &[crate::pdf::Fill], scale: f64, width: usize, height: usize) -> Option<(crate::deep::Page, bool)> {
+    let (mut page, mut sure) = (crate::deep::Page::new(width, height), true);
+    for f in fills {
+        let colour = f.deep.and_then(|d| d.p3).filter(|_| f.layer.is_none() && thin(f, scale).is_none())?;
+        let (alone, exact) = draw_fills(&[crate::pdf::Fill { colour: [255; 4], ..f.clone() }], scale, None, false, width, height);
+        page.paint(colour, alone.chunks_exact(4).map(|p| p[3]));
+        sure &= exact;
+    }
+    Some((page, sure))
 }
 
 /// Whether an image has a path of rectangles that touches its lower edge and
@@ -353,7 +382,7 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
                         PathSegment::QuadTo(..) => return None,
                     });
                 }
-                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], gradient: None, shading: None, whole: None, image: None, layer: None });
+                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], deep: None, gradient: None, shading: None, whole: None, image: None, layer: None });
             }
             _ => return None,
         }

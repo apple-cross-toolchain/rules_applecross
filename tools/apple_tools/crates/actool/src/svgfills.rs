@@ -342,7 +342,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 // channel times each hundredth).
                 let alpha = opacity as f32 * 255.0;
                 let colour = [*r, *g, *b, 255].map(|c| (c as f32 / 255.0 * alpha).round() as u8);
-                Fill { path, even_odd, clip: paint.through.clone(), stroke: None, colour, gradient: None, shading: None, whole: None, image: None, layer: None }
+                Fill { path, even_odd, clip: paint.through.clone(), stroke: None, colour, deep: None, gradient: None, shading: None, whole: None, image: None, layer: None }
             }
             // (Nor how a gradient does.)
             Source::Url(_) if paint.through.is_some() => return None,
@@ -350,7 +350,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 let mut gradient = gradient(n, id, &path, stroked, opacity, &ctm, scale, to_pixels)?;
                 gradient.opacity = (alone * 255.0).round() as u8;
                 gradient.boxes = boxes;
-                Fill { path, even_odd, clip: None, stroke: None, colour: [0; 4], gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
+                Fill { path, even_odd, clip: None, stroke: None, colour: [0; 4], deep: None, gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
             }
         })
     };
@@ -650,7 +650,7 @@ fn around(path: &[Element], (w, h): (f64, f64)) -> bool {
 
 /// `fills` drawn apart, then with this opacity.
 fn apart(fills: Vec<Fill>, opacity: f64) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], gradient: None, shading: None, whole: None, image: None, layer: Some(crate::pdf::Layer { fills, opacity: (opacity * 255.0).round() as u8, mask: None, direct: false }) }
+    Fill { path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(crate::pdf::Layer { fills, opacity: (opacity * 255.0).round() as u8, mask: None, direct: false }) }
 }
 
 /// The gradient `id` for the shape `path` (in pixels; a stroke's

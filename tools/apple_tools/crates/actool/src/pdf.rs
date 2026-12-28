@@ -513,6 +513,10 @@ struct Profile {
     /// Whether a fill in it has the bytes of one in sRGB, for each
     /// component's `floor(v · 255 + 0.5)`.
     srgb: bool,
+    /// How its colours are drawn, where that's known.
+    space: Option<crate::deep::Space>,
+    /// Whether 0 in it is black and 1 white.
+    ends: bool,
 }
 
 /// The SHA-256 of a profile.
@@ -560,7 +564,8 @@ impl Resources {
         if let Some(i) = self.profiles.iter().position(|p| p.data == written) {
             return Ok(i + 2);
         }
-        self.profiles.push(Profile { components, data: written, srgb: sha == SRGB2014_SHA });
+        let space = crate::deep::Space::of(data);
+        self.profiles.push(Profile { components, data: written, srgb: sha == SRGB2014_SHA, space, ends: crate::colour::from_black_to_white(data) });
         Ok(self.profiles.len() + 1)
     }
 }
@@ -588,6 +593,9 @@ pub struct Fill {
     pub stroke: Option<Stroke>,
     /// Premultiplied.
     pub colour: [u8; 4],
+    /// The same in 16 bits of Display P3, where a page with colours outside
+    /// sRGB could be drawn with it (crate::deep).
+    pub deep: Option<crate::deep::Colour>,
     /// Painted with this instead of the colour, in pixels.
     pub gradient: Option<crate::gradient::Gradient>,
     /// Or with this, and what takes its space to the page's.
@@ -744,6 +752,8 @@ struct Drawer<'a> {
     resources: &'a Resources,
     /// Those a group's colours come out of as they went in.
     spaces: &'a [usize],
+    /// Whether these are a group's or a mask's.
+    apart: bool,
 }
 
 impl Writer<'_, '_> {
@@ -1159,13 +1169,13 @@ impl Drawer<'_> {
         if let (Colour::Pattern(p), "f" | "f*") = (state.fill.0, op) {
             let pattern = &self.resources.patterns[p];
             let shading = self.shading(pattern.shading, pattern.matrix, state)?;
-            fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
+            fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
         } else if matches!(op, "f" | "f*" | "B" | "B*") {
-            let Some(colour) = self.bytes(state.fill, state.intent) else { return None };
-            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, gradient: None, shading: None, whole: None, image: None, layer: None });
+            let Some((colour, deep)) = self.bytes(state.fill, state.intent) else { return None };
+            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         if matches!(op, "S" | "B" | "B*") {
-            let Some(colour) = self.bytes(state.stroke, state.intent) else { return None };
+            let Some((colour, deep)) = self.bytes(state.stroke, state.intent) else { return None };
             // (Only a similarity keeps one width all round.)
             let [a, b, c, d, ..] = state.ctm;
             let similar = (a * a + b * b - c * c - d * d).abs() <= 1e-12 && (a * c + b * d).abs() <= 1e-12;
@@ -1177,7 +1187,7 @@ impl Drawer<'_> {
             let style = Style { join: [Join::Miter, Join::Round, Join::Bevel][state.join as usize], cap: [Cap::Butt, Cap::Round, Cap::Square][state.cap as usize], miter_limit: state.miter };
             let thin = Some(elements(&as_written(path, &state.ctm)));
             let stroke = Stroke { thin, width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY, turned: b != 0.0 };
-            fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, gradient: None, shading: None, whole: None, image: None, layer: None });
+            fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         self.masked(state, fills)
     }
@@ -1201,7 +1211,7 @@ impl Drawer<'_> {
         }
         let shading = self.shading(shading, state.ctm, state)?;
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0, self.size.1)]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
     }
 
     /// An image through the clip.
@@ -1221,7 +1231,7 @@ impl Drawer<'_> {
         }
         // (A page that ends inside a pixel doesn't cut it there.)
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[Segment::Rect(0.0, 0.0, self.size.0.ceil(), self.size.1.ceil())]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
     }
 
     /// Fills of a painting, through the state's mask.
@@ -1263,7 +1273,7 @@ impl Drawer<'_> {
         if mask.transfer.is_some() || mask.luminosity.is_some_and(|s| s != GRAY) || mask.backdrop.iter().any(|v| *v != 0.0) {
             return None;
         }
-        let fills = drawn(&mask.placed, self.size, self.resources, if mask.luminosity.is_some() { &[GRAY] } else { &[GENERIC] })?;
+        let fills = drawn(&mask.placed, self.size, self.resources, if mask.luminosity.is_some() { &[GRAY] } else { &[GENERIC] }, true)?;
         // (Other colours' luminosity isn't a mean of their bytes.)
         fn grey(fills: &[Fill]) -> bool {
             fills.iter().all(|f| f.layer.as_ref().map_or(f.colour[0] == f.colour[1] && f.colour[1] == f.colour[2], |l| grey(&l.fills)) && f.shading.as_ref().is_none_or(|(s, _)| s.space == GRAY) && f.image.as_ref().is_none_or(|(i, _)| i.components == 1))
@@ -1295,7 +1305,7 @@ impl Drawer<'_> {
         if self.clipped_twice(state) {
             return None;
         }
-        let fills = drawn(&group.items, self.size, self.resources, self.spaces)?;
+        let fills = drawn(&group.items, self.size, self.resources, self.spaces, self.apart)?;
         let mask = self.mask(state)?;
         self.fills.push(apart(fills, (state.fill.1 * 255.0).round() as u8, mask, clip));
         Some(())
@@ -1340,32 +1350,53 @@ impl Drawer<'_> {
     /// A colour's premultiplied sRGB bytes, where they're known: in single
     /// precision, of 3,000 RGB products near a half and 2,300 opaque ones none
     /// is wrong. Greys go another way there, some a level down, so those are
-    /// left out, but for opaque tenths (`0.5 g`), which are right.
-    fn bytes(&self, (colour, alpha): (Colour, f64), intent: &str) -> Option<[u8; 4]> {
+    /// left out, but for opaque tenths (`0.5 g`), which are right. And the
+    /// colour in 16 bits (crate::deep).
+    fn bytes(&self, (colour, alpha): (Colour, f64), intent: &str) -> Option<([u8; 4], Option<crate::deep::Colour>)> {
+        use crate::deep::Colour as Deep;
         let scaled = |v: f64| f64::from(v.clamp(0.0, 1.0) as f32 * (alpha as f32 * 255.0));
         let byte = |v: f64| (scaled(v) + 0.5).floor() as u8;
-        let clear = |v: f64| (scaled(v).fract() - 0.5).abs() > 1e-4 || alpha == 1.0 && (v * 10.0 - (v * 10.0).round()).abs() < 1e-9;
-        let [r, g, b] = match colour {
-            Colour::Rgb(c) | Colour::Icc(SRGB, _, c) => c.map(byte),
-            Colour::Gray(g) | Colour::Icc(GRAY, _, [g, ..]) if clear(g) => [byte(g); 3],
+        let apart = |v: f64| (scaled(v).fract() - 0.5).abs() > 1e-4;
+        let clear = |v: f64| apart(v) || alpha == 1.0 && (v * 10.0 - (v * 10.0).round()).abs() < 1e-9;
+        let whole = |v: f64| v == 0.0 || v == 1.0;
+        let ([r, g, b], deep) = match colour {
+            Colour::Rgb(c) | Colour::Icc(SRGB, _, c) => (c.map(byte), Some(Deep::srgb(c, alpha))),
+            Colour::Gray(g) | Colour::Icc(GRAY, _, [g, ..]) if clear(g) => ([byte(g); 3], whole(g).then(|| Deep::srgb([g; 3], alpha))),
             // (Under the absolute intent another white point shifts it.)
-            Colour::Icc(i, _, c) if i > SRGB.max(GRAY) && self.resources.profiles[i - 2].srgb && intent == INTENTS[0] && c.into_iter().all(clear) => c.map(byte),
-            // (Xcode stores two bitmaps of a page in Display P3, one of them
-            // in 16 bits: one of the app survey's.)
+            Colour::Icc(i, _, c) if i > SRGB.max(GRAY) && intent == INTENTS[0] => {
+                let profile = &self.resources.profiles[i - 2];
+                if profile.srgb {
+                    if !c.into_iter().all(clear) {
+                        return None;
+                    }
+                    (c.map(byte), None)
+                } else if self.apart {
+                    // (Not measured in a mask.)
+                    return None;
+                } else if profile.space.is_none() && profile.ends && (c[0] == 0.0 || c[0] == 1.0 && alpha == 1.0) && (profile.components == 1 || c == [c[0]; 3]) {
+                    ([byte(c[0]); 3], Some(Deep::srgb([c[0]; 3], alpha)))
+                } else {
+                    // (Also right with a product at a half or near one: 1,280
+                    // greys of Display P3, and translucent white of each
+                    // space, whose red or green can be just under 1.)
+                    let (c, deep) = profile.space.as_ref()?.colour(c, alpha)?;
+                    (c.map(byte), deep)
+                }
+            }
             Colour::Gray(_) | Colour::Icc(..) | Colour::Cmyk(_) | Colour::Pattern(_) => return None,
         };
-        Some([r, g, b, byte(1.0)])
+        Some(([r, g, b, byte(1.0)], deep))
     }
 }
 
 /// `fills` as a layer.
 fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Through>) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, mask, direct: false }) }
+    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, mask, direct: false }) }
 }
 
 /// Items as fills, when every one is of a kind this actool draws.
-fn drawn(items: &[Item], size: (f64, f64), resources: &Resources, spaces: &[usize]) -> Option<Vec<Fill>> {
-    let mut drawer = Drawer { fills: Vec::new(), through: Vec::new(), size, resources, spaces };
+fn drawn(items: &[Item], size: (f64, f64), resources: &Resources, spaces: &[usize], apart: bool) -> Option<Vec<Fill>> {
+    let mut drawer = Drawer { fills: Vec::new(), through: Vec::new(), size, resources, spaces, apart };
     for item in items {
         match item {
             Item::Paint(state, path, op) => drawer.paint(state, path, op)?,
@@ -1854,7 +1885,7 @@ pub fn fills(data: &[u8]) -> Option<(Vec<Fill>, f64)> {
     if page.beside {
         return None;
     }
-    Some((drawn(&page.items, page.size, &page.resources, &[SRGB, GENERIC])?, page.size.1))
+    Some((drawn(&page.items, page.size, &page.resources, &[SRGB, GENERIC], false)?, page.size.1))
 }
 
 /// A page's media box as its file has it (hayro's is in float32).

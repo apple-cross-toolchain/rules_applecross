@@ -394,7 +394,7 @@ fn stream_gray(width: usize, height: usize, ga: &[u8]) -> Result<Vec<u8>, String
 /// The `dmp2` stream of a 16-bit image, premultiplied half floats (RGBA,
 /// little-endian) and its alpha in 8 bits: mode 3 (the half floats) or
 /// mode 2, whichever is smaller; no palette was seen for one, even of four
-/// colours. Mode 2 takes each colour as `round(v * 512)`, halves away from
+/// colours, and mode 2 where they tie (80 images of ours). Mode 2 takes each colour as `round(v * 512)`, halves away from
 /// zero, with red where 8-bit images have blue.
 fn stream16(width: usize, height: usize, halves: &[u16], alpha: &[u8]) -> Result<Vec<u8>, String> {
     let data: Vec<u8> = halves.iter().flat_map(|h| h.to_le_bytes()).collect();
@@ -415,9 +415,6 @@ fn stream16(width: usize, height: usize, halves: &[u16], alpha: &[u8]) -> Result
         .collect();
     let transform16 = |y: usize, h: usize| transform_values(width, h, alpha[y * width..(y + h) * width].to_vec(), values[y * width..(y + h) * width].to_vec(), 3);
     let predictive = striped_bpp(2, width, height, 7 * width + 1, HALF, transform16);
-    if predictive.len() == lzfse_only.len() && !is_tolerant() {
-        return Err("this image's dmp2 modes tie, which is not established for this actool".into());
-    }
     let (chosen, lzvn_input) = if predictive.len() <= lzfse_only.len() {
         (predictive, (strip_rows(7 * width + 1, height) == height).then(|| transform16(0, height)))
     } else {
