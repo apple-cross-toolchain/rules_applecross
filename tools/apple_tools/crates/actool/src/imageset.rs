@@ -96,7 +96,7 @@ pub fn compile_all(
         images.push(SetImage { scale: icon.scale, appearance: 0, device: icon.device, direction: 0, identifier: icon.identifier, flags: 0, filename: icon.filename, image: icon.image, extended: None, slicing: None, whole: None, deployment: 0, attrs: Some(icon.attrs), unlinked: false });
     }
     // Per scale, appearance, idiom and subtype (each with atlases of its own, keyed
-    // by them),
+    // by them, an appearance's and an idiom's as many as the others'),
     // translucent colour, translucent grey, opaque colour and
     // opaque grey images (an atlas named for its opacity and greyness), then
     // the 16-bit renditions of colour images from wide-gamut profiles in
@@ -148,12 +148,13 @@ pub fn compile_all(
                 // how many empty nodes it has, and if more images than that
                 // remain packs them too: when that doesn't grow the atlas it
                 // takes them and one more, else just one more (next-fit).
-                // An icon set's icons are packed next-fit (two probes at 3x).
+                // An icon set's icons are packed next-fit (two probes at 3x,
+                // and 560 macOS catalogs), symbols as images are (190 catalogs).
                 let mut at = 0;
                 while at < packable.len() {
                     let rest = &packable[at..];
                     let blocks: Vec<(u32, u32)> = rest.iter().map(|i| (i.image.width as u32, i.image.height as u32)).collect();
-                    let icons = rest.iter().any(|j| j.attrs.is_some());
+                    let icons = rest.iter().any(|j| j.attrs.is_some() && j.deployment == 0);
                     let take = if icons { next_fit_take(&blocks, cap) } else { xcode_atlas_take(&blocks, cap) };
                     planned.push((gamut, opaque, gray, rest[..take].to_vec()));
                     at += take;
@@ -221,10 +222,15 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
     // probes, two of the corpus's JPEGs), before the tables.
     let mut slots: [Option<Vec<u8>>; 5] = Default::default();
     let mut flushed = false;
+    let mut seen = [false; 2];
     // Exif entries that XMP or IPTC properties map to, which must already
     // hold the same values.
     let mut merged: Merged = Vec::new();
     let mut entries: Vec<Entry> = Vec::new();
+    let mut xmp = Xmp::default();
+    // The IPTC record's datasets, when the file has a record or only its
+    // digest, and whether the digest is another record's.
+    let mut record: Option<(Vec<Dataset>, bool)> = None;
     let mut i = 2;
     loop {
         if i + 4 > j.len() || j[i] != 0xff {
@@ -236,6 +242,14 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
         let metadata = (0xe0..=0xef).contains(&marker) || marker == 0xfe;
         if metadata && flushed {
             return Err("a JPEG with metadata after its tables is not supported by this actool".into());
+        }
+        // Two of one kind Xcode merges, or keeps the last, even when one has
+        // no entries.
+        let kind = [&b"Exif\0\0"[..], b"Photoshop 3.0\0"].iter().position(|k| segment.get(4..).is_some_and(|b| b.starts_with(k)));
+        if let Some(k) = kind.filter(|_| metadata) {
+            if std::mem::replace(&mut seen[k], true) {
+                return Err("a JPEG with two segments of the same metadata is not supported by this actool".into());
+            }
         }
         if !metadata && !flushed {
             flushed = true;
@@ -264,7 +278,13 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             0xee if segment.get(4..9) == Some(b"Adobe") => fill(4, segment.to_vec())?,
             // XMP is dropped: its properties that ImageIO maps to Exif
             // entries must agree with them.
-            0xe1 if segment.get(4..33) == Some(b"http://ns.adobe.com/xap/1.0/\0") => merged.extend(xmp_to_exif(&segment[33..])?),
+            0xe1 if segment.get(4..33) == Some(b"http://ns.adobe.com/xap/1.0/\0") => {
+                let x = xmp_to_exif(&segment[33..])?;
+                merged.extend(x.exif);
+                xmp.main.extend(x.main);
+                xmp.iptc.extend(x.iptc);
+                xmp.created = xmp.created.or(x.created);
+            }
             // Exif with no entries is dropped; other Exif ImageIO writes
             // back as `exif` gives it, its orientation recorded.
             0xe1 if segment.get(4..10) == Some(b"Exif\0\0") => match exif(&segment[10..]) {
@@ -283,10 +303,13 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             // Photoshop's (APP13) of only an empty IPTC record and its
             // digest is dropped (one probe, one of the corpus's); other IPTC
             // is written back as `iptc` gives it.
-            0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") && is_empty_iptc(&segment[18..]) => {}
+            0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") && is_empty_iptc(&segment[18..]) => {
+                record.get_or_insert_default();
+            }
             0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") => {
-                let (resources, needs) = iptc(&segment[18..])?;
+                let (resources, needs, datasets, stale) = iptc(&segment[18..])?;
                 merged.extend(needs);
+                record = Some((datasets, stale));
                 let mut s = vec![0xff, 0xed];
                 s.extend_from_slice(&((resources.len() + 16) as u16).to_be_bytes());
                 s.extend_from_slice(b"Photoshop 3.0\0");
@@ -322,12 +345,67 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             return Err("a JPEG whose XMP or IPTC Xcode would merge into its Exif is not supported by this actool".into());
         }
     }
+    // The description, software, date and artist are in the Exif's main IFD
+    // only beside another entry of it than the copyright: XMP's creator tool,
+    // software and modification date join it there, and without one ImageIO
+    // drops the file's own (docs/clean-room/actool.md).
+    let dependent = [0x10e, 0x131, 0x132, 0x13b];
+    if entries.iter().any(|e| e.0 < 0x8000 && !dependent.contains(&e.0)) {
+        if xmp.main.iter().any(|tag| !entries.iter().any(|e| e.0 == *tag)) {
+            return Err("a JPEG whose XMP has a creator tool or modification date that Xcode would add to its Exif is not supported by this actool".into());
+        }
+    } else if entries.iter().any(|e| dependent.contains(&e.0)) {
+        return Err("a JPEG with a description, software, date or artist as the only entries of its Exif's main IFD, which Xcode drops, is not supported by this actool".into());
+    }
+    if let Some((datasets, stale)) = record {
+        let holds = |id: u8, value: &[u8]| datasets.iter().any(|d| d.0 == (2, id) && d.1 == value);
+        // XMP's city, credit, headline and reference join the record, unless
+        // its digest is another's; a headline doesn't replace the record's.
+        let joins = |(id, value): &(u8, String)| !holds(*id, value.as_bytes()) && !(*id == 105 && datasets.iter().any(|d| d.0 == (2, 105)));
+        // Exif's description, artist, copyright and dates join it always.
+        let text = |e: &Entry| String::from_utf8_lossy(&e.3).trim_end_matches('\0').to_string();
+        let digits = |t: &str| t.bytes().filter(u8::is_ascii_digit).map(char::from).collect::<String>();
+        let exif_joins = |e: &Entry| match e.0 {
+            0x10e => !holds(120, text(e).as_bytes()),
+            // Artists in one entry become several bylines.
+            0x13b => !holds(80, text(e).as_bytes()) || text(e).contains("; "),
+            0x8298 => !holds(116, text(e).as_bytes()),
+            0x9003 | 0x9004 => {
+                let (date, time) = if e.0 == 0x9003 { (55, 60) } else { (62, 63) };
+                let t = digits(&text(e));
+                !(holds(date, &t.as_bytes()[..8]) && datasets.iter().any(|d| d.0 == (2, time) && d.1.starts_with(&t.as_bytes()[8..])))
+            }
+            _ => false,
+        };
+        // XMP's time, with its zone or without one, replaces the record's.
+        let other_time = xmp.created.is_some_and(|t| datasets.iter().any(|d| d.0 == (2, 63) && d.1 != t.as_bytes()));
+        if (!stale && (xmp.iptc.iter().any(joins) || other_time)) || entries.iter().any(exif_joins) {
+            return Err("a JPEG whose XMP or Exif Xcode would merge into its IPTC record is not supported by this actool".into());
+        }
+    }
     let (w, h) = size.ok_or("a JPEG without a frame")?;
     Ok((out, w, h, orientation))
 }
 
 /// Exif entries, as tag and value, that XMP or IPTC properties map to.
 type Merged = Vec<(u16, Vec<u8>)>;
+
+/// An IPTC dataset: its record and number, and its value.
+type Dataset = ((u8, u8), Vec<u8>);
+
+/// Where an XMP packet's properties go.
+#[derive(Default)]
+struct Xmp {
+    /// The Exif entries they map to, whatever the file's Exif.
+    exif: Merged,
+    /// The entries they map to when the Exif's main IFD has any.
+    main: Vec<u16>,
+    /// The datasets of the second part of an IPTC record they map to, when
+    /// the file has a record.
+    iptc: Vec<(u8, String)>,
+    /// The creation time as a record has it, with its zone.
+    created: Option<String>,
+}
 
 /// 64-bit FNV-1a, to recognise a colour profile.
 fn fnv1a(b: &[u8]) -> u64 {
@@ -337,12 +415,13 @@ fn fnv1a(b: &[u8]) -> u64 {
 /// The Exif entries an XMP packet's properties map to, as ImageIO maps them
 /// (about 20 probes): `xmp:CreateDate` to DateTimeDigitized,
 /// `tiff:Orientation` to the orientation and `exif:PixelXDimension` to the
-/// pixel width. These properties are dropped: the creator tool, the
-/// modification and metadata dates, the document and instance ids and
-/// derivation, the format, Photoshop's colour mode, profile name,
-/// transmission reference, headline, city and credit, and the TIFF
-/// software. Others are refused.
-fn xmp_to_exif(packet: &[u8]) -> Result<Merged, String> {
+/// pixel width. The creator tool, software and modification date map to its
+/// main IFD's entries when it has any, and Photoshop's transmission
+/// reference, headline, city and credit to an IPTC record's datasets. These
+/// properties are dropped: the metadata date, the document and instance ids
+/// and derivation, the format, and Photoshop's colour mode and profile name.
+/// Others are refused.
+fn xmp_to_exif(packet: &[u8]) -> Result<Xmp, String> {
     let unsupported = || "a JPEG with XMP properties this actool hasn't established (which Xcode may turn into Exif and IPTC) is not supported by this actool".to_string();
     let text = std::str::from_utf8(packet).map_err(|_| unsupported())?;
     let (Some(a), Some(b)) = (text.find("<x:xmpmeta"), text.find("</x:xmpmeta>")) else {
@@ -357,8 +436,6 @@ fn xmp_to_exif(packet: &[u8]) -> Result<Merged, String> {
     const TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
     const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
     let dropped = [
-        (XMP, "CreatorTool"),
-        (XMP, "ModifyDate"),
         (XMP, "MetadataDate"),
         (MM, "DocumentID"),
         (MM, "InstanceID"),
@@ -366,13 +443,10 @@ fn xmp_to_exif(packet: &[u8]) -> Result<Merged, String> {
         (DC, "format"),
         (PS, "ColorMode"),
         (PS, "ICCProfile"),
-        (PS, "TransmissionReference"),
-        (PS, "Headline"),
-        (PS, "City"),
-        (PS, "Credit"),
-        (TIFF, "Software"),
     ];
-    let mut out = Vec::new();
+    let main = [(XMP, "CreatorTool", 0x131), (TIFF, "Software", 0x131), (XMP, "ModifyDate", 0x132)];
+    let iptc = [(PS, "City", 90), (PS, "TransmissionReference", 103), (PS, "Headline", 105), (PS, "Credit", 110)];
+    let mut out = Xmp::default();
     for d in doc.descendants().filter(|d| d.tag_name().namespace() == Some(RDF) && d.tag_name().name() == "Description") {
         let attributes = d.attributes().filter(|a| a.namespace() != Some(RDF)).map(|a| (a.namespace().unwrap_or(""), a.name(), Some(a.value())));
         let children = d.children().filter(|c| c.is_element()).map(|c| (c.tag_name().namespace().unwrap_or(""), c.tag_name().name(), c.text()));
@@ -380,8 +454,23 @@ fn xmp_to_exif(packet: &[u8]) -> Result<Merged, String> {
             if dropped.contains(&(ns, name)) {
                 continue;
             }
+            if let Some(m) = main.iter().find(|m| (m.0, m.1) == (ns, name)) {
+                // A date's fraction of a second goes to the Exif by itself.
+                if m.2 == 0x132 && value.is_none_or(|v| v.contains('.')) {
+                    return Err("a JPEG whose XMP has a modification date with a fraction of a second is not supported by this actool".into());
+                }
+                out.main.push(m.2);
+                continue;
+            }
+            if let Some(m) = iptc.iter().find(|m| (m.0, m.1) == (ns, name)) {
+                out.iptc.push((m.2, value.unwrap_or("").to_string()));
+                continue;
+            }
             let value = value.map(str::trim).ok_or_else(unsupported)?;
-            out.push(match (ns, name) {
+            if (ns, name) == (XMP, "CreateDate") {
+                out.created = value.get(11..).map(|t| t.replace(':', "").replace('Z', "+0000"));
+            }
+            out.exif.push(match (ns, name) {
                 (XMP, "CreateDate") => (0x9004, xmp_date(value).ok_or_else(unsupported)?),
                 (TIFF, "Orientation") => (0x112, value.parse::<u16>().map_err(|_| unsupported())?.to_be_bytes().to_vec()),
                 (EXIF, "PixelXDimension") => (0xa002, value.parse::<u32>().map_err(|_| unsupported())?.to_be_bytes().to_vec()),
@@ -430,12 +519,13 @@ const KEPT_DATASETS: [u8; 35] = [
 /// datasets are taken one, or two in an order established ({2:103, 2:40},
 /// {2:62, 2:63}); a record of one dataset and no header, which ImageIO
 /// keeps beside a rewritten one, and other resources are refused. Also the
-/// Exif entries the record's date and time map to.
-fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
+/// Exif entries the record's date and time map to, the record's datasets
+/// and whether its digest is another record's.
+fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged, Vec<Dataset>, bool), String> {
     let unsupported = |what: &str| format!("a JPEG with {what} (which Xcode rewrites) is not supported by this actool");
     let mut i = 0;
     let mut record = None;
-    let mut digest = false;
+    let mut digest: Option<&[u8]> = None;
     while i < resources.len() {
         let r = resources.get(i..i + 12).ok_or_else(|| unsupported("Photoshop resources this actool can't read"))?;
         if &r[..4] != b"8BIM" || r[6..8] != [0, 0] {
@@ -444,8 +534,8 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
         let len = u32::from_be_bytes([r[8], r[9], r[10], r[11]]) as usize;
         let data = resources.get(i + 12..i + 12 + len).ok_or_else(|| unsupported("Photoshop resources this actool can't read"))?;
         match u16::from_be_bytes([r[4], r[5]]) {
-            0x404 if record.is_none() && !digest => record = Some(data),
-            0x425 if record.is_some() && !digest && len == 16 => digest = true,
+            0x404 if record.is_none() && digest.is_none() => record = Some(data),
+            0x425 if record.is_some() && digest.is_none() && len == 16 => digest = Some(data),
             _ => return Err(unsupported("Photoshop resources other than an IPTC record and its digest")),
         }
         i += 12 + len + len % 2;
@@ -478,6 +568,10 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
     if datasets.iter().any(|d| d.0 != (1, 90) && d.0 != (2, 0) && !d.1.is_ascii()) {
         return Err(unsupported("IPTC text other than ASCII"));
     }
+    // ImageIO ends a value at a NUL, and splits these.
+    if others.iter().any(|d| d.1.contains(&0) || [(2, 4), (2, 85), (2, 122)].contains(&d.0) && d.1.windows(2).any(|w| w == b"; ")) {
+        return Err(unsupported("IPTC text with a NUL, or a genre, job title or caption writer with a semicolon"));
+    }
     let mut new = b"\x1c\x01\x5a\x00\x03\x1b\x25\x47\x1c\x02\x00\x00\x02\x00\x02".to_vec();
     for id in &order {
         let value = others.iter().find(|d| d.0 == *id).unwrap().1;
@@ -488,7 +582,7 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
     let mut out = b"8BIM\x04\x04\0\0".to_vec();
     out.extend_from_slice(&(new.len() as u32).to_be_bytes());
     out.extend_from_slice(&new);
-    if digest {
+    if digest.is_some() {
         out.extend_from_slice(b"8BIM\x04\x25\0\0\0\0\0\x10");
         out.extend_from_slice(&crate::md5::digest(&new));
     }
@@ -516,7 +610,9 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged), String> {
         let (d, t) = (std::str::from_utf8(date).unwrap(), std::str::from_utf8(time).unwrap());
         needs.push((0x9004, format!("{}:{}:{} {}:{}:{}\0", &d[..4], &d[4..6], &d[6..8], &t[..2], &t[2..4], &t[4..6]).into_bytes()));
     }
-    Ok((out, needs))
+    let stale = digest.is_some_and(|d| d != crate::md5::digest(record));
+    let datasets = datasets.into_iter().map(|(id, v)| (id, v.to_vec())).collect();
+    Ok((out, needs, datasets, stale))
 }
 
 /// An IFD entry: tag, type, count and its value's bytes.
@@ -605,7 +701,10 @@ fn exif(tiff: &[u8]) -> Option<Exif> {
     if let Some(at) = exif_ifd {
         for (tag, typ, count, v) in read(at)? {
             match (tag, typ, count) {
-                (0x9000 | 0xa000 | 0x9101, 7, 4) | (0x9286, 7, _) => second.push((tag, 7, count, v)),
+                (0x9000 | 0xa000 | 0x9101, 7, 4) => second.push((tag, 7, count, v)),
+                // ImageIO drops a user comment without text or a character
+                // code, and turns a Unicode one into ASCII (nine probes).
+                (0x9286, 7, _) if v.is_ascii() && v.starts_with(b"ASCII\0\0\0") && v.get(8).is_some_and(|&c| c != 0) => second.push((tag, 7, count, v)),
                 (0xa001, 3, 1) => second.push((tag, 3, 1, short(&v).to_be_bytes().to_vec())),
                 (0x9003 | 0x9004, 2, _) => second.push(ascii(tag, &v, true)?),
                 (0xa002 | 0xa003, 3, 1) => second.push((tag, 4, 1, u32::from(short(&v)).to_be_bytes().to_vec())),
@@ -1631,28 +1730,12 @@ fn pack(scale: u32, (appearance, device, deployment): (u16, car::Device, u16), o
     if index > 0 {
         key.push((car::ATTR_DIMENSION1, index));
     }
-    if appearance != 0 || device != (0, 0) {
-        // An idiom's atlases take dimension1 0, 1, 2, ... in turn, as the
-        // universal ones do (an iPhone icon set's atlas after iPhone image
-        // sets' translucent one, a probe; three and four for an idiom,
-        // opaque, translucent and grey, in seven random catalogs and a
-        // corpus one). An appearance's second isn't established.
-        if index > 0 && appearance != 0 {
-            return Err(format!("more than one {scale}x atlas for an appearance is not supported by this actool"));
-        }
-        if appearance != 0 && device != (0, 0) {
-            return Err("an atlas for both an appearance and an idiom is not supported by this actool".into());
-        }
-    }
     if appearance != 0 {
         key.push((car::ATTR_APPEARANCE, appearance));
     }
     car::push_device(&mut key, device);
     // Symbols' atlases: keyed by their deployment attribute too (probes).
     if deployment != 0 {
-        if index > 0 {
-            return Err(format!("more than one {scale}x atlas of symbols is not supported by this actool"));
-        }
         key.push((car::ATTR_DEPLOYMENT, deployment));
     }
     for (i, (x, y)) in images.iter().zip(&positions) {
@@ -1713,16 +1796,6 @@ fn pack16(scale: u32, (appearance, device): (u16, car::Device), opaque: bool, in
     let mut key = vec![(car::ATTR_ELEMENT, car::ELEMENT_PACKED), (car::ATTR_PART, car::PART_PACKED), (car::ATTR_SCALE, scale as u16), (car::ATTR_GAMUT, 1)];
     if index > 0 {
         key.push((car::ATTR_DIMENSION1, index));
-    }
-    if appearance != 0 || device != (0, 0) {
-        // An idiom's second atlas takes dimension1 1 (an iPhone icon set's
-        // atlas after iPhone image sets' translucent one, a probe).
-        if index > 0 && (appearance != 0 || index > 1) {
-            return Err(format!("more than one {scale}x atlas for an appearance, or more than two for an idiom, is not supported by this actool"));
-        }
-        if appearance != 0 && device != (0, 0) {
-            return Err("an atlas for both an appearance and an idiom is not supported by this actool".into());
-        }
     }
     if appearance != 0 {
         key.push((car::ATTR_APPEARANCE, appearance));

@@ -611,7 +611,16 @@ and every icon set in the examples:
   it was traced, next-fit alone gave Xcode's atlases in 296 of 300 equal
   catalogs and 158 of 200 mixed ones, and a catalog where the next image
   fit the closed atlas was refused. An icon set's icons are packed next-fit
-  (two probes at 3x). A second
+  (two probes at 3x, 560 catalogs for macOS).
+- An appearance's images, an idiom's, those of both, and symbols' bitmaps fill
+  as many atlases as they need, each group's with a dimension1 of its own from
+  0 in the order above, 16-bit ones too. 440 random catalogs of up to 16 image
+  sets with dark, light and high-contrast images on five platforms filled up to
+  five atlases for an appearance. 160 of images for idioms filled up to four for
+  an idiom, 8-bit and 16-bit, and for an appearance and idiom together up to
+  four 8-bit and three 16-bit ones. 270 of up to 40 symbols beside image sets,
+  for iOS, macOS and watchOS, filled up to three, 21 of them also with a 16-bit
+  rendition (`dark-second-atlas`, `symbols-second-atlas`).
 - Within an atlas, Jake Gordon's growing binary-tree packer, with blocks of
   (w + 2, h + 2) placed 2 px in. Each side of the atlas is the root's, plus
   one, rounded up to even.
@@ -1267,10 +1276,9 @@ light or dark, high contrast, or both): its rendition's key has that
 appearance's value, and the catalog's appearance table its name. Each
 appearance has atlases of its own at each scale, with the same names, keyed
 by the appearance too. A link to one names its key by attribute but with the
-appearance last, after the scale. A second atlas for an appearance at one
-scale is refused (seven synthetic probes and four of real images, dark and high
-contrast at each scale; byte-identical or equivalent but for the appearance
-blocks' order).
+appearance last, after the scale (seven synthetic probes and four of real
+images, dark and high contrast at each scale; byte-identical or equivalent but
+for the appearance blocks' order; more atlases for one: *Packed images*).
 
 With both `--target-device iphone` and `ipad`, an image may be for the
 iPhone, iPad or CarPlay idiom: its key has idiom 1, 2 or 4 (none for
@@ -1284,9 +1292,8 @@ CarPlay ones at 1x, scales those devices don't have (a set of nothing else
 has no facet, a catalog of nothing else compiles to nothing): each
 compiled beside a universal 2x image gave the same output as without it,
 every other idiom and scale didn't, and seven visionOS test catalogs built
-for iOS were the same without their vision images. Other idioms, device
-idioms with other target devices, and atlases for both an appearance and
-an idiom are refused (13 probes).
+for iOS were the same without their vision images. Other idioms and device
+idioms with other target devices are refused (13 probes).
 
 Folders are scanned for image sets: a folder's assets are named as at the
 top, or with its name and a slash before theirs when its `Contents.json`
@@ -1460,12 +1467,35 @@ more than NULs (a copyright's second string).
 XMP is dropped, but ImageIO first maps some of its properties into Exif
 (about 20 probes): `xmp:CreateDate` becomes DateTimeDigitized (its time
 zone dropped), `tiff:Orientation` the orientation, `exif:PixelXDimension`
-the pixel width. These are dropped without effect: the creator tool, the
-modification and metadata dates, the document and instance ids and
-derivation, `dc:format`, Photoshop's colour mode, profile name,
-transmission reference, headline, city and credit, and `tiff:Software`.
-This actool takes XMP whose mapped properties the Exif already holds with
-the same value, and refuses other properties.
+the pixel width. These are dropped without effect: the metadata date, the
+document and instance ids and derivation, `dc:format`, and Photoshop's colour
+mode and profile name. This actool takes XMP whose mapped properties the Exif
+already holds with the same value, and refuses other properties.
+
+Others map only in some files. Ported tools up to 0.0.179 dropped or kept them
+without a warning; this actool refuses the files where Xcode does otherwise:
+
+- Exif's description, software, date and artist are kept only when its main IFD
+  has another entry than these and the copyright: the make, model, orientation, a
+  resolution or its unit alone is enough. (3,698 random JPEGs that hold some of
+  the four: dropped in the 350 without another entry, kept in all others.)
+- Beside such an entry, XMP's creator tool and `tiff:Software` become the
+  software, and its modification date the date, when the Exif has none.
+- Photoshop's city, transmission reference, headline and credit join an IPTC
+  record, unless the digest beside it is another record's. An empty record, or
+  a digest without one, is enough. A headline doesn't replace the record's.
+- Exif's own description, artist, copyright and dates join the record too,
+  whatever the digest.
+- A user comment is dropped when it has no text, or no `ASCII` character code,
+  and a `UNICODE` one is turned into ASCII (nine probes). One of only blanks is
+  kept.
+- Of two Exif or two Photoshop segments, Xcode merges some and keeps the last of
+  others, also when one of them is empty (113 pairs).
+- A fraction of a second in XMP's modification date becomes an Exif entry of its
+  own, also in a file without Exif, unless the Exif has another date (24 probes).
+- The record's creation time takes the time zone of XMP's, or loses its own.
+- The Exif's artist is split at `; ` into bylines, and the record's genre, job
+  title and caption writer are split as well. A text of the record ends at a NUL.
 
 ImageIO rewrites a Photoshop (APP13) IPTC record (about 15 probes, two of
 the corpus's JPEGs): its character set (1:90) becomes UTF-8 and its
@@ -3110,9 +3140,15 @@ Assets.car and an empty partial Info.plist for a catalog of nothing else
 
 ## Image stacks
 
-An iOS build leaves tvOS brand assets and visionOS solid image stacks out
-unless `--app-icon` names them: the Assets.car is the same as without them
-(two probes; a catalog of nothing else compiles to nothing).
+tvOS brand assets that `--app-icon` doesn't name are left out, for every
+platform: the Assets.car is the same as without them (a catalog of nothing
+else compiles to nothing). So are visionOS solid image stacks on the other
+platforms; visionOS compiles every one, named or not, and the partial
+Info.plist names only `--app-icon`'s. Whatever stands beside a stack (image and
+colour sets, more stacks, for visionOS an iOS icon set, which it ignores)
+compiles as without it: 528 random catalogs for tvOS and visionOS and 250 for
+all five platforms (`brand-stack-images`, `brand-stack-unnamed`,
+`solid-stacks-images`).
 
 Xcode checks every stack first, though, on every platform and whether or
 not `--app-icon` names it: a stack listing fewer than two layers is an

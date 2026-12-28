@@ -1,0 +1,24 @@
+{
+ "images": [
+  {
+   "idiom": "universal",
+   "scale": "2x",
+   "filename": "P4@2x.png"
+  },
+  {
+   "idiom": "universal",
+   "scale": "2x",
+   "filename": "P4-dark@2x.png",
+   "appearances": [
+    {
+     "appearance": "luminosity",
+     "value": "dark"
+    }
+   ]
+  }
+ ],
+ "info": {
+  "author": "xcode",
+  "version": 1
+ }
+}
