@@ -659,6 +659,16 @@ replacement, a replacement that was taken, three names alike, and a case
 pair), every one as Xcode's. A collision among names this actool doesn't
 pre-assign (an Icon Composer document's layer names) is still refused.
 
+A name whose identifier is 0, one in 65,536, is refused, whatever it names
+(`s21012` and `s32519`, found among 8,000 symbols; 192 catalogs of ours with
+one as an image, a colour or a data set, alone and among 1, 5 and 19 others,
+eight runs each, and two catalogs of 20 symbols, on 2026-12-28). Xcode leaves
+such an image's, colour's or data set's name out of `FACETKEYS`, alone in a
+catalog it writes it without an identifier, and it gives a symbol the
+identifier of another name plus one, not the same one's in every run.
+Other kinds weren't measured, and are refused the same way.
+`--config=relaxed` stores 0, with a warning.
+
 ## Sprite atlases
 
 A sprite atlas (`.spriteatlas`, SpriteKit's texture atlas in a catalog)
