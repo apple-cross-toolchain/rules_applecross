@@ -78,7 +78,7 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 /// into a bitmap of `pixels`, transparent where it paints nothing; and
 /// whether everything in it is of a kind measured the same as Xcode's.
 pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
-    render_in(kind, data, points, scale, pixels, None, &mut false)
+    render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default())
 }
 
 /// Whether an image has a path of rectangles that touches its lower edge and
@@ -195,7 +195,12 @@ fn hangs(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, 
 fn on_an_edge(fills: &[crate::pdf::Fill], drawn: &[u8], clip: Option<(f64, f64)>, (w, h): (u32, u32)) -> bool {
     use crate::cgraster::{Element, Point};
     const BIT: f64 = 1e-12;
-    [(BIT, 0.0), (-BIT, 0.0), (0.0, BIT), (0.0, -BIT)].iter().any(|(x, y)| {
+    // (And by less, which moves where the canvas cuts a steep edge and not where it
+    // cuts a flat one: where that is halfway between two 1/4096 of a pixel, the two
+    // are rounded apart. One of 600 random templates was a level off so.)
+    const LESS: f64 = 4e-15;
+    const WAYS: [(f64, f64); 8] = [(BIT, 0.0), (-BIT, 0.0), (0.0, BIT), (0.0, -BIT), (LESS, 0.0), (-LESS, 0.0), (0.0, LESS), (0.0, -LESS)];
+    WAYS.iter().any(|(x, y)| {
         // By how much a coordinate is moved, where the canvas ends at `end`.
         let moved = |v: f64, by: f64, end: Option<f64>| match end {
             Some(end) if v.abs() > 1e-9 && (v - end).abs() > 1e-9 => v,
@@ -218,17 +223,26 @@ fn on_an_edge(fills: &[crate::pdf::Fill], drawn: &[u8], clip: Option<(f64, f64)>
     })
 }
 
+/// What of a glyph's bitmap isn't certain.
+#[derive(Default)]
+pub struct GlyphDoubts {
+    /// A point on the canvas' edge that a last bit may put outside.
+    pub on_edge: bool,
+    /// A level along an edge that is nearly level (cgraster::level_edges_in_doubt).
+    pub level: bool,
+}
+
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to
 /// its size if `clipped`: where the bitmap is rounded up, the top row and right column
-/// show only the part of a pixel it covers. `on_edge` is set where a clipped
+/// show only the part of a pixel it covers. `doubts` are set where a clipped
 /// one's point on its edge may be drawn another way.
-pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), clipped: bool, on_edge: &mut bool) -> Result<(Rgba, bool), String> {
-    render_in(Kind::Svg, svg, points, scale, pixels, Some(clipped), on_edge)
+pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), clipped: bool, doubts: &mut GlyphDoubts) -> Result<(Rgba, bool), String> {
+    render_in(Kind::Svg, svg, points, scale, pixels, Some(clipped), doubts)
 }
 
-fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: Option<bool>, on_edge: &mut bool) -> Result<(Rgba, bool), String> {
+fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: Option<bool>, doubts: &mut GlyphDoubts) -> Result<(Rgba, bool), String> {
     let (glyph, clipped) = (glyph.is_some(), glyph != Some(false));
     let (width, height) = pixels;
     let premultiplied: Vec<u8> = match kind {
@@ -249,7 +263,8 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
                 // (A glyph with a cut in doubt isn't warned of, but refused, and so is
                 // one that isn't clipped with an edge in doubt.)
                 let edge = glyph && on_an_edge(&fills, &drawn, clip, pixels);
-                *on_edge |= edge && clipped;
+                doubts.on_edge |= edge && clipped;
+                doubts.level |= glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::level_edges_in_doubt);
                 let exact = exact && !(glyph && (any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt) || thin_curves(&fills, 1.0, pixels))) && (clipped || !edge);
                 return Ok((straight(drawn, width, height), known && exact));
             }

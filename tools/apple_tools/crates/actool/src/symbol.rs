@@ -171,7 +171,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             let regular = sized(glyph);
             renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, points[medium_index], measure, em, if regular { points } else { &[] }, intent) });
         }
-        let mut on_edge = false;
+        let mut unsure = crate::vector::GlyphDoubts::default();
         // (Regular-M's first, wherever it is in the template.)
         let mut order: Vec<&Glyph> = glyphs.iter().filter(|g| is_drawn(g)).collect();
         order.sort_by_key(|g| g.size);
@@ -184,7 +184,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 let pixels = |v: f64| (v * k).ceil() as u32;
                 let (w, h) = (pixels(glyph.width), pixels(glyph.height));
                 let layers = glyph.drawn.iter().map(|layer| {
-                    let drawn = crate::vector::render_glyph(layer.svg.as_bytes(), (glyph.width, glyph.height), k, (w, h), !glyph.master, &mut on_edge);
+                    let drawn = crate::vector::render_glyph(layer.svg.as_bytes(), (glyph.width, glyph.height), k, (w, h), !glyph.master, &mut unsure);
                     drawn.map_err(|e| format!("{}: {e}", path.display())).map(|(image, exact)| (layer.clears, image, exact))
                 });
                 let (mut image, mut exact) = (crate::image::Rgba { width: w as usize, height: h as usize, data: vec![0; (w * h * 4) as usize] }, true);
@@ -216,7 +216,8 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             (glyphs.iter().any(|g| g.tied && !g.derived), "the last digit of a size or position halfway between two numbers of six digits"),
             (glyphs.iter().any(|g| is_drawn(g) && g.rectangles), "a corner or edge pixel of a rectangle, by one step of 255"),
             (glyphs.iter().any(|g| is_drawn(g) && !g.master && g.curved_stroke), "a pixel of a stroke along a curve, by one step of 255"),
-            (on_edge, "a pixel beside a point on the edge of its box, by a step or two of 255"),
+            (unsure.on_edge, "a pixel beside a point on the edge of its box, by a step or two of 255"),
+            (unsure.level, "a pixel along a nearly level edge, by one step of 255"),
         ]
         .into_iter()
         .filter_map(|(doubt, what)| doubt.then_some(what))
