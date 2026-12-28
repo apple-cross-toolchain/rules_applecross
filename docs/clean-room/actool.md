@@ -2032,9 +2032,9 @@ through masks with boxes and matrices of all kinds, 3 are off, in 1 or 2 pixels.
   one it takes over (its colours go there and back); luminosity in RGB; a fill and
   stroke in one through a mask; a turned mask; a mask with a transfer function
   (CoreGraphics leaves parts of some blank, for a reason not found); in a mask, a group
-  through a clip that is also translucent, masked or in a mask by luminosity; a group
-  that doesn't meet what the clip leaves but shares pixels with it (CoreGraphics leaves
-  a trace there).
+  through a clip that is also translucent, masked or in a mask by luminosity; a group,
+  or a path or an image in one, that doesn't meet what the clip leaves but shares pixels
+  with it (CoreGraphics leaves a trace there).
 
 #### Colours of other profiles in PDFs
 
@@ -2097,9 +2097,10 @@ Xcode and compared once:
 | 1,500 | 1,133 | 4,143 | 1 | 0 |
 
 The last two are of the rules above. The three pages left differ in one or two pixels by a
-level. Two do so in plain `rg` colours as well, so it's not their colours: one by the edge
-of an even-odd path that crosses itself, one by a clip to a cut rectangle in a group. The
-third has such a clip in a group at those pixels too, but wasn't traced.
+level, and not by their colours. Two have a path in a group just beside the clip it goes
+through, on a pixel of the clip's, refused since ("Groups and soft masks in PDFs"): 3 more pages of
+the last two sets. The third does so in plain `rg` colours as well: the edge of an even-odd
+path that crosses itself, still open.
 
 #### Gradients in PDFs
 

@@ -2312,11 +2312,19 @@ impl Reader<'_> {
         // What's wholly beside its box and the clips in it isn't kept.
         for item in &mut items {
             if bounds(std::slice::from_ref(item)).is_none() {
-                // (An image is painted on the pixels it shares with its clip,
-                // though, in a way not known here.)
-                if let Item::Image(state, _) = &*item {
-                    let mut left = hull(&transformed(&UNIT_SQUARE, &state.ctm)).expect("a square has corners");
-                    for clip in &state.clips() {
+                // (An image or a path is painted on the pixels it shares with
+                // its clip, though, in a way not known here.)
+                let mut alone = item.clone();
+                let own = match &mut alone {
+                    Item::Image(state, _) => hull(&transformed(&UNIT_SQUARE, &state.ctm)),
+                    Item::Paint(state, ..) => {
+                        state.within = None;
+                        bounds(std::slice::from_ref(&alone))
+                    }
+                    _ => None,
+                };
+                if let Some(mut left) = own {
+                    for clip in &item.state().clips() {
                         left = common(left, sized(hull(&clip.path).unwrap_or([0.0; 4])));
                     }
                     self.beside |= shared(left);
@@ -3547,6 +3555,18 @@ mod tests {
             }
         }
         assert!(drawn(&(clip(part, "/M gs /F Do") + &clip(part, masked))));
+    }
+
+    /// A shape in a group beside the clip it goes through, on a pixel of the
+    /// clip's: CoreGraphics leaves a trace there, so it isn't drawn.
+    #[test]
+    fn a_shape_just_beside_its_clip_in_a_group() {
+        let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>";
+        let drawn = |content: &str| fills(&pdf_of("/F Do", "/XObject << /F 6 0 R >>", "", "", &[(group, content)])).is_some();
+        let shape = "8 21.5 m 8.75 17.5 l 9 10.75 l 3.75 9.75 l h f";
+        assert!(!drawn(&format!("5.5 21.75 6.25 8.5 re W n {shape}")));
+        assert!(drawn(&format!("5.5 22 6.25 8.5 re W n {shape}")));
+        assert!(drawn(&format!("5.5 21.25 6.25 8.5 re W n {shape}")));
     }
 
     /// Forms, groups and soft masks as CoreGraphics writes them, on macOS
