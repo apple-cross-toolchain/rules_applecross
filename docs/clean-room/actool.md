@@ -2482,9 +2482,18 @@ symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, sy
 - **By version.** Everything strict mode accepts here (kinds of guides and margins, version texts,
   groups, attributes, masters and glyphs beside them, unused style sheets) was compiled by Xcode in templates
   without a version and of each from 1.0 to 7.0, 355 compiles in all, on 2026-12-28: 5 that Xcode refuses, too, and 350 the
-  same bytes. A transform on the group of all glyphs or on what holds it moves them,
-  and a stroke there is theirs, too; of two elements with a glyph's `id` the first counts, wherever
-  it is. All three are refused. A fill, an opacity, a class or a `display` there does nothing (127 more).
+  same bytes. A transform on the group of all glyphs or on what holds it moves them, one in the group's
+  `style` too, and a stroke there makes their boxes larger; of two elements with a glyph's `id` the first counts, wherever
+  it is. These are refused, and so is any attribute there but those seen to do nothing (214 more, in versions 3.0 and
+  7.0, some in 2.0): `fill`, `opacity`, `class`, `display`, `clip-path` and the others `above` lists, and on
+  the root its size and view box.
+- **Strokes of guides.** A stroke that shows makes a margin guide's path or rectangle wider by half its width on each side,
+  and a `<line>`'s doesn't; of the level guides Xcode takes the upper edge, stroke and all, so that strokes
+  count where only some of them have one (555 compiles, without a version and in 1.0 to 3.0 and 7.0). Both are refused; fills, dashes, caps,
+  `display` and `visibility` of a guide do nothing.
+- **Classes elsewhere.** A class's rule is stored with every glyph when anything in the template has the
+  class: a guide, a note or the root as well as a glyph (13 kinds of place, without a version and in 1.0, 3.0 and 7.0; one in `<defs>` after the symbols isn't). A guide
+  whose class names a layer of colour sets the glyphs' flag for it. Such a template is refused.
 - **The version** is the number in the text whose `id` is `template-version`
   (`Template v.5.0`), as the SF Symbols app writes it, and 0 where no element has
   that `id`, whatever the text says. Design tools write it otherwise, and Xcode takes
