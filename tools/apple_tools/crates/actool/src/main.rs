@@ -355,6 +355,20 @@ fn stack_layers(scan: &Scan) -> Result<(), String> {
         if contents["layers"].as_array().map_or(0, Vec::len) < 2 {
             return Err(format!("{}: error: The {kind} “{name}” must have at least 2 layers.", dir.display()));
         }
+        let size = match dir.parent().filter(|_| kind == "image stack").map(|p| p.join("Contents.json")).filter(|p| p.is_file()) {
+            None if kind == "image stack" => continue,
+            None => (512, 512),
+            Some(brand) => {
+                // A stack its brand assets don't list has no size of theirs.
+                let assets = read_json(&brand)?["assets"].as_array().cloned().unwrap_or_default();
+                let own = assets.iter().find(|a| a["filename"].as_str().is_some_and(|f| dir.ends_with(f)));
+                let Some(size) = own.and_then(|a| a["size"].as_str()).and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) else {
+                    return Err(format!("{}: an image stack its brand assets don't list is not supported by this actool", dir.display()));
+                };
+                size
+            }
+        };
+        stack::check_last_layer(dir, size, kind != "image stack")?;
     }
     if let Some(dir) = scan.image_stacks.iter().find(|d| !d.parent().is_some_and(|p| p.extension().is_some_and(|e| e == "brandassets"))) {
         return Err(format!("{}: this kind of asset is not supported by this actool yet", dir.display()));
@@ -1228,11 +1242,12 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
 /// atlases would share the image sets' packed images' scale and device:
 /// there Xcode packs its icons with the image sets' images, its atlases
 /// indexed after theirs (three probes, iPhone image sets beside an iPhone
-/// icon set, and the watch's). The icon set's name, its slots, and those.
+/// icon set, the watch's, and 560 catalogs of macOS's). The icon set's name,
+/// its slots, and those.
 #[allow(clippy::type_complexity)]
 fn per_size_deferral(o: &Options, platform: &str, scan: &Scan, document: bool, phone: bool, pad: bool, images: &imageset::Compiled) -> Result<Option<(String, Vec<iconset::Slot>, Vec<iconset::Group>)>, String> {
     let Some(name) = o.app_icon.as_deref() else { return Ok(None) };
-    if document || !matches!(platform, "ios" | "watch") {
+    if document || !matches!(platform, "ios" | "watch" | "macosx") {
         return Ok(None);
     }
     let Some((_, dir)) = scan.icon_sets.iter().find(|(n, _)| n == name) else { return Ok(None) };
@@ -1245,10 +1260,10 @@ fn per_size_deferral(o: &Options, platform: &str, scan: &Scan, document: bool, p
     let mut defer: Vec<iconset::Group> = compiled
         .packable
         .iter()
-        // An icon that would be stored on its own, a watch size's or an iOS
-        // scale's only small one, is packed beside images as opaque and as
+        // An icon that would be stored on its own, a watch size's, a macOS
+        // or iOS scale's only small one, is packed beside images as opaque and as
         // grey as it is, and stays on its own beside others (12 iOS probes).
-        .filter(|(g, n)| if platform == "watch" { taken(g, *n == 1) } else { atlas(g) && taken(g, false) || *n == 1 && taken(g, true) })
+        .filter(|(g, n)| if matches!(platform, "watch" | "macosx") { taken(g, *n == 1) } else { atlas(g) && taken(g, false) || *n == 1 && taken(g, true) })
         .map(|(g, _)| *g)
         .collect();
     defer.sort();

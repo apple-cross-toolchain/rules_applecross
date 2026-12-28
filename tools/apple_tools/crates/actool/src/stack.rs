@@ -49,10 +49,6 @@ pub fn read(dir: &Path, layer_ext: &str, idiom: &str, scale: &str) -> Result<Sta
         let filename = image["filename"].as_str().unwrap().to_string();
         let path = set.join(&filename);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if bytes.get(25).is_some_and(|t| t & 3 == 0) {
-            // Xcode keeps grey layers grey (GA8), which this actool does not write.
-            return Err(format!("{}: grey layers are not supported by this actool", path.display()));
-        }
         image::check_color_management(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         image::check_depth(&bytes, false).map_err(|e| format!("{}: {e}", path.display()))?;
         let image = image::decode_png(&bytes)?;
@@ -62,6 +58,53 @@ pub fn read(dir: &Path, layer_ext: &str, idiom: &str, scale: &str) -> Result<Sta
         return Err(format!("{}: image stacks of fewer than two layers are not supported by this actool", dir.display()));
     }
     Ok(Stack { name, layers })
+}
+
+/// Xcode's errors for a stack whose last layer with an image doesn't fill it
+/// or isn't opaque, which fail rules_apple's build: `size` in points, on
+/// every platform and whether or not the stack compiles (250 probes on five
+/// platforms, and 528 of tvOS's and visionOS's). Of images at several scales it checks
+/// the lowest one's (13 probes).
+pub fn check_last_layer(dir: &Path, size: (usize, usize), solid: bool) -> Result<(), String> {
+    let layers = read_json(&dir.join("Contents.json"))?["layers"].as_array().cloned().unwrap_or_default();
+    let kind = if solid { "visionOS App Icon Layer" } else { "image stack layer" };
+    for l in layers.iter().rev() {
+        let file = l["filename"].as_str().unwrap_or("");
+        let set = dir.join(file).join("Content.imageset");
+        let contents = set.join("Contents.json");
+        if !contents.is_file() {
+            continue;
+        }
+        let images: Vec<serde_json::Value> = read_json(&contents)?["images"].as_array().map(|a| a.iter().filter(|i| !i["filename"].is_null()).cloned().collect()).unwrap_or_default();
+        if images.is_empty() {
+            // A file the layer doesn't name counts for some of Xcode's checks.
+            if std::fs::read_dir(&set).is_ok_and(|mut d| d.any(|e| e.is_ok_and(|e| e.file_name() != "Contents.json"))) {
+                return Err(format!("{}: a stack's layer with a file it doesn't name is not supported by this actool", set.display()));
+            }
+            continue;
+        }
+        let name = file.rsplit_once('.').map_or(file, |f| f.0);
+        let mut scaled = Vec::new();
+        for i in &images {
+            let scale = i["scale"].as_str().map_or(Some(1), |s| s.strip_suffix('x').and_then(|s| s.parse::<usize>().ok())).ok_or_else(|| format!("{}: scale {}", set.display(), i["scale"]))?;
+            scaled.push((scale, i["filename"].as_str().unwrap_or("")));
+        }
+        scaled.sort();
+        let (scale, file) = scaled[0];
+        let path = set.join(file);
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let image = image::decode_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        if (image.width, image.height) != (size.0 * scale, size.1 * scale) {
+            return Err(format!("{}: error: The last {kind} with content, “{name}”, must exactly fill the image stack.", dir.display()));
+        }
+        // It names the first pixel of the lowest alpha.
+        let (alpha, at) = image.data.chunks_exact(4).enumerate().map(|(i, p)| (p[3], i)).min().unwrap_or((255, 0));
+        if alpha != 255 {
+            return Err(format!("{}: error: The last {kind} with content, “{name}”, must be a fully opaque bitmap. The pixel at position ({}, {}) has an alpha value of {alpha}.", dir.display(), at % image.width, at / image.width));
+        }
+        return Ok(());
+    }
+    Ok(())
 }
 
 /// The layers composited back to front, centred on a `width` x `height`
@@ -99,14 +142,23 @@ fn layer_images(stack: &Stack, scale: u32, idiom: u16, renditions: &mut Vec<Rend
             return Err(format!("{}: layers small enough to pack into an atlas are not supported by this actool", l.filename));
         }
         let bgra = l.image.premultiplied_bgra();
-        // Xcode flags the back layer opaque by its pixels, the others by
-        // their PNG having no alpha.
+        // Xcode flags the back layer opaque by its pixels, and grey ones,
+        // the others by their PNG having no alpha.
         let back = i + 1 == stack.layers.len();
-        let opaque = if back { bgra.chunks_exact(4).all(|p| p[3] == 255) } else { !l.alpha_channel };
-        let payload = dmp2::encode(w, h, &bgra, opaque).map_err(|e| format!("{}: {e}", l.filename))?;
+        let gray = l.image.is_gray();
+        let opaque = if back || gray { bgra.chunks_exact(4).all(|p| p[3] == 255) } else { !l.alpha_channel };
+        // A grey one as an image set's: two channels, whatever its PNG has.
+        let payload = if gray {
+            let ga: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[0], p[3]]).collect();
+            dmp2::encode_gray(w, h, &ga, opaque)
+        } else {
+            dmp2::encode(w, h, &bgra, opaque)
+        }
+        .map_err(|e| format!("{}: {e}", l.filename))?;
+        let (pixels, opaque) = if gray { (car::Pixels::Gray, opaque) } else { (car::Pixels::Bgra, true) };
         renditions.push(Rendition {
             attrs: vec![(car::ATTR_SCALE, scale as u16), (car::ATTR_IDIOM, idiom), (car::ATTR_IDENTIFIER, name_identifier(&l.facet)), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_STACK)],
-            csi: car::dmp2_image_csi(&l.filename, w as u32, h as u32, scale, &payload),
+            csi: car::dmp2_pixels_csi(&l.filename, w as u32, h as u32, scale, 16, pixels, opaque, &payload, None),
         });
     }
     Ok(())

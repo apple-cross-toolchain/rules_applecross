@@ -1,0 +1,2 @@
+Cat.xcassets:./Brand.brandassets/Icon.imagestack: error: The last image stack layer with content, “Back”, must exactly fill the image stack. Its current frame is {{10, 0}, {380, 240}} while the image stack's size is {400, 240}.
+Cat.xcassets:./Brand.brandassets/Icon.imagestack: error: The last image stack layer with content, “Back”, must exactly fill the image stack. Its current frame is {{10, 0}, {380, 240}} while the image stack's size is {400, 240}.

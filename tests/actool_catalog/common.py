@@ -46,10 +46,14 @@ PLATFORMS = {
 
 def cases():
     """(case, its catalog, the --app-icon it names, platforms) of each case:
-    those its platforms.txt lists, macOS without one."""
+    those its platforms.txt lists, macOS without one. The icon is its app
+    icon set, or the brand assets or solid image stack its icon.txt names."""
     for case in sorted(os.listdir(os.path.join(HERE, "cases"))):
         catalog = os.path.join(HERE, "cases", case, "Cat.xcassets")
         icons = [f[:-len(".appiconset")] for f in os.listdir(catalog) if f.endswith(".appiconset")]
+        named = os.path.join(HERE, "cases", case, "icon.txt")
+        if os.path.exists(named):
+            icons = [open(named).read().strip()]
         listed = os.path.join(HERE, "cases", case, "platforms.txt")
         platforms = open(listed).read().split() if os.path.exists(listed) else ["mac"]
         yield case, catalog, icons[0] if icons else None, platforms

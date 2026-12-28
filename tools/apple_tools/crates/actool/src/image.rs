@@ -673,13 +673,16 @@ fn icns_rle(plane: &[u8], out: &mut Vec<u8>) {
 }
 
 /// An icon family's `ARGB` image: straight A, R, G and B planes, each run-
-/// length coded.
+/// length coded, cut off at the size of the pixels themselves: an image
+/// without runs loses the end of its blue (22 of 97 random icons, and 48 made
+/// around the limit).
 pub fn icns_argb(img: &Rgba) -> Vec<u8> {
     let mut out = b"ARGB".to_vec();
     for c in [3, 0, 1, 2] {
         let plane: Vec<u8> = img.data.chunks_exact(4).map(|p| p[c]).collect();
         icns_rle(&plane, &mut out);
     }
+    out.truncate(4 + img.data.len());
     out
 }
 
