@@ -96,7 +96,7 @@ pub fn compile_all(
         images.push(SetImage { scale: icon.scale, appearance: 0, device: icon.device, direction: 0, identifier: icon.identifier, flags: 0, filename: icon.filename, image: icon.image, extended: None, slicing: None, whole: None, deployment: 0, attrs: Some(icon.attrs), unlinked: false });
     }
     // Per scale, appearance, idiom and subtype (each with atlases of its own, keyed
-    // by them),
+    // by them, an appearance's and an idiom's as many as the others'),
     // translucent colour, translucent grey, opaque colour and
     // opaque grey images (an atlas named for its opacity and greyness), then
     // the 16-bit renditions of colour images from wide-gamut profiles in
@@ -148,12 +148,13 @@ pub fn compile_all(
                 // how many empty nodes it has, and if more images than that
                 // remain packs them too: when that doesn't grow the atlas it
                 // takes them and one more, else just one more (next-fit).
-                // An icon set's icons are packed next-fit (two probes at 3x).
+                // An icon set's icons are packed next-fit (two probes at 3x,
+                // and 560 macOS catalogs), symbols as images are (190 catalogs).
                 let mut at = 0;
                 while at < packable.len() {
                     let rest = &packable[at..];
                     let blocks: Vec<(u32, u32)> = rest.iter().map(|i| (i.image.width as u32, i.image.height as u32)).collect();
-                    let icons = rest.iter().any(|j| j.attrs.is_some());
+                    let icons = rest.iter().any(|j| j.attrs.is_some() && j.deployment == 0);
                     let take = if icons { next_fit_take(&blocks, cap) } else { xcode_atlas_take(&blocks, cap) };
                     planned.push((gamut, opaque, gray, rest[..take].to_vec()));
                     at += take;
@@ -1631,28 +1632,12 @@ fn pack(scale: u32, (appearance, device, deployment): (u16, car::Device, u16), o
     if index > 0 {
         key.push((car::ATTR_DIMENSION1, index));
     }
-    if appearance != 0 || device != (0, 0) {
-        // An idiom's atlases take dimension1 0, 1, 2, ... in turn, as the
-        // universal ones do (an iPhone icon set's atlas after iPhone image
-        // sets' translucent one, a probe; three and four for an idiom,
-        // opaque, translucent and grey, in seven random catalogs and a
-        // corpus one). An appearance's second isn't established.
-        if index > 0 && appearance != 0 {
-            return Err(format!("more than one {scale}x atlas for an appearance is not supported by this actool"));
-        }
-        if appearance != 0 && device != (0, 0) {
-            return Err("an atlas for both an appearance and an idiom is not supported by this actool".into());
-        }
-    }
     if appearance != 0 {
         key.push((car::ATTR_APPEARANCE, appearance));
     }
     car::push_device(&mut key, device);
     // Symbols' atlases: keyed by their deployment attribute too (probes).
     if deployment != 0 {
-        if index > 0 {
-            return Err(format!("more than one {scale}x atlas of symbols is not supported by this actool"));
-        }
         key.push((car::ATTR_DEPLOYMENT, deployment));
     }
     for (i, (x, y)) in images.iter().zip(&positions) {
@@ -1713,16 +1698,6 @@ fn pack16(scale: u32, (appearance, device): (u16, car::Device), opaque: bool, in
     let mut key = vec![(car::ATTR_ELEMENT, car::ELEMENT_PACKED), (car::ATTR_PART, car::PART_PACKED), (car::ATTR_SCALE, scale as u16), (car::ATTR_GAMUT, 1)];
     if index > 0 {
         key.push((car::ATTR_DIMENSION1, index));
-    }
-    if appearance != 0 || device != (0, 0) {
-        // An idiom's second atlas takes dimension1 1 (an iPhone icon set's
-        // atlas after iPhone image sets' translucent one, a probe).
-        if index > 0 && (appearance != 0 || index > 1) {
-            return Err(format!("more than one {scale}x atlas for an appearance, or more than two for an idiom, is not supported by this actool"));
-        }
-        if appearance != 0 && device != (0, 0) {
-            return Err("an atlas for both an appearance and an idiom is not supported by this actool".into());
-        }
     }
     if appearance != 0 {
         key.push((car::ATTR_APPEARANCE, appearance));

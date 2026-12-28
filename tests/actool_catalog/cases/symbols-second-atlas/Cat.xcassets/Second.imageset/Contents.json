@@ -1,0 +1,18 @@
+{
+ "images": [
+  {
+   "idiom": "universal",
+   "scale": "1x",
+   "filename": "Second@1x.png"
+  },
+  {
+   "idiom": "universal",
+   "scale": "2x",
+   "filename": "Second@2x.png"
+  }
+ ],
+ "info": {
+  "author": "xcode",
+  "version": 1
+ }
+}

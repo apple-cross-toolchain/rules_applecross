@@ -692,11 +692,12 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
             return Err(format!("{kind} sets named alike (\"{name}\") are not supported by this actool"));
         }
     }
-    // An iOS build leaves out tvOS brand assets and visionOS solid image
-    // stacks that --app-icon doesn't name (two probes).
-    if platform == "ios" {
-        let named = |list: &mut Vec<(String, PathBuf)>| list.retain(|(n, _)| o.app_icon.as_deref() == Some(n.as_str()));
-        named(&mut scan.brand_assets);
+    // tvOS brand assets that --app-icon doesn't name are left out, and
+    // visionOS solid image stacks but for visionOS, which compiles them all
+    // (two probes for iOS, 250 for the five platforms).
+    let named = |list: &mut Vec<(String, PathBuf)>| list.retain(|(n, _)| o.app_icon.as_deref() == Some(n.as_str()));
+    named(&mut scan.brand_assets);
+    if platform != "vision" {
         named(&mut scan.solid_stacks);
     }
     let document = o.inputs.iter().find(|p| is_document(p) && o.app_icon.as_deref().is_some_and(|n| p.file_stem().is_some_and(|s| s.to_string_lossy() == n)));
@@ -780,17 +781,14 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     if !images.is_empty() && !["ios", "macosx", "watch", "atv", "vision"].contains(&platform) {
         return Err("image, colour and data sets are supported by this actool for iOS only".into());
     }
-    if !images.is_empty() && (!scan.brand_assets.is_empty() || !scan.solid_stacks.is_empty()) {
-        return Err("image sets alongside image stacks are not supported by this actool".into());
-    }
-    if let Some(outputs) = stack_icon(o, &out_dir, platform, &scan, &mut outputs)? {
-        return Ok(outputs);
+    if let Some(name) = stacks(o, platform, &scan, &mut images)? {
+        return finish(o, &out_dir, platform, Some(&name), false, Vec::new(), images, Kind::Stack, outputs);
     }
     // Building for iOS or watchOS without --include-all-app-icons (refused),
     // Xcode ignores the icon sets --app-icon doesn't name, as if they weren't
     // there, and all of them without it (three probes, and two for watchOS).
     for (name, dir) in &scan.icon_sets {
-        if !matches!(platform, "ios" | "watch") && o.app_icon.as_deref() != Some(name.as_str()) && !icon_images(dir)?.is_empty() {
+        if !matches!(platform, "ios" | "watch") && !(platform == "vision" && !scan.solid_stacks.is_empty()) && o.app_icon.as_deref() != Some(name.as_str()) && !icon_images(dir)?.is_empty() {
             return Err(format!("{}: app icon sets other than --app-icon's are not supported by this actool yet", dir.display()));
         }
     }
@@ -941,20 +939,21 @@ fn single_icon_renditions(icon_name: &str, filename: &str, src: &image::Rgba, va
     renditions
 }
 
-/// A tvOS or visionOS app icon from an image stack, when --app-icon names
-/// one; None otherwise. Other stacks are refused.
-fn stack_icon(o: &Options, out_dir: &Path, platform: &str, scan: &Scan, outputs: &mut Vec<PathBuf>) -> Result<Option<Vec<PathBuf>>, String> {
-    let wanted = |list: &[(String, PathBuf)]| list.iter().find(|(n, _)| o.app_icon.as_deref() == Some(n.as_str())).map(|(_, d)| d.clone());
-    for (_, dir) in scan.brand_assets.iter().chain(&scan.solid_stacks) {
-        if o.app_icon.as_deref() != dir.file_stem().and_then(|s| s.to_str()) {
-            return Err(format!("{}: image stacks other than --app-icon's are not supported by this actool", dir.display()));
-        }
-    }
+/// tvOS's and visionOS's image stacks, their facets and renditions put
+/// before `images`' own, and the name of --app-icon's. Xcode compiles
+/// brand assets only as --app-icon's, and every solid image stack whether
+/// or not it is; what stands beside a stack compiles as without it (528
+/// probes). Those for another platform are refused.
+fn stacks(o: &Options, platform: &str, scan: &Scan, images: &mut imageset::Compiled) -> Result<Option<String>, String> {
     let devices = |d: &str| o.target_devices.len() == 1 && o.target_devices[0] == d;
-    let (stack, renditions, tv) = if let Some(dir) = wanted(&scan.brand_assets) {
+    let named = |name: &str| o.app_icon.as_deref() == Some(name);
+    let mut compiled = Vec::new();
+    if let Some((_, dir)) = scan.brand_assets.first() {
         if platform != "atv" || !devices("tv") {
             return Err(format!("{}: brand assets are supported by this actool for tvOS, --target-device tv", dir.display()));
         }
+    }
+    for (_, dir) in scan.brand_assets.iter().filter(|(n, _)| named(n)) {
         let contents = read_json(&dir.join("Contents.json"))?;
         let assets = contents["assets"].as_array().cloned().unwrap_or_default();
         let [asset] = &assets[..] else {
@@ -968,54 +967,42 @@ fn stack_icon(o: &Options, out_dir: &Path, platform: &str, scan: &Scan, outputs:
         let (w, h) = size.split_once('x').and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?))).ok_or_else(|| format!("{}: size {size:?}", dir.display()))?;
         let stack = stack::read(&dir.join(file), "imagestacklayer", "tv", "1x")?;
         let renditions = stack::tv(&stack, w, h)?;
-        (stack, renditions, true)
-    } else if let Some(dir) = wanted(&scan.solid_stacks) {
+        compiled.push((stack, renditions));
+    }
+    for (_, dir) in &scan.solid_stacks {
         if platform != "vision" || !devices("vision") {
             return Err(format!("{}: solid image stacks are supported by this actool for visionOS, --target-device vision", dir.display()));
         }
-        let stack = stack::read(&dir, "solidimagestacklayer", "reality", "2x")?;
+        let stack = stack::read(dir, "solidimagestacklayer", "reality", "2x")?;
         let renditions = stack::vision(&stack)?;
-        (stack, renditions, false)
-    } else {
+        compiled.push((stack, renditions));
+    }
+    if compiled.is_empty() {
         return Ok(None);
-    };
-    if !scan.icon_sets.is_empty() {
+    }
+    if platform == "atv" && !scan.icon_sets.is_empty() {
         return Err("app icon sets alongside an image stack app icon are not supported by this actool".into());
     }
-    let id = name_identifier(&stack.name);
-    let mut facets = vec![car::Facet { name: stack.name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_STACK), (car::ATTR_IDENTIFIER, id)] }];
-    for l in &stack.layers {
-        let lid = name_identifier(&l.facet);
-        let attrs = if tv {
-            vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_STACK), (car::ATTR_IDENTIFIER, lid)]
-        } else {
-            vec![(car::ATTR_ELEMENT, car::ELEMENT_TEXTURE), (car::ATTR_PART, car::PART_STACK), (car::ATTR_IDENTIFIER, lid), (car::ATTR_IDIOM, car::IDIOM_VISION)]
-        };
-        facets.push(car::Facet { name: l.facet.clone(), attrs });
+    // Brand assets' icon goes by its image stack's name.
+    let icon = compiled.iter().map(|(s, _)| s.name.clone()).find(|n| platform == "atv" || named(n));
+    let (mut facets, mut renditions) = (Vec::new(), Vec::new());
+    for (stack, own) in compiled {
+        facets.push(car::Facet { name: stack.name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_STACK), (car::ATTR_IDENTIFIER, name_identifier(&stack.name))] });
+        for l in &stack.layers {
+            let lid = name_identifier(&l.facet);
+            let attrs = if platform == "atv" {
+                vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_STACK), (car::ATTR_IDENTIFIER, lid)]
+            } else {
+                vec![(car::ATTR_ELEMENT, car::ELEMENT_TEXTURE), (car::ATTR_PART, car::PART_STACK), (car::ATTR_IDENTIFIER, lid), (car::ATTR_IDIOM, car::IDIOM_VISION)]
+            };
+            facets.push(car::Facet { name: l.facet.clone(), attrs });
+        }
+        renditions.extend(own);
     }
-    let mut key_format = vec![car::ATTR_APPEARANCE, car::ATTR_LOCALIZATION, car::ATTR_SCALE, car::ATTR_IDIOM, car::ATTR_SUBTYPE];
-    if !tv {
-        key_format.push(car::ATTR_DIMENSION1);
-    }
-    key_format.extend([car::ATTR_IDENTIFIER, car::ATTR_ELEMENT, car::ATTR_PART]);
-    let catalog = car::Catalog {
-        key_format,
-        facets,
-        appearances: vec![("UIAppearanceAny".into(), 0)],
-        schema_version: if tv { 2 } else { 1 },
-        key_semantics: if tv { 2 } else { 4 },
-        renditions,
-        xcode: xcode_identity()?,
-        deployment_target: o.minimum_deployment_target.clone(),
-        platform: platform.into(),
-    };
-    let car_path = out_dir.join("Assets.car");
-    std::fs::write(&car_path, catalog.to_bytes()?).map_err(|e| e.to_string())?;
-    let mut outputs = std::mem::take(outputs);
-    outputs.push(car_path);
-    let entries = vec![("CFBundleIcons", Value::dict([("CFBundlePrimaryIcon", Value::string(stack.name.clone()))]))];
-    write_partial_info_plist(o, entries, &mut outputs)?;
-    Ok(Some(outputs))
+    facets.append(&mut images.facets);
+    renditions.append(&mut images.renditions);
+    (images.facets, images.renditions) = (facets, renditions);
+    Ok(icon)
 }
 
 /// macOS's appearances by number, as image and colour sets
@@ -1067,6 +1054,8 @@ enum Kind {
     Mac,
     /// An Icon Composer document's: a macOS catalog with an appearance table.
     MacLayered,
+    /// tvOS's or visionOS's layered one, its facets among the images'.
+    Stack,
 }
 
 /// Writes Assets.car and the partial Info.plist of an app icon.
@@ -1089,9 +1078,6 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
     // of iOS's and macOS's); beside an atlas's dimension1 or a gamut their
     // order isn't established.
     let has_symbols = renditions.iter().any(|r| r.attrs.iter().any(|a| a.0 == car::ATTR_DEPLOYMENT));
-    if has_symbols && (has_dimension1 || has_gamut) {
-        return Err("symbols beside a second atlas or a 16-bit rendition are not supported by this actool".into());
-    }
     // iOS textures' GPU families follow dimension2 (probes); beside an
     // atlas's dimension1, a gamut or symbols their order isn't established.
     let has_graphics = renditions.iter().any(|r| r.attrs.iter().any(|a| a.0 == car::ATTR_GRAPHICS_CLASS));
@@ -1147,6 +1133,7 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
     let catalog = car::Catalog {
         key_format,
         facets: icon_name
+            .filter(|_| !matches!(kind, Kind::Stack))
             .map(|n| car::Facet { name: n.to_string(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_ICON_IMAGE), (car::ATTR_IDENTIFIER, name_identifier(n))] })
             .into_iter()
             .chain(images.facets)
@@ -1228,6 +1215,7 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
         }
         // A watch app's icons are all in the catalog.
         Kind::Watch => vec![("CFBundleIcons", Value::dict([("CFBundlePrimaryIcon", Value::dict([("CFBundleIconName", Value::string(icon_name))]))]))],
+        Kind::Stack => vec![("CFBundleIcons", Value::dict([("CFBundlePrimaryIcon", Value::string(icon_name))]))],
         Kind::Mac | Kind::MacLayered => vec![("CFBundleIconFile", Value::string(icon_name)), ("CFBundleIconName", Value::string(icon_name))],
     };
     write_partial_info_plist(o, entries, &mut outputs)?;
