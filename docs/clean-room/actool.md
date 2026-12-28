@@ -2471,7 +2471,9 @@ symbol-classes, symbol-layers, symbol-layers-cleared, symbol-layers-opacity, sym
   keyframes, an opacity, and a fill and a stroke that are black or none, and refuses the rest, and a path with a fill, a
   stroke and an opacity below 1 (some levels off). The bitmap has a stroke at the width that is
   written, so scaled twice. A glyph's box is that of its paths with half the width of their strokes more on each side,
-  unless the opacity is 0. One of the group of all glyphs, or above that, makes it larger in the same way and isn't drawn.
+  unless the opacity is 0. One of the group of all glyphs, or above that, makes it larger in the same way and isn't drawn;
+  a class's rule there does too, but not the root's nor one of a sheet after the glyphs, and with an opacity of 0, there or of
+  the path, it does nothing. Both are refused.
 - **Classes and style sheets.** A path's classes are written back, those that start with `SFSymbolsPreview` left
   out. A class's rule gives the path its fill, stroke, opacity and width, as attributes; of several classes the
   last one named counts, and the path's own attributes before them. A sheet after the glyphs
@@ -2491,7 +2493,8 @@ symbol-classes, symbol-layers, symbol-layers-cleared, symbol-layers-opacity, sym
   there are none at all. A layer has the opacity its class's rule gives it, in a sheet after the glyphs too. With
   `-sfsymbols-clear-behind:true` it first takes away what's behind it, by its whole coverage: each level is d(255 - c)/255, rounded, plus
   c times the opacity in 255ths. Found from 30 and then 128 templates of ours whose layers cross; other
-  classes' opacities, and versions 1 to 3, don't do any of it.
+  classes' opacities, and versions 1 to 3, don't do any of it. `1`, `yes`, `TRUE` and `True` clear as `true` does, `0`,
+  `no` and `on` don't; those, and opacities other than plain numbers from 0 to 1, are refused, in a late sheet too.
 - **Edges in doubt.** A glyph can have a corner on its canvas' edge within the last bit of a
   tie between two 1/4096 of a pixel, where Xcode's sum may round the other way (a random template with masters,
   2026-12-28: a level of 224 at 3x and 20 points, 225 here). It is refused, or compiles with the warning that it may
@@ -2508,7 +2511,8 @@ symbol-classes, symbol-layers, symbol-layers-cleared, symbol-layers-opacity, sym
 - **Strokes of guides.** A stroke that shows makes a margin guide's path or rectangle wider by half its width on each side,
   and a `<line>`'s doesn't; of the level guides Xcode takes the upper edge, stroke and all, so that strokes
   count where only some of them have one (555 compiles, without a version and in 1.0 to 3.0 and 7.0). Fills, dashes, caps,
-  `display` and `visibility` of a guide do nothing, nor does a stroke whose opacity is 0.
+  `display` and `visibility` of a guide do nothing, nor does a stroke whose opacity is 0. Of a guide's stroke, width and
+  opacity a `style` counts before an attribute, and that before a class's rule (192 compiles).
 - **The version** is the number in the text whose `id` is `template-version`
   (`Template v.5.0`), as the SF Symbols app writes it, and 0 where no element has
   that `id`, whatever the text says. Design tools write it otherwise, and Xcode takes
