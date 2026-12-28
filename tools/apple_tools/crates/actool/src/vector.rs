@@ -144,18 +144,19 @@ pub fn level_edges_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: 
 
 /// Whether it has a thin stroke along a curve with a level that hangs on a last
 /// bit (cgthin::curves_in_doubt).
-pub fn thin_curves_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, (w, h): (u32, u32)) -> bool {
-    fn any(fills: &[crate::pdf::Fill], scale: f64, w: usize, h: usize) -> bool {
-        fills.iter().any(|f| match (&f.layer, &f.stroke) {
-            (Some(l), _) => any(&l.fills, scale, w, h) || l.mask.as_ref().is_some_and(|m| any(&m.fills, scale, w, h)),
-            (_, Some(s)) => thin(f, scale).is_some_and(|width| crate::cgthin::curves_in_doubt(&scaled(s.thin.as_ref().unwrap_or(&f.path), scale), width, s.style.cap, w, h)),
-            _ => false,
-        })
-    }
+pub fn thin_curves_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> bool {
     match kind {
-        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any(&f, 1.0, w as usize, h as usize)),
-        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any(&f, scale, w as usize, h as usize)),
+        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| thin_curves(&f, 1.0, pixels)),
+        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| thin_curves(&f, scale, pixels)),
     }
+}
+
+fn thin_curves(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32)) -> bool {
+    fills.iter().any(|f| match (&f.layer, &f.stroke) {
+        (Some(l), _) => thin_curves(&l.fills, scale, (w, h)) || l.mask.as_ref().is_some_and(|m| thin_curves(&m.fills, scale, (w, h))),
+        (_, Some(s)) => thin(f, scale).is_some_and(|width| crate::cgthin::curves_in_doubt(&scaled(s.thin.as_ref().unwrap_or(&f.path), scale), width, s.style.cap, w as usize, h as usize)),
+        _ => false,
+    })
 }
 
 /// What tells of a shape, its canvas and rule, whether a pixel hangs on
@@ -249,7 +250,7 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
                 // one that isn't clipped with an edge in doubt.)
                 let edge = glyph && on_an_edge(&fills, &drawn, clip, pixels);
                 *on_edge |= edge && clipped;
-                let exact = exact && !(glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt)) && (clipped || !edge);
+                let exact = exact && !(glyph && (any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt) || thin_curves(&fills, 1.0, pixels))) && (clipped || !edge);
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
@@ -651,7 +652,17 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             _ if hair.is_some() => {
                 let (s, width_of) = (f.stroke.as_ref().unwrap(), hair.unwrap());
                 let (rows, known) = crate::cgthin::coverage(&scaled(s.thin.as_ref().unwrap_or(&f.path), scale), width_of, s.turned, s.style.cap, width, height);
-                (rows, known && clip.is_none())
+                match clip {
+                    // (An upright line, or a level one, by itself is drawn some
+                    // other way in the pixels the clip ends inside.)
+                    Some(clip) => {
+                        let (last, ends) = ((width - 1, height - 1), (clip.0.fract() != 0.0, clip.1.fract() != 0.0));
+                        let there = ends.0 && rows.iter().any(|row| row[last.0] != 0) || ends.1 && rows[last.1].iter().any(|a| *a != 0);
+                        let alone = matches!(f.path[..], [Element::Move(a), Element::Line(b)] if a.x == b.x || a.y == b.y);
+                        (crate::cgraster::levels_in(rows, clip), known && own && !(alone && there))
+                    }
+                    None => (rows, known),
+                }
             }
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
