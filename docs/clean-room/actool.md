@@ -447,7 +447,15 @@ with images of its kind it is packed, even with a single one, and beside
 images of other kinds only it stays on its own. Of images and icons of
 equal area the icons are packed last, whatever their identifiers, on
 watchOS too (`icon-image-ties`, `watch-icon-image-ties`); ported tools 0.0.27
-to 0.0.176 took them by identifier, without a warning. Universal image sets are indexed apart (seven probes).
+to 0.0.176 took them by identifier, without a warning. macOS's icons pack by
+the same rules, alone or beside images (`mac-icon-*`): 560 random catalogs of
+an icon set, whole or in part, opaque, translucent, grey or mixed, beside none
+to nine image sets, with Xcode's atlases in all of them (their members, their
+order and where one ends), and the bytes the same wherever this actool
+compiles them. The others lack one of the four images `NAME.icns` is made of, which
+Xcode then makes from another by a rule not established; they are refused.
+Ported tools up to 0.0.179 stored a macOS icon's opaque images as translucent
+ones (chunks' version 1, atlases named `S.0.0`), without a warning. Universal image sets are indexed apart (seven probes).
 
 That was measured on 2026-12-27 with Xcode 27.2's actool in the Juicebox
 container (macOS 27.0.1): 209 own catalogs of one or two
@@ -510,18 +518,21 @@ translucent atlas of 11,648 bytes in one stream, from an Xcode not recorded;
 27.2 writes six like it in two.
 That is the corpus's two grey icon sets, Lynx's (RGB files) and QReader's
 (greyscale PNGs and a colour-mapped one), byte-identical. Sets mixing grey
-and colour icons and grey ones for macOS are refused. A watch app's partial Info.plist names the icon only. A
+and colour icons are refused. A watch app's partial Info.plist names the icon only. A
 macOS catalog has no appearance table, key semantics 1, the key format
 (appearance, localization, element, part, size, identifier, dimension2,
 layer, scale) and no idiom or subtype; `NAME.icns` holds the 16pt and
 128pt images (`ic13`, `ic11`, `ic04`, `ic07`, in that order): PNGs as
 ImageIO writes them (as for simulators, but EXIF without ColorSpace, and
 libpng's smaller window for data of 16 KiB or less) and, for `ic04`, ARGB
-planes run-length coded greedily (runs of 3 to 130), each from the image
+planes run-length coded greedily (runs of 3 to 130) and cut off at 1,024
+bytes, the pixels' own size, whatever they still had to say (an image with
+hardly a run loses the end of its blue plane: 22 of 97 random icon sets, and
+48 made to land on either side), each from the image
 premultiplied and back, rounding to nearest both ways (a fully transparent
 pixel's colour is lost: Flutter's macOS icons, every pixel of all four).
 
-An iOS icon's `MLEC` version says whether it is opaque: 2 (one stream) or
+An icon's `MLEC` version says whether it is opaque, on macOS too: 2 (one stream) or
 3 (chunks) when it is, 0 or 1 when it isn't, per standalone image and per
 atlas, whose name's middle number is 1 when opaque and 0 when not
 (Google Maps' and Firebase's example icon sets, and probes at 20 to 167
@@ -560,7 +571,7 @@ refused). An image the set has but no slot uses (only a file name, perhaps
 ## Packed images
 
 Small images are packed into atlases
-(`ZZZZPackedAsset-<scale>.<1, or 0 for macOS>.0-gamut0`, element 9, part
+(`ZZZZPackedAsset-<scale>.<1 if opaque>.<1 if grey>-gamut0`, element 9, part
 181, layout 1004); each image is then a rendition of layout 1003 with a
 `KLNI` TLV (0x3f2): its x, y, width and height in the atlas, then `0c00`, a
 32-bit length, and the atlas's key as (attribute, value) pairs of 16 bits in
@@ -3111,10 +3122,21 @@ rules_apple's build. That covers a stack at a catalog's top level and one in
 brand assets that their Contents.json doesn't list. It counts the layers
 listed: two without images are no error. This actool reports the same
 error (16 probes on iOS, tvOS and visionOS; tests/actool_catalog's
-brand-stack-one-layer and solid-stack-one-layer). Xcode also reports an
-error when the last layer with content doesn't fill the stack exactly,
-which this actool doesn't yet. A stack at the top level with two layers or
-more is refused.
+brand-stack-one-layer and solid-stack-one-layer). A stack at the top level
+with two layers or more is refused.
+
+Two more errors are of a stack's last layer with an image, again on every
+platform and for stacks that don't compile: its image must fill the stack
+exactly ("The last image stack layer with content, “Back”, must exactly fill
+the image stack. …") and be opaque ("… must be a fully opaque bitmap. The
+pixel at position (258, 0) has an alpha value of 51.", the first pixel of the
+lowest alpha). For visionOS's it says "visionOS App Icon Layer" and its size is
+512 pt square. Of a layer's images at several scales only the lowest scale's is
+checked (13 probes), and one without a scale is 1x. Of 250 random catalogs on
+five platforms and 528 for tvOS and visionOS this actool refuses every one that
+Xcode reports (`brand-stack-clear-back`, `brand-stack-small-back`).
+A layer that names no image but holds a file is refused: Xcode counts the file
+in some of its checks.
 
 tvOS brand assets' primary app icon (an `.imagestack` of
 `.imagestacklayer`s, one 1x tv image each, on a 400x240 stack) and
@@ -3142,7 +3164,11 @@ Renditions:
   zero bytes; and 12.
   `0x3ed` is the UTI `public.layeredimage` (its length with the NUL, a
   zero word, the string);
-- each layer's image (layout 12, flags 16, `dmp2`, named after its file);
+- each layer's image (layout 12, flags 16, `dmp2`, named after its file). One
+  whose pixels are all grey, whatever its PNG's colour type, is stored in grey
+  as an image set's is, and is opaque when its pixels are; ported tools up to
+  0.0.179 stored one from a colour PNG in colour, without a warning
+  (`brand-stack-grey-layer`, `solid-stack-grey-layers`);
 - the flattened composite (part 208, layout 0,
   `ZZZZFlattenedImage-{scale}.1.0-gamut0`, LZFSE chunks, `MLEC` version
   3): the layers composited back to front, source over in premultiplied
@@ -3198,6 +3224,5 @@ so tvOS icons compile strictly; `--config=relax_actool_tvos_radiosity` is
 accepted for compatibility and changes nothing. Xcode 27.0 on an M4 Max
 and 27.1 on an M6 write the same radiosity image, and the same bytes on
 every run: it is all CPU arithmetic.
-Grey layers (Xcode keeps them GA8), translucent visionOS layers,
-other brand asset roles and sizes, and layers small enough to pack into an
-atlas are refused.
+Translucent visionOS layers, other brand asset roles and sizes, and layers
+small enough to pack into an atlas are refused.
