@@ -227,8 +227,8 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
     let mut merged: Merged = Vec::new();
     let mut entries: Vec<Entry> = Vec::new();
     let mut xmp = Xmp::default();
-    // The IPTC record's datasets, when the file has a record, and whether
-    // its digest is another record's.
+    // The IPTC record's datasets, when the file has a record or only its
+    // digest, and whether the digest is another record's.
     let mut record: Option<(Vec<Dataset>, bool)> = None;
     let mut i = 2;
     loop {
@@ -293,10 +293,8 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             // Photoshop's (APP13) of only an empty IPTC record and its
             // digest is dropped (one probe, one of the corpus's); other IPTC
             // is written back as `iptc` gives it.
-            0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") && empty_iptc(&segment[18..]).is_some() => {
-                if empty_iptc(&segment[18..]) == Some(true) {
-                    record.get_or_insert_default();
-                }
+            0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") && is_empty_iptc(&segment[18..]) => {
+                record.get_or_insert_default();
             }
             0xed if segment.get(4..18) == Some(b"Photoshop 3.0\0") => {
                 let (resources, needs, datasets, stale) = iptc(&segment[18..])?;
@@ -337,10 +335,17 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             return Err("a JPEG whose XMP or IPTC Xcode would merge into its Exif is not supported by this actool".into());
         }
     }
-    // XMP's creator tool, software and modification date are Exif's too, once
-    // its main IFD has an entry (docs/clean-room/actool.md).
-    if entries.iter().any(|e| e.0 < 0x8769) && xmp.main.iter().any(|tag| !entries.iter().any(|e| e.0 == *tag)) {
-        return Err("a JPEG whose XMP has a creator tool or modification date that Xcode would add to its Exif is not supported by this actool".into());
+    // The description, software, date and artist are in the Exif's main IFD
+    // only beside another entry of it than the copyright: XMP's creator tool,
+    // software and modification date join it there, and without one ImageIO
+    // drops the file's own (docs/clean-room/actool.md).
+    let dependent = [0x10e, 0x131, 0x132, 0x13b];
+    if entries.iter().any(|e| e.0 < 0x8000 && !dependent.contains(&e.0)) {
+        if xmp.main.iter().any(|tag| !entries.iter().any(|e| e.0 == *tag)) {
+            return Err("a JPEG whose XMP has a creator tool or modification date that Xcode would add to its Exif is not supported by this actool".into());
+        }
+    } else if entries.iter().any(|e| dependent.contains(&e.0)) {
+        return Err("a JPEG with a description, software, date or artist as the only entries of its Exif's main IFD, which Xcode drops, is not supported by this actool".into());
     }
     if let Some((datasets, stale)) = record {
         let holds = |id: u8, value: &[u8]| datasets.iter().any(|d| d.0 == (2, id) && d.1 == value);
@@ -800,24 +805,24 @@ fn kept_rational(num: u32, den: u32) -> Option<Vec<u8>> {
 }
 
 /// Photoshop image resources of only an empty IPTC record (0x404), its
-/// digest (0x425), or both: whether the record is there.
-fn empty_iptc(resources: &[u8]) -> Option<bool> {
+/// digest (0x425), or both.
+fn is_empty_iptc(resources: &[u8]) -> bool {
     let mut i = 0;
     let mut ids = Vec::new();
     while i < resources.len() {
-        let Some(r) = resources.get(i..i + 12) else { return None };
+        let Some(r) = resources.get(i..i + 12) else { return false };
         if &r[..4] != b"8BIM" || r[6..8] != [0, 0] {
-            return None;
+            return false;
         }
         let len = u32::from_be_bytes([r[8], r[9], r[10], r[11]]) as usize;
         let id = u16::from_be_bytes([r[4], r[5]]);
         if id == 0x404 && len != 0 {
-            return None;
+            return false;
         }
         ids.push(id);
         i += 12 + len + len % 2;
     }
-    (!ids.is_empty() && ids.iter().all(|id| [0x404, 0x425].contains(id))).then(|| ids.contains(&0x404))
+    !ids.is_empty() && ids.iter().all(|id| [0x404, 0x425].contains(id))
 }
 
 /// A resizable image's image, cropped to its caps and centre, and its

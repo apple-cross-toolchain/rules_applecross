@@ -1473,15 +1473,17 @@ mode and profile name. This actool takes XMP whose mapped properties the Exif
 already holds with the same value, and refuses other properties.
 
 Others map only in some files. Ported tools up to 0.0.179 dropped or kept them
-without a warning; this actool refuses the files where Xcode does more (30 of
-4,435 JPEGs of our own; the 275 of them it compiles have Xcode's bytes):
+without a warning; this actool refuses the files where Xcode does otherwise:
 
-- The creator tool and `tiff:Software` become Exif's software, and the
-  modification date its date, when the Exif's main IFD has an entry and not
-  that one. An Exif of only an Exif IFD gets neither.
+- Exif's description, software, date and artist are kept only when its main IFD
+  has another entry than these and the copyright: the make, model, orientation, a
+  resolution or its unit alone is enough. (3,698 random JPEGs that hold some of
+  the four: dropped in the 350 without another entry, kept in all others.)
+- Beside such an entry, XMP's creator tool and `tiff:Software` become the
+  software, and its modification date the date, when the Exif has none.
 - Photoshop's city, transmission reference, headline and credit join an IPTC
-  record, also an empty one, unless the digest beside it is another record's. A
-  headline doesn't replace the record's.
+  record, unless the digest beside it is another record's. An empty record, or
+  a digest without one, is enough. A headline doesn't replace the record's.
 - Exif's own description, artist, copyright and dates join the record too,
   whatever the digest.
 - A user comment is dropped when it has no text, or no `ASCII` character code,
