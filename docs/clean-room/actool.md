@@ -2474,9 +2474,17 @@ symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, sy
   `hierarchical-0:primary`, 3 for both. Classes that start with `SFSymbolsPreview`
   are left out. A style sheet no glyph uses does nothing if its rules are for
   classes; one for an element or an `id` is applied, and `.defaults`' is stored
-  whether it's used or not. Strict mode refuses all of these but the unused classes'
-  rules. (More than 300 templates of ours, a change at a time, through Xcode's actool in the
+  whether it's used or not. From version 4 on, a template's glyphs are drawn whole once for
+  each `monochrome-N` class it has, which shows in their edges: with three such layers a
+  level of 9 is 26. Strict mode refuses all of these but the unused classes'
+  rules. (More than 500 templates of ours, a change at a time, through Xcode's actool in the
   container on 2026-12-28.)
+- **By version.** Everything strict mode accepts here (kinds of guides and margins, version texts,
+  groups, attributes, masters and glyphs beside them, unused style sheets) was compiled by Xcode in templates
+  without a version and of each from 1.0 to 7.0, 355 compiles in all, on 2026-12-28: 5 that Xcode refuses, too, and 350 the
+  same bytes. A transform on the group of all glyphs or on what holds it moves them,
+  and a stroke there is theirs, too; of two elements with a glyph's `id` the first counts, wherever
+  it is. All three are refused. A fill, an opacity, a class or a `display` there does nothing (127 more).
 - **The version** is the number in the text whose `id` is `template-version`
   (`Template v.5.0`), as the SF Symbols app writes it, and 0 where no element has
   that `id`, whatever the text says. Design tools write it otherwise, and Xcode takes

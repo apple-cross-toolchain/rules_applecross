@@ -275,7 +275,21 @@ fn glyphs(text: &str, medium: f64) -> Result<(Vec<Glyph>, f64), String> {
         return Err("an SF Symbols template whose style sheet has other rules than classes' is not supported by this actool".into());
     }
     let symbols = group("Symbols").ok_or("an SF Symbols template without symbols is not supported by this actool")?;
+    // (Its glyphs are moved with it, and stroked. Its other attributes, or the
+    // whole template's, do nothing.)
+    if symbols.ancestors().flat_map(|n| n.attributes()).any(|a| ["transform", "stroke"].contains(&a.name()) || a.name() == "style" && a.value().contains("stroke")) {
+        return Err("an SF Symbols template whose symbols are moved or stroked together is not supported by this actool".into());
+    }
+    // (Of two elements with a glyph's `id` Xcode takes the first, wherever it is.)
+    let of_glyph = |id: &str| id.split_once('-').is_some_and(|(w, s)| WEIGHTS.contains(&w) && SIZES.contains(&s));
+    if doc.descendants().any(|n| n.attribute("id").is_some_and(of_glyph) && n.parent() != Some(symbols)) {
+        return Err("an SF Symbols template with a glyph's id beside its symbols is not supported by this actool".into());
+    }
     let version = version(&doc)?;
+    // (It then draws a glyph once for each such layer.)
+    if version >= 4.0 && symbols.descendants().filter_map(|n| n.attribute("class")).any(|c| c.contains("monochrome")) {
+        return Err("an SF Symbols template of version 4 or later with classes for monochrome layers is not supported by this actool".into());
+    }
     let (mut glyphs, mut ids) = (Vec::new(), Vec::new());
     for node in symbols.children().filter(|n| n.is_element()) {
         let id = node.attribute("id").unwrap_or("");
@@ -671,8 +685,11 @@ fn contents(group: roxmltree::Node, bounds: &mut Bounds, drawing: &mut Drawing) 
 /// number and one of them wasn't as Xcode writes it (13.97655, 13.9766 there
 /// and 13.9765 here); what sets it apart isn't known.
 fn tied(v: f64) -> bool {
+    if v == 0.0 {
+        return false;
+    }
     let digits = v.abs() * 10f64.powi(5 - v.abs().log10().floor() as i32);
-    v != 0.0 && (digits.fract() - 0.5).abs() < 1e-7
+    (digits.fract() - 0.5).abs() < 1e-7
 }
 
 /// Whether a path is of upright rectangles alone, or all but upright ones, as
@@ -920,7 +937,7 @@ mod tests {
     #[test]
     fn classes() {
         let stored = |class: &str| glyphs(&template("", "", &["Regular-M"]).replace("<path d", &format!("<path class=\"{class}\" d")), 17.0).map(|(g, _)| g[0].svg.contains(&format!("<path class=\"{class}\" d=")));
-        for class in ["", "monochrome-0", "monochrome-1 b"] {
+        for class in ["", "st0", "monochrome-0", "monochrome-1 b"] {
             assert_eq!(stored(class), Ok(true), "{class}");
         }
         for class in ["multicolor-0:tintColor", "monochrome-0 hierarchical-1:primary", "monochrome-0 SFSymbolsPreviewWireframe"] {
@@ -933,6 +950,17 @@ mod tests {
         for rules in ["path{fill:#00FF00}", "#Regular-M{fill:#00FF00}", ".defaults{-sfsymbols-motion-group:1}", "*{opacity:0.5}", ".a .b{opacity:0.5}", "path.a{}", "/* .a */.a{opacity:0.5}", "@media print{.a{opacity:0.5}}", ".a{opacity:0.5"] {
             assert!(!sheet(rules), "{rules}");
         }
+        for (version, known) in [("1.0", true), ("3.0", true), ("4.0", false), ("7.0", false)] {
+            let version = format!(r#"<text id="template-version">Template v.{version}</text>"#);
+            let margins = r#"<line id="left-margin" x1="1385" x2="1385"/><line id="right-margin" x1="1461" x2="1461"/>"#;
+            let of = |class: &str| glyphs(&template(&version, margins, &["Regular-M"]).replace("<path d", &format!("<path class=\"{class}\" d")), 17.0).is_ok();
+            assert!(of("st0") && of("monochrome-0") == known && of("b monochrome-0 monochrome-1") == known, "{version}");
+        }
+        let above = |attribute: &str| glyphs(&template("", "", &["Regular-M"]).replace("<g id=\"Symbols\"", &format!("<g {attribute} id=\"Symbols\"")), 17.0).is_ok();
+        for (attribute, known) in [("fill=\"none\"", true), ("opacity=\"0.5\" style=\"fill:none\"", true), ("transform=\"translate(3 0)\"", false), ("transform=\"translate(0 0)\"", false), ("stroke=\"black\"", false), ("style=\"stroke:black\"", false)] {
+            assert_eq!(above(attribute), known, "{attribute}");
+        }
+        assert!(glyphs(&template("<g id=\"Regular-M\"/>", "", &["Regular-M"]), 17.0).is_err());
     }
 
     #[test]
