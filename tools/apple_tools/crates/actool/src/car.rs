@@ -226,6 +226,14 @@ impl Catalog {
         let mut seen: Vec<(u16, &str)> = Vec::new();
         for f in &self.facets {
             if let Some(id) = f.attrs.iter().find(|a| a.0 == ATTR_IDENTIFIER).map(|a| a.1) {
+                // One name in 65,536 has the identifier 0, of whatever kind of asset.
+                if id == 0 {
+                    let what = format!("the name \"{}\" has the identifier 0, for which Xcode leaves some assets' names out of the catalog and gives others a number that changes from run to run", f.name);
+                    if !crate::relaxed("ACTOOL_IDENTIFIER") {
+                        return Err(format!("{what}: this isn't supported by this actool; another name for the asset avoids it"));
+                    }
+                    crate::threads::say(format!("warning: {what}: another name for the asset avoids it"));
+                }
                 match seen.iter().find(|s| s.0 == id) {
                     Some((_, other)) if *other != f.name => {
                         return Err(format!("the names \"{other}\" and \"{}\" share an identifier, for which Xcode gives one of them another by a rule not established for this actool", f.name));
@@ -1223,6 +1231,22 @@ mod tests {
         assert_eq!(nearest_library_versions("27.3").coreui_project, "1011.5");
         assert_eq!(nearest_library_versions("28.0").coreui_project, "1011.5");
         assert!(library_versions("26.6").is_none());
+    }
+
+    /// A name whose identifier is 0 is refused, whatever it names.
+    #[test]
+    fn identifier_of_zero() {
+        for name in ["s21012", "s32519"] {
+            assert_eq!(crate::hashed_identifier(name), 0);
+            for part in [PART_IMAGE, PART_COLOR, PART_ICON_IMAGE] {
+                let of = |id: u16| {
+                    let facets = vec![Facet { name: name.into(), attrs: vec![(ATTR_PART, part), (ATTR_IDENTIFIER, id)] }];
+                    Catalog { key_format: vec![ATTR_PART, ATTR_IDENTIFIER], facets, appearances: Vec::new(), schema_version: 2, key_semantics: 2, renditions: Vec::new(), xcode: "Xcode 27.2 (27B52)".into(), deployment_target: "26.0".into(), platform: "ios".into() }.to_bytes()
+                };
+                assert!(of(0).unwrap_err().contains("identifier 0"));
+                assert!(of(7).is_ok());
+            }
+        }
     }
 
     /// What Xcode 27.3's catalogs record, on every platform.
