@@ -68,15 +68,18 @@ impl Curve {
     }
 
     /// A gamma in units of 1/256, as a `curv` tag of one entry holds it and
-    /// as ImageIO brings a PNG's `gAMA` to one: near 1.8 and 2.2 it is taken
-    /// for those (460 and 461, 561 to 565); 614, by 2.4, for something not
-    /// established (each from 440 to 480 and from 540 to 640, and 50 others).
+    /// as ImageIO brings a PNG's `gAMA` to one: near 1.8, 2.2 and 2.4 it is
+    /// taken for those (460 and 461, 561 to 565, 614), and 502 has the toe
+    /// (every one from 128 to 1280, on every grey). 416 gives a value on a
+    /// tie, which isn't rounded as the others are.
     fn of_gamma(gamma: u16) -> Option<Curve> {
         match gamma {
             256 => Some(Curve::Linear),
             460 | 461 => Some(Curve::GammaWithToe(1.8)),
             561..=565 => Some(Curve::Widened(2.2)),
-            614 => None,
+            502 => Some(Curve::GammaWithToe(502.0 / 256.0)),
+            614 => Some(Curve::Widened(2.4)),
+            416 => None,
             128..=1280 => Some(Curve::Widened(gamma as f64 / 256.0)),
             _ => None,
         }
@@ -397,15 +400,16 @@ mod tests {
     }
 
     /// Gammas converted as CoreGraphics converts them: greys under a `gAMA`
-    /// of 45000 (569/256, not 2.2), of 50000 and of 55556 (1.8 with a toe).
+    /// of 45000 (569/256, not 2.2), of 50000, of 55556 (1.8 with a toe), of 50996
+    /// (502/256, with one too) and of 41694 (2.4).
     #[test]
     fn gammas() {
-        for (gamma, want) in [(45000, [0, 8, 46, 87, 109, 201, 254]), (45500, [0, 9, 48, 88, 110, 201, 254]), (50000, [0, 14, 56, 98, 119, 206, 254]), (55556, [1, 21, 66, 108, 129, 210, 254])] {
+        for (gamma, want) in [(45000, [0, 8, 46, 87, 109, 201, 254]), (45500, [0, 9, 48, 88, 110, 201, 254]), (50000, [0, 14, 56, 98, 119, 206, 254]), (55556, [1, 21, 66, 108, 129, 210, 254]), (50996, [1, 15, 58, 100, 121, 207, 254]), (41694, [0, 5, 40, 80, 102, 197, 254])] {
             let mut rgba: Vec<u8> = [1u8, 17, 51, 89, 110, 200, 254].iter().flat_map(|&v| [v, v, v, 255]).collect();
             assert!(gamma_conversion(gamma, false).unwrap().convert(&mut rgba).is_none());
             assert_eq!(rgba.chunks_exact(4).map(|p| p[0]).collect::<Vec<_>>(), want, "{gamma}");
         }
-        assert!(gamma_conversion(41694, false).is_none());
+        assert!(gamma_conversion(61538, false).is_none()); // 416
         assert!(gamma_conversion(0, false).is_none());
     }
 

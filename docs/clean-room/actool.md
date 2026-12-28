@@ -964,11 +964,12 @@ those in atlases). Other flags, and colours beyond their alpha, are refused.
 ### Curves
 
 - `curv` with no entries, or gamma 256/256: linear.
-- `curv` gammas 460/256 and 461/256: 1.8 with the toe (below); 561/256 to
-  565/256: the 2.2 path (below); any other from 128/256 to 1280/256: that path
-  with its own gamma, but 614/256, by 2.4, which none of these gives and is
-  refused. (Every one from 440 to 479 and from 540 to 639 and 47 others as a
-  `gAMA`, 73 as a profile's `curv`: 4,352 colours each.)
+- `curv` gammas 460/256 and 461/256: 1.8 with the toe (below); 502/256: its own
+  gamma with the toe; 561/256 to 565/256: the 2.2 path (below); 614/256: that
+  path with 2.4; any other from 128/256 to 1280/256: that path with its own
+  gamma. (Every one as a `gAMA`, on all 256 greys, 145 of them also on 4,352
+  colours, and 103 as a profile's `curv`. 416/256 has a value on a tie between
+  two, which isn't rounded as the others are, and is refused.)
 - A `curv` table that ColorSync takes for sRGB's curve: sRGB's parametric
   curve, evaluated as type 3 is. A table counts as sRGB's when its linear
   interpolation stays near sRGB's curve everywhere. Tables of 256, 1024 and
