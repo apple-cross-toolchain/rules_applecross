@@ -145,6 +145,14 @@ fn merge(exif: Option<&[u8]>, xmp: Option<&[u8]>, photoshop: Option<&[u8]>) -> R
         if x.texts.is_empty() && x.dates.is_empty() && p.as_ref().is_some_and(|p| p.datasets.iter().any(|d| [55, 60, 62, 63, 80, 116, 120].contains(&d.0))) {
             return Err(unsupported("a date, copyright, caption or byline in an IPTC record with another record's digest"));
         }
+        // Its own win over the Exif's as well.
+        let given = |id: u8| p.as_ref().is_some_and(|p| p.datasets.iter().any(|d| d.0 == id));
+        for f in [Field::Copyright, Field::Description, Field::Artist, Field::Original, Field::Digitized] {
+            let (one, other) = f.datasets();
+            if (given(one) || given(other)) && (e.main.contains_key(&f.tag()) || e.exif.contains_key(&f.tag())) {
+                return Err(unsupported("an IPTC record with another record's digest, beside an Exif entry for the same"));
+            }
+        }
         x.texts.clear();
         x.dates.clear();
     }
