@@ -1,0 +1,88 @@
+# Pages of ours that end inside a pixel, at a watch's own scales or by their own
+# size, and what Xcode 27.2's actool makes of them: its bitmaps' premultiplied
+# pixels of 32 bits, little-endian with the alpha last (`tests::pages_are_coregraphics_s` in
+# pdf.rs), in the form of pdf_gradients.txt.
+
+drawn clip 2.12 6dcf3a46d93f42f4127b00405d0f861f74664a07471e907bb9d5991d8797ecdf
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 23 17] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject <<  >> >> >>
+<<  /Length 48 >>\nstream\nq 0 0 23 17 re W n .2 .4 .9 rg 4 3 23 17 re f\nQ\n\nendstream
+
+drawn form 2.2 3c41f6ba4f22457f550fe0011c94c1ed6910542f25365d10f4feb767898e2a49
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 37 29] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject << /F0 5 0 R >> >> >>
+<<  /Length 11 >>\nstream\nq /F0 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 37 29]  /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject <<  >> >> /Length 46 >>\nstream\n.2 .4 .9 rg 3 2 m 42 5 l 18.5 36 l 5 35 l h f\n\nendstream
+
+drawn twice 1.82 4f5df7443bab03fd8321e4755c2b782a0c89f9b4f18b4ad9d610c696047db529
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 23 17] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject << /F0 5 0 R /F1 6 0 R >> >> >>
+<<  /Length 11 >>\nstream\nq /F1 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 23 17] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject <<  >> >> /Length 46 >>\nstream\n.2 .4 .9 rg 3 2 m 19 5 l 11.5 17 l 5 17 l h f\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 23 17] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject << /F0 5 0 R >> >> /Length 11 >>\nstream\nq /F0 Do Q\n\nendstream
+
+drawn wider 1.82 2f8f0098341cf08337f75f17c7534d3b51fcd2246c7a10c50865df7c136a6ffe
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 37 29] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject << /F0 5 0 R >> >> >>
+<<  /Length 11 >>\nstream\nq /F0 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [-5 -5 46 38] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject <<  >> >> /Length 27 >>\nstream\n.2 .4 .9 rg 4 3 37 29 re f\n\nendstream
+
+drawn alpha 2.38 5a6f8e551e312ae88c23b79a9be49baee79a8963cdc85e5e4fffd9d36ddc6468
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 23 17] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject << /F0 5 0 R >> >> >>
+<<  /Length 17 >>\nstream\nq /A gs /F0 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 23 17] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject <<  >> >> /Length 46 >>\nstream\n.2 .4 .9 rg 3 2 m 28 5 l 11.5 24 l 5 23 l h f\n\nendstream
+
+drawn half 1 736df54f5a16803e84acc98f638fcff601192421dc94a278fd8f6152cbd90db8
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20.5 16.3] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject << /F0 5 0 R /F1 6 0 R >> >> >>
+<<  /Length 11 >>\nstream\nq /F1 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 20.5 16.3] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject <<  >> >> /Length 53 >>\nstream\n.2 .4 .9 rg 3 2 m 25.5 5 l 10.25 23.3 l 5 22.3 l h f\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 20.5 16.3] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState << /A << /ca .8 >> >> /XObject << /F0 5 0 R >> >> /Length 11 >>\nstream\nq /F0 Do Q\n\nendstream
+
+drawn gradient 2.12 0fa771cad811ae8a4517b881bce4a409028d10af4c1d6e3a642c5e21df31b7ad
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 23 17] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState <<  >> /Shading << /S0 5 0 R >> /XObject <<   >> >> >>
+<<  /Length 7 >>\nstream\n/S0 sh\n\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 20 10] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 .2 0] /C1 [0 .3 .9] /N 1 >> >>
+
+drawn gradient-form 2.38 ed182a7e811e2e3de87eafdf2c20091382dd8937b65f3b48356f440ed83df7df
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 31 26] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState <<  >> /Shading << /S0 5 0 R >> /XObject <<  /F0 6 0 R >> >> >>
+<<  /Length 34 >>\nstream\nq 2.3 2.3 15.4 60 re W n /F0 Do Q\n\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 20 10] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 .2 0] /C1 [0 .3 .9] /N 1 >> >>
+<< /Type /XObject /Subtype /Form /BBox [-4 -4 35 30] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState <<  >> /Shading << /S0 5 0 R >> /XObject <<   >> >> /Length 7 >>\nstream\n/S0 sh\n\nendstream
+
+drawn image 2.38 086796fddcf307daf3bfbfb60d4eb5c7a6634c338db145ccba840f5c1ee809ba
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 31 26] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState <<  >>  /XObject << /I0 5 0 R  >> >> >>
+<<  /Length 28 >>\nstream\nq 31 0 0 26 0 0 cm /I0 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Image /Width 4 /Height 3 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /FlateDecode /Length 47 >>\nstream\nx\x9c\x01$\x00\xdb\xff\x00[\xb6%\x80\xdbJ\xa5\x00o\xca%\x94\xefJ\xb9\x14o\xde9\x94\x03^\xb9(\x83\xdeM\xa8\x03r\xcd(\x97\xf2M$\xd1\x10k\nendstream
+
+drawn image-form 1.82 e1c22f35801322982cca932ad42a167fe263b5c757ead5a8c72e742eef67c172
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 37 29] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState <<  >>  /XObject << /I0 5 0 R /F0 6 0 R >> >> >>
+<<  /Length 40 >>\nstream\nq 2 2 m 40 4 l 18.5 34 l h W n /F0 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Image /Width 4 /Height 3 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /FlateDecode /Length 47 >>\nstream\nx\x9c\x01$\x00\xdb\xff\x00[\xb6%\x80\xdbJ\xa5\x00o\xca%\x94\xefJ\xb9\x14o\xde9\x94\x03^\xb9(\x83\xdeM\xa8\x03r\xcd(\x97\xf2M$\xd1\x10k\nendstream
+<< /Type /XObject /Subtype /Form /BBox [-4 -4 41 33] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState <<  >>  /XObject << /I0 5 0 R  >> >> /Length 28 >>\nstream\nq 37 0 0 29 0 0 cm /I0 Do Q\n\nendstream
+
+drawn mask 2.2 5288238db025cd3ed774b81c0417489dc9b26113f37fd0fb3916e8e8ced6710e
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 23 17] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState << /M << /SMask << /S /Luminosity /G 5 0 R >> >> >>  /XObject <<   >> >> >>
+<<  /Length 54 >>\nstream\nq 0 0 23 17 re W n /M gs .2 .4 .9 rg 2 2 60 60 re f\nQ\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 23 17] /Group << /S /Transparency /CS /DeviceGray /I true >> /Resources << >> /Length 37 >>\nstream\n1 g 0 0 40 40 re f .4 g 3 3 9 40 re f\nendstream
+
+drawn mask-wider 1.82 5a3352f8eb3b83062f5890df6c3cba7573141f561a4f60c227190fdcfb879514
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 37 29] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState << /M << /SMask << /S /Luminosity /G 5 0 R >> >> >>  /XObject <<  /F0 6 0 R >> >> >>
+<<  /Length 11 >>\nstream\nq /F0 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 37 29] /Group << /S /Transparency /CS /DeviceGray /I true >> /Resources << >> /Length 37 >>\nstream\n1 g 0 0 40 40 re f .4 g 3 3 9 40 re f\nendstream
+<< /Type /XObject /Subtype /Form /BBox [-4 -4 41 33] /Group << /S /Transparency /I true  >> /Resources << /ColorSpace <<  >> /ExtGState << /M << /SMask << /S /Luminosity /G 5 0 R >> >> >>  /XObject <<   >> >> /Length 33 >>\nstream\n/M gs .2 .4 .9 rg 2 2 60 60 re f\n\nendstream
+
+drawn half-gradient 1 9fe970bfc5b8cdeb8e65709bc21b4ed3280e5ee2d956e026d6e07954ce2e2ca7
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20.5 16.3] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState <<  >> /Shading << /S0 5 0 R >> /XObject <<   >> >> >>
+<<  /Length 7 >>\nstream\n/S0 sh\n\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 20 10] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 .2 0] /C1 [0 .3 .9] /N 1 >> >>
+
+drawn half-image 3 8d9f8c46020d9ca2fc40308e8491ef7f58ef10dcbc719d64be1e0d6847e44207
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20.5 16.3] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState <<  >>  /XObject << /I0 5 0 R  >> >> >>
+<<  /Length 32 >>\nstream\nq 20.5 0 0 16.3 0 0 cm /I0 Do Q\n\nendstream
+<< /Type /XObject /Subtype /Image /Width 4 /Height 3 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /FlateDecode /Length 47 >>\nstream\nx\x9c\x01$\x00\xdb\xff\x00[\xb6%\x80\xdbJ\xa5\x00o\xca%\x94\xefJ\xb9\x14o\xde9\x94\x03^\xb9(\x83\xdeM\xa8\x03r\xcd(\x97\xf2M$\xd1\x10k\nendstream
+
+drawn part-gradient 2 dbda28caf11bbe51d4e5788a10ad03b65e33fb6ef2dd257a5f49ad8801a399db
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 23.4 17.7] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState <<  >> /Shading << /S0 5 0 R >> /XObject <<   >> >> >>
+<<  /Length 7 >>\nstream\n/S0 sh\n\nendstream
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 20 10] /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 .2 0] /C1 [0 .3 .9] /N 1 >> >>
+
+drawn part-image 1 d2e248bfd4daae3d94359ffea29156efe63f7ad00a628c5dd6a8860f7c9d58b2
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30.333 25.25] /Contents 4 0 R /Resources << /ColorSpace <<  >> /ExtGState <<  >>  /XObject << /I0 5 0 R  >> >> >>
+<<  /Length 63 >>\nstream\nq 0 0 30.333 25.25 re W n q 30.333 0 0 25.25 0 0 cm /I0 Do Q\nQ\n\nendstream
+<< /Type /XObject /Subtype /Image /Width 4 /Height 3 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /FlateDecode /Length 47 >>\nstream\nx\x9c\x01$\x00\xdb\xff\x00[\xb6%\x80\xdbJ\xa5\x00o\xca%\x94\xefJ\xb9\x14o\xde9\x94\x03^\xb9(\x83\xdeM\xa8\x03r\xcd(\x97\xf2M$\xd1\x10k\nendstream

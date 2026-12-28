@@ -3508,8 +3508,9 @@ mod tests {
         }
     }
 
-    /// Pages of ours with gradients, groups and masks (data/pdf_gradients.txt)
-    /// and with images (data/pdf_images.txt), drawn and written as CoreGraphics does on macOS 27.2.
+    /// Pages of ours with gradients, groups and masks (data/pdf_gradients.txt),
+    /// with images (data/pdf_images.txt), and that end inside a pixel
+    /// (data/pdf_page_edges.txt), drawn and written as CoreGraphics does on macOS 27.2.
     #[test]
     fn pages_are_coregraphics_s() {
         use sha2::{Digest, Sha256};
@@ -3527,7 +3528,7 @@ mod tests {
             out
         };
         let mut wrong = Vec::new();
-        let pages: Vec<&str> = [include_str!("../data/pdf_gradients.txt"), include_str!("../data/pdf_images.txt")].into_iter().flat_map(|f| f.split("\n\n").skip(1)).collect();
+        let pages: Vec<&str> = [include_str!("../data/pdf_gradients.txt"), include_str!("../data/pdf_images.txt"), include_str!("../data/pdf_page_edges.txt")].into_iter().flat_map(|f| f.split("\n\n").skip(1)).collect();
         for page in &pages {
             let mut lines = page.lines();
             let name = lines.next().unwrap();

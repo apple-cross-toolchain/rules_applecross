@@ -1862,7 +1862,8 @@ How they are drawn:
   through CoreGraphics' public API into bitmaps on a Mac and reading the
   pixels back (the research is on the branch `coregraphics-fills-research`).
   Xcode draws the two kinds of file the same: a PDF and an SVG of one drawing
-  give byte-identical bitmaps, but where the image's size ends inside a pixel.
+  give byte-identical bitmaps, but where the image's size ends inside a pixel
+  (a PDF's also: "Pages that end inside a pixel" below).
   There an SVG is clipped to its size, its coverage in the last row and column
   scaled by the part left, and a PDF isn't: of 200 random plain fills of each,
   strict mode accepts 149 SVGs and 146 PDFs, and all have Xcode's bytes.
@@ -2073,13 +2074,18 @@ profiles we wrote; nothing of Apple's was read but those.
   code, premultiplied and dithered, alpha too. The second is the linear value in sRGB's
   curve, mirrored below 0, times alpha, in half floats, and has gamut 1. Its alpha plane
   (dmp2's mode 2) comes from its own alpha, not the dithered one. Where modes 2 and 3 take
-  the same size it's mode 2 (80 images).
+  the same size it's mode 2 (80 images). It has the slice the one in 8 bits has, which
+  isn't the whole bitmap at some of a watch's own scales (1,310 renditions, 937 of them of
+  watchOS).
 - **Otherwise** the page is drawn in 8 bits, as if no profile were listed.
 - **Refused:** a colour with a product near a half, but for greys; on a page with two
   bitmaps, colours of other wide profiles than Display P3's, sRGB's where the last bit of
   the matrix could count (within 0.02 of a half of 1/65535), groups of `/DeviceRGB` (a
-  pixel in 10,000 or so is off), clipped or masked groups, gradients, images and thin
-  strokes; in a soft mask, any such colour; a group in such a space; CMYK.
+  pixel in 10,000 or so is off), masked groups, groups through a clip that ends inside a
+  pixel (of 107 such pages 13 were a level off in a few pixels, the others right; one
+  along whole pixels only crops), gradients, images and thin strokes; in a soft mask, any
+  such colour; a group in such a space; CMYK. In a macOS catalog, any image with two
+  bitmaps, as for PNGs: Xcode compiles them, in a way not looked at.
 
 Xcode itself isn't repeatable on these: of the same 60 catalogs of 25 pages, compiled
 twice, one to four bitmaps differ (in two we looked at, in pixels next to where an outline
@@ -2097,13 +2103,36 @@ Xcode and compared once:
 | 1,500 | 1,133 | 4,143 | 1 | 0 |
 | 1,500 | 1,107 | 4,017 | 3 | 1 warned of |
 | 1,500 | 1,108 | 3,977 | 0 | 0 |
+| 1,500, 7 in 10 of a size with a fraction, 2 in 5 for a watch's own scales | 1,105 | 6,041 | 1 | 1 |
 
-The last two are of the rules as they are now, the two before of all but one. The three
-pages left differ in one or two pixels by a level, and not by their colours. Two have a
-path in a group just beside the clip it goes through, on a pixel of the clip's, refused
-since ("Groups and soft masks in PDFs"): 3 more pages of the third and fourth sets. The
-other does so in plain `rg` colours as well: the edge of an even-odd path that crosses
-itself, still open, so rarer cases can remain.
+The last is of the rules as they are now. The two before it lack those for pages that
+end inside a pixel, which their pages, of whole points at whole scales, don't meet, and
+the two before those one more. The four pages left differ in one or two pixels by a
+level, and not by their colours. One is the last set's: a stroke along a line that
+crosses itself, whose coverage is a level off in one pixel of the 16-bit bitmap. Two
+have a path in a group just beside the clip it goes through, on a pixel of the clip's,
+refused since ("Groups and soft masks in PDFs"): 3 more pages of the third and fourth
+sets. The other does so in plain `rg` colours as well: the edge of an even-odd path that
+crosses itself, still open, so rarer cases can remain.
+
+#### Pages that end inside a pixel
+
+A page of whole points does so at a watch's own scales (`auto-scaling`, 2 × 1.06 and the
+like), and one of 20.5 points at 1x. Found from Xcode 27.2's bitmaps for 576 pages of ours,
+each drawn with and without a clip, in forms and groups:
+
+- **Painted straight on the page**, nothing is cut at its edge: fills, strokes, gradients
+  and images all cover the pixel it ends in as they would any other.
+- **A clip to the whole page**, or the box of a form or a group of its size, cuts there as
+  any rectangle does, so the coverage counts twice where the path ends there too; a form in
+  a form, both of the page's size, cuts twice.
+- **What's left of the page around a wider group** isn't such a clip. (In the PDF Xcode
+  keeps it is written as one, out to whole points.)
+
+These were drawn another way before, without a warning: a page of whole points with such
+a clip or box at a watch's own scales, and there also gradients and images that reach
+the page's edge, and gradients over the whole of a page of a size with a fraction at any
+scale. `crates/actool/data/pdf_page_edges.txt` has 16 of the pages with Xcode's pixels.
 
 #### Gradients in PDFs
 
