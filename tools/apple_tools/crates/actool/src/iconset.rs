@@ -316,12 +316,11 @@ fn compile_full(name: &str, identifier: u16, slots: &[Slot], phone: bool, pad: b
     }
 
     // Xcode stores grey icons as GA8: their atlases are named `S.O.1`, and
-    // even those under 40 pixels are packed (one icon set, QReader's). A
-    // set mixing grey and colour icons and a grey one for macOS are not
-    // established.
+    // even those under 40 pixels are packed (one icon set, QReader's), for
+    // macOS too. A set mixing grey and colour icons is not established.
     let gray = icns && items.first().is_some_and(|i| i.image.is_gray());
     if icns && items.iter().any(|i| i.image.is_gray() != gray) {
-        return Err(format!("{name}: grey icons beside colour ones, or for macOS, are not supported by this actool"));
+        return Err(format!("{name}: grey icons beside colour ones are not supported by this actool"));
     }
     let ga = |i: &Item| -> Vec<u8> { i.image.premultiplied_bgra().chunks_exact(4).flat_map(|p| [p[0], p[3]]).collect() };
 
