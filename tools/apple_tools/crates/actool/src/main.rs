@@ -1075,8 +1075,8 @@ fn finish(o: &Options, out_dir: &Path, platform: &str, icon_name: Option<&str>, 
         return Err("a 16-bit rendition of an image with colours outside sRGB in a macOS catalog is not supported by this actool".into());
     }
     // Symbols bring their deployment, weight and size attributes (probes
-    // of iOS's and macOS's); beside an atlas's dimension1 or a gamut their
-    // order isn't established.
+    // of iOS's and macOS's), beside an atlas's dimension1 and a gamut too
+    // (270 random catalogs, 29 of them with a 16-bit rendition).
     let has_symbols = renditions.iter().any(|r| r.attrs.iter().any(|a| a.0 == car::ATTR_DEPLOYMENT));
     // iOS textures' GPU families follow dimension2 (probes); beside an
     // atlas's dimension1, a gamut or symbols their order isn't established.

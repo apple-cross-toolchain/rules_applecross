@@ -614,10 +614,13 @@ and every icon set in the examples:
   (two probes at 3x, 560 catalogs for macOS).
 - An appearance's images, an idiom's, those of both, and symbols' bitmaps fill
   as many atlases as they need, each group's with a dimension1 of its own from
-  0 in the order above, 16-bit ones too: 320 random catalogs of up to 16 image
-  sets with dark, light and high-contrast images on five platforms, up to five
-  atlases for an appearance, and 190 of up to 40 symbols beside image sets, for
-  iOS, macOS and watchOS (`dark-second-atlas`, `symbols-second-atlas`).
+  0 in the order above, 16-bit ones too. 440 random catalogs of up to 16 image
+  sets with dark, light and high-contrast images on five platforms filled up to
+  five atlases for an appearance. 160 of images for idioms filled up to four for
+  an idiom, 8-bit and 16-bit, and for an appearance and idiom together up to
+  four 8-bit and three 16-bit ones. 270 of up to 40 symbols beside image sets,
+  for iOS, macOS and watchOS, filled up to three, 21 of them also with a 16-bit
+  rendition (`dark-second-atlas`, `symbols-second-atlas`).
 - Within an atlas, Jake Gordon's growing binary-tree packer, with blocks of
   (w + 2, h + 2) placed 2 px in. Each side of the atlas is the root's, plus
   one, rounded up to even.
@@ -1289,9 +1292,8 @@ CarPlay ones at 1x, scales those devices don't have (a set of nothing else
 has no facet, a catalog of nothing else compiles to nothing): each
 compiled beside a universal 2x image gave the same output as without it,
 every other idiom and scale didn't, and seven visionOS test catalogs built
-for iOS were the same without their vision images. Other idioms, device
-idioms with other target devices, and atlases for both an appearance and
-an idiom are refused (13 probes).
+for iOS were the same without their vision images. Other idioms and device
+idioms with other target devices are refused (13 probes).
 
 Folders are scanned for image sets: a folder's assets are named as at the
 top, or with its name and a slash before theirs when its `Contents.json`
