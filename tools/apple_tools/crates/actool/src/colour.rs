@@ -330,6 +330,13 @@ pub fn gamma_conversion(gamma: u32, display_p3: bool) -> Option<Conversion> {
     Some(Conversion { curves: [curve.table(); 3], matrix: matrix(&colorants), wide: wide_gamut(&colorants)? })
 }
 
+/// The colorants of an RGB profile: red's, green's and blue's.
+pub fn colorants(profile: &[u8]) -> Option<[[i32; 3]; 3]> {
+    let tags = tags(profile).filter(|_| profile.get(16..24) == Some(b"RGB XYZ "))?;
+    let xyz = |sig: &[u8; 4]| tags.iter().find(|t| &t.0 == sig).map(|t| t.1).filter(|t| t.len() >= 20 && &t[..4] == b"XYZ ").map(|t| [8, 12, 16].map(|k| i32::from_be_bytes(t[k..k + 4].try_into().unwrap())));
+    Some([xyz(b"rXYZ")?, xyz(b"gXYZ")?, xyz(b"bXYZ")?])
+}
+
 /// The colorants of an RGB profile of a matrix whose three channels have one
 /// curve, and that, where it's one of those crate::colorsync has.
 pub fn plain_space(profile: &[u8]) -> Option<([[i32; 3]; 3], crate::colorsync::Curve)> {
@@ -339,7 +346,6 @@ pub fn plain_space(profile: &[u8]) -> Option<([[i32; 3]; 3], crate::colorsync::C
     if [b"A2B0", b"A2B1", b"A2B2"].iter().any(|sig| tag(sig).is_some()) {
         return None;
     }
-    let xyz = |sig: &[u8; 4]| tag(sig).filter(|t| t.len() >= 20 && &t[..4] == b"XYZ ").map(|t| [8, 12, 16].map(|k| i32::from_be_bytes(t[k..k + 4].try_into().unwrap())));
     let trc = tag(b"rTRC").filter(|t| Some(*t) == tag(b"gTRC") && Some(*t) == tag(b"bTRC"))?;
     // (A table near sRGB's curve isn't measured here.)
     let short = trc.get(..4) == Some(b"para") || trc.get(8..12) == Some(&[0, 0, 0, 1]);
@@ -349,7 +355,7 @@ pub fn plain_space(profile: &[u8]) -> Option<([[i32; 3]; 3], crate::colorsync::C
         Curve::GammaWithToe(g) if [1.8, 460.0 / 256.0, 461.0 / 256.0].contains(&g) => Known::Gamma18,
         _ => return None,
     };
-    Some(([xyz(b"rXYZ")?, xyz(b"gXYZ")?, xyz(b"bXYZ")?], curve))
+    Some((colorants(profile)?, curve))
 }
 
 /// Whether a profile's lowest colour is black and its highest white: one of

@@ -81,33 +81,53 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 /// And a PDF's second bitmap, in premultiplied half floats, where it has
 /// colours outside sRGB.
 pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, Option<Vec<u16>>, bool), String> {
-    if let Some((fills, _)) = (kind == Kind::Pdf).then(|| crate::pdf::fills(data)).flatten().filter(|(f, _)| crate::deep::outside(f)) {
+    let listed = if kind == Kind::Pdf { crate::pdf::lists_wide(data) } else { Some(false) };
+    if let Some((fills, _)) = (listed != Some(false)).then(|| crate::pdf::fills(data)).flatten() {
         let (width, height) = pixels;
-        if let Some(page) = draw_deep(&fills, scale, width as usize, height as usize) {
-            let ((bitmaps, certain), sure) = (page.0.bitmaps(), page.1);
-            if let Some((bytes, halves)) = bitmaps {
-                return Ok((straight(bytes, width, height), Some(halves), sure));
+        let (page, sure) = draw_deep(&fills, false, scale, width as usize, height as usize);
+        let (bitmaps, certain) = page.bitmaps();
+        match bitmaps {
+            Some((bytes, halves)) if page.known && listed == Some(true) => return Ok((straight(bytes, width, height), Some(halves), sure)),
+            Some(_) => {
+                let (drawn, _) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
+                return Ok((straight(drawn, width, height), None, false));
             }
-            let (drawn, exact) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
-            return Ok((straight(drawn, width, height), None, certain && sure && exact));
+            None => return render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default()).map(|(image, exact)| (image, None, exact && certain && (sure || !page.known))),
         }
-        let (drawn, _) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
-        return Ok((straight(drawn, width, height), None, false));
     }
     render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default()).map(|(image, exact)| (image, None, exact))
 }
 
-/// A page's fills in 16 bits (crate::deep), if each is a plain one of a known
-/// colour: through the coverage they'd have in 8 bits.
-fn draw_deep(fills: &[crate::pdf::Fill], scale: f64, width: usize, height: usize) -> Option<(crate::deep::Page, bool)> {
+/// A page's or a group's fills in 16 bits (crate::deep), of sRGB if it's a group
+/// of its own, through the coverage they'd have in 8 bits; those not known so,
+/// about as they are, from 8 bits. Also whether the coverage is certain.
+fn draw_deep(fills: &[crate::pdf::Fill], srgb: bool, scale: f64, width: usize, height: usize) -> (crate::deep::Page, bool) {
     let (mut page, mut sure) = (crate::deep::Page::new(width, height), true);
     for f in fills {
-        let colour = f.deep.and_then(|d| d.p3).filter(|_| f.layer.is_none() && thin(f, scale).is_none())?;
-        let (alone, exact) = draw_fills(&[crate::pdf::Fill { colour: [255; 4], ..f.clone() }], scale, None, false, width, height);
-        page.paint(colour, alone.chunks_exact(4).map(|p| p[3]));
-        sure &= exact;
+        match (&f.layer, f.deep) {
+            (Some(l), _) if !l.direct && l.mask.is_none() && f.clip.is_none() => {
+                let (mut group, certain) = draw_deep(&l.fills, srgb || l.srgb, scale, width, height);
+                if l.srgb && !srgb {
+                    group = group.into_p3();
+                }
+                page.paint_page(&group, l.alpha);
+                (page.known, sure) = (page.known && group.known, sure && certain);
+            }
+            (None, Some(colour)) if thin(f, scale).is_none() && f.gradient.is_none() && f.shading.is_none() && f.image.is_none() => {
+                let (alone, certain) = draw_fills(&[crate::pdf::Fill { colour: [255; 4], ..f.clone() }], scale, None, false, width, height);
+                page.paint(if srgb { colour.srgb } else { colour.p3 }, alone.chunks_exact(4).map(|p| p[3]));
+                (page.known, sure) = (page.known && (srgb || colour.known), sure && certain);
+            }
+            _ => {
+                let (alone, _) = draw_fills(std::slice::from_ref(f), scale, None, false, width, height);
+                let mut one = crate::deep::Page::new(width, height);
+                one.pixels.iter_mut().zip(alone.chunks_exact(4)).for_each(|(d, s)| *d = std::array::from_fn(|k| u16::from(s[k]) * 257));
+                page.paint_page(&if srgb { one } else { one.into_p3() }, 1.0);
+                page.known = false;
+            }
+        }
     }
-    Some((page, sure))
+    (page, sure)
 }
 
 /// Whether an image has a path of rectangles that touches its lower edge and

@@ -614,6 +614,11 @@ pub struct Fill {
 pub struct Layer {
     pub fills: Vec<Fill>,
     pub opacity: u8,
+    /// The same, not rounded.
+    pub alpha: f64,
+    /// Whether it's a group of sRGB's own (`/DeviceRGB`), rather than of the
+    /// space it's painted in.
+    pub srgb: bool,
     pub mask: Option<LayerMask>,
     /// Whether it's one painting straight through its mask, which its coverage
     /// is multiplied with first, rather than a group.
@@ -1242,7 +1247,7 @@ impl Drawer<'_> {
                 return None;
             }
             let mask = self.mask(state)?;
-            fills = vec![Fill { layer: Some(Layer { fills, opacity: 255, mask, direct: true }), ..apart(Vec::new(), 255, None, None) }];
+            fills = vec![Fill { layer: Some(Layer { fills, opacity: 255, alpha: 1.0, srgb: true, mask, direct: true }), ..apart(Vec::new(), 255, None, None) }];
         }
         self.fills.extend(fills);
         Some(())
@@ -1307,7 +1312,11 @@ impl Drawer<'_> {
         }
         let fills = drawn(&group.items, self.size, self.resources, self.spaces, self.apart)?;
         let mask = self.mask(state)?;
-        self.fills.push(apart(fills, (state.fill.1 * 255.0).round() as u8, mask, clip));
+        let mut layer = apart(fills, (state.fill.1 * 255.0).round() as u8, mask, clip);
+        if let Some(l) = &mut layer.layer {
+            (l.alpha, l.srgb) = (state.fill.1, group.space != GENERIC);
+        }
+        self.fills.push(layer);
         Some(())
     }
 
@@ -1358,10 +1367,9 @@ impl Drawer<'_> {
         let byte = |v: f64| (scaled(v) + 0.5).floor() as u8;
         let apart = |v: f64| (scaled(v).fract() - 0.5).abs() > 1e-4;
         let clear = |v: f64| apart(v) || alpha == 1.0 && (v * 10.0 - (v * 10.0).round()).abs() < 1e-9;
-        let whole = |v: f64| v == 0.0 || v == 1.0;
         let ([r, g, b], deep) = match colour {
             Colour::Rgb(c) | Colour::Icc(SRGB, _, c) => (c.map(byte), Some(Deep::srgb(c, alpha))),
-            Colour::Gray(g) | Colour::Icc(GRAY, _, [g, ..]) if clear(g) => ([byte(g); 3], whole(g).then(|| Deep::srgb([g; 3], alpha))),
+            Colour::Gray(g) | Colour::Icc(GRAY, _, [g, ..]) if clear(g) => ([byte(g); 3], Some(Deep::srgb([g; 3], alpha))),
             // (Under the absolute intent another white point shifts it.)
             Colour::Icc(i, _, c) if i > SRGB.max(GRAY) && intent == INTENTS[0] => {
                 let profile = &self.resources.profiles[i - 2];
@@ -1376,10 +1384,14 @@ impl Drawer<'_> {
                 } else if profile.space.is_none() && profile.ends && (c[0] == 0.0 || c[0] == 1.0 && alpha == 1.0) && (profile.components == 1 || c == [c[0]; 3]) {
                     ([byte(c[0]); 3], Some(Deep::srgb([c[0]; 3], alpha)))
                 } else {
-                    // (Also right with a product at a half or near one: 1,280
-                    // greys of Display P3, and translucent white of each
+                    // (Greys are right too with a product at a half or near
+                    // one: 1,280 of Display P3, and translucent white of each
                     // space, whose red or green can be just under 1.)
+                    let grey = c == [c[0]; 3];
                     let (c, deep) = profile.space.as_ref()?.colour(c, alpha)?;
+                    if !grey && !c.into_iter().all(|v| apart(v) || v == 0.0) {
+                        return None;
+                    }
                     (c.map(byte), deep)
                 }
             }
@@ -1391,7 +1403,7 @@ impl Drawer<'_> {
 
 /// `fills` as a layer.
 fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Through>) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, mask, direct: false }) }
+    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, alpha: f64::from(opacity) / 255.0, srgb: true, mask, direct: false }) }
 }
 
 /// Items as fills, when every one is of a kind this actool draws.
@@ -1886,6 +1898,66 @@ pub fn fills(data: &[u8]) -> Option<(Vec<Fill>, f64)> {
         return None;
     }
     Some((drawn(&page.items, page.size, &page.resources, &[SRGB, GENERIC], false)?, page.size.1))
+}
+
+/// Whether Xcode looks for colours outside sRGB in what `data`'s page paints:
+/// where a profile of a wide gamut is listed as a colour space, of the page's,
+/// of a form's or of an image's, painted with or not, or as the output intent's.
+/// In an indexed space, a separation, a shading, a tiling pattern, a soft mask or
+/// a group's space it doesn't count (40 pages of ours, one a place). None where
+/// that isn't known.
+pub fn lists_wide(data: &[u8]) -> Option<bool> {
+    use hayro::hayro_syntax::object::{Array, Dict, Name, Object, Stream};
+    use hayro::hayro_syntax::page::Resources;
+    fn profile(stream: &Stream<'_>) -> Option<bool> {
+        match stream.dict().get::<i64>(b"N")? {
+            1 => Some(false),
+            3 => crate::colour::wide_gamut(&crate::colour::colorants(&stream.decoded().ok()?)?),
+            _ => None,
+        }
+    }
+    fn space(space: Object<'_>) -> Option<bool> {
+        let Object::Array(a) = space else { return matches!(space, Object::Name(_)).then_some(false) };
+        let mut parts = a.flex_iter();
+        match parts.next::<Name>()?.as_ref() {
+            b"ICCBased" => profile(&parts.next::<Stream>()?),
+            b"Lab" => Some(true),
+            b"Indexed" | b"Separation" | b"DeviceN" | b"Pattern" | b"CalRGB" | b"CalGray" => Some(false),
+            _ => None,
+        }
+    }
+    // (One place with a wide one is enough.)
+    let mut found = Some(false);
+    let mut add = |one: Option<bool>| found = if found == Some(true) || one == Some(true) { Some(true) } else { found.and(one) };
+    let pdf = Pdf::new(data.to_vec()).ok()?;
+    let page = pdf.pages().first()?;
+    let listed = |r: &Resources<'_>| r.color_spaces.keys().map(|k| r.color_spaces.get::<Object>(k).and_then(space)).collect::<Vec<_>>();
+    let resources = page.resources();
+    listed(resources).into_iter().for_each(&mut add);
+    for key in resources.x_objects.keys() {
+        let Some(x) = resources.x_objects.get::<Stream>(key) else {
+            add(None);
+            continue;
+        };
+        if x.dict().get::<Name>(b"Subtype").is_some_and(|n| n.as_ref() == b"Image") {
+            add(x.dict().get::<Object>(b"ColorSpace").map_or(Some(false), space));
+        } else if let Some(own) = x.dict().get::<Dict>(b"Resources").map(Resources::new) {
+            listed(&own).into_iter().for_each(&mut add);
+            // (One in another isn't measured.)
+            for inner in own.x_objects.keys().filter_map(|k| own.x_objects.get::<Stream>(k)) {
+                let one = inner.dict().get::<Object>(b"ColorSpace").map_or(Some(false), space);
+                let more = inner.dict().get::<Dict>(b"Resources").map(Resources::new).is_some_and(|r| r.color_spaces.keys().next().is_some() || r.x_objects.keys().next().is_some());
+                add(one.filter(|one| !one && !more));
+            }
+        }
+    }
+    let xref = pdf.xref();
+    if let Some(intents) = xref.get::<Dict<'_>>(xref.root_id()).and_then(|root| root.get::<Array<'_>>(b"OutputIntents")) {
+        for intent in intents.iter::<Dict<'_>>() {
+            add(intent.get::<Stream<'_>>(b"DestOutputProfile").map_or(Some(false), |s| profile(&s)));
+        }
+    }
+    found
 }
 
 /// A page's media box as its file has it (hayro's is in float32).

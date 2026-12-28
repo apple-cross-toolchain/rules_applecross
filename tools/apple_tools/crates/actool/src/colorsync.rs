@@ -133,10 +133,10 @@ pub fn convert(curve: Curve, to_srgb: &Matrix, c: [f32; 3]) -> [f32; 3] {
     apply(to_srgb, linear).map(encode)
 }
 
-/// An sRGB colour in Display P3.
+/// A colour in sRGB, also one outside it, in Display P3.
 pub fn srgb_to_p3(c: [f32; 3]) -> [f32; 3] {
     static MATRIX: std::sync::OnceLock<Matrix> = std::sync::OnceLock::new();
-    apply(MATRIX.get_or_init(|| between(&SRGB, &P3)), c.map(decode)).map(encode)
+    apply(MATRIX.get_or_init(|| between(&SRGB, &P3)), c.map(|v| decode(v.abs()).copysign(v))).map(encode)
 }
 
 #[cfg(test)]

@@ -650,7 +650,7 @@ fn around(path: &[Element], (w, h): (f64, f64)) -> bool {
 
 /// `fills` drawn apart, then with this opacity.
 fn apart(fills: Vec<Fill>, opacity: f64) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(crate::pdf::Layer { fills, opacity: (opacity * 255.0).round() as u8, mask: None, direct: false }) }
+    Fill { path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(crate::pdf::Layer { fills, opacity: (opacity * 255.0).round() as u8, alpha: opacity, srgb: true, mask: None, direct: false }) }
 }
 
 /// The gradient `id` for the shape `path` (in pixels; a stroke's
