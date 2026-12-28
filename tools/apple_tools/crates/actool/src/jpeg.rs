@@ -518,7 +518,8 @@ fn read_exif(b: &[u8]) -> Result<Exif, String> {
                 let one = |tag| gps.iter().find(|g| g.0 == tag);
                 let both = match (one(7), one(0x1d)) {
                     (None, None) => true,
-                    (Some(&(_, 5, 3, _)), Some(&(_, 2, 11, d))) => d.iter().zip(b"0000:00:00\0").all(|(a, b)| if *b == b'0' { a.is_ascii_digit() } else { a == b }),
+                    // A time far out of range counts as none; these were kept.
+                    (Some(&(_, 5, 3, v)), Some(&(_, 2, 11, d))) if v.chunks_exact(8).zip([25, 61, 61]).all(|(v, most)| u64::from(t.long(v)) <= most * u64::from(t.long(&v[4..]).max(1))) => d.iter().zip(b"0000:00:00\0").all(|(a, b)| if *b == b'0' { a.is_ascii_digit() } else { a == b }),
                     _ => false,
                 };
                 if gps.len() > 1 && !both {
@@ -985,6 +986,18 @@ fn read_xmp(packet: &[u8]) -> Result<Xmp, String> {
     let text = std::str::from_utf8(packet).map_err(|_| cannot())?;
     let at = text.find("<x:xmpmeta").ok_or_else(cannot)?;
     let end = text.find("</x:xmpmeta>").ok_or_else(cannot)? + 12;
+    // Before it only instructions, comments and blanks; what is after it
+    // doesn't matter.
+    let mut before = &text[..at];
+    loop {
+        before = before.trim_start_matches([' ', '\t', '\r', '\n', '\0']);
+        let after = [("<?", "?>"), ("<!--", "-->")].iter().find_map(|(start, end)| before.strip_prefix(start)?.split_once(end));
+        match after {
+            Some((_, rest)) => before = rest,
+            None if before.is_empty() => break,
+            None => return Err(cannot()),
+        }
+    }
     let text = text.get(at..end).ok_or_else(cannot)?;
     if is_deep(text) {
         return Err(unsupported("XMP nested this deep"));
@@ -1173,8 +1186,8 @@ fn read_photoshop(mut b: &[u8]) -> Result<Photoshop<'_>, String> {
         k += 5 + len;
         match (d[1], d[2]) {
             (1, 90) | (2, 0) => {}
-            (2, id) if KEPT_DATASETS.contains(&id) && value.is_ascii() && !value.is_empty() => datasets.push((id, value.to_vec())),
-            _ => return Err(unsupported("IPTC datasets ImageIO leaves out, or values other than ASCII")),
+            (2, id) if KEPT_DATASETS.contains(&id) && value.is_ascii() && !value.is_empty() && !value.contains(&0) => datasets.push((id, value.to_vec())),
+            _ => return Err(unsupported("IPTC datasets ImageIO leaves out, or values other than ASCII or with a NUL")),
         }
     }
     let stale = !r.is_empty() && digest.is_some_and(|d| d != crate::md5::digest(r));
@@ -1187,6 +1200,13 @@ impl Photoshop<'_> {
     /// and one with theirs added at the end, as it is without one; without
     /// either the resources are dropped.
     fn written(&self, own: &[u16], main: &Ifd, exif: &Ifd, xmp: &Xmp) -> Result<Option<Vec<u8>>, String> {
+        // Some are several datasets, as artists are.
+        let several = |v: &[u8]| v.windows(2).any(|w| w == b"; ");
+        if self.datasets.iter().any(|d| [4, 85, 122].contains(&d.0) && several(&d.1))
+            || xmp.texts.iter().any(|t| matches!(t.0, Field::Dataset(4 | 12 | 20 | 85 | 122)) && t.1.iter().any(|v| several(v.as_bytes())))
+        {
+            return Err(unsupported("an IPTC text or XMP property with a semicolon that Xcode splits"));
+        }
         let mut sets: Vec<(u8, Vec<Vec<u8>>)> = Vec::new();
         for (id, v) in &self.datasets {
             match sets.iter_mut().find(|s| s.0 == *id) {
