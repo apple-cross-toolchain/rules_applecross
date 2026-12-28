@@ -1267,3 +1267,389 @@ impl Photoshop<'_> {
         Ok(Some(out))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Entry = (u16, u16, u32, Vec<u8>);
+
+    /// Numbers in one byte order.
+    #[derive(Clone, Copy)]
+    struct Order(bool);
+
+    impl Order {
+        fn short(self, v: u16) -> Vec<u8> {
+            if self.0 { v.to_be_bytes() } else { v.to_le_bytes() }.to_vec()
+        }
+
+        fn long(self, v: u32) -> Vec<u8> {
+            if self.0 { v.to_be_bytes() } else { v.to_le_bytes() }.to_vec()
+        }
+
+        fn longs(self, v: &[u32]) -> Vec<u8> {
+            v.iter().flat_map(|v| self.long(*v)).collect()
+        }
+
+        /// An IFD at `at`, its values after it.
+        fn ifd(self, at: usize, entries: &[Entry], next: usize) -> Vec<u8> {
+            let mut table = self.short(entries.len() as u16);
+            let mut data = Vec::new();
+            for (tag, typ, count, v) in entries {
+                table.extend([self.short(*tag), self.short(*typ), self.long(*count)].concat());
+                if v.len() <= 4 {
+                    let mut v = v.clone();
+                    v.resize(4, 0);
+                    table.extend(v);
+                } else {
+                    table.extend(self.long((at + 2 + 12 * entries.len() + 4 + data.len()) as u32));
+                    data.extend_from_slice(v);
+                }
+            }
+            table.extend(self.long(next as u32));
+            table.extend(data);
+            table
+        }
+    }
+
+    fn text(tag: u16, t: &str) -> Entry {
+        (tag, 2, t.len() as u32 + 1, [t.as_bytes(), b"\0"].concat())
+    }
+
+    /// Where the parts of [`tiff`] are.
+    struct Places {
+        exif: usize,
+        gps: usize,
+        interoperability: usize,
+        thumbnail: usize,
+    }
+
+    /// A TIFF with each of the IFDs and kinds of entries that are read.
+    fn tiff(o: Order) -> (Vec<u8>, Places) {
+        let picture = b"\xff\xd8\xff\xd9";
+        let exif = |interoperability: usize| {
+            vec![
+                (0x829a, 5, 1, o.longs(&[1, 60])),
+                (0x9000, 7, 4, b"0230".to_vec()),
+                text(0x9003, "2026:12:28 13:14:15"),
+                (0x9204, 10, 1, o.longs(&[-1i32 as u32, 3])),
+                (0x9286, 7, 11, b"ASCII\0\0\0own".to_vec()),
+                (0xa002, 3, 1, o.short(16)),
+                (0xa005, 4, 1, o.long(interoperability as u32)),
+            ]
+        };
+        let gps = [(7, 5, 3, o.longs(&[13, 1, 14, 1, 15, 1])), text(0x1d, "2026:12:28")];
+        let main = |exif: usize, gps: usize| {
+            vec![
+                text(0x10e, "a drawing"),
+                (0x112, 3, 1, o.short(6)),
+                (0x11a, 5, 1, o.longs(&[72, 1])),
+                text(0x8298, "nobody"),
+                (0x8769, 4, 1, o.long(exif as u32)),
+                (0x8825, 4, 1, o.long(gps as u32)),
+            ]
+        };
+        let third = |at: usize| [(0x103, 3, 1, o.short(6)), (0x201, 4, 1, o.long(at as u32)), (0x202, 4, 1, o.long(picture.len() as u32))];
+        let len = |entries: &[Entry]| o.ifd(0, entries, 0).len();
+        let exif_at = 8 + len(&main(0, 0));
+        let gps_at = exif_at + len(&exif(0));
+        let interoperability = gps_at + len(&gps);
+        let other = [text(1, "R98")];
+        let thumbnail = interoperability + len(&other);
+        let mut b = if o.0 { b"MM\0\x2a".to_vec() } else { b"II\x2a\0".to_vec() };
+        b.extend(o.long(8));
+        b.extend(o.ifd(8, &main(exif_at, gps_at), thumbnail));
+        b.extend(o.ifd(exif_at, &exif(interoperability), 0));
+        b.extend(o.ifd(gps_at, &gps, 0));
+        b.extend(o.ifd(interoperability, &other, 0));
+        b.extend(o.ifd(thumbnail, &third(thumbnail + len(&third(0))), 0));
+        b.extend_from_slice(picture);
+        (b, Places { exif: exif_at, gps: gps_at, interoperability, thumbnail })
+    }
+
+    fn xmp(properties: &str) -> Vec<u8> {
+        let packet = format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+             xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">{properties}</rdf:Description></rdf:RDF></x:xmpmeta>"
+        );
+        [XMP_HEADER, packet.as_bytes()].concat()
+    }
+
+    fn resources() -> Vec<u8> {
+        let record = b"\x1c\x02\x00\x00\x02\x00\x02\x1c\x02\x78\x00\x03own";
+        let mut b = b"8BIM\x03\xed\0\0\0\0\0\x04\x00\x48\x00\x00".to_vec();
+        b.extend_from_slice(b"8BIM\x04\x04\x03abc\0\0\0");
+        b.push(record.len() as u8);
+        b.extend_from_slice(record);
+        b.push(0);
+        b.extend_from_slice(b"8BIM\x04\x25\0\0\0\0\0\x10");
+        b.extend(crate::md5::digest(record));
+        b
+    }
+
+    fn exif(tiff: &[u8]) -> (u8, Vec<u8>) {
+        (0xe1, [b"Exif\0\0", tiff].concat())
+    }
+
+    /// A JPEG of 16 by 16 pixels with the segments before its tables, which
+    /// needn't be a picture's.
+    fn jpeg(segments: &[(u8, Vec<u8>)]) -> Vec<u8> {
+        let mut j = vec![0xff, 0xd8];
+        segments.iter().for_each(|(m, b)| j.extend(segment(*m, b).unwrap()));
+        j.extend(segment(0xdb, &[1; 65]).unwrap());
+        j.extend(segment(0xc0, &[8, 0, 16, 0, 16, 1, 1, 0x11, 0]).unwrap());
+        j.extend(segment(0xda, &[1, 1, 0, 0, 63, 0]).unwrap());
+        j.extend([0x12, 0x34, 0xff, 0xd9]);
+        j
+    }
+
+    /// The error for a TIFF.
+    fn error(tiff: &[u8]) -> String {
+        stored(&jpeg(&[exif(tiff)])).unwrap_err()
+    }
+
+    const OUTSIDE: &str = "points outside itself";
+
+    /// What is stored can be read again, none of its places outside it.
+    fn check(stored: Result<(Vec<u8>, u32, u32, u16), String>) -> bool {
+        let Ok((j, w, h, o)) = stored else { return false };
+        assert_eq!((w, h), (16, 16));
+        assert!((1..=8).contains(&o));
+        let head = |i: usize| (j[i + 1], u16::from_be_bytes([j[i + 2], j[i + 3]]) as usize);
+        let mut i = 2;
+        while head(i).0 != 0xda {
+            let (marker, len) = head(i);
+            if marker == 0xe1 {
+                let t = Tiff { b: &j[i + 10..i + 2 + len], big: true };
+                let (entries, next) = t.ifd(8).unwrap();
+                if let Some(e) = entries.iter().find(|e| e.0 == 0x8769) {
+                    t.ifd(t.long(e.3) as usize).unwrap();
+                }
+                if next != 0 {
+                    t.ifd(next).unwrap();
+                }
+            }
+            i += 2 + len;
+        }
+        true
+    }
+
+    #[test]
+    fn both_byte_orders_are_written_alike() {
+        let [big, little] = [true, false].map(|big| stored(&jpeg(&[exif(&tiff(Order(big)).0)])).unwrap());
+        assert_eq!(big, little);
+        assert_eq!(big.3, 6);
+        assert!(check(Ok(big)));
+    }
+
+    #[test]
+    fn places_outside_the_exif_are_refused() {
+        for o in [Order(true), Order(false)] {
+            let (b, places) = tiff(o);
+            // The places of the main IFD, the Exif, GPS, interoperability
+            // and thumbnail's IFDs, a text's, a fraction's, and the
+            // thumbnail's picture and its length.
+            let entry = |ifd: usize, n: usize| ifd + 2 + 12 * n + 8;
+            let all = [
+                4,
+                entry(8, 4),
+                entry(8, 5),
+                entry(places.exif, 6),
+                8 + 2 + 12 * 6,
+                entry(8, 0),
+                entry(8, 2),
+                entry(places.exif, 0),
+                entry(places.gps, 0),
+                entry(places.thumbnail, 1),
+                entry(places.thumbnail, 2),
+            ];
+            for at in all {
+                for v in [b.len() as u32 - 1, b.len() as u32, 0x7fff_ffff, 0x8000_0000, u32::MAX - 1, u32::MAX] {
+                    let mut c = b.clone();
+                    c[at..at + 4].copy_from_slice(&o.long(v));
+                    assert!(error(&c).contains(OUTSIDE), "{at} {v:#x}: {}", error(&c));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn huge_counts_are_refused() {
+        for o in [Order(true), Order(false)] {
+            let (b, places) = tiff(o);
+            for (ifd, n) in [(8, 0), (8, 2), (places.exif, 0), (places.exif, 4), (places.gps, 0), (places.interoperability, 0)] {
+                for count in [0x1_0000, 0x1fff_ffff, 0x2000_0001, 0x8000_0000, u32::MAX] {
+                    let mut c = b.clone();
+                    c[ifd + 2 + 12 * n + 4..][..4].copy_from_slice(&o.long(count));
+                    assert!(error(&c).contains(OUTSIDE), "{}", error(&c));
+                }
+            }
+            for n in [255, u16::MAX] {
+                let mut c = b.clone();
+                c[8..10].copy_from_slice(&o.short(n));
+                assert!(error(&c).contains("more than 254 entries"));
+            }
+        }
+    }
+
+    #[test]
+    fn ifds_that_lead_back_are_read_once() {
+        for o in [Order(true), Order(false)] {
+            let (b, places) = tiff(o);
+            let next = 8 + 2 + 12 * 6;
+            let entry = |ifd: usize, n: usize| ifd + 2 + 12 * n + 8;
+            // From, to, and what is refused.
+            for (at, to, what) in [
+                (next, 8, "a third IFD"),
+                (places.thumbnail + 2 + 12 * 3, places.thumbnail, "a third IFD"),
+                (places.thumbnail + 2 + 12 * 3, 8, "a third IFD"),
+                (entry(8, 4), 8, "an orientation in the Exif IFD"),
+            ] {
+                let mut c = b.clone();
+                c[at..at + 4].copy_from_slice(&o.long(to as u32));
+                assert!(error(&c).contains(what), "{}", error(&c));
+            }
+            // GPS and the interoperability IFD's entries aren't used.
+            for (at, to) in [(entry(8, 5), 8), (entry(places.exif, 6), places.exif), (entry(places.exif, 6), 8)] {
+                let mut c = b.clone();
+                c[at..at + 4].copy_from_slice(&o.long(to as u32));
+                assert_eq!(stored(&jpeg(&[exif(&c)])), stored(&jpeg(&[exif(&b)])));
+            }
+        }
+    }
+
+    /// Each number of the Exif replaced by others, those that point at the
+    /// IFDs, into them and over one another among them: an error or a file
+    /// that can be read, and an end.
+    #[test]
+    fn no_number_of_the_exif_is_trusted() {
+        for o in [Order(true), Order(false)] {
+            let (b, places) = tiff(o);
+            let n = b.len() as u32;
+            let (mut good, mut refused) = (0, 0);
+            for at in 0..b.len() - 1 {
+                let longs = [0, 1, 2, 7, 8, 9, 10, places.exif as u32, places.gps as u32, places.thumbnail as u32, n / 2, n - 4, n - 1, n, n + 1, 0xffff, 0x7fff_ffff, 0x8000_0000, u32::MAX];
+                let longs = longs.map(|v| o.long(v));
+                let shorts = [0, 1, 2, 3, 5, 7, 12, 13, 129, 254, 255, 0x7fff, 0x8769, 0x8825, 0xffff].map(|v| o.short(v));
+                for v in longs.iter().chain(&shorts) {
+                    let mut c = b.clone();
+                    let end = (at + v.len()).min(c.len());
+                    c[at..end].copy_from_slice(&v[..end - at]);
+                    if check(stored(&jpeg(&[exif(&c)]))) { good += 1 } else { refused += 1 }
+                }
+            }
+            assert!(good > 1000 && refused > 1000, "{good} {refused}");
+        }
+    }
+
+    #[test]
+    fn a_file_cut_short_is_refused() {
+        for o in [Order(true), Order(false)] {
+            let b = tiff(o).0;
+            // The Exif cut short in a whole segment. Its picture is last.
+            for n in 0..b.len() {
+                assert!(stored(&jpeg(&[exif(&b[..n])])).is_err(), "{n}");
+            }
+            // And the file.
+            let j = jpeg(&[(0xe0, b"JFIF\0\x01\x01\0\0\x48\0\x48\0\0".to_vec()), exif(&b), (0xe1, xmp("<xmp:Rating>3</xmp:Rating>"))]);
+            let scan = j.windows(2).rposition(|w| w == [0xff, 0xda]).unwrap();
+            for n in 0..scan + 4 {
+                assert!(stored(&j[..n]).is_err(), "{n}");
+            }
+            assert!(check(stored(&j)));
+        }
+    }
+
+    #[test]
+    fn lengths_of_segments_are_checked() {
+        let j = jpeg(&[exif(&tiff(Order(true)).0), (0xed, [PHOTOSHOP, &resources()].concat())]);
+        // A length may also be up to a later segment.
+        let starts: Vec<usize> = [0xed, 0xdb, 0xc0, 0xda].iter().map(|m| j.windows(2).rposition(|w| w == [0xff, *m]).unwrap()).collect();
+        for at in [4, j.windows(2).position(|w| w == [0xff, 0xed]).unwrap() + 2] {
+            for len in 0..=u16::MAX {
+                let mut c = j.clone();
+                c[at..at + 2].copy_from_slice(&len.to_be_bytes());
+                assert!(!check(stored(&c)) || starts.contains(&(at + len as usize)), "{at} {len}");
+            }
+        }
+    }
+
+    #[test]
+    fn several_segments_are_refused() {
+        let e = exif(&tiff(Order(false)).0);
+        let x = (0xe1, xmp("<xmp:Rating>3</xmp:Rating>"));
+        let extended = |guid: u8, size: u32, at: u32| {
+            let head = [b"http://ns.adobe.com/xmp/extension/\0".as_slice(), &[guid; 32], &size.to_be_bytes(), &at.to_be_bytes()].concat();
+            (0xe1, [head, b"<x:xmpmeta".to_vec()].concat())
+        };
+        for (segments, what) in [
+            (vec![e.clone(), e.clone()], "two segments of Exif"),
+            (vec![e.clone(), exif(b"")], "two segments of Exif"),
+            (vec![x.clone(), e.clone(), x.clone()], "two segments of XMP"),
+            (vec![x.clone(), extended(b'A', 10, 0)], "extended XMP"),
+            (vec![x.clone(), extended(b'A', u32::MAX, u32::MAX), extended(b'B', 0, 5)], "extended XMP"),
+            (vec![(0xe1, b"http://ns.adobe.com/xmp/extension/".to_vec())], "extended XMP"),
+            (vec![(0xe1, XMP_HEADER.to_vec())], "XMP after another header"),
+        ] {
+            let error = stored(&jpeg(&segments)).unwrap_err();
+            assert!(error.contains(what), "{error}");
+        }
+        // Others are dropped, however many.
+        let many: Vec<_> = (0..2000).map(|k| (0xe1, vec![b'E'; k % 7])).chain([e.clone(), x]).collect();
+        assert_eq!(stored(&jpeg(&many)), stored(&jpeg(&[e])));
+    }
+
+    /// Each byte of Photoshop's resources replaced by others, and each end.
+    #[test]
+    fn no_length_of_the_resources_is_trusted() {
+        let r = resources();
+        let of = |r: &[u8]| stored(&jpeg(&[(0xed, [PHOTOSHOP, r].concat())]));
+        assert!(check(of(&r)));
+        for at in 0..r.len() {
+            for v in 0..=255 {
+                let mut c = r.clone();
+                c[at] = v;
+                check(of(&c));
+            }
+            // It may end after a resource.
+            assert!([0, 16, 46].contains(&at) || of(&r[..at]).is_err(), "{at}");
+        }
+        for len in [0x7fff_ffffu32, 0x8000_0000, u32::MAX - 9, u32::MAX] {
+            let mut c = r.clone();
+            c[8..12].copy_from_slice(&len.to_be_bytes());
+            assert!(of(&c).is_err());
+        }
+    }
+
+    /// XMP that isn't well-formed, or is nested as deep as a segment holds.
+    #[test]
+    fn xmp_may_be_anything() {
+        let of = |x: Vec<u8>| stored(&jpeg(&[(0xe1, x)]));
+        let good = xmp("<xmp:CreatorTool>own</xmp:CreatorTool>");
+        assert!(check(of(good.clone())));
+        for at in XMP_HEADER.len()..good.len() {
+            assert!(of(good[..at].to_vec()).is_err(), "{at}");
+            for v in [0, b'<', b'>', b'"', b'&', b'/', 0x80, 0xff] {
+                let mut c = good.clone();
+                c[at] = v;
+                check(of(c));
+            }
+        }
+        // With what looks like an end or a start and isn't one, too.
+        for (deep, ends) in [("<a>", true), ("<xmp:CreatorTool>", true), ("<a>", false), ("<a><!--></a>-->", false), ("<a b=\"/>\">", false), ("<a b='\"'><![CDATA[</a>]]>", false), ("<a><?b </a>?>", false)] {
+            let nested = if ends {
+                let n = 60_000 / (2 * deep.len() + 1);
+                [deep.repeat(n), deep.replace('<', "</").repeat(n)].concat()
+            } else {
+                deep.repeat(60_000 / deep.len())
+            };
+            assert!(of(xmp(&nested)).unwrap_err().contains("nested this deep"), "{deep}");
+        }
+        let wide = "<!--<a>--><xmp:Rating a='>'/>".repeat(2000);
+        assert!(!is_deep(&wide));
+        let twice = format!("<xmp:CreatorTool {}/>", (0..6000).map(|k| format!("a{k}=\"\" ")).collect::<String>());
+        assert!(of(xmp(&twice[..60_000.min(twice.len())])).is_err());
+        let ends_first = [XMP_HEADER, b"</x:xmpmeta><x:xmpmeta>"].concat();
+        assert!(of(ends_first).is_err());
+    }
+}
