@@ -941,44 +941,6 @@ const DROPPED: &[(&str, &str)] = &[
     ("GCamera", "BurstID MicroVideo MotionPhoto SpecialTypeID"),
 ];
 
-/// Whether an XML text has elements more than 100 deep: the parser calls
-/// itself for each, and a segment holds enough of them to use up its stack.
-/// Only as exact as the parser needs, which stops at what isn't well-formed.
-fn is_deep(mut t: &str) -> bool {
-    let mut depth = 0usize;
-    while let Some(at) = t.find('<') {
-        t = &t[at..];
-        // What may hold tags that aren't any.
-        let other = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")].into_iter().find(|o| t.starts_with(o.0));
-        let len = if let Some((start, end)) = other {
-            t[start.len()..].find(end).map(|e| start.len() + e + end.len())
-        } else {
-            let mut quote = None;
-            t.bytes().position(|b| {
-                match quote {
-                    Some(q) if q == b => quote = None,
-                    None if b == b'"' || b == b'\'' => quote = Some(b),
-                    _ => {}
-                }
-                quote.is_none() && b == b'>'
-            })
-        };
-        let Some(len) = len else { return false };
-        if other.is_none() {
-            if t.starts_with("</") {
-                depth = depth.saturating_sub(1);
-            } else if t.as_bytes()[len - 1] != b'/' {
-                depth += 1;
-            }
-            if depth > 100 {
-                return true;
-            }
-        }
-        t = &t[len..];
-    }
-    false
-}
-
 /// An XMP packet's properties, by where ImageIO writes them.
 fn read_xmp(packet: &[u8]) -> Result<Xmp, String> {
     const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -999,9 +961,7 @@ fn read_xmp(packet: &[u8]) -> Result<Xmp, String> {
         }
     }
     let text = text.get(at..end).ok_or_else(cannot)?;
-    if is_deep(text) {
-        return Err(unsupported("XMP nested this deep"));
-    }
+    crate::xml::check_depth(text).map_err(|e| format!("a JPEG with XMP that is {e}"))?;
     let doc = roxmltree::Document::parse(text).map_err(|_| cannot())?;
     let mut seen: Vec<(String, Property)> = Vec::new();
     for d in doc.root_element().children().flat_map(|r| r.children()).filter(|d| d.is_element()) {
@@ -1698,18 +1658,12 @@ mod tests {
                 check(of(c));
             }
         }
-        // With what looks like an end or a start and isn't one, too.
-        for (deep, ends) in [("<a>", true), ("<xmp:CreatorTool>", true), ("<a>", false), ("<a><!--></a>-->", false), ("<a b=\"/>\">", false), ("<a b='\"'><![CDATA[</a>]]>", false), ("<a><?b </a>?>", false)] {
-            let nested = if ends {
-                let n = 60_000 / (2 * deep.len() + 1);
-                [deep.repeat(n), deep.replace('<', "</").repeat(n)].concat()
-            } else {
-                deep.repeat(60_000 / deep.len())
-            };
-            assert!(of(xmp(&nested)).unwrap_err().contains("nested this deep"), "{deep}");
+        for deep in ["<a>", "<xmp:CreatorTool>"] {
+            let n = 60_000 / (2 * deep.len() + 1);
+            let nested = [deep.repeat(n), deep.replace('<', "</").repeat(n)].concat();
+            assert!(of(xmp(&nested)).unwrap_err().contains("nested more than 100 deep"));
+            assert!(of(xmp(&deep.repeat(60_000 / deep.len()))).unwrap_err().contains("nested more than 100 deep"));
         }
-        let wide = "<!--<a>--><xmp:Rating a='>'/>".repeat(2000);
-        assert!(!is_deep(&wide));
         let twice = format!("<xmp:CreatorTool {}/>", (0..6000).map(|k| format!("a{k}=\"\" ")).collect::<String>());
         assert!(of(xmp(&twice[..60_000.min(twice.len())])).is_err());
         let ends_first = [XMP_HEADER, b"</x:xmpmeta><x:xmpmeta>"].concat();

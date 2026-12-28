@@ -39,6 +39,7 @@ mod symbol;
 mod texture;
 mod threads;
 mod vector;
+mod xml;
 
 use cf::Value;
 use std::path::{Path, PathBuf};
