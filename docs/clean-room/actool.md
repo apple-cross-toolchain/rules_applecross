@@ -1487,7 +1487,10 @@ without a warning; this actool refuses the files where Xcode does otherwise:
 - Exif's own description, artist, copyright and dates join the record too,
   whatever the digest.
 - A user comment is dropped when it has no text, or no `ASCII` character code,
-  and a `UNICODE` one is turned into ASCII (nine probes).
+  and a `UNICODE` one is turned into ASCII (nine probes). One of only blanks is
+  kept.
+- Of two Exif or two Photoshop segments, Xcode merges some and keeps the last of
+  others, also when one of them is empty (113 pairs).
 
 ImageIO rewrites a Photoshop (APP13) IPTC record (about 15 probes, two of
 the corpus's JPEGs): its character set (1:90) becomes UTF-8 and its

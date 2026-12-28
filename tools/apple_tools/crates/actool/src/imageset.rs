@@ -222,6 +222,7 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
     // probes, two of the corpus's JPEGs), before the tables.
     let mut slots: [Option<Vec<u8>>; 5] = Default::default();
     let mut flushed = false;
+    let mut seen = [false; 2];
     // Exif entries that XMP or IPTC properties map to, which must already
     // hold the same values.
     let mut merged: Merged = Vec::new();
@@ -241,6 +242,14 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
         let metadata = (0xe0..=0xef).contains(&marker) || marker == 0xfe;
         if metadata && flushed {
             return Err("a JPEG with metadata after its tables is not supported by this actool".into());
+        }
+        // Two of one kind Xcode merges, or keeps the last, even when one has
+        // no entries.
+        let kind = [&b"Exif\0\0"[..], b"Photoshop 3.0\0"].iter().position(|k| segment.get(4..).is_some_and(|b| b.starts_with(k)));
+        if let Some(k) = kind.filter(|_| metadata) {
+            if std::mem::replace(&mut seen[k], true) {
+                return Err("a JPEG with two segments of the same metadata is not supported by this actool".into());
+            }
         }
         if !metadata && !flushed {
             flushed = true;
