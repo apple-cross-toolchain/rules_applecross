@@ -1491,6 +1491,11 @@ without a warning; this actool refuses the files where Xcode does otherwise:
   kept.
 - Of two Exif or two Photoshop segments, Xcode merges some and keeps the last of
   others, also when one of them is empty (113 pairs).
+- A fraction of a second in XMP's modification date becomes an Exif entry of its
+  own, also in a file without Exif, unless the Exif has another date (24 probes).
+- The record's creation time takes the time zone of XMP's, or loses its own.
+- The Exif's artist is split at `; ` into bylines, and the record's genre, job
+  title and caption writer are split as well. A text of the record ends at a NUL.
 
 ImageIO rewrites a Photoshop (APP13) IPTC record (about 15 probes, two of
 the corpus's JPEGs): its character set (1:90) becomes UTF-8 and its

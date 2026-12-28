@@ -283,6 +283,7 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
                 merged.extend(x.exif);
                 xmp.main.extend(x.main);
                 xmp.iptc.extend(x.iptc);
+                xmp.created = xmp.created.or(x.created);
             }
             // Exif with no entries is dropped; other Exif ImageIO writes
             // back as `exif` gives it, its orientation recorded.
@@ -366,7 +367,8 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
         let digits = |t: &str| t.bytes().filter(u8::is_ascii_digit).map(char::from).collect::<String>();
         let exif_joins = |e: &Entry| match e.0 {
             0x10e => !holds(120, text(e).as_bytes()),
-            0x13b => !holds(80, text(e).as_bytes()),
+            // Artists in one entry become several bylines.
+            0x13b => !holds(80, text(e).as_bytes()) || text(e).contains("; "),
             0x8298 => !holds(116, text(e).as_bytes()),
             0x9003 | 0x9004 => {
                 let (date, time) = if e.0 == 0x9003 { (55, 60) } else { (62, 63) };
@@ -375,7 +377,9 @@ fn stored_jpeg(j: &[u8]) -> Result<(Vec<u8>, u32, u32, u16), String> {
             }
             _ => false,
         };
-        if (!stale && xmp.iptc.iter().any(joins)) || entries.iter().any(exif_joins) {
+        // XMP's time, with its zone or without one, replaces the record's.
+        let other_time = xmp.created.is_some_and(|t| datasets.iter().any(|d| d.0 == (2, 63) && d.1 != t.as_bytes()));
+        if (!stale && (xmp.iptc.iter().any(joins) || other_time)) || entries.iter().any(exif_joins) {
             return Err("a JPEG whose XMP or Exif Xcode would merge into its IPTC record is not supported by this actool".into());
         }
     }
@@ -399,6 +403,8 @@ struct Xmp {
     /// The datasets of the second part of an IPTC record they map to, when
     /// the file has a record.
     iptc: Vec<(u8, String)>,
+    /// The creation time as a record has it, with its zone.
+    created: Option<String>,
 }
 
 /// 64-bit FNV-1a, to recognise a colour profile.
@@ -449,6 +455,10 @@ fn xmp_to_exif(packet: &[u8]) -> Result<Xmp, String> {
                 continue;
             }
             if let Some(m) = main.iter().find(|m| (m.0, m.1) == (ns, name)) {
+                // A date's fraction of a second goes to the Exif by itself.
+                if m.2 == 0x132 && value.is_none_or(|v| v.contains('.')) {
+                    return Err("a JPEG whose XMP has a modification date with a fraction of a second is not supported by this actool".into());
+                }
                 out.main.push(m.2);
                 continue;
             }
@@ -457,6 +467,9 @@ fn xmp_to_exif(packet: &[u8]) -> Result<Xmp, String> {
                 continue;
             }
             let value = value.map(str::trim).ok_or_else(unsupported)?;
+            if (ns, name) == (XMP, "CreateDate") {
+                out.created = value.get(11..).map(|t| t.replace(':', "").replace('Z', "+0000"));
+            }
             out.exif.push(match (ns, name) {
                 (XMP, "CreateDate") => (0x9004, xmp_date(value).ok_or_else(unsupported)?),
                 (TIFF, "Orientation") => (0x112, value.parse::<u16>().map_err(|_| unsupported())?.to_be_bytes().to_vec()),
@@ -554,6 +567,10 @@ fn iptc(resources: &[u8]) -> Result<(Vec<u8>, Merged, Vec<Dataset>, bool), Strin
     // set.
     if datasets.iter().any(|d| d.0 != (1, 90) && d.0 != (2, 0) && !d.1.is_ascii()) {
         return Err(unsupported("IPTC text other than ASCII"));
+    }
+    // ImageIO ends a value at a NUL, and splits these.
+    if others.iter().any(|d| d.1.contains(&0) || [(2, 4), (2, 85), (2, 122)].contains(&d.0) && d.1.windows(2).any(|w| w == b"; ")) {
+        return Err(unsupported("IPTC text with a NUL, or a genre, job title or caption writer with a semicolon"));
     }
     let mut new = b"\x1c\x01\x5a\x00\x03\x1b\x25\x47\x1c\x02\x00\x00\x02\x00\x02".to_vec();
     for id in &order {
