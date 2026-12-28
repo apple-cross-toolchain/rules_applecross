@@ -2095,12 +2095,15 @@ Xcode and compared once:
 | 1,500 | 1,045 | 3,744 | 3 | 5: in 4 a second bitmap for a blend, a rule since |
 | 1,500 | 1,145 | 4,169 | 1 | 1 |
 | 1,500 | 1,133 | 4,143 | 1 | 0 |
+| 1,500 | 1,107 | 4,017 | 3 | 1 warned of |
+| 1,500 | 1,108 | 3,977 | 0 | 0 |
 
-The last two are of the rules above. The three pages left differ in one or two pixels by a
-level, and not by their colours. Two have a path in a group just beside the clip it goes
-through, on a pixel of the clip's, refused since ("Groups and soft masks in PDFs"): 3 more pages of
-the last two sets. The third does so in plain `rg` colours as well: the edge of an even-odd
-path that crosses itself, still open.
+The last two are of the rules as they are now, the two before of all but one. The three
+pages left differ in one or two pixels by a level, and not by their colours. Two have a
+path in a group just beside the clip it goes through, on a pixel of the clip's, refused
+since ("Groups and soft masks in PDFs"): 3 more pages of the third and fourth sets. The
+other does so in plain `rg` colours as well: the edge of an even-odd path that crosses
+itself, still open, so rarer cases can remain.
 
 #### Gradients in PDFs
 
