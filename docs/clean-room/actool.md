@@ -1720,7 +1720,7 @@ Left refused in PDFs, with the number of the survey's image sets that each stops
 being stored: text (`BT` 63, `TL` 12), JPEGs (54), a group whose box is on a tie between
 two digits (33), blend modes (18), layer styles (7), and images' `ImageName` (4) and
 `Intent` (3). Drawing stops others, among them those in colours other than sRGB and grey
-(225 PDFs in 9 catalogs), groups in another colour space (122 in 12), and images cut so
+(225 PDFs in 9 catalogs; since drawn, 193 of 205 image sets), groups in another colour space (122 in 12), and images cut so
 that rows are hidden by sixteens (the open question below).
 
 **What is compiled strictly.** A vector image compiles without a config when
@@ -1817,8 +1817,8 @@ the scan converter's:
 
 - gradients around a focus off their centre, and the few whose last bits aren't
   known ("Gradients" below);
-- dashes, text, images but those of "Images in PDFs", and colours and gradients in Display P3 or CMYK in PDFs
-  (Xcode stores a page in Display P3 as two bitmaps, one of them in 16 bits);
+- dashes, text, images but those of "Images in PDFs", gradients in Display P3, CMYK, and the
+  colours "Colours of other profiles in PDFs" below leaves out, in PDFs;
 - in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out,
   and gradients of those "Gradients in PDFs" does;
 - in SVGs, what goes through a clip and has a gradient, an opacity of its own or
@@ -2035,6 +2035,71 @@ through masks with boxes and matrices of all kinds, 3 are off, in 1 or 2 pixels.
   through a clip that is also translucent, masked or in a mask by luminosity; a group
   that doesn't meet what the clip leaves but shares pixels with it (CoreGraphics leaves
   a trace there).
+
+#### Colours of other profiles in PDFs
+
+(`crates/actool/src/deep.rs`, `colorsync.rs`.) Fills and strokes in an ICC space of a
+matrix, whose three channels have one curve: sRGB's (parametric), a gamma of 2.2 or one
+of 1.8, as numbers. Found from Xcode 27.2's bitmaps for some 2,000 pages of ours, with
+profiles we wrote; nothing of Apple's was read but those.
+
+- **To sRGB** a colour goes in single precision, by the arithmetic under "The last bits"
+  in "Gradients": the curve, the matrix, sRGB's curve back. The matrix is the inverse of
+  sRGB's colorants times the profile's, the latter's rows scaled so that white stays
+  white. It's clipped, and premultiplied as other colours are. White comes out just
+  under 1 in red from Display P3's colorants and in green from Generic RGB's, but not from
+  Adobe RGB's, so translucent white is a level down there where the product is at a half
+  (25 pages, of five spaces at five alphas). A profile of sRGB's own colorants and curve changes nothing.
+- **Black and white** of any other profile whose curves go from 0 to 1, a grey one too, are
+  black and opaque white.
+- **Where a page is looked at in 16 bits:** where a profile of a wide gamut (as under
+  "Wide gamut") is listed as a colour space in the resources of the page, or of a form or
+  an image there, painted with or not, or is the output intent's. Lab counts as one. In an
+  indexed space, a separation, a pattern's space, a shading, a tiling pattern, a soft
+  mask, a group's `/CS` or the page's `/Group` it doesn't count (118 pages with the same
+  painting, a profile in one place each).
+- Such a page is **drawn into a 16-bit Display P3 bitmap**. A colour is
+  `floor(v · (alpha · 65535) + 0.5)` there, sRGB's taken to Display P3 first, its coverage
+  the one of 8 bits: `round(s · coverage / 255)`, over `round(d · (65535 - alpha) / 65535)`.
+  A group of the page's own space is drawn the same way apart, and each value multiplied
+  by the opacity, `floor(opacity · 65535 + 0.5)`, over 65535 and rounded.
+- **It has two bitmaps** where a pixel, premultiplied, in sRGB's curve and in 1/4096ths,
+  is -102.5 or less or 4109.5 or more in any channel: as for PNGs. Of 240 pages on either
+  side -102.54 and 4110.23 did, -102.36 and 4109.40 didn't; pages between are refused.
+  Also a page of colours inside sRGB alone can: the pixel where blue ends on white is
+  outside it. Each scale is decided alone.
+- The one in 8 bits is then what Core Image makes of the other ("The 16-bit rendition"):
+  unpremultiplied to 16 bits, to linear light by its table, to sRGB, to a 16-bit
+  code, premultiplied and dithered, alpha too. The second is the linear value in sRGB's
+  curve, mirrored below 0, times alpha, in half floats, and has gamut 1. Its alpha plane
+  (dmp2's mode 2) comes from its own alpha, not the dithered one. Where modes 2 and 3 take
+  the same size it's mode 2 (80 images).
+- **Otherwise** the page is drawn in 8 bits, as if no profile were listed.
+- **Refused:** a colour with a product near a half, but for greys; on a page with two
+  bitmaps, colours of other wide profiles than Display P3's, sRGB's where the last bit of
+  the matrix could count (within 0.02 of a half of 1/65535), groups of `/DeviceRGB` (a
+  pixel in 10,000 or so is off), clipped or masked groups, gradients, images and thin
+  strokes; in a soft mask, any such colour; a group in such a space; CMYK.
+
+Xcode itself isn't repeatable on these: of the same 60 catalogs of 25 pages, compiled
+twice, one to four bitmaps differ (in two we looked at, in pixels next to where an outline
+crosses itself). The checks count those apart where one run has our pixels.
+
+Untouched checks, of random pages of shapes, strokes, clips, groups and alphas in six
+profiles and the device's spaces, drawn after the rules were pushed, compiled twice by
+Xcode and compared once:
+
+| Pages | Accepted | Bitmaps as Xcode's | Bitmaps in one run only | Pages with others |
+|---|---|---|---|---|
+| 1,500 | 1,100 | 3,832 | 0 | 1, and 1 warned of |
+| 1,500 | 1,045 | 3,744 | 3 | 5: in 4 a second bitmap for a blend, a rule since |
+| 1,500 | 1,145 | 4,169 | 1 | 1 |
+| 1,500 | 1,133 | 4,143 | 1 | 0 |
+
+The last two are of the rules above. The three pages left differ in one or two pixels by a
+level. Two do so in plain `rg` colours as well, so it's not their colours: one by the edge
+of an even-odd path that crosses itself, one by a clip to a cut rectangle in a group. The
+third has such a clip in a group at those pixels too, but wasn't traced.
 
 #### Gradients in PDFs
 
