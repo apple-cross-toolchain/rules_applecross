@@ -6,6 +6,9 @@ use crate::bom::{Bom, Tree};
 pub const ATTR_ELEMENT: u16 = 1;
 pub const ATTR_PART: u16 = 2;
 pub const ATTR_SIZE: u16 = 3;
+/// The side an image is for: 4 a right-to-left language's, 5 a left-to-right
+/// one's (`language-direction`).
+pub const ATTR_DIRECTION: u16 = 4;
 pub const ATTR_LAYER: u16 = 11;
 pub const ATTR_APPEARANCE: u16 = 7;
 pub const ATTR_DIMENSION1: u16 = 8;
@@ -344,7 +347,7 @@ impl Catalog {
             le32(&mut v, 4 + 4 * self.key_format.len() as u32);
             le32(&mut v, self.key_format.len() as u32);
             for a in &self.key_format {
-                let tracked = matches!(*a, ATTR_LOCALIZATION | ATTR_SCALE | ATTR_IDIOM | ATTR_SUBTYPE | ATTR_DIMENSION2 | ATTR_DIMENSION1 | ATTR_SIZE | ATTR_LAYER | ATTR_GAMUT | ATTR_DEPLOYMENT | ATTR_GLYPH_WEIGHT | ATTR_GLYPH_SIZE | ATTR_GRAPHICS_CLASS);
+                let tracked = matches!(*a, ATTR_LOCALIZATION | ATTR_DIRECTION | ATTR_SCALE | ATTR_IDIOM | ATTR_SUBTYPE | ATTR_DIMENSION2 | ATTR_DIMENSION1 | ATTR_SIZE | ATTR_LAYER | ATTR_GAMUT | ATTR_DEPLOYMENT | ATTR_GLYPH_WEIGHT | ATTR_GLYPH_SIZE | ATTR_GRAPHICS_CLASS);
                 let mask = if tracked {
                     self.renditions
                         .iter()
