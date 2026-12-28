@@ -78,7 +78,7 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 /// into a bitmap of `pixels`, transparent where it paints nothing; and
 /// whether everything in it is of a kind measured the same as Xcode's.
 pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, bool), String> {
-    render_in(kind, data, points, scale, pixels, None, &mut false)
+    render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default())
 }
 
 /// Whether an image has a path of rectangles that touches its lower edge and
@@ -144,18 +144,19 @@ pub fn level_edges_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: 
 
 /// Whether it has a thin stroke along a curve with a level that hangs on a last
 /// bit (cgthin::curves_in_doubt).
-pub fn thin_curves_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, (w, h): (u32, u32)) -> bool {
-    fn any(fills: &[crate::pdf::Fill], scale: f64, w: usize, h: usize) -> bool {
-        fills.iter().any(|f| match (&f.layer, &f.stroke) {
-            (Some(l), _) => any(&l.fills, scale, w, h) || l.mask.as_ref().is_some_and(|m| any(&m.fills, scale, w, h)),
-            (_, Some(s)) => thin(f, scale).is_some_and(|width| crate::cgthin::curves_in_doubt(&scaled(s.thin.as_ref().unwrap_or(&f.path), scale), width, s.style.cap, w, h)),
-            _ => false,
-        })
-    }
+pub fn thin_curves_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> bool {
     match kind {
-        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| any(&f, 1.0, w as usize, h as usize)),
-        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| any(&f, scale, w as usize, h as usize)),
+        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| thin_curves(&f, 1.0, pixels)),
+        Kind::Pdf => crate::pdf::fills(data).is_some_and(|(f, _)| thin_curves(&f, scale, pixels)),
     }
+}
+
+fn thin_curves(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32)) -> bool {
+    fills.iter().any(|f| match (&f.layer, &f.stroke) {
+        (Some(l), _) => thin_curves(&l.fills, scale, (w, h)) || l.mask.as_ref().is_some_and(|m| thin_curves(&m.fills, scale, (w, h))),
+        (_, Some(s)) => thin(f, scale).is_some_and(|width| crate::cgthin::curves_in_doubt(&scaled(s.thin.as_ref().unwrap_or(&f.path), scale), width, s.style.cap, w as usize, h as usize)),
+        _ => false,
+    })
 }
 
 /// What tells of a shape, its canvas and rule, whether a pixel hangs on
@@ -194,7 +195,12 @@ fn hangs(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, 
 fn on_an_edge(fills: &[crate::pdf::Fill], drawn: &[u8], clip: Option<(f64, f64)>, (w, h): (u32, u32)) -> bool {
     use crate::cgraster::{Element, Point};
     const BIT: f64 = 1e-12;
-    [(BIT, 0.0), (-BIT, 0.0), (0.0, BIT), (0.0, -BIT)].iter().any(|(x, y)| {
+    // (And by less, which moves where the canvas cuts a steep edge and not where it
+    // cuts a flat one: where that is halfway between two 1/4096 of a pixel, the two
+    // are rounded apart. One of 600 random templates was a level off so.)
+    const LESS: f64 = 4e-15;
+    const WAYS: [(f64, f64); 8] = [(BIT, 0.0), (-BIT, 0.0), (0.0, BIT), (0.0, -BIT), (LESS, 0.0), (-LESS, 0.0), (0.0, LESS), (0.0, -LESS)];
+    WAYS.iter().any(|(x, y)| {
         // By how much a coordinate is moved, where the canvas ends at `end`.
         let moved = |v: f64, by: f64, end: Option<f64>| match end {
             Some(end) if v.abs() > 1e-9 && (v - end).abs() > 1e-9 => v,
@@ -217,17 +223,26 @@ fn on_an_edge(fills: &[crate::pdf::Fill], drawn: &[u8], clip: Option<(f64, f64)>
     })
 }
 
+/// What of a glyph's bitmap isn't certain.
+#[derive(Default)]
+pub struct GlyphDoubts {
+    /// A point on the canvas' edge that a last bit may put outside.
+    pub on_edge: bool,
+    /// A level along an edge that is nearly level (cgraster::level_edges_in_doubt).
+    pub level: bool,
+}
+
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
 /// at that very scale from its top at its height (its SVG's numbers are
 /// rounded, its view box's too, and not fitted to the size), and clipped to
 /// its size if `clipped`: where the bitmap is rounded up, the top row and right column
-/// show only the part of a pixel it covers. `on_edge` is set where a clipped
+/// show only the part of a pixel it covers. `doubts` are set where a clipped
 /// one's point on its edge may be drawn another way.
-pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), clipped: bool, on_edge: &mut bool) -> Result<(Rgba, bool), String> {
-    render_in(Kind::Svg, svg, points, scale, pixels, Some(clipped), on_edge)
+pub fn render_glyph(svg: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), clipped: bool, doubts: &mut GlyphDoubts) -> Result<(Rgba, bool), String> {
+    render_in(Kind::Svg, svg, points, scale, pixels, Some(clipped), doubts)
 }
 
-fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: Option<bool>, on_edge: &mut bool) -> Result<(Rgba, bool), String> {
+fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), glyph: Option<bool>, doubts: &mut GlyphDoubts) -> Result<(Rgba, bool), String> {
     let (glyph, clipped) = (glyph.is_some(), glyph != Some(false));
     let (width, height) = pixels;
     let premultiplied: Vec<u8> = match kind {
@@ -248,8 +263,9 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
                 // (A glyph with a cut in doubt isn't warned of, but refused, and so is
                 // one that isn't clipped with an edge in doubt.)
                 let edge = glyph && on_an_edge(&fills, &drawn, clip, pixels);
-                *on_edge |= edge && clipped;
-                let exact = exact && !(glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt)) && (clipped || !edge);
+                doubts.on_edge |= edge && clipped;
+                doubts.level |= glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::level_edges_in_doubt);
+                let exact = exact && !(glyph && (any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt) || thin_curves(&fills, 1.0, pixels))) && (clipped || !edge);
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
@@ -651,7 +667,17 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             _ if hair.is_some() => {
                 let (s, width_of) = (f.stroke.as_ref().unwrap(), hair.unwrap());
                 let (rows, known) = crate::cgthin::coverage(&scaled(s.thin.as_ref().unwrap_or(&f.path), scale), width_of, s.turned, s.style.cap, width, height);
-                (rows, known && clip.is_none())
+                match clip {
+                    // (An upright line, or a level one, by itself is drawn some
+                    // other way in the pixels the clip ends inside.)
+                    Some(clip) => {
+                        let (last, ends) = ((width - 1, height - 1), (clip.0.fract() != 0.0, clip.1.fract() != 0.0));
+                        let there = ends.0 && rows.iter().any(|row| row[last.0] != 0) || ends.1 && rows[last.1].iter().any(|a| *a != 0);
+                        let alone = matches!(f.path[..], [Element::Move(a), Element::Line(b)] if a.x == b.x || a.y == b.y);
+                        (crate::cgraster::levels_in(rows, clip), known && own && !(alone && there))
+                    }
+                    None => (rows, known),
+                }
             }
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();

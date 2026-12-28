@@ -676,12 +676,17 @@ pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (
     let (mut rows, known) = coverage(polys, across, up, rule);
     rows.iter_mut().for_each(|row| row.resize(w, 0));
     rows.resize(h, vec![0; w]);
+    (levels_in(rows, clip), known)
+}
+
+/// The levels `rows` through a `clip` that ends inside a pixel.
+pub fn levels_in(mut rows: Vec<Vec<u8>>, clip: (f64, f64)) -> Vec<Vec<u8>> {
     for (y, row) in rows.iter_mut().enumerate() {
         for (x, a) in row.iter_mut().enumerate() {
             *a = (*a as i64 * (clipped(clip.0, x) * clipped(clip.1, y) / 255) / 255) as u8;
         }
     }
-    (rows, known)
+    rows
 }
 
 /// What a rectangle's side alone covers of each pixel along an axis, of 255:

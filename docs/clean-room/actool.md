@@ -2424,7 +2424,8 @@ macOS), 286 were accepted strictly and Xcode's byte for byte, 12 refused, and
 2 accepted with a pixel off, the random cubics' rate above
 (`tests/actool_vector` symbol, symbol-small, symbols-and-image,
 symbol-weights, symbol-margins, symbol-large, symbol-ties, symbol-clip,
-symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, symbol-guides, symbol-contents, exact-symbols):
+symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, symbol-guides, symbol-contents,
+symbol-classes, symbol-layers, symbol-layers-cleared, symbol-layers-opacity, symbol-strokes, exact-symbols):
 
 - **The glyphs.** The template's `Symbols` group holds a group for each
   glyph, named by its weight (Ultralight, Thin, Light, Regular, Medium,
@@ -2472,38 +2473,56 @@ symbol-version, symbol-version-forms, symbol-variable, symbol-beside-masters, sy
   the template's version (below), then for the left and the right side each the
   margin times s and the medium size times 35/512; then, for a glyph that is drawn, 3 and each size's index and points (0 small, 1 medium, 2
   large), and for the others 0.
-- **What a glyph holds** is written back as it is: groups in groups, and each
-  element's attributes by name, a path's `d` as below. A group may be moved by
-  `translate(x y)`, which is written as the matrix, or not at all. (55 catalogs of
-  ours, as above.) Xcode keeps other colours, strokes, opacities, transforms, styles
-  and shapes, too, scaling a stroke's width; strict mode reads only groups and paths
-  with an `id`, a black `fill`, `fill-rule`, `clip-rule`, and a `class` where there's
-  no style sheet, and refuses the rest.
-- **Classes and style sheets.** From version 3 on, `0x3fb` says which kinds of layers
-  a template's classes name: 1 for `multicolor-0:white`, 2 for
-  `hierarchical-0:primary`, 3 for both. Classes that start with `SFSymbolsPreview`
-  are left out. A style sheet no glyph uses does nothing if its rules are for
-  classes; one for an element or an `id` is applied, and `.defaults`' is stored
-  whether it's used or not. From version 4 on, a template's glyphs are drawn whole once for
+- **What a glyph holds** is written back: groups in groups, and each
+  element's attributes by name, those SVG has before `data-` ones, a path's `d` as below and a
+  `stroke-width` times the unit s. A group may be moved by `translate(x y)`, which is written as the
+  matrix, or not at all. Xcode keeps colours, transforms, styles and other shapes, too. Strict mode reads
+  groups and paths with an `id`, a `class`, `fill-rule`, `clip-rule`, clip-stroke
+  keyframes, an opacity, and a fill and a stroke that are black or none, and refuses the rest, and a path with a fill, a
+  stroke and an opacity below 1 (some levels off). The bitmap has a stroke at the width that is
+  written, so scaled twice. A glyph's box is that of its paths with half the width of their strokes more on each side,
+  unless the opacity is 0. One of the group of all glyphs, or above that, makes it larger in the same way and isn't drawn;
+  a class's rule there does too, and an opacity of 0 above a stroke hides it (923 and then 806 templates). Both are refused.
+- **Classes and style sheets.** A path's classes are written back, those that start with `SFSymbolsPreview` left
+  out. A class's rule gives the path its fill, stroke, opacity and width, as attributes; of several classes the
+  last one named counts, and the path's own attributes before them. A sheet after the glyphs
+  doesn't do this, but is stored. Stored, in `<defs><style>` with every glyph, are the rules of the classes that anything in
+  the template has, a guide or a note as well (13 kinds of place; one that only the groups of all glyphs or guides or
+  something above them has is stored in some templates and not in others, so refused), and `.defaults`' always: sorted by name whatever its
+  case, rules of one class merged, in each the properties SVG has, then the `-sfsymbols-` ones by name.
+  Refused are rules for anything but classes, names that differ in case alone, properties whose place in a rule
+  isn't known, classes that only something in `<defs>`, after the symbols or `Notes` itself has (stored in some versions and not in others),
+  and attachments of clipped strokes, for which Xcode works out places. `0x3fb` is 1, the rendering intent of
+  `Contents.json` (1 template, 2 multicolor, 3 hierarchical, 4 palette, 0 any other), and from version 3 on which kinds of
+  layers the template's classes name (1 `multicolor-`, 2 `hierarchical-`, 3 both).
+- **Monochrome layers.** From version 4 on a template's glyphs are drawn whole once for
   each `monochrome-N` class it has, which shows in their edges: with three such layers a
-  level of 9 is 26. Strict mode refuses all of these but the unused classes'
-  rules. (More than 500 templates of ours, a change at a time, through Xcode's actool in the
-  container on 2026-12-28.)
+  level of 9 is 26. In a template with the three masters each such layer is one shape instead, its
+  paths filled together by the nonzero rule, and the layers are drawn one over another in the order of their names as
+  text (`monochrome-10` before `monochrome-2`). A path in two layers is in both, and one in none isn't drawn, unless
+  there are none at all. A layer has the opacity its class's rule gives it, in a sheet after the glyphs too. With
+  `-sfsymbols-clear-behind:true` it first takes away what's behind it, by its whole coverage: each level is d(255 - c)/255, rounded, plus
+  c times the opacity in 255ths. Found from 30 and then 128 templates of ours whose layers cross; other
+  classes' opacities, and versions 1 to 3, don't do any of it. `1`, `yes`, `TRUE` and `True` clear as `true` does, `0`,
+  `no` and `on` don't; those, and opacities other than plain numbers from 0 to 1, are refused, in a late sheet too.
+- **Edges in doubt.** A glyph can have a corner on its canvas' edge within the last bit of a
+  tie between two 1/4096 of a pixel, where Xcode's sum may round the other way (a random template with masters,
+  2026-12-28: a level of 224 at 3x and 20 points, 225 here). It is refused, or compiles with the warning that it may
+  differ where the glyph is one cut off at its box. A glyph with a nearly level edge and one with a stroke along a
+  curve (a pixel a level off in 5 of some 150) compile with that warning.
 - **By version.** Everything strict mode accepts here (kinds of guides and margins, version texts,
   groups, attributes, masters and glyphs beside them, unused style sheets) was compiled by Xcode in templates
   without a version and of each from 1.0 to 7.0, 355 compiles in all, on 2026-12-28: 5 that Xcode refuses, too, and 350 the
-  same bytes. A transform on the group of all glyphs or on what holds it moves them, one in the group's
-  `style` too, and a stroke there makes their boxes larger; of two elements with a glyph's `id` the first counts, wherever
-  it is. These are refused, and so is any attribute there but those seen to do nothing (214 more, in versions 3.0 and
+  same bytes. A transform on the group of all glyphs or on what holds it moves them, one of a guide or its
+  group the guide, and a stroke there makes their boxes larger; of two elements with a glyph's `id` the first counts, wherever
+  it is, which is refused. So is any other attribute there but those seen to do nothing, and a transform in a `style` (214 more, in versions 3.0 and
   7.0, some in 2.0): `fill`, `opacity`, `class`, `display`, `clip-path` and the others `above` lists, and on
   the root its size and view box.
 - **Strokes of guides.** A stroke that shows makes a margin guide's path or rectangle wider by half its width on each side,
   and a `<line>`'s doesn't; of the level guides Xcode takes the upper edge, stroke and all, so that strokes
-  count where only some of them have one (555 compiles, without a version and in 1.0 to 3.0 and 7.0). Both are refused; fills, dashes, caps,
-  `display` and `visibility` of a guide do nothing.
-- **Classes elsewhere.** A class's rule is stored with every glyph when anything in the template has the
-  class: a guide, a note or the root as well as a glyph (13 kinds of place, without a version and in 1.0, 3.0 and 7.0; one in `<defs>` after the symbols isn't). A guide
-  whose class names a layer of colour sets the glyphs' flag for it. Such a template is refused.
+  count where only some of them have one (555 compiles, without a version and in 1.0 to 3.0 and 7.0). Fills, dashes, caps,
+  `display` and `visibility` of a guide do nothing, nor does a stroke whose opacity is 0. Of a guide's stroke, width and
+  opacity a `style` counts before an attribute, and that before a class's rule (192 compiles).
 - **The version** is the number in the text whose `id` is `template-version`
   (`Template v.5.0`), as the SF Symbols app writes it, and 0 where no element has
   that `id`, whatever the text says. Design tools write it otherwise, and Xcode takes
