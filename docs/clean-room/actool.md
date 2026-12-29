@@ -2097,6 +2097,16 @@ round opaque colours otherwise).
   30/4096 of a pixel isn't drawn at all, and a clip that is over a pixel's edge by less than 1/512 of
   a pixel can cut the shape at that edge and not a pixel further out. Each is drawn both ways here, and
   refused where the two differ.
+  Together with the strokes "off level by a hair" ("Strokes" below) this was checked on 2026-12-29 with
+  10,000 images of our own, made to come near these forms and drawn after the rules were fixed: of
+  6,483 bitmaps accepted without a warning 6,482 are Xcode's. The other one is Xcode's too when it is compiled
+  again, twice (its first run was off, by 135 levels). Of the 2,841 with a warning 16 differ, by a level
+  each; 20,676 are refused. The rules before accepted 45 bitmaps of these that differ, by up to 255 levels. An
+  earlier set of 8,000 had 3 bitmaps a level off, whose forms are refused or warned of since.
+- **Xcode doesn't always repeat itself.** Compiled three times, 4 in 4,362 bitmaps of ours (whole catalogs
+  picked at random) weren't the same each time: one of the three runs had a
+  few rows or columns of a stroke or shape in other levels, by 30 to 130, and by up to 240 elsewhere. So a
+  bitmap that differs is compiled twice more with its whole catalog before it counts.
 - **Open:** a shape through a clip or a mask can be a level off in a single pixel, as
   those 7 are, and right without the clip: about 1 in 1,000 of such random pages. How
   the shape is cut to the clip's canvas must differ in something.
