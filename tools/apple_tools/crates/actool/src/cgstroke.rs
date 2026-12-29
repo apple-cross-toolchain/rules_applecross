@@ -673,7 +673,9 @@ mod tests {
     /// Curves of every kind accepted, stroked with butt caps, against the
     /// outlines CoreGraphics' public `CGPath.copy(strokingWithWidth:)` returns
     /// for them. Each line is a width, a cubic, and the outline's elements.
-    /// The last 60 curves have a missing handle.
+    /// 60 curves have a missing handle, and the last 42 two cuts beside each
+    /// other: of the same parameter all but 1e-6, or with points nearer than
+    /// 0.0003 px or just farther.
     #[test]
     fn curves_are_as_coregraphics() {
         let (mut sure_ones, mut all) = (0, 0);
@@ -706,7 +708,7 @@ mod tests {
             for (a, b) in theirs.iter().zip(&words) {
                 match b {
                     Err(name) => assert_eq!(a, name, "{line}"),
-                    Ok(x) => assert!((a.parse::<f64>().unwrap() - x).abs() < 1e-5, "{a} {x}: {line}"),
+                    Ok(x) => assert!((a.parse::<f64>().unwrap() - x).abs() < 1e-6, "{a} {x}: {line}"),
                 }
             }
         }
