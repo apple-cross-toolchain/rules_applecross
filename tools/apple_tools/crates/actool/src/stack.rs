@@ -24,9 +24,25 @@ pub struct Stack {
     pub layers: Vec<Layer>,
 }
 
-/// Reads an image stack whose layers (`layer_ext` directories) each hold
-/// one image of `idiom` at `scale`.
-pub fn read(dir: &Path, layer_ext: &str, idiom: &str, scale: &str) -> Result<Stack, String> {
+/// Reads an image stack whose layers (`layer_ext` directories) each hold one
+/// image of `idiom` at each of `scales`: a stack of their images per scale.
+pub fn read<const N: usize>(dir: &Path, layer_ext: &str, idiom: &str, scales: [&str; N]) -> Result<[Stack; N], String> {
+    let mut stacks = Vec::new();
+    for scale in scales {
+        stacks.push(read_scale(dir, layer_ext, idiom, scale, N)?);
+    }
+    stacks.try_into().map_err(|_| "scales".to_string())
+}
+
+/// The scales of `dir`'s first layer's images, as its Contents.json has them.
+pub fn scales(dir: &Path) -> Result<Vec<String>, String> {
+    let contents = read_json(&dir.join("Contents.json"))?;
+    let first = dir.join(contents["layers"][0]["filename"].as_str().unwrap_or("")).join("Content.imageset/Contents.json");
+    let images = read_json(&first)?;
+    Ok(images["images"].as_array().map(|a| a.iter().filter(|i| !i["filename"].is_null()).filter_map(|i| i["scale"].as_str().map(String::from)).collect()).unwrap_or_default())
+}
+
+fn read_scale(dir: &Path, layer_ext: &str, idiom: &str, scale: &str, count: usize) -> Result<Stack, String> {
     let name = dir.file_stem().unwrap().to_string_lossy().into_owned();
     let contents = read_json(&dir.join("Contents.json"))?;
     let listed = contents["layers"].as_array().ok_or_else(|| format!("{}: image stack has no layers list", dir.display()))?;
@@ -40,10 +56,13 @@ pub fn read(dir: &Path, layer_ext: &str, idiom: &str, scale: &str) -> Result<Sta
         let set = dir.join(file).join("Content.imageset");
         let images = read_json(&set.join("Contents.json"))?;
         let images: Vec<&serde_json::Value> = images["images"].as_array().map(|a| a.iter().filter(|i| !i["filename"].is_null()).collect()).unwrap_or_default();
-        let [image] = images[..] else {
-            return Err(format!("{}: layers with other than one image are not supported by this actool", set.display()));
+        if images.len() != count {
+            return Err(format!("{}: layers with other than one image a scale are not supported by this actool", set.display()));
+        }
+        let Some(image) = images.iter().find(|i| i["scale"].as_str() == Some(scale)) else {
+            return Err(format!("{}: a layer without the {scale} image the others have is not supported by this actool", set.display()));
         };
-        if image["idiom"].as_str() != Some(idiom) || image["scale"].as_str() != Some(scale) {
+        if image["idiom"].as_str() != Some(idiom) {
             return Err(format!("{}: only a {idiom} image at {scale} is supported by this actool", set.display()));
         }
         let filename = image["filename"].as_str().unwrap().to_string();
@@ -190,15 +209,18 @@ fn stack_rendition(stack: &Stack, width: u32, height: u32, layout: u16, layers: 
 /// and -0.162475064 per block of 8, then the columns left to right the same
 /// way, times 64, truncated to 16 bits. Traced and measured on 487 stacks
 /// (every cell exact).
-fn radiosity(flat: &[u8], width: usize, height: usize) -> Vec<u8> {
-    const MARGIN: usize = 40;
+///
+/// At 2x (`k`) the canvas, the place and the blur are twice as large, and the
+/// cells aren't.
+fn radiosity(flat: &[u8], width: usize, height: usize, k: usize) -> Vec<u8> {
     const CELL: usize = 32;
-    const R: isize = 40;
+    let margin = 40 * k;
+    let r = margin as isize;
     // The cubic's weights per pixel of a block of 8: Xcode's single-precision constants (1.7998005 / 8 and -1.2998005 / 8).
     const W8: [f32; 4] = [-0.162475064, 0.224975064, 0.224975064, -0.162475064];
-    let (cw, ch) = (width + 2 * MARGIN, height + 2 * MARGIN);
+    let (cw, ch) = (width + 2 * margin, height + 2 * margin);
     let top = height / 3;
-    let gauss: Vec<f64> = (-R..=R).map(|d| (-(d * d) as f64 / 800.0).exp()).collect();
+    let gauss: Vec<f64> = (-r..=r).map(|d| (-(d * d) as f64 / (800 * k * k) as f64).exp()).collect();
     let total: f64 = gauss.iter().sum();
     let weights: Vec<i64> = gauss.iter().map(|g| (16384.0 * g / total).floor() as i64).collect();
     let blur = |src: &[u8], across: bool| -> Vec<u8> {
@@ -206,10 +228,10 @@ fn radiosity(flat: &[u8], width: usize, height: usize) -> Vec<u8> {
         for y in 0..ch as isize {
             for x in 0..cw as isize {
                 let mut acc = 0i64;
-                for d in -R..=R {
+                for d in -r..=r {
                     let (xx, yy) = if across { (x + d, y) } else { (x, y + d) };
                     if xx >= 0 && yy >= 0 && (xx as usize) < cw && (yy as usize) < ch {
-                        acc += weights[(d + R) as usize] * src[yy as usize * cw + xx as usize] as i64;
+                        acc += weights[(d + r) as usize] * src[yy as usize * cw + xx as usize] as i64;
                     }
                 }
                 out[y as usize * cw + x as usize] = ((acc + 8192) >> 14).min(255) as u8;
@@ -222,7 +244,7 @@ fn radiosity(flat: &[u8], width: usize, height: usize) -> Vec<u8> {
         let mut canvas = vec![0u8; cw * ch];
         for y in top..height {
             for x in 0..width {
-                canvas[(y - top + MARGIN) * cw + x + MARGIN] = flat[(y * width + x) * 4 + c];
+                canvas[(y - top + margin) * cw + x + margin] = flat[(y * width + x) * 4 + c];
             }
         }
         let blurred = blur(&blur(&canvas, true), false);
@@ -263,27 +285,37 @@ fn radiosity(flat: &[u8], width: usize, height: usize) -> Vec<u8> {
     out
 }
 
-/// A tvOS layered app icon (brand assets' primary app icon), `width` x
-/// `height` points at 1x.
-pub fn tv(stack: &Stack, width: usize, height: usize) -> Result<Vec<Rendition>, String> {
+/// A tvOS image stack, a layered app icon among them, `width` x `height`
+/// points: its layers, their composite and its radiosity image at each scale.
+pub fn tv(stacks: &[Stack], scales: &[u32], width: usize, height: usize) -> Result<Vec<Rendition>, String> {
+    let stack = &stacks[0];
     if (width, height) != (400, 240) {
-        return Err(format!("{}: tvOS app icons other than 400x240 are not supported by this actool", stack.name));
+        return Err(format!("{}: tvOS app icons and image stacks other than 400x240 are not supported by this actool", stack.name));
     }
     let id = name_identifier(&stack.name);
     let mut renditions = Vec::new();
     let mut layers = Vec::new();
+    let k = scales[0];
     for l in stack.layers.iter().rev() {
-        let (w, h) = (l.image.width as u32, l.image.height as u32);
+        let (w, h) = (l.image.width as u32 / k, l.image.height as u32 / k);
         layers.push(StackLayer { x: (width as u32).saturating_sub(w) / 2, y: (height as u32).saturating_sub(h) / 2, width: w, height: h, identifier: name_identifier(&l.facet) });
     }
     renditions.push(stack_rendition(stack, width as u32, height as u32, car::LAYOUT_LAYER_STACK, layers));
-    layer_images(stack, 1, car::IDIOM_TV, &mut renditions)?;
-    let flat = flatten(stack, width, height)?;
-    renditions.push(flattened(stack, &flat, width, height, 1, car::IDIOM_TV));
-    renditions.push(Rendition {
-        attrs: vec![(car::ATTR_SCALE, 1), (car::ATTR_IDIOM, car::IDIOM_TV), (car::ATTR_IDENTIFIER, id), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_RADIOSITY_IMAGE)],
-        csi: car::stack_image_csi("ZZZZRadiosityImage-1.0.0", width as u32 + 80, height as u32 + 80, 1, &radiosity(&flat, width, height)),
-    });
+    for (stack, &k) in stacks.iter().zip(scales) {
+        for (l, first) in stack.layers.iter().zip(&stacks[0].layers) {
+            if (l.image.width * scales[0] as usize, l.image.height * scales[0] as usize) != (first.image.width * k as usize, first.image.height * k as usize) {
+                return Err(format!("{}: a layer whose images' sizes aren't their scales' is not supported by this actool", l.filename));
+            }
+        }
+        layer_images(stack, k, car::IDIOM_TV, &mut renditions)?;
+        let (w, h) = (width * k as usize, height * k as usize);
+        let flat = flatten(stack, w, h)?;
+        renditions.push(flattened(stack, &flat, w, h, k, car::IDIOM_TV));
+        renditions.push(Rendition {
+            attrs: vec![(car::ATTR_SCALE, k as u16), (car::ATTR_IDIOM, car::IDIOM_TV), (car::ATTR_IDENTIFIER, id), (car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_RADIOSITY_IMAGE)],
+            csi: car::stack_image_csi(&format!("ZZZZRadiosityImage-{k}.0.0"), w as u32 + 80 * k, h as u32 + 80 * k, k, &radiosity(&flat, w, h, k as usize)),
+        });
+    }
     Ok(renditions)
 }
 
@@ -352,7 +384,7 @@ mod tests {
         for u in [1u8, 2, 3, 5, 6, 12, 24, 37, 47, 48, 64, 71, 77, 93, 96, 100, 103, 105, 127, 128, 129, 142, 149, 155, 185, 190, 192, 193, 200, 206, 209, 210, 211, 212, 230, 249, 255] {
             let want = &MEASURED[u as usize - 1];
             let flat: Vec<u8> = (0..400 * 240).flat_map(|_| [u.wrapping_mul(3), 255 - u, u, 255]).collect(); // premultiplied BGRA, as flatten() lays it out
-            let cells = cells(&radiosity(&flat, 400, 240));
+            let cells = cells(&radiosity(&flat, 400, 240, 1));
             for gy in 3..5 {
                 for gx in 3..12 {
                     assert_eq!(cells[gy * 15 + gx][2], *want, "level {u} cell {gy},{gx}");
@@ -367,7 +399,7 @@ mod tests {
     fn gradient_cells_are_xcodes() {
         const MEASURED: [i16; 150] = [33,43,13,54,28,18,124,64,90,52,97,66,179,111,68,54,271,1118,2080,3000,3913,4854,5772,6701,7670,8604,9512,11062,8135,126,-52,309,1612,3041,4394,5765,7080,8583,9954,11278,12653,14053,16237,11903,249,-52,300,1559,2883,4192,5485,6804,8107,9426,10720,12027,13343,15459,11330,197,-52,300,1559,2883,4192,5485,6804,8107,9426,10720,12027,13343,15459,11330,197,-86,266,1564,2843,4140,5438,6803,7949,9270,10571,11890,13170,15408,11160,147,-107,21,451,773,1200,1569,1914,2312,2675,3042,3412,3794,4445,3183,48,0,-6,-81,-169,-237,-286,-414,-440,-484,-555,-648,-655,-892,-623,-57,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
         let flat: Vec<u8> = (0..240).flat_map(|_| (0..400).flat_map(|x| [100, (255 - x * 255 / 399) as u8, (x * 255 / 399) as u8, 255])).collect(); // BGRA
-        let got: Vec<i16> = cells(&radiosity(&flat, 400, 240)).iter().map(|c| c[2]).collect();
+        let got: Vec<i16> = cells(&radiosity(&flat, 400, 240, 1)).iter().map(|c| c[2]).collect();
         assert_eq!(got, MEASURED.to_vec());
     }
 }

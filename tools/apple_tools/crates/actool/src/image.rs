@@ -77,6 +77,16 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// Generic Gray Gamma 2.2 profiles, two variants, under which a grey PNG's
+/// pixels are what they are without one.
+const GREY_PROFILES: [u64; 2] = [0x9fde_a0ba_004c_3fdc, 0xaf58_4d57_de4d_8492];
+
+/// Whether a profile changes no pixel of an image of this colour type.
+fn is_identity(profile: &[u8], colour: png::ColorType) -> bool {
+    let hash = fnv1a(profile);
+    IDENTITY_PROFILES.contains(&hash) || matches!(colour, png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha) && GREY_PROFILES.contains(&hash)
+}
+
 /// A PNG's first chunk of a kind before its pixels.
 fn find_chunk<'a>(bytes: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     let mut p = 8;
@@ -132,7 +142,7 @@ pub fn check_color_management(bytes: &[u8]) -> Result<(), String> {
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
-    let managed = info.icc_profile.as_ref().is_some_and(|p| !IDENTITY_PROFILES.contains(&fnv1a(p)))
+    let managed = info.icc_profile.as_ref().is_some_and(|p| !is_identity(p, info.color_type))
         || !matches!(gamma(bytes), Gamma::Srgb);
     if managed {
         return Err("this PNG is colour-managed (an ICC profile, or a gamma or chromaticities, other than sRGB's), which Xcode converts in a way not established for this actool".into());
@@ -158,7 +168,7 @@ pub fn decode_png_extended(bytes: &[u8]) -> Result<(Rgba, Option<Vec<u16>>), Str
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
-    let Some(profile) = info.icc_profile.as_ref().filter(|p| !IDENTITY_PROFILES.contains(&fnv1a(p))) else {
+    let Some(profile) = info.icc_profile.as_ref().filter(|p| !is_identity(p, info.color_type)) else {
         let rgb = matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba | png::ColorType::Indexed);
         // Without a profile: beside sRGB's or a grey one a gamma isn't
         // established.

@@ -236,7 +236,7 @@ struct Scan {
     /// tvOS brand assets and visionOS solid image stacks, by name.
     brand_assets: Vec<(String, PathBuf)>,
     solid_stacks: Vec<(String, PathBuf)>,
-    /// tvOS image stacks Xcode checks: those at the top level and those in
+    /// tvOS image stacks Xcode checks: those by themselves and those in
     /// brand assets, whether or not the brand assets list them.
     image_stacks: Vec<PathBuf>,
     /// Image sets by name.
@@ -360,7 +360,7 @@ fn stack_layers(scan: &Scan) -> Result<(), String> {
         if contents["layers"].as_array().map_or(0, Vec::len) < 2 {
             return Err(format!("{}: error: The {kind} “{name}” must have at least 2 layers.", dir.display()));
         }
-        let size = match dir.parent().filter(|_| kind == "image stack").map(|p| p.join("Contents.json")).filter(|p| p.is_file()) {
+        let size = match dir.parent().filter(|_| kind == "image stack" && in_brand_assets(dir)).map(|p| p.join("Contents.json")).filter(|p| p.is_file()) {
             None if kind == "image stack" => continue,
             None => (512, 512),
             Some(brand) => {
@@ -374,9 +374,6 @@ fn stack_layers(scan: &Scan) -> Result<(), String> {
             }
         };
         stack::check_last_layer(dir, size, kind != "image stack")?;
-    }
-    if let Some(dir) = scan.image_stacks.iter().find(|d| !d.parent().is_some_and(|p| p.extension().is_some_and(|e| e == "brandassets"))) {
-        return Err(format!("{}: this kind of asset is not supported by this actool yet", dir.display()));
     }
     Ok(())
 }
@@ -406,7 +403,7 @@ fn scan_dir(dir: &Path, prefix: &str, top: bool, found: &mut Scan) -> Result<(),
             Some((_, "colorset")) if !has_entries(&read_json(&p.join("Contents.json"))?, "colors", "color") => {}
             Some((stem, "colorset")) => found.color_sets.push((format!("{prefix}{stem}"), p)),
             Some((stem, "dataset")) => found.data_sets.push((format!("{prefix}{stem}"), p)),
-            Some((stem, "appiconset")) if top => found.icon_sets.push((stem.to_string(), p)),
+            Some((stem, "appiconset")) if prefix.is_empty() => found.icon_sets.push((stem.to_string(), p)),
             Some((stem, "brandassets")) if top => {
                 let mut stacks: Vec<PathBuf> = std::fs::read_dir(&p)
                     .map_err(|e| format!("{}: {e}", p.display()))?
@@ -417,7 +414,7 @@ fn scan_dir(dir: &Path, prefix: &str, top: bool, found: &mut Scan) -> Result<(),
                 found.image_stacks.extend(stacks);
                 found.brand_assets.push((stem.to_string(), p));
             }
-            Some((_, "imagestack")) if top => found.image_stacks.push(p),
+            Some((_, "imagestack")) if prefix.is_empty() => found.image_stacks.push(p),
             Some((stem, "solidimagestack")) if top => found.solid_stacks.push((stem.to_string(), p)),
             Some((stem, "launchimage")) if top => found.launch_images.push((stem.to_string(), p)),
             Some((stem, "stickersiconset")) if top => found.sticker_icons.push((stem.to_string(), p)),
@@ -793,7 +790,7 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     // Xcode ignores the icon sets --app-icon doesn't name, as if they weren't
     // there, and all of them without it (three probes, and two for watchOS).
     for (name, dir) in &scan.icon_sets {
-        if !matches!(platform, "ios" | "watch") && !(platform == "vision" && !scan.solid_stacks.is_empty()) && o.app_icon.as_deref() != Some(name.as_str()) && !icon_images(dir)?.is_empty() {
+        if !matches!(platform, "ios" | "watch" | "macosx") && !(platform == "vision" && !scan.solid_stacks.is_empty()) && o.app_icon.as_deref() != Some(name.as_str()) && !icon_images(dir)?.is_empty() {
             return Err(format!("{}: app icon sets other than --app-icon's are not supported by this actool yet", dir.display()));
         }
     }
@@ -944,6 +941,27 @@ fn single_icon_renditions(icon_name: &str, filename: &str, src: &image::Rgba, va
     renditions
 }
 
+/// Whether an image stack is one of brand assets'.
+fn in_brand_assets(dir: &Path) -> bool {
+    dir.parent().is_some_and(|p| p.extension().is_some_and(|e| e == "brandassets"))
+}
+
+/// A tvOS image stack and its renditions, at 1x or at 1x and 2x: `size`
+/// points, or as large as its back layer.
+fn tv_stack(dir: &Path, size: Option<(usize, usize)>) -> Result<(stack::Stack, Vec<car::Rendition>), String> {
+    let mut scales = stack::scales(dir)?;
+    scales.sort();
+    let (stacks, scales): (Vec<stack::Stack>, &[u32]) = match scales.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["1x", "2x"] => (stack::read(dir, "imagestacklayer", "tv", ["1x", "2x"])?.into(), &[1, 2]),
+        ["1x"] => (stack::read(dir, "imagestacklayer", "tv", ["1x"])?.into(), &[1]),
+        _ => return Err(format!("{}: an image stack without images at 1x, or at 1x and 2x, is not supported by this actool", dir.display())),
+    };
+    let back = &stacks[0].layers.last().expect("a stack has two layers").image;
+    let (w, h) = size.unwrap_or((back.width, back.height));
+    let renditions = stack::tv(&stacks, scales, w, h)?;
+    Ok((stacks.into_iter().next().expect("a scale"), renditions))
+}
+
 /// tvOS's and visionOS's image stacks, their facets and renditions put
 /// before `images`' own, and the name of --app-icon's. Xcode compiles
 /// brand assets only as --app-icon's, and every solid image stack whether
@@ -970,15 +988,22 @@ fn stacks(o: &Options, platform: &str, scan: &Scan, images: &mut imageset::Compi
         }
         let size = asset["size"].as_str().unwrap_or("");
         let (w, h) = size.split_once('x').and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?))).ok_or_else(|| format!("{}: size {size:?}", dir.display()))?;
-        let stack = stack::read(&dir.join(file), "imagestacklayer", "tv", "1x")?;
-        let renditions = stack::tv(&stack, w, h)?;
-        compiled.push((stack, renditions));
+        compiled.push(tv_stack(&dir.join(file), Some((w, h)))?);
+    }
+    let icon = compiled.first().map(|(s, _): &(stack::Stack, _)| s.name.clone());
+    // tvOS's image stacks outside brand assets compile whether or not
+    // --app-icon names them, the size of their back layer.
+    for dir in scan.image_stacks.iter().filter(|d| !in_brand_assets(d)) {
+        if platform != "atv" || !devices("tv") {
+            return Err(format!("{}: image stacks are supported by this actool for tvOS, --target-device tv", dir.display()));
+        }
+        compiled.push(tv_stack(dir, None)?);
     }
     for (_, dir) in &scan.solid_stacks {
         if platform != "vision" || !devices("vision") {
             return Err(format!("{}: solid image stacks are supported by this actool for visionOS, --target-device vision", dir.display()));
         }
-        let stack = stack::read(dir, "solidimagestacklayer", "reality", "2x")?;
+        let [stack] = stack::read(dir, "solidimagestacklayer", "reality", ["2x"])?;
         let renditions = stack::vision(&stack)?;
         compiled.push((stack, renditions));
     }
@@ -989,7 +1014,7 @@ fn stacks(o: &Options, platform: &str, scan: &Scan, images: &mut imageset::Compi
         return Err("app icon sets alongside an image stack app icon are not supported by this actool".into());
     }
     // Brand assets' icon goes by its image stack's name.
-    let icon = compiled.iter().map(|(s, _)| s.name.clone()).find(|n| platform == "atv" || named(n));
+    let icon = icon.or_else(|| compiled.iter().map(|(s, _)| s.name.clone()).find(|n| named(n)));
     let (mut facets, mut renditions) = (Vec::new(), Vec::new());
     for (stack, own) in compiled {
         facets.push(car::Facet { name: stack.name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_ICON), (car::ATTR_PART, car::PART_STACK), (car::ATTR_IDENTIFIER, name_identifier(&stack.name))] });
