@@ -1977,8 +1977,10 @@ was written, which the second rule needs.
 
 **Refused:** one of several outlines a unit high in all (16 of 171 were drawn otherwise), a side a
 unit high that another upright one goes on from, and a side that leans by a unit in an outline
-otherwise near pixels' edges; and of all but plain fills, whatever this could change. Also a pixel
-that hangs on where two edges are cut that cross right on a unit ("Open" below).
+otherwise near pixels' edges; and of all but plain fills, whatever this could change.
+
+**Warned of:** a pixel that hangs on where two edges are cut that cross right on a unit ("Open"
+below), as one where outlines touch at one place.
 
 **Open:** where two edges cross right on a unit, CoreGraphics nearly always changes their order just
 above it, and sometimes at it. Of the 300,000 shapes drawn for this section a pixel shows which in
@@ -2003,8 +2005,9 @@ Every slope goes either way, 4 or 5 in 100 at the crossing. It's more on a row's
 against 831 of 24,143 elsewhere, of those told apart), and there nearly always where the winding rule
 leaves a gap that closes at the crossing (369 of 402). Neither that, nor the edges' order in the path,
 lengths and directions, nor rounding, nor other cuts nearby tells the rest apart. An app's file can
-hold such a shape, corners on quarters of a pixel being enough, so all whose pixels hang on it are
-refused; 7 of the survey's image sets that were Xcode's are refused with them.
+hold such a shape, corners on quarters of a pixel being enough, so all whose pixels hang on it get the
+warning that the image may differ by a level in a pixel (an error with
+`--config=strict_actool_vector`); 7 of the survey's image sets that are Xcode's get it too.
 
 **Untouched checks.** Shapes through CoreGraphics on the Mac, and image sets of SVGs and PDFs
 (a third PDFs) compiled by Xcode 27.2 at 1x, 2x and 3x, all made to come near pixels' edges,
@@ -2019,7 +2022,7 @@ drawn before the rules were pushed, opened after it and compared once:
 
 The four in set 1 were boxes with a side across the canvas' by a hair, the fifth rule, which was
 found from them; set 2 was compared after that. Its one is the diamond above, was so before, and is
-refused since. Of the 1,800 image sets this actool took 623 before, with 2
+warned of since. Of the 1,800 image sets this actool took 623 before, with 2
 bitmaps wrong. Rarer cases can remain.
 
 #### Clips, opacity and strokes in PDFs

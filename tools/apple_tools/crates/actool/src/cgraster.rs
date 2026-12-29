@@ -1130,7 +1130,6 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
     if crossed && (rect_spans(polys, w, h).is_some() || rounded_rect(polys, w, h).is_some()) {
         return (swept(polys, w, h, rule), known);
     }
-    let known = known && (rect_spans(polys, w, h).is_some() || !crossing_in_doubt(polys, w, h, rule));
     let rows = match rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none()) {
         Some([x, y]) => box_of(&covered(x, w), &covered(y, h)),
         None => by_edges(polys, w, h, rule),
@@ -1151,7 +1150,7 @@ pub fn coverage_of_other(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -
     let known = !doubt && !nearly_aligned_to(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
     let rows = by_edges(polys, w, h, rule);
-    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows) && (rect_spans(polys, w, h).is_some() || !crossing_in_doubt(polys, w, h, rule));
+    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows);
     (rows, known)
 }
 
@@ -1220,15 +1219,13 @@ fn without_edges(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
 /// unit. CoreGraphics nearly always does it above the crossing, and at it in 4
 /// or 5 of 100, whatever the edges' slopes (33,204 shapes). What sets those
 /// apart isn't known.
-fn crossing_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
-    let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
-    let cuts = crossings(&polys);
+fn crossing_in_doubt(polys: &[Vec<Fixed>], cuts: &Cuts, w: usize, h: usize, rule: Rule) -> bool {
     let mut tried = cuts.on_units.clone();
     tried.sort_unstable();
     tried.dedup();
     tried.into_iter().any(|at| {
         let near = |row: usize| (floor_div(at - 2, UNIT)..=floor_div(at, UNIT)).contains(&(row as i64));
-        let rows = |ys: &[i64], swaps: &[Swap]| sweep(&polys, w, h, rule, ys, swaps, Twins::Known, near).0;
+        let rows = |ys: &[i64], swaps: &[Swap]| sweep(polys, w, h, rule, ys, swaps, Twins::Known, near).0;
         let lower = |y: i64| if y == at { at - 1 } else { y };
         // (Alone, and where another cut is there as well, beside it.)
         let ys: Vec<i64> = cuts.ys.iter().map(|&y| lower(y)).collect();
@@ -1243,6 +1240,7 @@ fn crossing_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bo
 /// made. Which of the two CoreGraphics does there isn't certain, though it's
 /// nearly always what `coverage` has: of 5,456 shapes made to have edges cross
 /// or touch at one place, and such a pixel, 59 are a level off, none more.
+/// Also where two cross right on a unit (`crossing_in_doubt`).
 pub fn cuts_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
     let (cut, _) = cut_to_rect(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
@@ -1251,7 +1249,7 @@ pub fn cuts_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bo
     }
     let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
     let cuts = crossings(&polys);
-    cuts.doubtful.iter().any(|&y| {
+    crossing_in_doubt(&polys, &cuts, w, h, rule) || cuts.doubtful.iter().any(|&y| {
         let near = |row: usize| [floor_div(y - 1, UNIT), floor_div(y, UNIT)].contains(&(row as i64));
         let (rows, _) = sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, Twins::Known, near);
         let made: Vec<i64> = cuts.ys.iter().copied().chain([y]).collect();
