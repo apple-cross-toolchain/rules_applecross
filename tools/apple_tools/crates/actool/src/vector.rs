@@ -652,7 +652,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             // and its opacity comes after that, rounded up (all 65,536 pairs of
             // an alpha and a mask's level, at three opacities, none off).
             let first = inside == Inside::Alpha && l.mask.is_some();
-            // (With a clip too it wasn't measured.)
+            // (With a clip too its edges weren't measured.)
             sure &= !first || f.clip.is_none();
             for (i, (t, d)) in through.iter().zip(out.chunks_exact_mut(4)).enumerate() {
                 if first {
