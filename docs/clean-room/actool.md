@@ -1766,7 +1766,7 @@ being stored: text (`BT` 63, `TL` 12), JPEGs (54; most since [stored](#jpegs-in-
 two digits (33), blend modes (18), layer styles (7), and images' `ImageName` (4) and
 `Intent` (3). Drawing stops others, among them those in colours other than sRGB and grey
 (225 PDFs in 9 catalogs; since drawn, 193 of 205 image sets), groups in another colour space (122 in 12), and images cut so
-that rows are hidden by sixteens (the open question below).
+that rows are hidden by sixteens (drawn since, below).
 
 **What is compiled strictly.** A vector image compiles without a config when
 everything in it is of a kind measured against CoreGraphics' or Xcode's own
@@ -2398,12 +2398,15 @@ How they are drawn:
   ([below](#jpegs-in-pdfs)) and all other filters,
   other colour spaces, turned ones, RGB ones in a luminosity mask, and one that meets its
   clip within a pixel only.
-- **An open question:** of an image that is cut, the rows far from what's seen aren't
-  read, by sixteens (48 and more above, or 33 and more below, and fewer where both are cut).
-  About 1 in 100 of those has a row or a column drawn by another last bit, for a reason not
-  found, so all of them are refused.
-  So is one whose clip ends right on a row of the image's own where that decides whether it
-  is cut.
+- **One that is cut:** the rows far from what's seen aren't read, by sixteens (48 and more
+  above, or 33 and more below, and fewer where both are cut), a row seen by less than 1/256
+  not counted. What is left is drawn as a smaller image whose place is worked out anew, from
+  its own top and foot: that is where the row or the column that 1 in 100 had drawn by
+  another last bit came from (4,152 bitmaps of our own, each beside Xcode 27.2's pixels).
+  Refused are those where a place's last bits change a pixel, and mirrored ones; one whose
+  clip ends right on a row of the image's own where that decides whether it is cut; one upside
+  down with a row halfway between two eighths, which went the other way in one of ours; and
+  one as below that starts within a pixel.
 - **A JPEG is cut sooner, and otherwise.** 900 PDFs of our own (seed 1 of a generator that
   hides 1 to 52 of an image's rows at the top, the bottom or both), each compiled by Xcode
   27.2 at 1x, 2x and 3x. Up to 15 rows hidden at an end all of them are there; from 17 on just
@@ -2423,13 +2426,25 @@ the top or the foot. Of 348 such bitmaps of ours, compiled by Xcode 27.2 and com
 its pixels, 3 were other than drawn by these rules, without a warning:
 
 - Two started 0.0866 and 0.1 of a pixel above the bitmap and went down at exactly one pixel
-  a step. All their rows were other: a step counts as just one pixel only where the image
-  starts on a pixel's edge.
+  a step. All their rows were other: they were blended from two of the image's, not taken
+  whole.
 - One had its first row other. Its top is its foot plus its rows times a row's height, and
-  Xcode's pixels fit that being rounded once, not after each of the two.
+  Xcode's pixels fit that being rounded once, not after each of the two. With that all 346
+  others are the same.
 
-An image is refused where either changes one of its pixels. With both as said all 348 are the
-same, but they were found on those, and no untouched set has been compared yet.
+An untouched set of 1,500 images past the page's top or foot (4,500 bitmaps, 168
+refused) then showed 8 of 4,332 wrong, all at one pixel a step and starting within a pixel: 0.1 to 0.17
+of one off, with two rows or more hidden, Xcode took whole rows, and from 0.2 off, or with no
+whole row hidden, it blended two. That's 18 images, too few to say where the one ends and the
+other begins, so an image is refused wherever the two come to other pixels. So is one of
+two pixels a step that starts within a pixel, down or across: of an untouched set of 3,000 images
+past the page or a clip, most of them cut, 1 of the 7,554 bitmaps accepted was wrong, of that kind,
+and Xcode took whole rows and columns in it. With those refused too, a new untouched set was drawn
+after the rules were fixed: 2,200 PDFs with an image that is cut and 800 of smaller ones, whole and
+cut (seeds 29211100 and 29211101), compiled by Xcode 27.2 and compared once. All 7,458 bitmaps
+accepted have Xcode's pixels at 1x, 2x and 3x; the other 1,542 are refused, 19 of which would have
+differed. In 5 of the 3,000 it is the refusal that is wrong: they were right without it. 1,827 of
+the accepted were compiled twice more, picked by the seed, and all came out the same. Rarer cases can remain.
 
 Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on macOS
 27.0.1) after the rules were fixed, and compared once, byte for byte. The first had 1,627
