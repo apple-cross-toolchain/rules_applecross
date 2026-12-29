@@ -344,13 +344,11 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 let colour = [*r, *g, *b, 255].map(|c| (c as f32 / 255.0 * alpha).round() as u8);
                 Fill { path, even_odd, clip: paint.through.clone(), stroke: None, colour, deep: None, gradient: None, shading: None, whole: None, image: None, layer: None }
             }
-            // (Nor how a gradient does.)
-            Source::Url(_) if paint.through.is_some() => return None,
             Source::Url(id) => {
                 let mut gradient = gradient(n, id, &path, stroked, opacity, &ctm, scale, to_pixels)?;
                 gradient.opacity = (alone * 255.0).round() as u8;
                 gradient.boxes = boxes;
-                Fill { path, even_odd, clip: None, stroke: None, colour: [0; 4], deep: None, gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
+                Fill { path, even_odd, clip: paint.through.clone(), stroke: None, colour: [0; 4], deep: None, gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
             }
         })
     };
