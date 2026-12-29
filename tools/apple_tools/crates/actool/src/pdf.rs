@@ -1736,6 +1736,11 @@ fn profile_in(developer: &std::path::Path, space: usize) -> Result<Vec<u8>, Stri
 /// The PDF Xcode stores for a vector set's `data`.
 pub fn rewrite(data: &[u8]) -> Result<Vec<u8>, String> {
     let page = read(data)?;
+    // (A JPEG kept as it is gets the profile it has itself, if that's whole and
+    // for as many colours, and not sRGB. It's drawn as without one.)
+    if page.resources.images.iter().any(|(_, i)| i.file.is_some() && i.photo.as_ref().is_some_and(|p| p.profile)) {
+        return fail("a JPEG with a colour profile of its own in a PDF is not supported by this actool");
+    }
     let pdf = Pdf::new(data.to_vec()).map_err(|e| format!("not a PDF Xcode could read ({e:?})"))?;
     page.write(&info(&pdf)?, &file_id(data, &pdf)?, &profile)
 }
@@ -3671,7 +3676,7 @@ mod tests {
     #[test]
     fn jpegs_are_drawn_and_kept() {
         let j = crate::photo::tests::plain(32, 16);
-        let file = |content: &str, entries: &str| {
+        let with = |content: &str, entries: &str, j: &[u8]| {
             let stream = |dict: &str, bytes: &[u8]| [format!("<< {dict} /Length {} >>\nstream\n", bytes.len()).as_bytes(), bytes, b"\nendstream"].concat();
             file_of(
                 &[
@@ -3679,13 +3684,14 @@ mod tests {
                     b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
                     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 16] /Contents 4 0 R /Resources << /ExtGState << /H << /ca 0.5 >> >> /XObject << /I 5 0 R /G 6 0 R >> >> >>".to_vec(),
                     stream("", content.as_bytes()),
-                    stream(&format!("/Type /XObject /Subtype /Image /Width 32 /Height 16 /BitsPerComponent 8 /Filter /DCTDecode {entries}"), &j),
+                    stream(&format!("/Type /XObject /Subtype /Image /Width 32 /Height 16 /BitsPerComponent 8 /Filter /DCTDecode {entries}"), j),
                     stream("/Type /XObject /Subtype /Form /BBox [0 0 32 16] /Group << /S /Transparency >> /Resources << /XObject << /I 5 0 R >> >>", b"32 0 0 16 0 0 cm /I Do"),
                     stream("/Type /XObject /Subtype /Image /Width 32 /Height 16 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /FlateDecode", &crate::image::zlib_level_1(&[128; 512])),
                 ],
                 "",
             )
         };
+        let file = |content: &str, entries: &str| with(content, entries, &j);
         let (whole, grey) = ("32 0 0 16 0 0 cm /I Do", "/ColorSpace /DeviceGray");
         // The sizes drawn from.
         let drawn = |content: &str, entries: &str, scale: f64| Some(fills(&file(content, entries), scale)?.0[0].image.as_ref()?.0.width);
@@ -3694,6 +3700,10 @@ mod tests {
         }
         let stored = read(&file(whole, grey)).unwrap().write(&[], &Default::default(), &|_| Ok(Vec::new())).unwrap();
         assert!(objects_in(&stored).iter().any(|(dict, stream)| dict.contains("/DCTDecode") && *stream == j));
+        // With a profile of its own it's drawn too, but not stored.
+        let own = [&j[..2], &[0xff, 0xe2, 0, 18], b"ICC_PROFILE\0\x01\x01ab", &j[2..]].concat();
+        let own = with(whole, grey, &own);
+        assert!(fills(&own, 1.0).is_some() && rewrite(&own).is_err_and(|e| e.contains("a colour profile of its own")));
         // In a group, and with a mask where it's made smaller.
         assert_eq!(drawn("/G Do", grey, 1.0), None);
         let masked = "/ColorSpace /DeviceGray /SMask 7 0 R";

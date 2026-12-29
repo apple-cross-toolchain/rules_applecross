@@ -2443,7 +2443,7 @@ sizes, and catalogs of such pages compiled by Xcode's actool what is stored.
     and taken away; sixteen go through the usual 4-point transform, down and then across,
     with 17734, 25080 and 60547 at 15 bits, each product rounded.
   - A colour difference of half the size is made only half as small, so none is enlarged.
-- **Other segments change nothing:** Exif's (whatever orientation it says), a colour profile,
+- **Other segments change none of its pixels:** Exif's (whatever orientation it says), a colour profile,
   Photoshop's, a comment, Adobe's where it says the usual colours, no JFIF one, and
   components numbered from 0.
 - **Restart markers** (a segment that says after how many units, then one after each so many)
@@ -2455,6 +2455,14 @@ sizes, and catalogs of such pages compiled by Xcode's actool what is stored.
   with a mask. One in colour with a mask is stored decoded: each colour goes through
   `p = round(c × a / 255)` and back, `min(round(255 p / a), 255)`, 0 where `a` is, and is
   drawn like that too. A mask of 255 everywhere is left out, but a grey JPEG keeps it.
+- **One with a colour profile of its own is refused** where it's kept as it is. Its profile
+  changes no pixel, however far it is from sRGB, but in the stored PDF Xcode gives the image
+  that profile as its colour space, and not sRGB, where it is whole, in one segment and for
+  as many colours as the JPEG has. 200 JPEGs of ours with such a segment in PDFs, compiled by Xcode 27.2: none
+  of the 453 bitmaps accepted before differed, and the stored PDF did for all 46 in colour
+  without a mask whose profile was one in one segment for red, green and blue, for none of the
+  58 in colour with a mask, and for a grey one with a grey profile. With a profile cut
+  short, in two segments, or for other colours the stored PDFs were the same; those are refused too.
 
 **Untouched checks,** each from a new seed after the rules were fixed and compared
 once.

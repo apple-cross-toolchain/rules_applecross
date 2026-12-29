@@ -327,6 +327,8 @@ pub struct Photo {
     tables: [Option<[i32; 64]>; 4],
     /// As the scan has them: unit by unit, in each part by part.
     blocks: Vec<Block>,
+    /// Whether it holds a colour profile, whole or not.
+    pub profile: bool,
 }
 
 impl Photo {
@@ -343,7 +345,7 @@ impl Photo {
         }
         let mut tables: [Option<[i32; 64]>; 4] = [None; 4];
         let mut codes: [[Option<Codes>; 4]; 2] = Default::default();
-        let (mut size, mut parts, mut adobe, mut interval) = ((0, 0), Vec::<Part>::new(), None, 0);
+        let (mut size, mut parts, mut adobe, mut interval, mut profile) = ((0, 0), Vec::<Part>::new(), None, 0, false);
         let mut i = 2;
         let scan = loop {
             let head = j.get(i..i + 4).filter(|h| h[0] == 0xff).ok_or_else(broken)?;
@@ -353,7 +355,8 @@ impl Photo {
             match marker {
                 // (Without a thumbnail.)
                 0xe0 if body.len() == 14 && body.starts_with(b"JFIF\0") => {}
-                0xe1 | 0xe2 | 0xed | 0xfe => {}
+                0xe1 | 0xed | 0xfe => {}
+                0xe2 => profile |= body.starts_with(b"ICC_PROFILE\0"),
                 0xee if body.len() == 12 && body.starts_with(b"Adobe") => adobe = Some(body[11]),
                 0xdd if body.len() == 2 => interval = be(body),
                 0xdb => {
@@ -483,7 +486,7 @@ impl Photo {
         if scan[bits.at..] != [0xff, 0xd9] {
             return Err(unsupported("something after its picture"));
         }
-        Ok(Photo { width, height, parts, tables, blocks })
+        Ok(Photo { width, height, parts, tables, blocks, profile })
     }
 
     /// Its pixels, in grey or in red, green and blue, or those of the picture made
