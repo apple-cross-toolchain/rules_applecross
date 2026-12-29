@@ -308,6 +308,10 @@ build fails on the input, as tvOS app icons do for now (`docs/clean-room`).
   its sixth digit). `--config=strict_actool_vector`
   (`RULES_APPLECROSS_STRICT_ACTOOL_VECTOR=1`) makes it an error, for a build that
   wants Xcode's bytes or nothing.
+- **A refusal** names every asset of a catalog that this `actool` refuses, not only
+  the first: a line for each (`error: PATH: why`), sorted, and their number at the
+  end. Nothing is written. What hangs on the whole catalog, or on how the app icon is
+  packed, is looked at once no asset is refused on its own.
 - **One known exception** has no warning: about 1 in 1,700 bitmaps of PDF icons
   differs by 1/255 in an edge pixel
   ([docs/clean-room/actool.md](docs/clean-room/actool.md#vector-images)).
@@ -324,8 +328,8 @@ draw the icon from its layers:
 | `strict_actool_vector` | `RULES_APPLECROSS_STRICT_ACTOOL_VECTOR` | less, not more: refuses the vector images and symbols that otherwise compile with a warning that they may differ from Xcode's, and, with `relax_actool_icon_composer`, icons drawn without glass |
 | `relax_actool_icon_composer` | `RULES_APPLECROSS_RELAX_ACTOOL_ICON_COMPOSER` | Icon Composer documents whose flattened images are this actool's (their layers are Xcode's); a warning names the settings for which one is drawn without glass, as macOS's always are |
 | `relax_actool_tvos_radiosity` | `RULES_APPLECROSS_RELAX_ACTOOL_TVOS_RADIOSITY` | nothing any more: tvOS radiosity images are Xcode's byte for byte since 2026-12-07 (kept so existing configurations still parse) |
-| `relax_actool_vector` | `RULES_APPLECROSS_RELAX_ACTOOL_VECTOR` | vector images (PDF, SVG) and symbol sets holding more than this actool draws as CoreGraphics does (dashes and others), whose bitmaps are then its own drawing, and whose PDFs, where this actool can't write them as CoreGraphics does, are stored as they are |
-| `relax_actool_texture` | `RULES_APPLECROSS_RELAX_ACTOOL_TEXTURE` | texture sets whose smaller mipmap levels and ASTC levels are this actool's (their description, keys and storage are Xcode's) |
+| `relax_actool_vector` | `RULES_APPLECROSS_RELAX_ACTOOL_VECTOR` | vector images (PDF, SVG) and symbol sets holding more than this actool draws as CoreGraphics does (dashes and others), whose bitmaps are then its own drawing, with a warning for each image or symbol that is, and whose PDFs, where this actool can't write them as CoreGraphics does, are stored as they are |
+| `relax_actool_texture` | `RULES_APPLECROSS_RELAX_ACTOOL_TEXTURE` | texture sets whose smaller mipmap levels and ASTC levels are this actool's (their description, keys and storage are Xcode's), with a warning for each |
 | `relax_actool_storage` | `RULES_APPLECROSS_RELAX_ACTOOL_STORAGE` | images stored as this actool chooses where Xcode's choice isn't established: dmp2 streams near a margin or tied, bitmap keys for an identifier count whose order isn't pinned (the same images, packed or encoded perhaps otherwise) |
 | `relax_actool_xcbuild` | `RULES_APPLECROSS_RELAX_ACTOOL_XCBUILD` | asset catalogs this actool can't reproduce, compiled by xcbuild's actool |
 | `relax_docc` | `RULES_APPLECROSS_RELAX_DOCC` | DocC archives with swift.org's render template, where the SDK archive lacks Xcode's |

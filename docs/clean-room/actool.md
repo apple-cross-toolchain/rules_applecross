@@ -1712,9 +1712,23 @@ goes through a clip or a soft mask in a PDF: 7 of 5,236 bitmaps of random pages 
 clips one after another, 3 of 5,640 of shapes and gradients through masks, and 3 of
 15,037 of gradients without a mask, each compared with CoreGraphics' own drawing of the
 page through its public API. Every warning says "may differ from
-Xcode's" and names the file: a rectangle's foot, edges on each other, a cut in
+Xcode's", by how much, and names the file: a rectangle's foot, edges on each other, a cut in
 doubt, and two kinds of symbols.
 `--config=strict_actool_vector` refuses all of these instead.
+
+**Every refused asset is listed**, since 2026-12-29: strict mode goes through all of a
+catalog's assets and gives a line for each it refuses, sorted by path, and their number at
+the end; before, it stopped at the first. A set refused for several files has one line, for
+the first of them. Small images are packed, and an app icon's sizes stored, only once
+nothing is refused on its own: what is wrong there comes after the rest is put right. Of
+the survey's 67 refused catalogs, 747 assets, 63 compile once the assets listed are taken
+out, all in one go; in the other four one of those is the app icon itself, without which the build fails.
+
+**Relaxed, each image drawn here is named.** With `--config=relax_actool_vector` (and
+`relaxed`) an image or symbol that strict mode refuses for its drawing compiles with a
+warning, one for all its bitmaps. It gives no size for the difference, which isn't known:
+of 606 refused image sets of the survey compared that way 60 were Xcode's, 24 at most 10
+levels off, 101 at most 50 and 421 more. Those strict mode warns of are warned of there too.
 
 The 229 asset catalogs of 30 open-source apps, compiled by Xcode 27.2 and by this
 actool (the survey of 2026-12-25), before and after a cut in doubt was warned of

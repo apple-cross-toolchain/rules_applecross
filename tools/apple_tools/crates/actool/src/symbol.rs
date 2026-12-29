@@ -172,6 +172,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
             renditions.push(Rendition { attrs, csi: glyph_csi(filename, glyph, points[medium_index], measure, em, if regular { points } else { &[] }, intent) });
         }
         let mut unsure = crate::vector::GlyphDoubts::default();
+        let mut accepted = false;
         // (Regular-M's first, wherever it is in the template.)
         let mut order: Vec<&Glyph> = glyphs.iter().filter(|g| is_drawn(g)).collect();
         order.sort_by_key(|g| g.size);
@@ -203,6 +204,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 if !exact && !relax_vector {
                     return Err(format!("{}: its glyph has shapes this actool isn't known to draw as CoreGraphics does (strokes along some curves, for one); --config=relax_actool_vector accepts its own drawing", path.display()));
                 }
+                accepted |= !exact;
                 let mut attrs = glyph_attrs(car::PART_IMAGE, WEIGHT_REGULAR, glyph.size);
                 attrs.push((car::ATTR_SCALE, scale as u16));
                 if size > 0 {
@@ -211,8 +213,13 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
                 bitmaps.push(SymbolBitmap { scale, identifier: id, attrs, deployment: DEPLOYMENT, filename: filename.to_string(), image });
             }
         }
+        if accepted {
+            crate::threads::say(format!("warning: {}: the symbol {name:?} is drawn by this actool, which isn't known to draw it as Xcode does: it may differ from Xcode's, by how much isn't known", path.display()));
+            continue;
+        }
         // What strict mode accepts without being sure of it.
         let doubts: Vec<&str> = [
+            (glyphs.iter().any(|g| g.turned), "the last digit of the size of a glyph with a rotated arc"),
             (glyphs.iter().any(|g| g.tied && !g.derived), "the last digit of a size or position halfway between two numbers of six digits"),
             (glyphs.iter().any(|g| is_drawn(g) && g.rectangles), "a corner or edge pixel of a rectangle, by one step of 255"),
             (glyphs.iter().any(|g| is_drawn(g) && !g.master && g.curved_stroke), "a pixel of a stroke along a curve, by one step of 255"),
@@ -222,8 +229,8 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax_vector: bool, i
         .into_iter()
         .filter_map(|(doubt, what)| doubt.then_some(what))
         .collect();
-        if !doubts.is_empty() && !relax_vector {
-            crate::in_doubt(&format!("{}: the symbol {name:?} may differ from Xcode's in {}", path.display(), doubts.join(", and in ")))?;
+        if !doubts.is_empty() {
+            crate::in_doubt_unless(relax_vector, &format!("{}: the symbol {name:?} may differ from Xcode's in {}", path.display(), doubts.join(", and in ")))?;
         }
     }
     Ok((facets, renditions, bitmaps))

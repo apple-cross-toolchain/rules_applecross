@@ -61,6 +61,7 @@ pub fn compile(sets: &[(String, PathBuf)], platform: &str, relax: bool, identifi
             return Err(format!("{}: a texture set is compiled only relaxed: Xcode draws its smaller mipmap levels and encodes ASTC in ways this actool doesn't reproduce; --config=relax_actool_texture accepts its own", dir.display()));
         }
         let (interpretation, top_left, filename, image) = read(dir)?;
+        crate::threads::say(format!("warning: {}: this texture set's smaller mipmap levels and ASTC levels are this actool's: they may differ from Xcode's, by how much isn't known", dir.display()));
         let id = identifier(name);
         facets.push(Facet { name: name.clone(), attrs: vec![(car::ATTR_ELEMENT, car::ELEMENT_TEXTURE), (car::ATTR_IDENTIFIER, id)] });
         let levels = levels(&image, interpretation, top_left);
