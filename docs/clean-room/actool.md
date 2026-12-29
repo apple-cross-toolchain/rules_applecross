@@ -2315,6 +2315,9 @@ once.
   after, masks and the segments above. 428 were accepted: none of their 1,284 bitmaps and none of
   their 428 stored PDFs differed. The other 172 were refused, 10 for a comment in the JPEG;
   those are read since, and none of their 30 bitmaps and 10 PDFs differed.
+- The ICC's `sRGB2014.icc`: 200 new pages that carry it, compiled by Xcode's actool on a Mac.
+  148 were accepted, 124 of them with a colour JPEG and 24 with a grey one: none of their 444 bitmaps and
+  none of their 148 stored PDFs differed.
 
 Of the app survey's 107 image sets with a JPEG in a PDF, 32 now compile, and all their 33 stored PDFs
 and 99 bitmaps are Xcode's. No catalog compiles as a whole for it: each one holds something
@@ -2325,8 +2328,7 @@ else that is refused. Rarer cases can remain.
 - one with a mask that is made to a half or less: its colours are then drawn in another way;
 - one of more than a million pixels, which is decoded in another way, or of more than 4,096 a side;
 - one in a group or a soft mask, with `/Interpolate true`, or in a colour space other than
-  `/DeviceGray`, `/DeviceRGB` and an sRGB profile (the ICC's `sRGB2014.icc` is known from three
-  image sets of the survey);
+  `/DeviceGray`, `/DeviceRGB` and an sRGB profile;
 - one compressed again by another filter, or of another size than its image's;
 - restarts, any other segment, colours that Adobe's says are something else, components numbered in another way,
   something after the file's end;
