@@ -1244,6 +1244,9 @@ impl Drawer<'_> {
             return None;
         }
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
+        let step = (image.width as f64 / (state.ctm[0].abs() * self.scale)).min(image.height as f64 / (state.ctm[3].abs() * self.scale));
+        let slack: f64 = std::env::var("REDUCE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        let image = if image.less.is_empty() || step < 2.0 * slack { image } else { &image.less[if step >= 8.0 * slack { 2 } else if step >= 4.0 * slack { 1 } else { 0 }] };
         self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
     }
 
@@ -2217,6 +2220,7 @@ impl Reader<'_> {
         if data.len() != width * height * components {
             return fail("an image in a PDF with other than its size's bytes is not supported by this actool");
         }
+        let photo_bytes = image.raw_data().to_vec();
         // A JPEG goes through its mask on the way, and loses one that hides
         // nothing.
         let mut mask = mask;
@@ -2227,7 +2231,14 @@ impl Reader<'_> {
             }
         }
         // One like it, with a mask like its own, is the same one.
-        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask };
+        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask, less: Vec::new() };
+        let mut image = image;
+        if photo && image.mask.is_none() && std::env::var_os("REDUCE").is_some() {
+            for by in [2, 4, 8] {
+                let p = crate::photo::decode_at(&photo_bytes, by)?;
+                image.less.push(Rc::new(crate::pdfimage::Image { width: p.width, height: p.height, space, components, data: p.data, interpolate, mask: None, less: Vec::new() }));
+            }
+        }
         if let Some(i) = self.resources.images.iter().position(|(_, i)| **i == image) {
             return Ok(i);
         }

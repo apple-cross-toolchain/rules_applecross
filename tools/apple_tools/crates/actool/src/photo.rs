@@ -283,6 +283,28 @@ struct Part {
 /// The pixels of a JPEG: baseline, grey or of brightness and two colour
 /// differences, these as large or half as large each way.
 pub fn decode(j: &[u8]) -> Result<Photo, String> {
+    decode_at(j, 1)
+}
+
+/// SCRATCH: levels of a k by k picture of a block, from its first k by k coefficients.
+fn reduced(block: &Block, table: &[i32; 64], k: usize) -> Block {
+    let c = |x: usize, u: usize| ((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI / (2 * k) as f64).cos() * if u == 0 { (1.0 / k as f64).sqrt() } else { (2.0 / k as f64).sqrt() };
+    let mut out = [0; 64];
+    for y in 0..k {
+        for x in 0..k {
+            let mut t = 0.0;
+            for v in 0..k {
+                for u in 0..k {
+                    t += (block[v * 8 + u] * table[v * 8 + u]) as f64 * c(y, v) * c(x, u);
+                }
+            }
+            out[y * 8 + x] = ((t * k as f64 / 8.0 + 128.5).floor() as i32).clamp(0, 255);
+        }
+    }
+    out
+}
+
+pub fn decode_at(j: &[u8], by: usize) -> Result<Photo, String> {
     let broken = || "a JPEG in a PDF this actool can't read".to_string();
     let be = |b: &[u8]| u16::from_be_bytes([b[0], b[1]]) as usize;
     if !j.starts_with(&[0xff, 0xd8]) {
@@ -376,12 +398,15 @@ pub fn decode(j: &[u8]) -> Result<Photo, String> {
     let (width, height) = size;
     let unit = 8 * parts[0].size;
     let (across, down) = (width.div_ceil(unit), height.div_ceil(unit));
+    let _ = 0;
     // A block is two bits at the least: no more memory than the file is worth.
     if across * down > scan.len().saturating_mul(4) {
         return Err(broken());
     }
     let mut bits = Bits { bytes: scan, at: 0, held: 0, left: 0 };
     let colour = parts.len() == 3;
+    let (full_w, full_h) = (width, height);
+    let (width, height) = (width.div_ceil(by), height.div_ceil(by));
     let mut data = vec![0u8; width * height * parts.len()];
     let mut last = [0i32; 3];
     let read = |bits: &mut Bits, last: &mut [i32; 3], p: usize| -> Result<Block, String> {
@@ -416,6 +441,12 @@ pub fn decode(j: &[u8]) -> Result<Photo, String> {
             return Err(broken());
         }
         let odd = || unsupported("coefficients this large");
+        if by > 1 {
+            let k = if p > 0 && parts[0].size == 2 { (16 / by).min(8) } else { 8 / by };
+            if k < 8 {
+                return Ok(reduced(&block, table, k));
+            }
+        }
         if p == 0 && !as_is {
             return bright(&block, table).ok_or_else(odd);
         }
@@ -434,9 +465,12 @@ pub fn decode(j: &[u8]) -> Result<Photo, String> {
                 *light = read(&mut bits, &mut last, 0)?;
             }
             let differences = if colour { [read(&mut bits, &mut last, 1)?, read(&mut bits, &mut last, 2)?] } else { [[0; 64]; 2] };
+            let unit = unit / by;
+            let _ = (full_w, full_h);
             for y in 0..unit.min(height - my * unit) {
                 for x in 0..unit.min(width - mx * unit) {
-                    let l = lights[y / 8 * n + x / 8][y % 8 * 8 + x % 8];
+                    let e = 8 / by;
+                    let l = lights[y / e * n + x / e][y % e * 8 + x % e];
                     let at = (my * unit + y) * width + mx * unit + x;
                     if !colour {
                         data[at] = l as u8;
@@ -446,7 +480,7 @@ pub fn decode(j: &[u8]) -> Result<Photo, String> {
                         data[3 * at..3 * at + 3].copy_from_slice(&[l, differences[0][y * 8 + x], differences[1][y * 8 + x]].map(|v| v as u8));
                         continue;
                     }
-                    let [b, r] = differences.map(|c| if n == 2 { doubled(&c, y, x) } else { c[y * 8 + x] } - 128);
+                    let [b, r] = differences.map(|c| if n == 2 && by == 1 { doubled(&c, y, x) } else { c[y * 8 + x] } - 128);
                     let rgb = [179 * r, -44 * b - 91 * r, 227 * b].map(|d| (l + ((d + 64) >> 7)).clamp(0, 255) as u8);
                     data[3 * at..3 * at + 3].copy_from_slice(&rgb);
                 }

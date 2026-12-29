@@ -16,6 +16,7 @@ pub struct Image {
     pub data: Vec<u8>,
     pub interpolate: bool,
     pub mask: Option<Mask>,
+    pub less: Vec<std::rc::Rc<Image>>,
 }
 
 #[derive(PartialEq)]
