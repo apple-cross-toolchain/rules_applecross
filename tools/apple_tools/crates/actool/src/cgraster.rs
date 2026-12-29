@@ -1152,9 +1152,9 @@ pub fn coverage_of_other(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -
 }
 
 /// What `coverage` has of outlines that are a rectangle only once they are
-/// rounded to units.
+/// rounded to units, but not of one with a corner more at the canvas' side.
 fn nearly_box(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<u8>>> {
-    let [x, y] = rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none())?;
+    let [x, y] = rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none() && !crossed(polys, w))?;
     Some(box_of(&covered(x, w), &covered(y, h)))
 }
 
