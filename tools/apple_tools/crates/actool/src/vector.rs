@@ -746,6 +746,14 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             sure &= !shaded_through.contains(&key);
             shaded_through.push(key);
         }
+        // (A box through a path within one of those seems to be cut by that too:
+        // 2 of 1,600 pictures of ours.)
+        if let (true, Some((_, own, _))) = (f.clip.as_ref().is_some_and(|c| !c.rect), &rect) {
+            sure &= !painted_through.iter().any(|b| within(*own, *b) && ends(b));
+        }
+        if f.clip.as_ref().is_none_or(|c| c.rect) {
+            covered_in = None;
+        }
         let mut around = Vec::new();
         let svg = f.gradient.is_some() || f.clip.as_ref().is_some_and(|c| c.svg);
         let now = now.filter(|_| f.clip.as_ref().is_none_or(|c| c.rect));
@@ -763,8 +771,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             // (Where one of them ends inside a pixel and there were two before,
             // or the clip is a `rect`, a last bit seems to decide whether two
             // that are the same count as one: 5 of 1,200 pictures of ours.)
-            let ends = around.iter().flatten().any(|v| (v - v.round()).abs() > 1.0 / 512.0);
-            sure &= !ends || turns < 2 && f.clip.as_ref().is_none_or(|c| !c.element);
+            sure &= !around.iter().any(ends) || turns < 2 && f.clip.as_ref().is_none_or(|c| !c.element);
             turns += 1;
             // (Another shape through one around it was so in 1 of some 100.)
             sure &= !(shaped && f.gradient.is_some()) || around.iter().all(|b| *b == now);
@@ -936,6 +943,11 @@ fn shared(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
 /// Whether a box is in another.
 fn within([a, b, c, d]: [f64; 4], [e, f, g, h]: [f64; 4]) -> bool {
     a >= e && b >= f && c <= g && d <= h
+}
+
+/// Whether a box ends inside a pixel.
+fn ends(sides: &[f64; 4]) -> bool {
+    sides.iter().any(|v| (v - v.round()).abs() > 1.0 / 512.0)
 }
 
 /// How clip rectangles that all count cover the pixels: their products along
