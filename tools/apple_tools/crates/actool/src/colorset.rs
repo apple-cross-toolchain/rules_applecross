@@ -196,8 +196,9 @@ pub fn compile(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platf
             for n in names {
                 let value = match given.get(*n) {
                     Some(serde_json::Value::String(text)) => component(text),
-                    // A number is the value itself, a string's "1" 1/255.
-                    Some(serde_json::Value::Number(number)) => number.as_f64(),
+                    // A number is the value itself in single precision, a
+                    // string's "1" 1/255 (34 probes).
+                    Some(serde_json::Value::Number(number)) => number.as_f64().map(|v| v as f32 as f64),
                     _ => None,
                 };
                 match value {

@@ -84,7 +84,7 @@ fn read_scale(dir: &Path, layer_ext: &str, idiom: &str, scale: &str, count: usiz
 /// every platform and whether or not the stack compiles (250 probes on five
 /// platforms, and 528 of tvOS's and visionOS's). Of images at several scales it checks
 /// the lowest one's (13 probes).
-pub fn check_last_layer(dir: &Path, size: (usize, usize), solid: bool) -> Result<(), String> {
+pub fn check_last_layer(dir: &Path, size: Option<(usize, usize)>, solid: bool) -> Result<(), String> {
     let layers = read_json(&dir.join("Contents.json"))?["layers"].as_array().cloned().unwrap_or_default();
     let kind = if solid { "visionOS App Icon Layer" } else { "image stack layer" };
     for l in layers.iter().rev() {
@@ -113,7 +113,8 @@ pub fn check_last_layer(dir: &Path, size: (usize, usize), solid: bool) -> Result
         let path = set.join(file);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let image = image::decode_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        if (image.width, image.height) != (size.0 * scale, size.1 * scale) {
+        // (A stack outside brand assets is as large as that layer.)
+        if size.is_some_and(|size| (image.width, image.height) != (size.0 * scale, size.1 * scale)) {
             return Err(format!("{}: error: The last {kind} with content, “{name}”, must exactly fill the image stack.", dir.display()));
         }
         // It names the first pixel of the lowest alpha.
