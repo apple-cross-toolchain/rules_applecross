@@ -10,10 +10,11 @@ on:
     - cron: "17 6 * * 1"
   workflow_dispatch:
 
-# One run at a time on main: a newer push cancels the superseded run.
+# One run at a time on main, and it finishes; of the pushes made meanwhile only the newest runs next.
+# The weekly mirrors' check has its own group, so neither replaces the other while waiting.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'mirrors' || github.ref }}
+  cancel-in-progress: false
 
 env:
   # Pinned rather than left to the runner default because MODULE.bazel pins the
@@ -23,7 +24,7 @@ env:
 jobs:
   main:
     runs-on: macos-26
-    timeout-minutes: 360
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
