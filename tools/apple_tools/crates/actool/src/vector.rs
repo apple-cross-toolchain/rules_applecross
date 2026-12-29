@@ -101,10 +101,10 @@ pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (
 /// The coverage a group's clip leaves, its path in pixels, rows from the bottom,
 /// and whether it's certain.
 fn clipped(clip: &crate::pdf::Through, path: &[crate::cgraster::Element], width: usize, height: usize) -> (Vec<Vec<u8>>, bool) {
-    use crate::cgraster::{clip_rect, coverage, polygons, Rule};
+    use crate::cgraster::{clip_rect, coverage_of_other, polygons, Rule};
     match clip.rect.then(|| clip_rect(path, width, height, None)).flatten() {
         Some((rows, _, known)) => (rows, known),
-        None => coverage(&polygons(path), width, height, if clip.even_odd { Rule::EvenOdd } else { Rule::NonZero }),
+        None => coverage_of_other(&polygons(path), width, height, if clip.even_odd { Rule::EvenOdd } else { Rule::NonZero }),
     }
 }
 
@@ -550,7 +550,7 @@ impl Tables {
 /// The canvas has its lower left corner at `at` in the bitmap, which is `tall`
 /// pixels high.
 fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, (at, tall): ((usize, usize), usize), in_mask: bool, tables: &Tables) -> (Vec<u8>, bool) {
-    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
+    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_of_other, coverage_through, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
     use crate::clips::{boxes, times, Next, Painted};
     // A path in this canvas' pixels.
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
@@ -777,7 +777,8 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             (Some((_, sides, sure)), _) if !around.is_empty() => (boxes(*sides, &around, (width, height)), *sure && gradient.is_none_or(|g| g.boxes.is_some())),
             (Some((rows, _, sure)), _) => (rows.clone(), *sure && gradient.is_none_or(|g| g.boxes.is_some())),
             (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip, own),
-            (None, None) => coverage(&polys, width, height, rule),
+            (None, None) if at == (0, 0) && f.stroke.is_none() && f.whole.is_none() && gradient.is_none() && image.is_none() && veil.is_none() => coverage(&polys, width, height, rule),
+            (None, None) => coverage_of_other(&polys, width, height, rule),
         };
         let mut rows = rows;
         if let Some(veil) = veil.as_ref().filter(|_| f.clip.is_none() && (f.whole.is_some() || f.stroke.is_some())) {

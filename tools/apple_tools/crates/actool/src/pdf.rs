@@ -1180,7 +1180,7 @@ impl Drawer<'_> {
         if self.clipped_twice(state) {
             return None;
         }
-        let outline = elements(&transformed(path, &state.ctm));
+        let outline = elements(&as_drawn(path, &state.ctm));
         if let (Colour::Pattern(p), "f" | "f*") = (state.fill.0, op) {
             let pattern = &self.resources.patterns[p];
             let shading = self.shading(pattern.shading, pattern.matrix, state)?;
@@ -1649,6 +1649,31 @@ fn transformed(path: &[Segment], m: &Matrix) -> Vec<Segment> {
             Segment::Rect(x, y, w, h) => out.extend(closed([(x, y), (x + w, y), (x + w, y + h), (x, y + h)].map(|p| apply(m, p)))),
         }
     }
+    out
+}
+
+/// `path` under `m` as it's filled: `transformed`, but where four lines are kept
+/// as a rectangle they are drawn from the corner and the way they were
+/// written, which decides about sides near pixels' edges
+/// (`cgraster::in_whole_pixels`; seen in the bitmaps of our own PDFs).
+fn as_drawn(path: &[Segment], m: &Matrix) -> Vec<Segment> {
+    let kept = transformed(path, m);
+    let ([Segment::Move(..), Segment::Line(..), ..], [Segment::Rect(x, y, w, h)]) = (path, &kept[..]) else { return kept };
+    let on = |v: f64, from: f64, size: f64| if (v - from).abs() <= (v - from - size).abs() { from } else { from + size };
+    let at = |a: f64, b: f64| {
+        let (a, b) = apply(m, (a, b));
+        (on(a, *x, *w), on(b, *y, *h))
+    };
+    let mut out = Vec::new();
+    for s in path {
+        match *s {
+            Segment::Move(a, b) if out.is_empty() => out.push(Segment::Move(at(a, b).0, at(a, b).1)),
+            Segment::Line(a, b) => out.push(Segment::Line(at(a, b).0, at(a, b).1)),
+            // (A move after it draws nothing.)
+            _ => {}
+        }
+    }
+    out.push(Segment::Close);
     out
 }
 
