@@ -517,7 +517,7 @@
    ]
   }
  },
- "rectangles-in-doubt": {
+ "rectangles-near-edges": {
   "mac": {
    "Assets.car": [
     "ce74cba24c252fa84fe7d1768e1415431c812444ccbd511e0d415e4e87bbae70"

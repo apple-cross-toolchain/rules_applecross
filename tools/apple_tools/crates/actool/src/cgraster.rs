@@ -84,15 +84,13 @@ pub enum Element {
     Close,
 }
 
-/// The subpaths of `path` as polygons, cubics flattened.
+/// The subpaths of `path` as polygons, cubics flattened. One drawn back to its
+/// start before it closes has that point again at its end (`whole_pixels`).
 pub fn polygons(path: &[Element]) -> Vec<Vec<Point>> {
     let mut out = Vec::new();
     let mut current: Vec<Point> = Vec::new();
     let finish = |current: &mut Vec<Point>, out: &mut Vec<Vec<Point>>| {
-        if current.len() > 1 && current.first() == current.last() {
-            current.pop();
-        }
-        if current.len() > 1 {
+        if current.iter().any(|p| *p != current[0]) {
             out.push(std::mem::take(current));
         }
         current.clear();
@@ -416,15 +414,120 @@ fn rect_fast(polys: &[Vec<Point>], w: usize, h: usize, clip: Option<(&[i64], &[i
 /// `rect_fast`'s coverage along each axis.
 fn rect_axes(polys: &[Vec<Point>], w: usize, h: usize) -> Option<(Vec<i64>, Vec<i64>)> {
     let [x, y] = rect_spans(polys, w, h)?;
-    let cov = |(start, end): (i64, i64), n: usize| -> Vec<i64> {
-        (0..n as i64)
-            .map(|i| {
-                let (a, b) = (start.max(i * 8192), end.min((i + 1) * 8192));
-                if b <= a { 0 } else { ((b - a - 1) >> 5).clamp(0, 255) }
-            })
-            .collect()
+    Some((covered(x, w), covered(y, h)))
+}
+
+/// What a rectangle from `start` to `end`, in 1/8192 of a pixel, covers of each
+/// pixel along an axis, of 255.
+fn covered((start, end): (i64, i64), n: usize) -> Vec<i64> {
+    (0..n as i64)
+        .map(|i| {
+            let (a, b) = (start.max(i * 8192), end.min((i + 1) * 8192));
+            if b <= a { 0 } else { ((b - a - 1) >> 5).clamp(0, 255) }
+        })
+        .collect()
+}
+
+/// An outline's points as the canvas leaves them, in units.
+fn held(p: &[Point], w: usize, h: usize) -> Vec<Fixed> {
+    p.iter().map(|q| (fixed(q.x.clamp(0.0, w as f64)), fixed(q.y.clamp(0.0, h as f64)))).collect()
+}
+
+/// The ends along each axis (`rect_spans`) of the rectangle the outlines are
+/// once rounded to units, if they are one: points along its level sides and
+/// outlines without a height don't count.
+fn rounded_rect(polys: &[Vec<Point>], w: usize, h: usize) -> Option<[(i64, i64); 2]> {
+    let mut tall = polys.iter().map(|p| (p, held(p, w, h))).filter(|(_, at)| at.iter().any(|q| q.1 != at[0].1));
+    let (Some((p, at)), None) = (tall.next(), tall.next()) else { return None };
+    let mut corners = at.clone();
+    loop {
+        corners.dedup();
+        while corners.len() > 1 && corners[0] == corners[corners.len() - 1] {
+            corners.pop();
+        }
+        let n = corners.len();
+        let Some(i) = (0..n).find(|&i| corners[(i + n - 1) % n].1 == corners[i].1 && corners[i].1 == corners[(i + 1) % n].1) else { break };
+        corners.remove(i);
+    }
+    // Four, each across from another.
+    let upright = |i: usize| corners[i].0 == corners[(i + 1) % 4].0 && corners[i].1 != corners[(i + 1) % 4].1;
+    let level = |i: usize| corners[i].1 == corners[(i + 1) % 4].1 && corners[i].0 != corners[(i + 1) % 4].0;
+    if corners.len() != 4 || !(0..2).any(|i| upright(i) && level(i + 1) && upright(i + 2) && level((i + 3) % 4)) {
+        return None;
+    }
+    // Its sides, from the points that are on them once rounded.
+    let q = |v: f64| ((v as f32) as f64 * 8192.0).floor() as i64;
+    let side = |of: fn(&Fixed) -> i64, exact: &dyn Fn(&Point) -> f64| {
+        let (lo, hi) = corners.iter().fold((i64::MAX, i64::MIN), |(lo, hi), c| (lo.min(of(c)), hi.max(of(c))));
+        let on = |side: i64| p.iter().zip(&at).filter(move |(_, c)| of(c) == side).map(|(p, _)| exact(p));
+        ((q(on(lo).fold(f64::MAX, f64::min)) + 1).div_euclid(32) * 32, q(on(hi).fold(f64::MIN, f64::max)))
     };
-    Some((cov(x, w), cov(y, h)))
+    Some([side(|c| c.0, &|p| p.x.clamp(0.0, w as f64)), side(|c| c.1, &|p| p.y.clamp(0.0, h as f64))])
+}
+
+/// Whether CoreGraphics draws the outlines in whole pixels: all are of upright
+/// and level sides, each from 31 units before a pixel's edge to 30 past it. Of
+/// the points as rounded to units, so one whose ends then have one height is
+/// level. The side that closes an outline by itself isn't looked at where it's
+/// level, unless the canvas' left or right cuts it: an outline drawn from up or
+/// down first may start anywhere, and not where its start is drawn again at
+/// its end.
+fn in_whole_pixels(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    let near = |v: i64| (-31..=30).contains(&((v + UNIT / 2).rem_euclid(UNIT) - UNIT / 2));
+    polys.iter().all(|p| {
+        let (at, n) = (held(p, w, h), p.len());
+        let again = p[0] == p[n - 1];
+        (0..n).all(|i| {
+            let j = (i + 1) % n;
+            let (a, b) = (at[i], at[j]);
+            if a.1 != b.1 {
+                return (j == 0 && again) || a.0 == b.0 && near(a.0);
+            }
+            j == 0 && (again || [&p[i], &p[0], &p[1]].iter().all(|q| (0.0..=w as f64).contains(&q.x))) || near(a.1)
+        })
+    })
+}
+
+/// The coverage of outlines drawn `in_whole_pixels`. What is a rectangle once
+/// rounded to units, points along its level sides aside, is drawn as
+/// `rect_fast` does, but its right and top sides up to 63/8192 before a pixel's
+/// edge are on it. Of the rest every pixel touched is covered whole: along a
+/// row by 16 units or more, up and down by one.
+fn whole_pixels(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec<u8>> {
+    if let Some([x, y]) = rect_spans(polys, w, h).or_else(|| rounded_rect(polys, w, h)) {
+        let on = |(start, end): (i64, i64)| (start, if (-63..0).contains(&((end + 4096).rem_euclid(8192) - 4096)) { (end + 63).div_euclid(8192) * 8192 } else { end });
+        return box_of(&covered(on(x), w), &covered(on(y), h));
+    }
+    // The upright sides, each with its foot, its top and its way.
+    let mut sides: Vec<(i64, i64, i64, i32)> = Vec::new();
+    for p in polys {
+        let at = held(p, w, h);
+        let ends = (0..at.len()).map(|i| (at[i], at[(i + 1) % at.len()]));
+        sides.extend(ends.filter(|(a, b)| a.1 != b.1).map(|(a, b)| (a.0, a.1.min(b.1), a.1.max(b.1), if b.1 > a.1 { 1 } else { -1 })));
+    }
+    sides.sort_unstable();
+    let mut heights: Vec<i64> = sides.iter().flat_map(|s| [s.1, s.2]).collect();
+    heights.sort_unstable();
+    heights.dedup();
+    let mut rows = vec![vec![0u8; w]; h];
+    for band in heights.windows(2) {
+        let (mut winding, mut from) = (0, 0);
+        for &(x, _, _, way) in sides.iter().filter(|s| s.1 <= band[0] && band[1] <= s.2) {
+            let filled = |winding: i32| if rule == Rule::EvenOdd { winding % 2 != 0 } else { winding != 0 };
+            let was = filled(winding);
+            winding += way;
+            if !was && filled(winding) {
+                from = x;
+            }
+            if was && !filled(winding) && from < x {
+                let (left, right) = (((from + 15).div_euclid(UNIT)).max(0) as usize, ((x - 16).div_euclid(UNIT) + 1).clamp(0, w as i64) as usize);
+                for row in &mut rows[band[0].div_euclid(UNIT) as usize..(band[1] - 1).div_euclid(UNIT) as usize + 1] {
+                    row[left.min(right)..right].fill(255);
+                }
+            }
+        }
+    }
+    rows
 }
 
 /// The ends of the rectangle `rect_fast` draws along each axis, in 1/8192 of
@@ -579,6 +682,7 @@ fn nearly_aligned(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
 /// corners, is that near pixels' edges (`nearly_aligned`): CoreGraphics may
 /// draw it too as if it were on them.
 fn nearly_aligned_outline(p: &[Point], w: usize, h: usize) -> bool {
+    let p = if p.first() == p.last() { &p[..p.len() - 1] } else { p };
     let n = p.len();
     if n < 4 || !(0..n).all(|i| p[i].x == p[(i + 1) % n].x || p[i].y == p[(i + 1) % n].y) {
         return false;
@@ -595,6 +699,14 @@ fn nearly_aligned_outline(p: &[Point], w: usize, h: usize) -> bool {
     };
     let xs = || p.iter().map(|q| off(q.x, w));
     near(&mut xs().chain(p.iter().map(|q| off(q.y, h)))) || upright && near(&mut xs().chain(p.iter().filter(|q| q.y != start.y).map(|q| off(q.y, h))))
+}
+
+/// Whether outlines are near pixels' edges in either of those ways. A
+/// fill by itself is drawn as `in_whole_pixels` says; of others it isn't known.
+fn nearly_aligned_to(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    let (cut, _) = cut_to_rect(polys, w, h);
+    let polys = cut.as_deref().unwrap_or(polys);
+    if rect_spans(polys, w, h).is_some() { nearly_aligned(polys, w, h) } else { polys.iter().any(|p| nearly_aligned_outline(p, w, h)) }
 }
 
 /// A path clipped to, as a gradient's shape is, inside a clip rectangle from
@@ -681,7 +793,7 @@ pub fn coverage_in(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, clip: (
     // at its near side.
     let touched = |edge: f64, n: usize| (((edge * 256.0).round() / 256.0).ceil() as usize).clamp(1, n);
     let (across, up) = (touched(clip.0, w), touched(clip.1, h));
-    let (mut rows, known) = coverage(polys, across, up, rule);
+    let (mut rows, known) = coverage_of_other(polys, across, up, rule);
     rows.iter_mut().for_each(|row| row.resize(w, 0));
     rows.resize(h, vec![0; w]);
     (levels_in(rows, clip), known)
@@ -756,7 +868,7 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
         None => {
             let (cut, _) = cut_to_rect(&outline, w, h);
             let axes = rect_spans(cut.as_deref().unwrap_or(&outline), w, h).map(|[x, y]| (sides(x, w), sides(y, h)));
-            (axes, coverage(&outline, w, h, clip_rule))
+            (axes, coverage_of_other(&outline, w, h, clip_rule))
         }
     };
     if let Some(veil) = veil {
@@ -769,7 +881,7 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
     let moved: Vec<Vec<Point>> = polys.iter().map(|p| p.iter().map(|p| Point { x: p.x - x0 as f64, y: p.y - y0 as f64 }).collect()).collect();
     let cut = cut_to_rect(&moved, x1 - x0, y1 - y0).0;
     let moved = cut.as_deref().unwrap_or(&moved);
-    let (within, known) = coverage(moved, x1 - x0, y1 - y0, rule);
+    let (within, known) = coverage_of_other(moved, x1 - x0, y1 - y0, rule);
     sure &= known;
     let square = rect_spans(moved, x1 - x0, y1 - y0);
     if let (Some([x, y]), Some((cx, cy)), None) = (square, &axes, veil) {
@@ -993,19 +1105,90 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
         return (vec![vec![0; w]; h], true);
     }
     let (cut, doubt) = cut_to_rect(polys, w, h);
+    let known = !doubt && !unit_in_doubt(polys, w, h);
+    let whole = in_whole_pixels(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
-    if let Some(r) = rect_fast(polys, w, h, None) {
-        return (r, !doubt && !nearly_aligned(polys, w, h));
+    if whole {
+        return (whole_pixels(polys, w, h, rule), known);
     }
-    let known = !doubt && !polys.iter().any(|p| nearly_aligned_outline(p, w, h));
+    let rows = match rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none()) {
+        Some([x, y]) => box_of(&covered(x, w), &covered(y, h)),
+        None => by_edges(polys, w, h, rule),
+    };
+    (rows, known)
+}
+
+/// The coverage of what isn't a fill of its own: a clip, what's painted through
+/// one, a stroke, a gradient's shape. It's drawn by its edges wherever they
+/// are, and isn't known near pixels' edges, nor where a fill drawn in whole
+/// pixels would have others.
+pub fn coverage_of_other(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Vec<u8>>, bool) {
+    if sliver(polys) {
+        return (vec![vec![0; w]; h], true);
+    }
+    let (cut, doubt) = cut_to_rect(polys, w, h);
+    let whole = in_whole_pixels(polys, w, h);
+    let known = !doubt && !nearly_aligned_to(polys, w, h);
+    let polys = cut.as_deref().unwrap_or(polys);
+    let rows = by_edges(polys, w, h, rule);
+    let known = known && (!whole || whole_pixels(polys, w, h, rule) == rows);
+    (rows, known)
+}
+
+/// A rectangle's coverage from what it covers along each axis.
+fn box_of(cx: &[i64], cy: &[i64]) -> Vec<Vec<u8>> {
+    cy.iter().map(|ay| cx.iter().map(|ax| (ax * ay / 255) as u8).collect()).collect()
+}
+
+/// The coverage of outlines wherever their sides are: a rectangle's, or edge by
+/// edge.
+fn by_edges(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec<u8>> {
+    if let Some(rows) = rect_fast(polys, w, h, None) {
+        return rows;
+    }
     let polys: Vec<Vec<Fixed>> = polys
         .iter()
         .map(|p| clip(p, w as f64, h as f64))
         .filter(|p| !p.is_empty())
         .collect();
     let cuts = crossings(&polys);
-    let (rows, _) = sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, Twins::Known, |_| true);
-    (rows, known)
+    sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, Twins::Known, |_| true).0
+}
+
+/// Whether what Xcode draws of the outlines near pixels' edges isn't certain:
+/// where one of several is of upright and level sides and a single unit high
+/// in all (16 of 171 made so were drawn otherwise; a speck of 30 units or less
+/// across counts only where all is in whole pixels), where one by itself has a
+/// side a unit high that another upright one goes on from (1 of 556 with a
+/// side so), and where all sides are near those edges but one leans by a unit.
+fn unit_in_doubt(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    let (mut leans, mut thin, mut goes_on) = (false, false, false);
+    let whole = in_whole_pixels(polys, w, h);
+    for p in polys {
+        let mut at = held(p, w, h);
+        at.dedup();
+        let sides: Vec<(Fixed, Fixed)> = (0..at.len()).map(|i| (at[i], at[(i + 1) % at.len()])).filter(|(a, b)| a != b).collect();
+        let most = sides.iter().filter(|(a, b)| a.1 != b.1).map(|(a, b)| (a.0 - b.0).abs()).max();
+        leans |= most == Some(1);
+        if most != Some(0) {
+            continue;
+        }
+        let (lo, hi) = at.iter().fold((i64::MAX, i64::MIN), |(lo, hi), q| (lo.min(q.1), hi.max(q.1)));
+        let (left, right) = at.iter().fold((i64::MAX, i64::MIN), |(lo, hi), q| (lo.min(q.0), hi.max(q.0)));
+        thin |= hi - lo == 1 && (right - left > 30 || whole);
+        let up = |(a, b): (Fixed, Fixed)| (b.1 - a.1).abs();
+        goes_on |= (0..sides.len()).any(|i| {
+            let (one, next) = (up(sides[i]), up(sides[(i + 1) % sides.len()]));
+            one.min(next) == 1
+        });
+    }
+    let box_too = || rect_spans(polys, w, h).or_else(|| rounded_rect(polys, w, h)).is_some();
+    polys.len() > 1 && thin || polys.len() == 1 && goes_on && whole && !box_too() || leans && nearly_aligned_to(polys, w, h)
+}
+
+/// Whether the outlines are drawn some other way than edge by edge.
+fn without_edges(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    sliver(polys) || in_whole_pixels(polys, w, h) || rect_spans(polys, w, h).or_else(|| rounded_rect(polys, w, h)).is_some()
 }
 
 /// Whether a pixel hangs on a cut in doubt: a byte changes with it made or not
@@ -1013,12 +1196,9 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
 /// nearly always what `coverage` has: of 5,456 shapes made to have edges cross
 /// or touch at one place, and such a pixel, 59 are a level off, none more.
 pub fn cuts_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
-    if sliver(polys) {
-        return false;
-    }
     let (cut, _) = cut_to_rect(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
-    if rect_fast(polys, w, h, None).is_some() {
+    if without_edges(polys, w, h) {
         return false;
     }
     let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
@@ -1043,12 +1223,9 @@ pub fn cuts_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bo
 /// another's column crossings go that drifted below a cut. The rule isn't
 /// known, so this tries those: 3 are neither this nor in another doubt.
 pub fn level_edges_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
-    if sliver(polys) {
-        return false;
-    }
     let (cut, _) = cut_to_rect(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
-    if rect_fast(polys, w, h, None).is_some() {
+    if without_edges(polys, w, h) {
         return false;
     }
     let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
@@ -1098,11 +1275,15 @@ pub fn level_edges_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule
 /// Whether CoreGraphics draws nothing of the path: at most 30/4096 of a pixel
 /// wide or high in all (36,000 thin shapes, none wider missing).
 fn sliver(polys: &[Vec<Point>]) -> bool {
-    let extent = |c: fn(&Point) -> f64| {
-        let (lo, hi) = polys.iter().flatten().map(|p| fixed(c(p))).fold((i64::MAX, i64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-        hi.saturating_sub(lo)
-    };
-    extent(|p| p.x) <= 30 || extent(|p| p.y) <= 30
+    // (Of the edges that aren't level: one that goes over what is there and
+    // back along a level side is no wider for it.)
+    let edges = polys.iter().flat_map(|p| (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()]))).filter(|(a, b)| fixed(a.y) != fixed(b.y));
+    let mut ends = [i64::MAX, i64::MIN, i64::MAX, i64::MIN];
+    for p in edges.flat_map(|(a, b)| [a, b]) {
+        let (x, y) = (fixed(p.x), fixed(p.y));
+        ends = [ends[0].min(x), ends[1].max(x), ends[2].min(y), ends[3].max(y)];
+    }
+    ends[1].saturating_sub(ends[0]) <= 30 || ends[3].saturating_sub(ends[2]) <= 30
 }
 
 /// Whether a pixel hangs on two edges on each other, or nearly, where which
@@ -1110,6 +1291,9 @@ fn sliver(polys: &[Vec<Point>]) -> bool {
 /// from such a pair 221 are a level off somewhere, and one drawn from none
 /// can't be for this.
 pub fn twins_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
+    if without_edges(polys, w, h) {
+        return false;
+    }
     let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
     let cuts = crossings(&polys);
     let drawn = |twins| sweep(&polys, w, h, rule, &cuts.ys, &cuts.swaps, twins, |_| true);
@@ -1376,14 +1560,38 @@ mod tests {
         assert_eq!(rows, vec![vec![0, 34, 4, 0], vec![55, 45, 2, 0], vec![154, 71, 0, 0], vec![0, 0, 0, 0]]);
     }
 
-    /// An outline of upright and level sides near pixels' edges, as a
-    /// rectangle's (a T of 24 points drawn at 24.004 has all of its sides so).
+    /// By the rule measured (`in_whole_pixels`): an outline of upright and level sides, all
+    /// near pixels' edges, covers every pixel it touches whole (a T of 24
+    /// points drawn at 24.004 has all of its sides so), and one with a side
+    /// further off is drawn edge by edge.
     #[test]
-    fn outlines_near_pixel_edges_are_in_doubt() {
+    fn outlines_near_pixel_edges_cover_whole_pixels() {
         let t = |d: f64| [(1.0, 1.0), (4.0 + d, 1.0), (4.0 + d, 2.0), (3.0, 2.0), (3.0, 5.0 + d), (2.0, 5.0 + d), (2.0, 2.0), (1.0, 2.0)].map(|(x, y)| p(x, y));
-        assert!(coverage(&[t(0.0).to_vec()], 8, 8, Rule::NonZero).1);
-        assert!(!coverage(&[t(0.004).to_vec()], 8, 8, Rule::NonZero).1);
-        assert!(coverage(&[t(0.02).to_vec()], 8, 8, Rule::NonZero).1);
+        let drawn = |d: f64| coverage(&[t(d).to_vec()], 6, 7, Rule::NonZero);
+        let whole = |right: u8, top: u8| {
+            let mut rows = vec![vec![0; 6], vec![0, 255, 255, 255, right, 0]];
+            rows.extend(vec![vec![0, 0, 255, 0, 0, 0]; 3]);
+            rows.extend([vec![0, 0, top, 0, 0, 0], vec![0; 6]]);
+            rows
+        };
+        assert_eq!(drawn(0.0), (whole(0, 0), true));
+        assert_eq!(drawn(0.003), (whole(0, 255), true));
+        assert_eq!(drawn(0.005), (whole(255, 255), true));
+        assert_eq!(drawn(0.02), (whole(5, 5), true));
+    }
+
+    /// Four corners make a rectangle only with their sides upright and level,
+    /// and a box a unit high beside another shape isn't certain.
+    #[test]
+    fn rectangles_once_rounded() {
+        let of = |points: &[(f64, f64)]| rounded_rect(&[points.iter().map(|&(x, y)| p(x, y)).collect()], 8, 8);
+        assert_eq!(of(&[(1.0, 1.0), (3.5, 1.0), (3.5, 2.0), (2.0, 2.0), (1.0, 2.0)]), Some([(8192, 28672), (8192, 16384)]));
+        assert_eq!(of(&[(1.0, 2.0), (2.0, 1.0), (3.0, 2.0), (2.0, 3.0)]), None);
+        assert_eq!(of(&[(2.0, 1.0), (4.0, 1.0), (4.0, 4.0), (4.0, 1.0)]), None);
+        let (square, thin) = ([(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)], [(4.0, 4.0), (6.0, 4.0), (6.0, 4.0 + 1.0 / 4096.0), (4.0, 4.0 + 1.0 / 4096.0)]);
+        let [square, thin] = [square, thin].map(|q| q.map(|(x, y)| p(x, y)).to_vec());
+        assert!(coverage(&[square.clone()], 8, 8, Rule::NonZero).1);
+        assert!(!coverage(&[square, thin], 8, 8, Rule::NonZero).1);
     }
 
     /// A shape the canvas' top cuts to a rectangle is drawn as one (63, where

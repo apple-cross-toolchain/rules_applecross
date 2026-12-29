@@ -7,7 +7,7 @@
 //! "Gradients through a clip". A PDF where this could show isn't drawn
 //! (`clipped_twice` in pdf.rs), so nothing here is for those.
 
-use crate::cgraster::{coverage, polygons, side, Element, Point, Rule};
+use crate::cgraster::{coverage_of_other, polygons, side, Element, Point, Rule};
 use crate::pdf::Through;
 
 /// A box: left, bottom, right and top, in pixels.
@@ -173,7 +173,7 @@ fn covered_within(path: &[Element], rule: Rule, [l, b, r, t]: Sides, (width, hei
         return (rows, true);
     }
     let moved: Vec<Vec<Point>> = polygons(path).iter().map(|p| p.iter().map(|p| Point { x: p.x - l, y: p.y - b }).collect()).collect();
-    let (inside, certain) = coverage(&moved, (r - l) as usize, (t - b) as usize, rule);
+    let (inside, certain) = coverage_of_other(&moved, (r - l) as usize, (t - b) as usize, rule);
     for (row, inside) in rows[b as usize..].iter_mut().zip(&inside) {
         row[l as usize..][..inside.len()].copy_from_slice(inside);
     }
