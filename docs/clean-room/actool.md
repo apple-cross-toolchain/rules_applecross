@@ -2091,10 +2091,17 @@ round opaque colours otherwise).
   soft mask the very same rectangle counts again too: its edge is then there three
   times over (62 of 255 becomes 3). What was painted first can lie beside the
   page. Such pages are refused; of 5,236 drawn of 6,000 made to come near it, 7 are off.
+- **A fill through a clip is a fill of that canvas** in everything: the rules for sides near
+  pixels' edges, slivers and rectangles are those of a fill by itself, applied to what the
+  clip's canvas leaves of it. An L whose step is up to 30/4096 of a pixel inside the canvas isn't
+  drawn at all, and an outline wholly beside the canvas, within its height, is left out. Refused still:
+  where the canvas leaves only sides near pixels' edges of a shape that has others beyond it (drawn in
+  whole pixels in some bitmaps, by its edges in others) and the two differ; clips of several
+  outlines with sides a hair apart at a pixel's edge; and strokes and gradients, for which none of
+  this was measured.
 - **A shape whose step is at the clip's edge is refused** where it matters: an L whose
   rest in the clip's pixels is a rectangle but for what runs along their edge is taken for
-  a rectangle in some bitmaps (up to 73 levels off here), one that leaves a sliver no wider than
-  30/4096 of a pixel isn't drawn at all, and a clip that is over a pixel's edge by less than 1/512 of
+  a rectangle in some bitmaps (up to 73 levels off here), and a clip that is over a pixel's edge by less than 1/512 of
   a pixel can cut the shape at that edge and not a pixel further out. Each is drawn both ways here, and
   refused where the two differ.
   Together with the strokes "off level by a hair" ("Strokes" below) this was checked on 2026-12-29 with
