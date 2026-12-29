@@ -1686,8 +1686,8 @@ for text and 75 for a JPEG.
   only inside its groups, is one group: the content is `q Q q /Fm1 Do Q`, and the form has
   the page as a group's is above, in Generic RGB, under a clip to the page. Refused: such a
   page of other than whole points (the one there is had its clip rounded out to 48 by 48),
-  and one that names a mode in its resources but doesn't paint with it (Xcode made a group
-  of the one there is).
+  and one that names a mode in its resources but doesn't paint with it itself (Xcode made a
+  group of each of the 17 there are).
 - **The objects' order:** the content, page and resources; each form with its
   resources, those in it last; then the states and colour spaces the page's streams
   use, in the order they were first used; then the masks, and theirs. A number kept
@@ -2226,8 +2226,14 @@ any painting, and `near(v)` the nearest to `v / 255`:
   through a soft mask; a masked group blended at less than full opacity; blending inside
   a soft mask; a form that isn't a group under a blend mode; images and gradients that
   are blended themselves; and blending with an overprint mode.
-- Xcode doesn't always draw the same: in 17 of 204 bitmaps of these large pages a thin
-  column was off, elsewhere from run to run.
+- Checked with 900 random drawings, 600 random PDFs without a blend mode and 68 such tables, made after
+  the rule was fixed. Stored PDFs: 1,384 taken, all Xcode's. Bitmaps taken without a warning:
+  1,674 of the drawings, 2 other; 1,290 of the PDFs, 1 other; 180 of the tables, 13 other. Each of
+  those differs at some scales and not at others, in a whole shape or a strip.
+- **Xcode doesn't always draw the same.** Of earlier sets 3,726 bitmaps were drawn four
+  times; 48 came out different from run to run, a whole shape or a thin strip of them, and
+  where they were taken at least one run was this actool's. That holds for all 13 of an earlier check that had
+  looked like differences. The 16 above weren't drawn again.
 
 #### Colours of other profiles in PDFs
 
