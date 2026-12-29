@@ -684,7 +684,8 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             };
             let by = scale as f64 * factor;
             let pixels = (crate::vector::pixels(kind, drawn.0, by), crate::vector::pixels(kind, drawn.1, by));
-            let (image, extended, exact) = crate::vector::render(kind, &data, points, by * drawn.0 / points.0, pixels).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut close = false;
+            let (image, extended, exact) = crate::vector::render(kind, &data, points, by * drawn.0 / points.0, pixels, &mut close).map_err(|e| format!("{}: {e}", path.display()))?;
             if !exact && !relax {
                 return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (fills, plain strokes and most gradients, in PDFs each through one clip at most); --config=relax_actool_vector accepts its own drawing", path.display()));
             }
@@ -701,6 +702,8 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                     Some("by a level or two in a pixel beside an edge that is almost level")
                 } else if crate::vector::thin_curves_in_doubt(kind, &data, points, at, pixels) {
                     Some("by a level in a pixel of a curve stroked at most a pixel wide")
+                } else if close {
+                    Some("by a level in a gradient's pixel that is too close to call")
                 } else {
                     None
                 };
