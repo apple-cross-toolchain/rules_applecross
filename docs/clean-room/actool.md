@@ -2303,7 +2303,9 @@ How they are drawn, where it differs from "Gradients" below:
   bitmaps different; 162 with one, 4 of 486 bitmaps different, by one level in 1 to 4 pixels.
   In the app survey 32 image sets are warned of so that were refused, 2 of their 153 bitmaps
   differ, by one level in one pixel each. That lets one more catalog compile, 70 of the 229 are
-  refused then.
+  refused then. The level is one in the gradient itself: how far off a pixel can end up where
+  the gradient goes on through a luminosity mask, a mask's function or a group's opacity, or
+  another is painted over it, wasn't measured.
 
 Two untouched checks, each of new random pages compiled by Xcode 27.2 (on macOS 27.0.1)
 after the rules were fixed, and compared once, byte for byte. The first, 4,000 pages,
@@ -2365,14 +2367,14 @@ How they are drawn:
   is cut.
 - **A JPEG is cut sooner, and otherwise.** 900 PDFs of our own (seed 1 of a generator that
   hides 1 to 52 of an image's rows at the top, the bottom or both), each compiled by Xcode
-  27.2 at 1x, 2x and 3x, and drawn here twice: with all rows there, and with just the seen
-  ones. Up to 15 rows hidden at an end all of them are there; from 17 on just the seen ones
-  are, to the row and not in sixteens; and each end goes by itself. That explains 2,301 of
-  the 2,340 bitmaps with JPEGs. The other 39, of 25 PDFs, aren't explained one by one; some
-  have the cut right on a row, where the last bits decide, and 16 rows came out either way.
-  Where a pixel steps over a row or more nothing of this showed. (Of plain pixels the 246
-  bitmaps that are accepted are all the same.) So a JPEG with 16 rows or more hidden at an end is refused, and one decoded at a
-  smaller size with any row hidden, which wasn't measured.
+  27.2 at 1x, 2x and 3x. Up to 15 rows hidden at an end all of them are there; from 17 on just
+  the seen ones are, to the row and not in sixteens, a row seen by less than 1/256 not counted;
+  and each end goes by itself. 16 rows came out either way, so 16 to 17 are refused, and so is
+  one with a pixel that hangs on the last bits of the walk. None of the 1,551 bitmaps with JPEGs
+  accepted then differed, and 23 of the 789 refused ones did. An untouched set of 900 more,
+  drawn after the rule was committed: 1,620 accepted, none different, 759 refused, 33 of them
+  different.
+  One decoded at a smaller size with any row hidden wasn't measured and is refused.
 
 Of 25,788 whole images of all sizes none had a pixel wrong; of 7,060 pages with
 masks, clips, groups and opacity none accepted had.
@@ -2444,6 +2446,11 @@ sizes, and catalogs of such pages compiled by Xcode's actool what is stored.
 - **Other segments change nothing:** Exif's (whatever orientation it says), a colour profile,
   Photoshop's, a comment, Adobe's where it says the usual colours, no JFIF one, and
   components numbered from 0.
+- **Restart markers** (a segment that says after how many units, then one after each so many)
+  change nothing but where the bits and the counts of the means start again. 300 PDFs of ours
+  with a marker after every 1 to 2,606 units, compiled by Xcode 27.2: of the 220 accepted all
+  660 bitmaps and 220 stored PDFs are Xcode's. A marker that's missing or of another number is
+  refused.
 - **Stored,** a JPEG without a mask is kept byte for byte (`/DCTDecode`), and a grey one also
   with a mask. One in colour with a mask is stored decoded: each colour goes through
   `p = round(c × a / 255)` and back, `min(round(255 p / a), 255)`, 0 where `a` is, and is
@@ -2477,7 +2484,7 @@ else that is refused. Rarer cases can remain.
 - one in a group or a soft mask, with `/Interpolate true`, or in a colour space other than
   `/DeviceGray`, `/DeviceRGB` and an sRGB profile;
 - one compressed again by another filter, or of another size than its image's;
-- restarts, any other segment, colours that Adobe's says are something else, components numbered in another way,
+- any other segment, colours that Adobe's says are something else, components numbered in another way,
   something after the file's end;
 - progressive ones, and colour differences of other sizes.
 
