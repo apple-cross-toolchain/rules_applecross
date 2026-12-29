@@ -635,6 +635,14 @@ pub fn clip_rect(path: &[Element], w: usize, h: usize, clip: Option<(f64, f64)>)
     Some((rows, [x0, y0, x1, y1].map(|v| v / 256.0), upright(0.0)))
 }
 
+/// How much a clip rectangle's two sides along an axis leave of pixel `at`, of
+/// 255.
+pub fn side(from: f64, to: f64, at: usize) -> i64 {
+    let round = |v: f64| (v * 256.0).round() as i64;
+    let at = at as i64 * 256;
+    (round(to).min(at + 256) - round(from).max(at)).max(0) * 255 / 256
+}
+
 /// How much a clip rectangle from 0 to `edge` covers of pixel `at` along an
 /// axis, of 255: its edge rounded to 1/256 of a pixel, times 255/256,
 /// truncated.
@@ -736,7 +744,7 @@ pub fn is_rect(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
 /// a time (`through`). A mask (`veil`, a level for each pixel) comes between
 /// the two, each product rounded as the coverage in it is. And whether both
 /// are of a kind measured exact.
-pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize) -> (Vec<Vec<u8>>, bool) {
+pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize, around: &[[f64; 4]]) -> (Vec<Vec<u8>>, bool) {
     let outline = polygons(clip);
     // The clip's sides along each axis, where it's taken for a rectangle.
     let (axes, (mut rows, mut sure)) = match rect.then(|| clip_rect(clip, w, h, None)).flatten() {
@@ -764,7 +772,12 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
     sure &= known;
     let square = rect_spans(moved, x1 - x0, y1 - y0);
     if let (Some([x, y]), Some((cx, cy)), None) = (square, &axes, veil) {
-        let (cx, cy) = (through(x, &cx[x0..x1]), through(y, &cy[y0..y1]));
+        let (mut cx, mut cy) = (through(x, &cx[x0..x1]), through(y, &cy[y0..y1]));
+        for [l, b, r, t] in around {
+            for (axis, lo, hi, from) in [(&mut cx, l, r, x0), (&mut cy, b, t, y0)] {
+                axis.iter_mut().enumerate().for_each(|(i, a)| *a = *a * side(*lo, *hi, from + i) / 255);
+            }
+        }
         let mut rows = vec![vec![0; w]; h];
         for (row, ay) in rows[y0..y1].iter_mut().zip(cy) {
             for (a, ax) in row[x0..x1].iter_mut().zip(&cx) {
@@ -774,10 +787,14 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
         return (rows, sure);
     }
     let truncated = square.is_some() || axes.is_some() && veil.is_none();
+    let around: Vec<Vec<Vec<i64>>> = around.iter().map(|b| vec![(0..w).map(|i| side(b[0], b[2], i)).collect(), (0..h).map(|i| side(b[1], b[3], i)).collect()]).collect();
     for (y, row) in rows.iter_mut().enumerate() {
         for (x, a) in row.iter_mut().enumerate() {
             let f = if (x0..x1).contains(&x) && (y0..y1).contains(&y) { within[y - y0][x - x0] as u32 } else { 0 };
             *a = ((*a as u32 * f + if truncated { 0 } else { 127 }) / 255) as u8;
+            for b in &around {
+                *a = (*a as i64 * (b[0][x] * b[1][y] / 255) / 255) as u8;
+            }
         }
     }
     (rows, sure)
@@ -1447,11 +1464,11 @@ mod tests {
             path
         };
         let fill = [of(&[(7.0, 1.7), (2.7, 0.1), (1.8, 4.2)])];
-        let (rows, sure) = coverage_through((&path(&[(3.6, 3.1), (1.8, 1.8), (5.4, -2.0)]), Rule::NonZero, false), None, &fill, Rule::NonZero, 6, 4);
+        let (rows, sure) = coverage_through((&path(&[(3.6, 3.1), (1.8, 1.8), (5.4, -2.0)]), Rule::NonZero, false), None, &fill, Rule::NonZero, 6, 4, &[]);
         assert_eq!(rows, vec![vec![0, 0, 9, 133, 30, 0], vec![0, 0, 129, 255, 42, 0], vec![0, 0, 65, 188, 0, 0], vec![0, 0, 0, 1, 0, 0]]);
         assert!(sure);
         let square = [of(&[(0.5, 0.5), (2.5, 0.5), (2.5, 2.5), (0.5, 2.5)])];
-        let (rows, _) = coverage_through((&path(&[(0.5, 0.5), (3.0, 0.5), (3.0, 3.0), (0.5, 3.0)]), Rule::NonZero, true), None, &square, Rule::NonZero, 3, 3);
+        let (rows, _) = coverage_through((&path(&[(0.5, 0.5), (3.0, 0.5), (3.0, 3.0), (0.5, 3.0)]), Rule::NonZero, true), None, &square, Rule::NonZero, 3, 3, &[]);
         assert_eq!(rows, vec![vec![15, 63, 31], vec![63, 255, 127], vec![31, 127, 63]]);
     }
 

@@ -621,7 +621,7 @@ fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Ma
     if doubt && path.len() > 5 {
         return None;
     }
-    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, path }))
+    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, svg: true, path }))
 }
 
 /// Whether a path is a lone upright rectangle (within so many pixels), which is
@@ -879,8 +879,8 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
-    /// What isn't known of a clip isn't drawn: one in another, with an opacity
-    /// or a gradient, and a box a last bit decides about that draws its last side.
+    /// What isn't known of a clip isn't drawn: one in another, with an
+    /// opacity, and a box a last bit decides about that draws its last side.
     #[test]
     fn other_clips_are_refused() {
         let drawn = |view: &str, body: &str| {
@@ -891,7 +891,7 @@ mod tests {
         assert!(drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)">{shape}</g>"#)));
         assert!(!drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)"><g clip-path="url(#b)">{shape}</g></g>"#)));
         assert!(!drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)" opacity=".5">{shape}</g>"#)));
-        assert!(!drawn("0 0 24 24", r##"<g clip-path="url(#a)"><path fill="url(#g)" d="M1 1h9v9z"/></g>"##));
+        assert!(drawn("0 0 24 24", r##"<g clip-path="url(#a)"><path fill="url(#g)" d="M1 1h9v9z"/></g>"##));
         assert!(drawn("0 0 24 24", &format!(r#"<g clip-path="url(#b)">{shape}</g>"#)));
         assert!(!drawn("2 3 20 20", &format!(r#"<g clip-path="url(#b)">{shape}</g>"#)));
     }

@@ -554,6 +554,10 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
     // A path in this canvas' pixels.
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
+    let mut painted_through: Vec<[f64; 4]> = Vec::new();
+    let mut shaded_through: Vec<String> = Vec::new();
+    // The path last clipped to, and the pixels it was covered in.
+    let mut covered_in: Option<(String, [f64; 4])> = None;
     // Premultiplied `c`, scaled by `a`, over `d`.
     let over = |c: [u8; 4], a: u8, d: &mut [u8]| {
         let c = c.map(|c| (c as u32 * a as u32 + if in_mask { 254 } else { 127 }) / 255);
@@ -724,6 +728,38 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         // A gradient fills the canvas through its shape as a clip, as an image does.
         let boxed = gradient.is_some_and(|g| g.boxes != Some(false) && (f.shading.is_none() || f.whole.is_some_and(|w| w.rect))) || image.is_some() && f.whole.is_some_and(|w| w.rect);
         let rect = boxed.then(|| clip_rect(&path, width, height, clip)).flatten();
+        // What it's painted through, as a rectangle: the clip's, a gradient's
+        // own, or what they share. And those around it something was painted
+        // through before, which count again.
+        let of_clip = f.clip.as_ref().filter(|c| c.rect).and_then(|c| clip_rect(&scaled(&c.path, scale), width, height, None)).map(|r| r.1);
+        let now = match (of_clip, rect.as_ref().map(|r| r.1)) {
+            (Some(a), Some(b)) => Some(shared(a, b)),
+            (a, b) => a.or(b),
+        };
+        // (A second gradient through one path was a level off in 4 of some 200
+        // pictures of ours, for reasons not found.)
+        if let (Some(c), Some(_)) = (f.clip.as_ref().filter(|c| !c.rect), &f.gradient) {
+            let key = format!("{:?}", c.path);
+            sure &= !shaded_through.contains(&key);
+            shaded_through.push(key);
+        }
+        let mut around = Vec::new();
+        let svg = f.gradient.is_some() || f.clip.as_ref().is_some_and(|c| c.svg);
+        if let (Some(now), None, false, true) = (now, &veil, in_mask, svg) {
+            while painted_through.last().is_some_and(|last| !within(now, *last)) {
+                painted_through.pop();
+            }
+            // (One of a path as well isn't kept.)
+            let shaped = gradient.is_some() && rect.is_none() || f.clip.as_ref().is_some_and(|c| !c.rect);
+            if painted_through.last() != Some(&now) && !shaped {
+                painted_through.push(now);
+            }
+            around = painted_through[..painted_through.len() - usize::from(!shaped)].to_vec();
+            // (Another shape through one around it was so in 1 of some 100.)
+            sure &= !(shaped && f.gradient.is_some()) || around.iter().all(|b| *b == now);
+        } else if f.clip.is_none() {
+            painted_through.clear();
+        }
         let (rows, exact) = match (&rect, clip) {
             _ if hair.is_some() => {
                 let (s, width_of) = (f.stroke.as_ref().unwrap(), hair.unwrap());
@@ -743,9 +779,27 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
                 let rule_of = if c.even_odd { Rule::EvenOdd } else { Rule::NonZero };
-                let drawn = |rect: bool| coverage_through((&scaled(&c.path, scale), rule_of, rect), veil.as_ref(), &polys, rule, width, height);
-                let (rows, known) = drawn(c.rect);
+                let drawn = |rect: bool| coverage_through((&scaled(&c.path, scale), rule_of, rect), veil.as_ref(), &polys, rule, width, height, &around);
+                let (mut rows, known) = drawn(c.rect);
                 let settled = !c.doubt || drawn(!c.rect).0 == rows;
+                let clip_box = c.rect.then(|| clip_rect(&scaled(&c.path, scale), width, height, None)).flatten();
+                if let Some((own, sides, _)) = &rect {
+                    rows = match &clip_box {
+                        Some((_, other, _)) => boxes_rows(&[shared(*sides, *other)], width, height),
+                        None => {
+                            // The path is covered within the pixels the box touches.
+                            let inner = [sides[0].floor(), sides[1].floor(), sides[2].ceil().min(width as f64), sides[3].ceil().min(height as f64)];
+                            let key = format!("{:?}", c.path);
+                            let inner = match &covered_in {
+                                Some((k, before)) if *k == key && within(inner, *before) => *before,
+                                _ => inner,
+                            };
+                            covered_in = Some((key, inner));
+                            let inside = coverage_within(&scaled(&c.path, scale), rule_of, inner, width, height);
+                            times(own, &inside)
+                        }
+                    };
+                }
                 // (An SVG's canvas that ends inside a pixel is another clip.)
                 (rows, known && settled && clip.is_none())
             }
@@ -754,13 +808,30 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 let v = veil.as_ref().unwrap();
                 let [a, b, c, d] = [v.touched.0 .0, v.touched.1 .0, v.touched.0 .1, v.touched.1 .1].map(|v| v as f64);
                 let square = [Element::Move(Point { x: a, y: b }), Element::Line(Point { x: c, y: b }), Element::Line(Point { x: c, y: d }), Element::Line(Point { x: a, y: d }), Element::Close];
-                coverage_through((&square, Rule::NonZero, false), Some(v), &polys, rule, width, height)
+                coverage_through((&square, Rule::NonZero, false), Some(v), &polys, rule, width, height, &[])
             }
             (Some((rows, _, sure)), _) => (rows.clone(), *sure && gradient.is_none_or(|g| g.boxes.is_some())),
             (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip, own),
             (None, None) => coverage(&polys, width, height, rule),
         };
         let mut rows = rows;
+        if let (Some(c), None) = (f.clip.as_ref().filter(|c| !c.rect), &rect) {
+            if gradient.is_none() {
+                covered_in = Some((format!("{:?}", c.path), [0.0, 0.0, width as f64, height as f64]));
+            } else {
+                covered_in = None;
+            }
+        }
+        if let (Some(_), false) = (&rect, around.is_empty()) {
+            if f.clip.as_ref().is_none_or(|c| c.rect) {
+                let boxes: Vec<[f64; 4]> = now.iter().chain(&around).copied().collect();
+                rows = boxes_rows(&boxes, width, height);
+            } else {
+                around.iter().for_each(|b| rows = times(&rows, &boxes_rows(&[*b], width, height)));
+            }
+        } else if f.clip.is_none() {
+            around.iter().for_each(|b| rows = times(&rows, &boxes_rows(&[*b], width, height)));
+        }
         if let Some(veil) = veil.as_ref().filter(|_| f.clip.is_none() && (f.whole.is_some() || f.stroke.is_some())) {
             let upright = f.stroke.is_none() && is_rect(&polys, width, height);
             through_veil(&mut rows, &veil.levels, upright);
@@ -772,6 +843,13 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         // (Through a clip, of what the pixels its box touches leave of the
         // shape, then of what the two boxes share.)
         let through = f.clip.as_ref().filter(|_| gradient.is_some()).map(|c| polygons(&scaled(&c.path, scale)));
+        let page = match &rect {
+            Some(_) if f.clip.as_ref().is_some_and(|c| !c.rect) => {
+                let [x0, y0, x1, y1] = covered_in.as_ref().unwrap().1.map(|v| v as usize);
+                ((x0, x1), (y0, y1))
+            }
+            _ => page,
+        };
         let (mut painted, [beside, flat, sliver, beyond]) = extent(&polys, through.as_ref().filter(|_| veil.is_none()).map_or(if f.whole.is_some() { page } else { everything }, |c| pixel_box(c, width, height)));
         if let Some((_, [x0, _, x1, y1], _)) = rect {
             (painted[0], painted[2], painted[3]) = (x0, x1, y1);
@@ -830,6 +908,45 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         }
     }
     (out, sure)
+}
+
+/// What two boxes share.
+fn shared(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
+/// Whether a box is in another.
+fn within([a, b, c, d]: [f64; 4], [e, f, g, h]: [f64; 4]) -> bool {
+    a >= e && b >= f && c <= g && d <= h
+}
+
+/// How clip rectangles that all count cover the pixels: their products along
+/// each axis, then the two axes', each over 255 and truncated.
+fn boxes_rows(boxes: &[[f64; 4]], width: usize, height: usize) -> Vec<Vec<u8>> {
+    let axis = |k: usize, n: usize| -> Vec<i64> { if boxes.len() == 1 { (0..n).map(|i| crate::cgraster::side(boxes[0][k], boxes[0][k + 2], i)).collect() } else { (0..n).map(|i| {
+        let ends = |f: &dyn Fn(&[f64; 4]) -> i64| boxes.iter().fold(255, |a, b| a * f(b) / 255);
+        (ends(&|b| crate::cgraster::side(b[k], n as f64, i)) + ends(&|b| crate::cgraster::side(0.0, b[k + 2], i)) - 255).max(0)
+    }).collect() } };
+    let (x, y) = (axis(0, width), axis(1, height));
+    y.iter().map(|b| x.iter().map(|a| (a * b / 255) as u8).collect()).collect()
+}
+
+/// Two coverages' product, truncated.
+fn times(a: &[Vec<u8>], b: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    a.iter().zip(b).map(|(a, b)| a.iter().zip(b).map(|(a, b)| (u16::from(*a) * u16::from(*b) / 255) as u8).collect()).collect()
+}
+
+/// A path's coverage of the pixels of a box alone, whose corner is its origin.
+fn coverage_within(path: &[crate::cgraster::Element], rule: crate::cgraster::Rule, [l, b, r, t]: [f64; 4], width: usize, height: usize) -> Vec<Vec<u8>> {
+    use crate::cgraster::{coverage, polygons, Point};
+    let mut rows = vec![vec![0; width]; height];
+    if l < r && b < t {
+        let moved: Vec<Vec<Point>> = polygons(path).iter().map(|p| p.iter().map(|p| Point { x: p.x - l, y: p.y - b }).collect()).collect();
+        for (y, row) in coverage(&moved, (r - l) as usize, (t - b) as usize, rule).0.iter().enumerate() {
+            rows[y + b as usize][l as usize..l as usize + row.len()].copy_from_slice(row);
+        }
+    }
+    rows
 }
 
 /// The box (left, bottom, right, top) of what some columns and rows of pixels
