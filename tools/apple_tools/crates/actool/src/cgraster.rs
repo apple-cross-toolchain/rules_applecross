@@ -1231,13 +1231,26 @@ fn nearly_box(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<u8>>> 
 /// The coverage of a stroke, as `coverage_of_other`'s, but that one whose
 /// outline is a rectangle once it's rounded to units is drawn as that: a level
 /// line's, its long sides in several pieces a hair off level. Not one that goes
-/// past the canvas, which came out either way.
+/// past the canvas, which came out either way: that is known where it comes to
+/// the same (`either_way`).
 pub fn coverage_of_stroke(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Vec<u8>>, bool) {
     let (cut, doubt) = cut_to_rect(polys, w, h);
-    if doubt || cut.is_some() || !polys.iter().all(|p| held_whole(p, w, h)) || sliver(polys) || in_whole_pixels(polys, w, h) || nearly_aligned_to(polys, w, h) {
+    if !polys.iter().all(|p| held_whole(p, w, h)) {
+        let (rows, known) = coverage_of_other(polys, w, h, rule);
+        let known = known && either_way(polys, w, h, rule, &rows);
+        return (rows, known);
+    }
+    if doubt || cut.is_some() || sliver(polys) || in_whole_pixels(polys, w, h) || nearly_aligned_to(polys, w, h) {
         return coverage_of_other(polys, w, h, rule);
     }
     nearly_box(polys, w, h).map_or_else(|| coverage_of_other(polys, w, h, rule), |rows| (rows, true))
+}
+
+/// Whether a stroke's outlines are drawn alike whichever way CoreGraphics takes
+/// them: edge by edge, as a rectangle or in whole pixels.
+fn either_way(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, rows: &[Vec<u8>]) -> bool {
+    let whole = in_whole_pixels(polys, w, h);
+    rows == swept(polys, w, h, rule) && nearly_box(polys, w, h).is_none_or(|b| b == rows) && (!whole || [false, true].iter().all(|cut| whole_pixels(polys, w, h, rule, *cut) == rows))
 }
 
 /// A rectangle's coverage from what it covers along each axis.
