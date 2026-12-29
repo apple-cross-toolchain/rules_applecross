@@ -1231,13 +1231,45 @@ fn nearly_box(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<u8>>> 
 /// The coverage of a stroke, as `coverage_of_other`'s, but that one whose
 /// outline is a rectangle once it's rounded to units is drawn as that: a level
 /// line's, its long sides in several pieces a hair off level. Not one that goes
-/// past the canvas, which came out either way.
+/// past the canvas, which came out either way: that is known where it comes to
+/// the same (`either_way`).
 pub fn coverage_of_stroke(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Vec<u8>>, bool) {
     let (cut, doubt) = cut_to_rect(polys, w, h);
-    if doubt || cut.is_some() || !polys.iter().all(|p| held_whole(p, w, h)) || sliver(polys) || in_whole_pixels(polys, w, h) || nearly_aligned_to(polys, w, h) {
+    if !polys.iter().all(|p| held_whole(p, w, h)) {
+        let (rows, known) = coverage_of_other(polys, w, h, rule);
+        let known = known && either_way(polys, w, h, rule, &rows);
+        return (rows, known);
+    }
+    if doubt || cut.is_some() || sliver(polys) || in_whole_pixels(polys, w, h) || nearly_aligned_to(polys, w, h) {
         return coverage_of_other(polys, w, h, rule);
     }
     nearly_box(polys, w, h).map_or_else(|| coverage_of_other(polys, w, h, rule), |rows| (rows, true))
+}
+
+/// Whether a stroke's outlines are drawn alike whichever way CoreGraphics takes
+/// them: edge by edge, as a rectangle or in whole pixels.
+fn either_way(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, rows: &[Vec<u8>]) -> bool {
+    let whole = in_whole_pixels(polys, w, h);
+    rows == swept(polys, w, h, rule) && nearly_box(polys, w, h).is_none_or(|b| b == rows) && canvas_box(polys, w, h).is_none_or(|b| b == rows) && (!whole || [false, true].iter().all(|cut| whole_pixels(polys, w, h, rule, *cut) == rows))
+}
+
+/// The coverage of the upright rectangle the canvas leaves of outlines, wherever
+/// they go beside it (`cut_to_box` has none where one goes past a corner there; a
+/// square cap whose curve went under the canvas beyond its side was drawn as one).
+fn canvas_box(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<u8>>> {
+    let mut left = polys.iter().map(|p| clip_rounded(p, w as f64, h as f64)).filter(|p| p.iter().any(|q| q.1 != p[0].1));
+    let (Some(mut p), None) = (left.next(), left.next()) else { return None };
+    while let Some(i) = (0..p.len()).find(|&i| {
+        let (a, b, c) = (p[(i + p.len() - 1) % p.len()], p[i], p[(i + 1) % p.len()]);
+        a.0 == b.0 && b.0 == c.0 || a.1 == b.1 && b.1 == c.1
+    }) {
+        p.remove(i);
+    }
+    if p.len() != 4 || !(0..4).all(|i| p[i].0 == p[(i + 1) % 4].0 || p[i].1 == p[(i + 1) % 4].1) {
+        return None;
+    }
+    let ends = |of: fn(&Fixed) -> i64| (p.iter().map(of).min().unwrap_or(0) * 8192 / UNIT, p.iter().map(of).max().unwrap_or(0) * 8192 / UNIT);
+    Some(box_of(&covered(ends(|c| c.0), w), &covered(ends(|c| c.1), h)))
 }
 
 /// A rectangle's coverage from what it covers along each axis.

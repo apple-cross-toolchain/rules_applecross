@@ -1072,6 +1072,20 @@ mod tests {
         assert_eq!(at("M4 6.5002L20 6.5002", 3.0, "round"), (false, true));
     }
 
+    /// What the canvas leaves of a square cap is a rectangle, whose curve goes
+    /// under the canvas beside it: one pixel of it was a level off.
+    #[test]
+    fn caps_cut_to_a_rectangle() {
+        let at = |x: f64| {
+            let page = format!("0.527036 0.3802195 0.631455 RG 11.658 w 2 J 0 j {x} -0.5 m 66.9 -0.5 69.9 -0.2 72 0.1 c S\n");
+            let pdf = format!("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 57 22] /Contents 4 0 R /Resources << >> >>\nendobj\n4 0 obj\n<< /Length {} >>\nstream\n{page}endstream\nendobj\ntrailer\n<< /Size 5 /Root 1 0 R >>\n%%EOF\n", page.len());
+            super::render(Kind::Pdf, pdf.as_bytes(), (57.0, 22.0), 1.0, (57, 22), &mut false).unwrap().2
+        };
+        assert!(!at(62.4));
+        // Wholly beside the canvas.
+        assert!(at(63.4));
+    }
+
     /// Shapes through a rectangle that ends right at their step or leaves a sliver
     /// of them, as in the probes that Xcode drew otherwise.
     #[test]

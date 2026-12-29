@@ -314,11 +314,11 @@ fn fits(q: &[P; 4], d: f64, c: &[P; 4]) -> (bool, bool) {
         let p = off(q, t, d);
         let start = dist(bez(c, t), p);
         let end = dist(c[0], p).min(dist(c[3], p));
-        clear &= (start - TOLERANCE).abs() > 1e-4 && (end - TOLERANCE).abs() > 1e-4;
+        clear &= (start - TOLERANCE).abs() > 1e-6 && (end - TOLERANCE).abs() > 1e-6;
         if start <= TOLERANCE || end <= TOLERANCE {
             continue;
         }
-        clear &= (end - start).abs() > 2e-3;
+        clear &= (end - start).abs() > 2e-5;
         if end < start {
             fit = false;
             continue;
@@ -326,7 +326,7 @@ fn fits(q: &[P; 4], d: f64, c: &[P; 4]) -> (bool, bool) {
         let at: Vec<f64> = (0..=64).map(|i| dist(bez(c, i as f64 / 64.0), p)).collect();
         let minima = at.windows(3).filter(|v| v[1] < v[0] && v[1] <= v[2]).count();
         let least = nearest(|x| bez(c, x), p);
-        clear &= (least - TOLERANCE).abs() > 1e-4 && minima < 2;
+        clear &= (least - TOLERANCE).abs() > 1e-5 && minima < 2;
         fit &= least <= TOLERANCE;
     }
     (fit, clear)
@@ -362,10 +362,15 @@ fn tight(q: &[P; 4]) -> bool {
     let limit = 9f64.to_radians();
     missing[0] && first >= limit || missing[1] && last >= limit
 }
+/// How near two cuts' parameters count as the same.
+const TIED: f64 = 1e-6;
+/// How near the points of two cuts leave out the piece between them, in pixels.
+const NO_PIECE: f64 = 3e-4;
 /// The parameters where x'' or y'' changes sign, in order, to the bit: where
 /// three points are evenly spaced along an axis the sign is one of rounding,
 /// and CoreGraphics cuts there all the same. A cut all but at the curve's end
-/// is left out, and with one all but at its start none are made.
+/// is left out, and with one all but at its start none are made. Two less than
+/// 1e-6 apart count as the same: x's stays the first.
 fn coord_inflections(q: &[P; 4]) -> Vec<f64> {
     let l = legs(q);
     let mut ts = Vec::new();
@@ -380,9 +385,27 @@ fn coord_inflections(q: &[P; 4]) -> Vec<f64> {
         return Vec::new();
     }
     ts.retain(|&t| t <= 1.0 - 1e-9);
-    ts.sort_by(f64::total_cmp);
+    if ts.len() == 2 && ts[0] - ts[1] >= TIED {
+        ts.swap(0, 1);
+    }
     ts.dedup();
     ts
+}
+/// Leaves out of a curve's own cuts, in order, each one whose point is all but
+/// that of the cut before it, which leaves no piece of its own. Says too
+/// whether that's sure: at the limits, and beside the curve's own ends, too
+/// few were measured.
+fn without_short_pieces(q: &[P; 4], cuts: &mut Vec<f64>) -> bool {
+    let mut sure = cuts.iter().all(|&t| [q[0], q[3]].iter().all(|&e| dist(bez(q, t), e) > NO_PIECE * 1.01));
+    if let [a, b] = cuts[..] {
+        let apart = dist(bez(q, a), bez(q, b));
+        sure &= (b >= a || apart < NO_PIECE) && ((b - a).abs() - TIED).abs() > TIED * 0.01;
+        sure &= (apart - NO_PIECE).abs() > NO_PIECE * 0.01;
+        if apart < NO_PIECE {
+            cuts.pop();
+        }
+    }
+    sure
 }
 /// Whether the rounding of its points decides where `s` is cut: three points
 /// in a row are all but in line, which decides whether it's cut at all, or all
@@ -449,20 +472,18 @@ fn seg_off(s: &Seg, d: f64, reversed: bool, sure: &mut bool) -> Vec<El> {
     // A curve 1e-4 px long that goes back on itself wasn't cut as here.
     *sure &= !tight(&q) && l.iter().map(|v| v.0.hypot(v.1)).sum::<f64>() >= 1e-2;
     if a * b <= 0.0 {
+        let way = if reversed { [q[3], q[2], q[1], q[0]] } else { q };
+        let mut own = coord_inflections(&way);
+        *sure &= without_short_pieces(&way, &mut own);
         if reversed {
-            let own = coord_inflections(&[q[3], q[2], q[1], q[0]]);
             cuts.extend(own.iter().rev().map(|t| 1.0 - t));
         } else {
-            cuts.extend(coord_inflections(&q));
+            cuts.extend(own);
         }
-        // All but straight ones aren't always cut, unless three points are
-        // exactly in line.
-        *sure &= a.abs().max(b.abs()) >= 0.02 && (a * b == 0.0 || a.abs().min(b.abs()) >= 0.02);
     }
     cuts.push(1.0);
     let mut offset = Offset { q: &q, d, sure, out: Vec::new() };
     for w in cuts.windows(2) {
-        *offset.sure &= w[1] - w[0] >= 2e-2;
         offset.blunt(w[0], w[1], 0);
     }
     offset.out
@@ -647,7 +668,9 @@ pub fn off_level(path: &[Element], width: f64, style: &Style) -> Option<bool> {
         let (lean, long) = (spread(of), spread(other));
         let leans = long > lean && (HAIR.contains(&lean) || lean < *HAIR.start() && style.cap == Cap::Round && near);
         let short = long > *HAIR.start() && lean.max(long) <= 8.0 / 256.0;
-        leans.then_some(near).max(short.then_some(false))
+        // (One that doesn't lean at all with an edge so near was a level off once
+        // in 4,287.)
+        leans.then_some(near).max((short || long > lean && lean < *HAIR.start() && near).then_some(false))
     };
     let (mut start, mut at, mut worst) = (Point { x: 0.0, y: 0.0 }, Point { x: 0.0, y: 0.0 }, None);
     for e in path {
@@ -694,7 +717,9 @@ mod tests {
     /// Curves of every kind accepted, stroked with butt caps, against the
     /// outlines CoreGraphics' public `CGPath.copy(strokingWithWidth:)` returns
     /// for them. Each line is a width, a cubic, and the outline's elements.
-    /// The last 60 curves have a missing handle.
+    /// 60 curves have a missing handle, and the last 42 two cuts beside each
+    /// other: of the same parameter all but 1e-6, or with points nearer than
+    /// 0.0003 px or just farther.
     #[test]
     fn curves_are_as_coregraphics() {
         let (mut sure_ones, mut all) = (0, 0);
@@ -727,7 +752,7 @@ mod tests {
             for (a, b) in theirs.iter().zip(&words) {
                 match b {
                     Err(name) => assert_eq!(a, name, "{line}"),
-                    Ok(x) => assert!((a.parse::<f64>().unwrap() - x).abs() < 1e-5, "{a} {x}: {line}"),
+                    Ok(x) => assert!((a.parse::<f64>().unwrap() - x).abs() < 1e-6, "{a} {x}: {line}"),
                 }
             }
         }
