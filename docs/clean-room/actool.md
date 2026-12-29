@@ -1846,8 +1846,7 @@ Everything else is refused, and `--config=relax_actool_vector` accepts this
 actool's own drawing of it, by resvg (SVGs) and hayro (PDFs) where it isn't
 the scan converter's:
 
-- gradients around a focus off their centre, and the few whose last bits aren't
-  known ("Gradients" below);
+- gradients around a focus off their centre ("Gradients" below);
 - dashes, text, images but those of "Images in PDFs", gradients in Display P3, CMYK, and the
   colours "Colours of other profiles in PDFs" below leaves out, in PDFs;
 - in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out,
@@ -2295,8 +2294,16 @@ How they are drawn, where it differs from "Gradients" below:
   hangs on where a curve passes the canvas' top or foot beside it (lines always count
   there, and only some curves, by a rule not found); a piece of a shape without an area,
   or beside the canvas where there's a clip or a mask too; strokes with a gradient; a
-  group whose box hangs on a double's last bit; and every pixel too close to call, as in
-  SVGs.
+  group whose box hangs on a double's last bit; and a pixel too close to call by more than
+  a level, as in SVGs.
+- **Too close to call by a level:** where the last bits decide between two levels next to each
+  other in a gradient's pixel, the image compiles with a warning (`--config=strict_actool_vector`
+  refuses it), a symbol's is refused. 800 PDFs of ours with a gradient, compiled by Xcode 27.2 on
+  2026-12-29 after this was fixed, and compared once: 611 without a warning, none of their 1,833
+  bitmaps different; 162 with one, 4 of 486 bitmaps different, by one level in 1 to 4 pixels.
+  In the app survey 32 image sets are warned of so that were refused, 2 of their 153 bitmaps
+  differ, by one level in one pixel each. That lets one more catalog compile, 70 of the 229 are
+  refused then.
 
 Two untouched checks, each of new random pages compiled by Xcode 27.2 (on macOS 27.0.1)
 after the rules were fixed, and compared once, byte for byte. The first, 4,000 pages,

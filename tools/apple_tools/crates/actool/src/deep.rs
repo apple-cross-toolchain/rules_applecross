@@ -251,7 +251,7 @@ mod tests {
     const LISTED: &str = "/ColorSpace << /P [/ICCBased 5 0 R] >>";
 
     fn drawn(file: &[u8]) -> (Vec<[u8; 4]>, Option<Vec<u16>>, bool) {
-        let (image, halves, exact) = crate::vector::render(crate::vector::Kind::Pdf, file, (24.0, 20.0), 1.0, (24, 20)).unwrap();
+        let (image, halves, exact) = crate::vector::render(crate::vector::Kind::Pdf, file, (24.0, 20.0), 1.0, (24, 20), &mut false).unwrap();
         (image.data.chunks_exact(4).map(|p| p.try_into().unwrap()).collect(), halves, exact)
     }
 

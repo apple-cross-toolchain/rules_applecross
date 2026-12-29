@@ -50,6 +50,16 @@ pub struct Stop {
     pub at: f64,
 }
 
+/// How certain a pixel of a gradient is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Certain {
+    Yes,
+    /// The last bits of CoreGraphics' arithmetic decide it, between levels next
+    /// to each other.
+    Close,
+    No,
+}
+
 /// A gradient drawn into pixels.
 #[derive(Clone)]
 pub struct Gradient {
@@ -261,9 +271,8 @@ impl Gradient {
 
     /// The premultiplied bytes of `width` pixels of the row `y` from the top
     /// of a bitmap `height` pixels high, from the pixel `corner`, at the top
-    /// left of the shape's box, on; and whether each is sure, not decided by
-    /// the last bits of CoreGraphics' arithmetic.
-    pub fn row(&self, y: usize, height: usize, corner: (usize, usize), width: usize) -> Vec<([u8; 4], bool)> {
+    /// left of the shape's box, on; and how certain each is.
+    pub fn row(&self, y: usize, height: usize, corner: (usize, usize), width: usize) -> Vec<([u8; 4], Certain)> {
         let [step, down, from] = self.axis.factors(height, corner);
         let row = y.saturating_sub(corner.1);
         let mut t = 0.5 * step + (row as f32 + 0.5) * down + from;
@@ -328,8 +337,15 @@ impl Gradient {
                 let colour = at(place);
                 let pixel = bytes(colour);
                 let near = colour.iter().any(|v| *v != 0.0 && *v != 255.0 && ((v + up) - (v + up).round()).abs() < self.margin);
-                let sure = self.sized && !near && bytes(at(place - margin)) == pixel && bytes(at(place + margin)) == pixel;
-                (pixel, sure)
+                // The most another pixel is off by, of a place a little to either side.
+                let off = [place - margin, place + margin].iter().flat_map(|t| std::iter::zip(bytes(at(*t)), pixel)).map(|(a, b)| a.abs_diff(b)).max();
+                let certain = match off {
+                    _ if !self.sized => Certain::No,
+                    Some(0) if !near => Certain::Yes,
+                    Some(0 | 1) => Certain::Close,
+                    _ => Certain::No,
+                };
+                (pixel, certain)
             })
             .collect()
     }

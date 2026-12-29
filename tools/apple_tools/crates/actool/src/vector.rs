@@ -79,8 +79,10 @@ pub fn slice_pixels(points: f64, scale: f64) -> u32 {
 /// whether everything in it is of a kind measured the same as Xcode's.
 ///
 /// And a PDF's second bitmap, in premultiplied half floats, where it has
-/// colours outside sRGB.
-pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32)) -> Result<(Rgba, Option<Vec<u16>>, bool), String> {
+/// colours outside sRGB. `close` is set where a gradient's pixel may be a level
+/// off all the same.
+pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u32, u32), close: &mut bool) -> Result<(Rgba, Option<Vec<u16>>, bool), String> {
+    let mut doubts = GlyphDoubts::default();
     let listed = if kind == Kind::Pdf { crate::pdf::lists_wide(data) } else { Some(false) };
     if let Some((fills, _)) = (listed != Some(false)).then(|| crate::pdf::fills(data, scale)).flatten() {
         let (width, height) = pixels;
@@ -92,10 +94,16 @@ pub fn render(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (
                 let (drawn, _) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
                 return Ok((straight(drawn, width, height), None, false));
             }
-            None => return render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default()).map(|(image, exact)| (image, None, exact && certain && (sure || !page.known))),
+            None => {
+                let (image, exact) = render_in(kind, data, points, scale, pixels, None, &mut doubts)?;
+                *close = doubts.close;
+                return Ok((image, None, exact && certain && (sure || !page.known)));
+            }
         }
     }
-    render_in(kind, data, points, scale, pixels, None, &mut GlyphDoubts::default()).map(|(image, exact)| (image, None, exact))
+    let (image, exact) = render_in(kind, data, points, scale, pixels, None, &mut doubts)?;
+    *close = doubts.close;
+    Ok((image, None, exact))
 }
 
 /// The coverage a group's clip leaves, its path in pixels, rows from the bottom,
@@ -288,13 +296,15 @@ fn on_an_edge(fills: &[crate::pdf::Fill], drawn: &[u8], clip: Option<(f64, f64)>
     })
 }
 
-/// What of a glyph's bitmap isn't certain.
+/// What of a bitmap, a glyph's but for the last, isn't certain.
 #[derive(Default)]
 pub struct GlyphDoubts {
     /// A point on the canvas' edge that a last bit may put outside.
     pub on_edge: bool,
     /// A level along an edge that is nearly level (cgraster::level_edges_in_doubt).
     pub level: bool,
+    /// A gradient's pixel that may be a level off.
+    pub close: bool,
 }
 
 /// A symbol's glyph, `points` in size, drawn at `scale` as an SVG is, but
@@ -324,13 +334,14 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
             let own = (tree.size().width() as f64, tree.size().height() as f64);
             let fills = crate::svgfills::fills(data, scale, points.1, glyph).or_else(|| svg_fills(tree.root(), (scale * points.0 / own.0, scale * points.1 / own.1), own.1).map(|f| (f, false)));
             if let Some((fills, known)) = fills {
-                let (drawn, exact) = draw_fills(&fills, 1.0, clip, glyph, width as usize, height as usize);
+                let (drawn, exact, close) = draw_closely(&fills, 1.0, clip, glyph, width as usize, height as usize);
+                doubts.close |= close;
                 // (A glyph with a cut in doubt isn't warned of, but refused, and so is
                 // one that isn't clipped with an edge in doubt.)
                 let edge = glyph && on_an_edge(&fills, &drawn, clip, pixels);
                 doubts.on_edge |= edge && clipped;
                 doubts.level |= glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::level_edges_in_doubt);
-                let exact = exact && !(glyph && (any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt) || thin_curves(&fills, 1.0, pixels))) && (clipped || !edge);
+                let exact = exact && !(glyph && (close || any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt) || thin_curves(&fills, 1.0, pixels))) && (clipped || !edge);
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
@@ -346,7 +357,8 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
         // same).
         Kind::Pdf => {
             if let Some((fills, _)) = crate::pdf::fills(data, scale) {
-                let (drawn, exact) = draw_fills(&fills, scale, None, false, width as usize, height as usize);
+                let (drawn, exact, close) = draw_closely(&fills, scale, None, false, width as usize, height as usize);
+                doubts.close |= close;
                 return Ok((straight(drawn, width, height), exact));
             }
             use hayro::hayro_interpret::util::TransformExt;
@@ -493,7 +505,16 @@ fn moved(mut path: Vec<crate::cgraster::Element>, at: (usize, usize)) -> Vec<cra
 /// rectangle of that size from the lower left corner, a glyph's `own` box or an
 /// SVG's size.
 pub(crate) fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
-    draw_over(fills, scale, clip, own, width, height, ((0, 0), height), Inside::Page, &Tables::of(fills))
+    let (drawn, sure, close) = draw_closely(fills, scale, clip, own, width, height);
+    (drawn, sure && !close)
+}
+
+/// `draw_fills`, but for a gradient's pixel that may be a level off, which is
+/// said apart.
+fn draw_closely(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool, bool) {
+    let tables = Tables::of(fills);
+    let (drawn, sure) = draw_over(fills, scale, clip, own, width, height, ((0, 0), height), Inside::Page, &tables);
+    (drawn, sure, tables.close.get())
 }
 
 /// The sizes of the tables of colours CoreGraphics has made of a page's
@@ -505,6 +526,8 @@ struct Tables {
     /// Those a mask paints with that something else does too, whose tables
     /// aren't known.
     shared: Vec<*const crate::shading::Shading>,
+    /// Whether a pixel of a gradient may be a level off.
+    close: std::cell::Cell<bool>,
 }
 
 impl Tables {
@@ -522,7 +545,7 @@ impl Tables {
         let mut all = Vec::new();
         places(fills, false, &mut all);
         let shared = all.iter().filter(|(s, m)| *m && all.iter().filter(|(t, _)| s == t).count() > 1).map(|(s, _)| *s).collect();
-        Tables { kept: Default::default(), shared }
+        Tables { kept: Default::default(), shared, close: Default::default() }
     }
 
     /// A shading's gradient with the table it has when it's painted with now,
@@ -566,6 +589,7 @@ impl Inside {
 fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, (at, tall): ((usize, usize), usize), inside: Inside, tables: &Tables) -> (Vec<u8>, bool) {
     use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_of_other, coverage_of_stroke, coverage_through, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
     use crate::clips::{boxes, times, Next, Painted};
+    use crate::gradient::Certain;
     // A path in this canvas' pixels.
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
     let in_mask = inside != Inside::Page;
@@ -858,8 +882,9 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             let source = gradient.map(|g| g.row(height - 1 - y, height, corner, across));
             for (x, &a) in row.iter().enumerate().filter(|(_, a)| **a != 0) {
                 // A gradient's own pixel, then the coverage.
-                let (colour, known) = source.as_ref().map_or((f.colour, true), |s| s.get(x.wrapping_sub(corner.0)).copied().unwrap_or(([0; 4], false)));
-                sure &= known;
+                let (colour, known) = source.as_ref().map_or((f.colour, Certain::Yes), |s| s.get(x.wrapping_sub(corner.0)).copied().unwrap_or(([0; 4], Certain::No)));
+                sure &= known != Certain::No;
+                tables.close.set(tables.close.get() || known == Certain::Close);
                 let (colour, opacity) = match &image {
                     Some(pixels) => (pixels[(height - 1 - y) * width + x], Some(f.colour[3])),
                     None => (colour, gradient.map(|g| g.opacity)),

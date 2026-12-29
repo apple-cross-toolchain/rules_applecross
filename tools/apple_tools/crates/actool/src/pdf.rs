@@ -3641,6 +3641,31 @@ mod tests {
         assert!(wrong.is_empty(), "{} of {}: {wrong:#?}", wrong.len(), pages.len());
     }
 
+    /// A gradient's pixel that the last bits decide is warned of, not refused:
+    /// of this page of ours Xcode 27.2 has four pixels a level off. Not one of
+    /// a single grey.
+    #[test]
+    fn a_gradient_s_close_calls_are_warned_of() {
+        let page = |[first, last]: [&str; 2]| {
+            file_of(
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 86 58] /Contents 4 0 R /Resources << /Shading << /S 5 0 R >> >> >>",
+                    "<< /Length 91 >>\nstream\nq 62.29 4.387 m 84.257 29.932 l 35.554 56.383 l 5.963 41.295 l 5.333 40.391 l h W n /S sh Q\nendstream",
+                    &format!("<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [27.6096 9.8874 27.6096 56.8828] /Domain [0 1] /Extend [true true] /Function << /FunctionType 3 /Domain [0 1] /Functions [<< /FunctionType 2 /Domain [0 1] /C0 [{first}] /C1 [1] /N 1 >> << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [{last}] /N 1 >>] /Bounds [0.359] /Encode [0 1 0 1] >> >>"),
+                ]
+                .map(|o| o.as_bytes().to_vec()),
+                "",
+            )
+        };
+        for (greys, want) in [(["0.104", "0"], true), (["1", "1"], false)] {
+            let mut close = false;
+            let (_, _, exact) = crate::vector::render(crate::vector::Kind::Pdf, &page(greys), (86.0, 58.0), 2.0, (172, 116), &mut close).unwrap();
+            assert!(exact && close == want, "{greys:?}");
+        }
+    }
+
     /// A JPEG is drawn at every size, and stored as it is; what wasn't measured is
     /// refused.
     #[test]
