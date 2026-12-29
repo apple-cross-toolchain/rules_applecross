@@ -1674,8 +1674,6 @@ for text and 75 for a JPEG.
   one it names, or that of the group around it, or else the Mac's Generic RGB, for
   which a second copy of the profile is written. A file with a group is
   `/Version /1.4` in its catalog.
-  In a group a clip isn't written again where another rectangle leaves the same box as the
-  one before.
 - **A soft mask** is an ExtGState of its own each time one is set, and `/SMask
   /None` where it ends. Its form has the box the page gives it, cut to the page.
   A luminosity mask keeps its colour space and backdrop, an alpha mask is
@@ -1686,7 +1684,10 @@ for text and 75 for a JPEG.
 - **A blend mode** is an ExtGState of its own, `/BM /Multiply`, after the alpha's and the
   soft mask's, and `/BM /Normal` where it ends. A page with anything blended on it, and not
   only inside its groups, is one group: the content is `q Q q /Fm1 Do Q`, and the form has
-  the page as a group's is above, in Generic RGB, under a clip to the page.
+  the page as a group's is above, in Generic RGB, under a clip to the page. Refused: such a
+  page of other than whole points (the one there is had its clip rounded out to 48 by 48),
+  and one that names a mode in its resources but doesn't paint with it (Xcode made a group
+  of the one there is).
 - **The objects' order:** the content, page and resources; each form with its
   resources, those in it last; then the states and colour spaces the page's streams
   use, in the order they were first used; then the masks, and theirs. A number kept
@@ -1700,7 +1701,13 @@ for text and 75 for a JPEG.
   more than one page. Of forms and masks: a mask in a form that is itself moved; a
   group whose box has a digit that hangs on a double's last bit, or ends all but on
   a whole point under a turn; and in a group, `Q` back from a clip that cut nothing
-  off (3 of some 30 such pages were written another way, for a reason not found).
+  off (3 of some 30 such pages were written another way, for a reason not found), and a clip that
+  leaves the same box as the one before it (Xcode wrote it again in 1 of 9 such pages; until
+  2026-12-29 this actool always did, without a warning).
+- Known, and stored without a warning: in one page of ours a group's box is a digit off,
+  2.006998 for Xcode's 2.006999. That side is a curve's that turns back just before it ends
+  level, 0.000002 points beyond its end. Seven such curves in the apps' PDFs, 0.000001 to
+  0.00001 beyond, are Xcode's.
 - A closed path of four lines, with or without a fifth back to its start, is
   written as `x y w h re` when it is exactly an upright rectangle, begun at any
   corner either way round, under any upright transform, mirrored or not. So is a

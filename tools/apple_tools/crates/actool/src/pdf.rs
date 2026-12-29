@@ -927,9 +927,13 @@ impl Writer<'_, '_> {
         } else if self.written.made == state.made {
             true
         } else {
-            // (So does another rectangle that leaves the same.)
-            !self.written.made.starts_with(&state.made) && state.clip == self.written_paths && left_by(&state.made) == left_by(&self.written.made) && state.clip_rect != Some([0.0; 4])
+            state.made.starts_with(&self.written.made) && state.clip == self.written_paths && left_by(&state.made) == left_by(&self.written.made) && state.clip_rect != Some([0.0; 4])
         };
+        // Another rectangle that leaves the same box is written in some pages
+        // and not in others.
+        if self.grouped && !same && !new && !self.written.made.starts_with(&state.made) && state.clip == self.written_paths && left_by(&state.made) == left_by(&self.written.made) && state.clip_rect != Some([0.0; 4]) {
+            self.error.get_or_insert("clips in a PDF's group that leave the same box are not supported by this actool".into());
+        }
         // Back from a rectangle that cut nothing off: mostly again after `Q q`,
         // but in 3 of some 30 random pages not, for a reason not found.
         let rects = |made: &[Clip]| made.iter().all(|c| matches!(c.path[..], [Segment::Rect(..)]));
@@ -2129,10 +2133,18 @@ fn read(data: &[u8]) -> Result<Page, String> {
     let content = page.page_stream().ok_or("a PDF page without content")?;
     let resources = page.resources();
 
-    let start = || Reader { pdf: &pdf, resources: Resources::default(), numbers: 0, depth: 0, size, space: GENERIC, moved: false, inner: false, beside: false, base: IDENTITY, stream: 0, streams: 0, again: false };
+    let start = || Reader { pdf: &pdf, resources: Resources::default(), numbers: 0, depth: 0, size, space: GENERIC, moved: false, inner: false, beside: false, names_blend: false, base: IDENTITY, stream: 0, streams: 0, again: false };
     let mut reader = start();
     let mut items = reader.replay(content, resources, State::initial())?;
-    if items.iter().any(|i| i.state().blend != Blend::Normal) {
+    if items.iter().all(|i| i.state().blend == Blend::Normal) {
+        // (CoreGraphics makes a group of such a page too, in the one of ours.)
+        if reader.names_blend {
+            return fail("a PDF page whose resources have a blend mode that it doesn't paint with is not supported by this actool");
+        }
+    } else {
+        if size.0.fract() != 0.0 || size.1.fract() != 0.0 {
+            return fail("a blend mode on a PDF page of other than whole points is not supported by this actool");
+        }
         // All of a page with something blended on it goes into a group.
         let page = [Segment::Rect(0.0, 0.0, size.0, size.1)];
         let clip = Clip { path: page.to_vec(), even_odd: false };
@@ -2182,6 +2194,9 @@ struct Reader<'a> {
     moved: bool,
     /// `Page`'s.
     beside: bool,
+    /// Whether the page's resources, or those of a form in it that isn't a
+    /// group, have a blend mode.
+    names_blend: bool,
     /// Whether this is in a group or a mask, which know no page.
     inner: bool,
     /// What takes the gradients painted with to the page's space: the CTM the
@@ -2557,6 +2572,8 @@ impl Reader<'_> {
     /// What a content stream paints, from `state` on.
     fn replay(&mut self, content: &[u8], resources: &hayro::hayro_syntax::page::Resources, mut state: State) -> Result<Vec<Item>, String> {
         let [default_gray, default_rgb] = self.defaults(resources)?;
+        let states = &resources.ext_g_states;
+        self.names_blend |= !self.inner && states.keys().filter_map(|k| states.get::<Dict>(k.as_ref())).any(|s| s.contains_key(b"BM") && Blend::of(&s) != Some(Blend::Normal));
         let mut items = Vec::new();
         let mut stack: Vec<State> = Vec::new();
         let mut path: Vec<Segment> = Vec::new();
@@ -3923,8 +3940,19 @@ mod tests {
         assert_eq!(page[..2], whole("/Cs2 cs 1 0 0 sc 2 2 9 9 re f /Cs2 cs 1 0 0 sc /Gs1 gs /Gs2 gs 4 4 9 9 re f /Gs3 gs 6 6 9 9 re f /Gs4 gs 1 1 3 3 re f"));
         assert_eq!(page[2..], ["10 << /Type /ExtGState /BM /Multiply >>", "11 << /Type /ExtGState /BM /Overlay >>", "12 << /Type /ExtGState /BM /Normal >>"]);
         // A group that blends within itself leaves the page as it is.
-        let inside = written("1 0 0 rg 1 1 14 14 re f /F Do", &format!("{states} /XObject << /F 6 0 R >>"), &[(group, "/M gs 0 1 0 rg 4 4 9 9 re f")]);
+        let inside = written("1 0 0 rg 1 1 14 14 re f /F Do", "/XObject << /F 6 0 R >>", &[(group, "/M gs 0 1 0 rg 4 4 9 9 re f")]);
         assert!(inside[0].ends_with("re f Q q /Fm1 Do Q]") && inside.iter().filter(|o| o.contains("/Form")).count() == 1, "{inside:?}");
+    }
+
+    /// In a group, a clip that leaves the box of the one before is refused:
+    /// Xcode writes it again in some pages and not in others.
+    #[test]
+    fn clips_that_leave_the_same_box_are_refused() {
+        let group = "/BBox [0 0 8 23] /Group << /S /Transparency >> /Resources << >>";
+        let error = |content: &str| read(&pdf_of("/F Do", "/XObject << /F 6 0 R >>", "", "", &[(group, content)])).and_then(|p| p.write(&[], &["0".repeat(32), "0".repeat(32)], &|_| Ok(vec![0; 9]))).err();
+        let clips = |second: &str| error(&format!("q 4 -1 15 28 re W n 0 6 9 9 re f Q q {second} re W n 1 0 0 rg 3 5 8 2 re f Q"));
+        assert!(clips("4 -2 12 31").unwrap().starts_with("clips in a PDF's group that leave the same box"));
+        assert_eq!(clips("5 -2 12 31"), None);
     }
 
     /// What isn't known of blend modes is refused.
@@ -3936,6 +3964,11 @@ mod tests {
         let blended = "0 0 9 9 re f /M gs /F Do";
         assert_eq!(error(blended, "/BM /Multiply", &[group]), None);
         assert_eq!(error(blended, "/BM /Normal", &[form]), None);
+        // The page has a mode it doesn't paint with, or is of 32.5 points.
+        assert!(error("0 0 9 9 re f /F Do", "/BM /Multiply", &[group]).unwrap().starts_with("a PDF page whose resources have a blend mode"));
+        let page = String::from_utf8(pdf_of("/M gs 0 0 9 9 re f", "/ExtGState << /M << /BM /Multiply >> >>", "", "", &[])).unwrap();
+        assert!(read(page.as_bytes()).is_ok());
+        assert!(read(page.replace("/MediaBox [0 0 32 32]", "/MediaBox [0 0 9.5 9]").as_bytes()).err().unwrap().starts_with("a blend mode on a PDF page of other than whole points"));
         assert!(error(blended, "/BM /Screen", &[group]).unwrap().starts_with("this blend mode in a PDF"));
         assert!(error(blended, "/BM [/Multiply /Overlay]", &[group]).unwrap().starts_with("this blend mode in a PDF"));
         assert!(error(blended, "/BM /Multiply", &[form]).unwrap().starts_with("a form blended without a group"));
