@@ -2818,9 +2818,13 @@ CoreGraphics' own stroke in every case accepted.
      Which way a corner turns is the sign of a.x · b.y − a.y · b.x rounded once,
      with a.y · b.x rounded before: of the 160,000 curves below 31 whose first or
      last three points are in line but for rounding come out otherwise with both
-     products rounded, and none does with this. Found on those, so strict mode
-     refuses a curve where the two signs differ, as it does one in a single line
-     that goes back over itself (15 weren't cut as here).
+     products rounded, and none does with this. An untouched set then had 40,000
+     curves with three points nearly in line, at 1x, 2x and 3x (seed 29211103): of
+     26,362 accepted all have CoreGraphics' outline, 529 of them curves where the two
+     ways of rounding give different signs. So have Xcode's pixels all 4,266 bitmaps
+     accepted of 3,000 PDFs of such strokes (seed 29211102), 27 of them with a
+     warning; 822 were compiled twice more, and all came out the same. Strict mode refuses a curve in a single line that goes back over itself
+     (15 weren't cut as here).
   2. A piece whose control polygon turns more than a right angle at either
      corner is halved, until none does.
   3. Each of those is fitted: ends on the exact offsets, and handles along the
