@@ -2303,7 +2303,9 @@ How they are drawn, where it differs from "Gradients" below:
   bitmaps different; 162 with one, 4 of 486 bitmaps different, by one level in 1 to 4 pixels.
   In the app survey 32 image sets are warned of so that were refused, 2 of their 153 bitmaps
   differ, by one level in one pixel each. That lets one more catalog compile, 70 of the 229 are
-  refused then.
+  refused then. The level is one in the gradient itself: how far off a pixel can end up where
+  the gradient goes on through a luminosity mask, a mask's function or a group's opacity, or
+  another is painted over it, wasn't measured.
 
 Two untouched checks, each of new random pages compiled by Xcode 27.2 (on macOS 27.0.1)
 after the rules were fixed, and compared once, byte for byte. The first, 4,000 pages,
