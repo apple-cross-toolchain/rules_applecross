@@ -2222,7 +2222,7 @@ any painting, and `near(v)` the nearest to `v / 255`:
 - **Groups are isolated,** whatever `/I` says: what is in one blends with that group's own
   only. `/K` changes nothing either.
 - **In SVGs Xcode ignores `mix-blend-mode`:** multiply and overlay come out as normal does.
-- Not measured, so refused: other modes; a blended path, image or gradient straight
+- Refused, as not checked on an untouched set: other modes; a blended path, image or gradient straight
   through a soft mask; a masked group blended at less than full opacity; blending inside
   a soft mask; a form that isn't a group under a blend mode; images and gradients that
   are blended themselves; and blending with an overprint mode.
@@ -2230,10 +2230,11 @@ any painting, and `near(v)` the nearest to `v / 255`:
   the rule was fixed. Stored PDFs: 1,384 taken, all Xcode's. Bitmaps taken without a warning:
   1,674 of the drawings, 2 other; 1,290 of the PDFs, 1 other; 180 of the tables, 13 other. Each of
   those differs at some scales and not at others, in a whole shape or a strip.
-- **Xcode doesn't always draw the same.** Of earlier sets 3,726 bitmaps were drawn four
-  times; 48 came out different from run to run, a whole shape or a thin strip of them, and
-  where they were taken at least one run was this actool's. That holds for all 13 of an earlier check that had
-  looked like differences. The 16 above weren't drawn again.
+- **Xcode doesn't always draw the same.** 3,726 bitmaps of earlier sets were drawn four times:
+  48 came out different from run to run, by a whole shape or a thin strip, and of each that
+  this actool takes at least one run was its own. The 17 of this check that differ (one of
+  them has a warning) were drawn three times more on a Mac, with 1,594 beside them: at least two of the four
+  runs of each are this actool's, and none of the 1,611 is steadily another.
 
 #### Colours of other profiles in PDFs
 
