@@ -1996,6 +1996,11 @@ rounded to them:
 - **A rectangle** drawn so covers what its sides do, but its right and top ends from 63/8192 of a
   pixel before an edge are on it. One with more points along its level sides, or whose corners
   only meet once rounded, is still one; one with a point along an upright side isn't.
+  An end that leans by so little that its slope truncates to nothing is upright, where the
+  canvas holds all of the outline. Of 800 fills of our own of that kind (4 to 12 points, off
+  level or upright by 3e-6 to 0.001 px), compiled by Xcode 27.2 on 2026-12-29, 225 of 1,146
+  bitmaps taken without a warning had been a level off without that. An untouched set of 900
+  more, with the rule fixed first: 1,209 such bitmaps, none different (252 without the rule).
 - **Any other** covers each pixel it touches whole: along a row from 16 units in, up and down
   from one.
 - **A side that crosses the canvas' left or right**, even by a hair, is cut there, and what is
@@ -2741,6 +2746,15 @@ CoreGraphics' own stroke in every case accepted.
   refuses curves whose cuts hang on it. A stroke that its transform mirrors is
   outlined before that and mirrored with its outline, which the images picked
   too: outlined afterwards, 3 of 48 mirrored strokes had a pixel a level off.
+
+- **A level line** has long sides that are in several pieces with a flat or a square end or as
+  a curve. Where those are off level by less than the units show, the outline is a rectangle
+  once rounded and is drawn as one, as a fill is. Until 2026-12-29 it was drawn edge by edge
+  here, and the pixels of its ends, or a whole row, could be a level off without a warning: 58 of
+  576 bitmaps of 600 such strokes of ours. With this all 1,800 of them are Xcode's. An untouched
+  set of 900 more: 834 bitmaps taken without a warning, none different (86 without the rule).
+  An upright line never differed. Outlines that go past the canvas came out either way in 600
+  strokes along its edges, so those are drawn as before, and refused where the two ways differ.
 
 Compared with Xcode's output, all 1,867 random stroked SVGs that strict mode
 accepts (arcs, quadratics and cubics, with every cap and join, some of them
