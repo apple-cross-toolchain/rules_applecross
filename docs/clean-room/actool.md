@@ -2129,7 +2129,17 @@ through masks with boxes and matrices of all kinds, 3 are off, in 1 or 2 pixels.
   otherwise. The colour is multiplied with that.
 - **Inside a mask** what is painted rounds up, and what is below shows through
   rounded down. A group through a clip there is truncated where the clip is a
-  rectangle and rounded otherwise (360 bitmaps of ours, none off). The mask's value is its alpha, or its grey for luminosity.
+  rectangle and rounded otherwise (360 bitmaps of ours, none off). The mask's value is its
+  alpha, or its grey for luminosity.
+- **A group through another mask, inside a mask by alpha,** goes through that mask first,
+  over 255 and rounded to the nearest, and its opacity comes after, rounded up. Inside a mask
+  by luminosity both round up, the opacity first. Found on 2026-12-29 from pages that show
+  all 65,536 pairs of a group's alpha and a mask's level at once, at three opacities, with and
+  without something below: as Xcode 27.2 draws them, none off. Until then the luminosity
+  mask's way was taken for both, and 31,770 of the pairs were a level off without a warning.
+  500 random pages with masks in masks: 48 of 948 bitmaps taken without a warning had been
+  off. An untouched set of 900 more, with the rule fixed first: 1,695 taken, none off (85
+  without the rule).
 - **The mask's box** is its form's `BBox` cut to `0 0 width height` of the page *in
   the form's own space*, before the form's matrix moves it, so a mask scaled down can
   end short of the page's edge. It isn't antialiased: it is the pixels it touches.

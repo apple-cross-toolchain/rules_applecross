@@ -1,7 +1,8 @@
 # Pages of ours, and what CoreGraphics makes of them on macOS 27.2 (`tests::pages_are_coregraphics_s` in pdf.rs).
 # A page is a line of its kind (drawn or written), its name, the scale it is drawn at and a SHA-256: of the RGBA rows
 # of the bitmap CoreGraphics draws through its public API, or of the objects (each on a line, streams inflated) it
-# writes for the page drawn into a new PDF, and the lines of its table without one. Then come its objects from the third on, a line each (\n and \xNN escaped).
+# writes for the page drawn into a new PDF, and the lines of its table without one. (Those named masks_in_masks are of the
+# bitmaps Xcode 27.2's actool makes of the page.) Then come its objects from the third on, a line each (\n and \xNN escaped).
 
 drawn nocurve 2 f47d1fbcb54331eb94a3f32607bbc24482fb59d10449de69b019e7c77e126ca7
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 47.5 30.25] /Contents 4 0 R /Resources << /ExtGState << /M << /SMask << /S /Luminosity /G 7 0 R >> >> >> >> >>
@@ -1152,3 +1153,30 @@ drawn beside-151 2 1685f68bc6f801e73b2ac9d5980e487fde6da585311408c3a776ea11574d2
 <<  >>
 << /FunctionType 2 /Domain [0 1] /C0 [0 0 0.709804] /C1 [0.870588 0 0] /N 1 >>
 << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [-21 24.969 235.4 -1.64] /Domain [0 1] /Extend [true true] /Function 6 0 R >>
+
+drawn masks_in_masks 3 2d0318e0c1bd8bec64d962d0d26a5b33ab2970fe312f658b624f324ebedacab7
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 27 25] /Contents 4 0 R /Resources << /ExtGState << /A0 << /ca 0.5 >> /A1 << /ca 0.84 >> /A2 << /ca 0.94 >> /A3 << /ca 1 >> /M << /Type /ExtGState /SMask << /Type /Mask /S /Alpha /G 5 0 R >> >> >> >> >>
+<< /Length 270 >>\nstream\nq /M gs 0.997 0.876 0.241 rg 25.44376 16.191 m 25.44376 21.074304 21.485304 25.03276 16.602 25.03276 c 11.718696 25.03276 7.76024 21.074304 7.76024 16.191 c 7.76024 11.307696 11.718696 7.34924 16.602 7.34924 c 21.485304 7.34924 25.44376 11.307696 25.44376 16.191 c h f Q\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 27 25] /Group << /Type /Group /S /Transparency >> /Resources << /ExtGState << /A0 << /ca 0.5 >> /A1 << /ca 0.84 >> /A2 << /ca 0.94 >> /A3 << /ca 1 >> /N << /Type /ExtGState /SMask << /Type /Mask /S /Alpha /G 7 0 R >> >> >> /XObject << /Y 9 0 R >> >> /Length 16 >>\nstream\n q /N gs /Y Do Q\nendstream
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 3 >>\nstream\n{ }\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 27 25] /Group << /Type /Group /S /Transparency >> /Resources << /ExtGState << /A0 << /ca 0.5 >> /A1 << /ca 0.84 >> /A2 << /ca 0.94 >> /A3 << /ca 1 >> >> >> /Length 105 >>\nstream\n/A0 gs 0.524 0.856 0.418 rg 22.86 9.897 m 21.749 23.127 l 12.581 27.058 l 3.207 8.586 l 15.365 4.87 l h f\nendstream
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 3 >>\nstream\n{ }\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 27 25] /Group << /Type /Group /S /Transparency >> /Resources <<  >> /Length 48 >>\nstream\n0.96 0.63 0.951 rg 13.29 4.386 3.409 12.503 re f\nendstream
+
+drawn masks_in_masks_over 2 e4d54a8022530bd25b9f89c230fa0ac22217f1f1e26a563b1b6f05a4daff2873
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 31 20] /Contents 4 0 R /Resources << /ExtGState << /A0 << /ca 0.5 >> /A1 << /ca 0.57 >> /A2 << /ca 0.9 >> /A3 << /ca 1 >> /M << /Type /ExtGState /SMask << /Type /Mask /S /Alpha /G 5 0 R >> >> >> >> >>
+<< /Length 45 >>\nstream\nq /M gs 0.854 0.627 0.393 rg 11 5 22 6 re f Q\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 31 20] /Group << /Type /Group /S /Transparency >> /Resources << /ExtGState << /A0 << /ca 0.5 >> /A1 << /ca 0.57 >> /A2 << /ca 0.9 >> /A3 << /ca 1 >> /N << /Type /ExtGState /SMask << /Type /Mask /S /Alpha /G 7 0 R >> >> >> /XObject << /Y 9 0 R >> >> /Length 297 >>\nstream\nq /A0 gs 0.302 0.107 0.48 rg 29.411133 12.547 m 29.411133 17.924266 25.052266 22.283133 19.675 22.283133 c 14.297734 22.283133 9.938867 17.924266 9.938867 12.547 c 9.938867 7.169734 14.297734 2.810867 19.675 2.810867 c 25.052266 2.810867 29.411133 7.169734 29.411133 12.547 c h f Q q /N gs /Y Do Q\nendstream
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 3 >>\nstream\n{ }\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 31 20] /Group << /Type /Group /S /Transparency >> /Resources << /ExtGState << /A0 << /ca 0.5 >> /A1 << /ca 0.57 >> /A2 << /ca 0.9 >> /A3 << /ca 1 >> >> >> /Length 105 >>\nstream\n/A2 gs 0.831 0.084 0.477 rg 28.55 4.333 m 30.233 7.926 l 21.321 17.08 l 16.342 17.676 l 9.267 0.915 l h f\nendstream
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 3 >>\nstream\n{ }\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 31 20] /Group << /Type /Group /S /Transparency >> /Resources <<  >> /Length 50 >>\nstream\n0.168 0.734 0.142 rg 0.763 9.825 31.104 3.625 re f\nendstream
+
+drawn masks_in_masks_opacity 3 03f255f41e8da7b0c7be41d8fd466a0a652aae8590f2e30425948c057edaba7f
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 42 14] /Contents 4 0 R /Resources << /ExtGState << /A0 << /ca 0.21 >> /A1 << /ca 0.5 >> /A2 << /ca 0.7 >> /A3 << /ca 1 >> /M << /Type /ExtGState /SMask << /Type /Mask /S /Alpha /G 5 0 R >> >> >> >> >>
+<< /Length 43 >>\nstream\nq /M gs 0.543 0.519 0.9 rg 16 0 28 9 re f Q\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 42 14] /Group << /Type /Group /S /Transparency >> /Resources << /ExtGState << /A0 << /ca 0.21 >> /A1 << /ca 0.5 >> /A2 << /ca 0.7 >> /A3 << /ca 1 >> /N << /Type /ExtGState /SMask << /Type /Mask /S /Alpha /G 7 0 R >> >> >> /XObject << /Y 9 0 R >> >> /Length 23 >>\nstream\n q /N gs /A2 gs /Y Do Q\nendstream
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 3 >>\nstream\n{ }\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 42 14] /Group << /Type /Group /S /Transparency >> /Resources << /ExtGState << /A0 << /ca 0.21 >> /A1 << /ca 0.5 >> /A2 << /ca 0.7 >> /A3 << /ca 1 >> >> >> /Length 54 >>\nstream\n/A1 gs 0.3 0.916 0.79 rg 18.27 2.037 29.866 6.969 re f\nendstream
+<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length 3 >>\nstream\n{ }\nendstream
+<< /Type /XObject /Subtype /Form /BBox [0 0 42 14] /Group << /Type /Group /S /Transparency >> /Resources <<  >> /Length 50 >>\nstream\n0.916 0.728 0.761 rg -0.434 0.995 41.267 5.84 re f\nendstream

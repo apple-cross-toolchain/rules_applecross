@@ -493,7 +493,7 @@ fn moved(mut path: Vec<crate::cgraster::Element>, at: (usize, usize)) -> Vec<cra
 /// rectangle of that size from the lower left corner, a glyph's `own` box or an
 /// SVG's size.
 pub(crate) fn draw_fills(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize) -> (Vec<u8>, bool) {
-    draw_over(fills, scale, clip, own, width, height, ((0, 0), height), false, &Tables::of(fills))
+    draw_over(fills, scale, clip, own, width, height, ((0, 0), height), Inside::Page, &Tables::of(fills))
 }
 
 /// The sizes of the tables of colours CoreGraphics has made of a page's
@@ -544,16 +544,31 @@ impl Tables {
     }
 }
 
+/// What fills are drawn in: the page's bitmap, or a mask of its kind.
+#[derive(Clone, Copy, PartialEq)]
+enum Inside {
+    Page,
+    Alpha,
+    Luminosity,
+}
+
+impl Inside {
+    fn of(mask: &crate::pdf::LayerMask) -> Self {
+        if mask.luminosity { Self::Luminosity } else { Self::Alpha }
+    }
+}
+
 /// `draw_fills`, or a mask's fills: there what is painted is rounded up, and
 /// what is below shows through rounded down (62 sets of ours of a level, an
 /// alpha and an edge over each other, and every pair of levels, none off).
 /// The canvas has its lower left corner at `at` in the bitmap, which is `tall`
 /// pixels high.
-fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, (at, tall): ((usize, usize), usize), in_mask: bool, tables: &Tables) -> (Vec<u8>, bool) {
+fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, (at, tall): ((usize, usize), usize), inside: Inside, tables: &Tables) -> (Vec<u8>, bool) {
     use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_of_other, coverage_of_stroke, coverage_through, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
     use crate::clips::{boxes, times, Next, Painted};
     // A path in this canvas' pixels.
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
+    let in_mask = inside != Inside::Page;
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
     let mut before = Painted::default();
     // Premultiplied `c`, scaled by `a`, over `d`.
@@ -566,15 +581,15 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
     };
     // A group's or a mask's fills on a canvas of their own, cut to the pixels
     // of a box (which shows where the outline crosses itself or that box).
-    let apart = |fills: &[crate::pdf::Fill], ((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), in_mask: bool| {
+    let apart = |fills: &[crate::pdf::Fill], ((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), inside: Inside| {
         if (x0, y0, x1, y1) == (0, 0, width, height) {
-            return draw_over(fills, scale, clip, own, width, height, (at, tall), in_mask, tables);
+            return draw_over(fills, scale, clip, own, width, height, (at, tall), inside, tables);
         }
         let mut whole = vec![0u8; width * height * 4];
         if x0 >= x1 || y0 >= y1 {
             return (whole, true);
         }
-        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, ((at.0 + x0, at.1 + y0), tall), in_mask, tables);
+        let (drawn, sure) = draw_over(fills, scale, clip, own, x1 - x0, y1 - y0, ((at.0 + x0, at.1 + y0), tall), inside, tables);
         for (row, from) in drawn.chunks_exact((x1 - x0) * 4).enumerate() {
             let to = ((height - y1 + row) * width + x0) * 4;
             whole[to..to + from.len()].copy_from_slice(from);
@@ -613,7 +628,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             let canvas = ((x0.max(a), x1.min(c)), (y0.max(b), y1.min(d)));
             // (The mask as well, which shows where its own gradients' dither
             // starts.)
-            let (layer, known) = apart(&l.fills, canvas, in_mask);
+            let (layer, known) = apart(&l.fills, canvas, inside);
             sure &= known;
             if let Some(c) = &f.clip {
                 let (rows, known) = clipped(c, &scaled(&c.path, scale), width, height);
@@ -622,7 +637,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 upright = rect(&c.path);
             }
             if let Some(m) = &l.mask {
-                let (drawn, known) = apart(&m.fills, canvas, true);
+                let (drawn, known) = apart(&m.fills, canvas, Inside::of(m));
                 sure &= known;
                 for (i, (t, p)) in through.iter_mut().zip(drawn.chunks_exact(4)).enumerate() {
                     if !(x0..x1).contains(&(i % width)) || !(y0..y1).contains(&(height - 1 - i / width)) {
@@ -633,7 +648,20 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                     *t = ((*t as u32 * v as u32 + if upright { 0 } else { 127 }) / 255) as u8;
                 }
             }
+            // In an alpha mask what goes through another is rounded to the nearest
+            // and its opacity comes after that, rounded up (all 65,536 pairs of
+            // an alpha and a mask's level, at three opacities, none off).
+            let first = inside == Inside::Alpha && l.mask.is_some();
+            // (With a clip too its edges weren't measured.)
+            sure &= !first || f.clip.is_none();
             for (i, (t, d)) in through.iter().zip(out.chunks_exact_mut(4)).enumerate() {
+                if first {
+                    let c: [u32; 4] = std::array::from_fn(|k| ((layer[i * 4 + k] as u32 * *t as u32 + 127) / 255 * l.opacity as u32 + 254) / 255);
+                    for (k, d) in d.iter_mut().enumerate() {
+                        *d = (c[k] + *d as u32 * (255 - c[3]) / 255) as u8;
+                    }
+                    continue;
+                }
                 let c: [u8; 4] = std::array::from_fn(|k| ((layer[i * 4 + k] as u32 * l.opacity as u32 + if in_mask { 254 } else { 127 }) / 255) as u8);
                 // (In a mask it goes through a clip as through a mask, and what
                 // is below shows through as ever there.)
@@ -680,7 +708,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             };
             let ((x0, x1), (y0, y1)) = touched(m, &mut sure);
             everything = ((x0.max(a), x1.min(c)), (y0.max(b), y1.min(d)));
-            let (drawn, known) = apart(&m.fills, everything, true);
+            let (drawn, known) = apart(&m.fills, everything, Inside::of(m));
             sure &= known;
             let ((x0, x1), (y0, y1)) = everything;
             let level = |x: usize, y: usize| drawn[((height - 1 - y) * width + x) * 4 + if m.luminosity { 0 } else { 3 }];
