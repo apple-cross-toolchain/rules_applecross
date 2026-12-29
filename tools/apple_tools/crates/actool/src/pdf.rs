@@ -2189,7 +2189,7 @@ impl Reader<'_> {
         if let Some(i) = self.resources.images.iter().position(|(s, _)| *s == source) {
             return Ok(i);
         }
-        let (width, height, data, interpolate) = samples(image, &["SMask", "ColorSpace"])?;
+        let (width, height, mut data, interpolate, photo) = samples(image, &["SMask", "ColorSpace"])?;
         let odd = "an image in a colour space of this kind in a PDF is not supported by this actool";
         let (space, components) = match dict.get::<Object>(b"ColorSpace") {
             Some(Object::Name(n)) if n.as_ref() == b"DeviceGray" => (default_gray.unwrap_or(GRAY), 1),
@@ -2202,7 +2202,10 @@ impl Reader<'_> {
         };
         let mask = match dict.get::<Stream>(b"SMask") {
             Some(mask) => {
-                let (w, h, data, interpolate) = samples(&mask, &["ColorSpace"])?;
+                let (w, h, data, interpolate, photo) = samples(&mask, &["ColorSpace"])?;
+                if photo {
+                    return fail("an image's mask of this kind in a PDF is not supported by this actool");
+                }
                 if (w, h) != (width, height) || data.len() != w * h || mask.dict().get::<Name>(b"ColorSpace").is_none_or(|n| n.as_ref() != b"DeviceGray") {
                     return fail("an image's mask of this kind in a PDF is not supported by this actool");
                 }
@@ -2213,6 +2216,15 @@ impl Reader<'_> {
         };
         if data.len() != width * height * components {
             return fail("an image in a PDF with other than its size's bytes is not supported by this actool");
+        }
+        // A JPEG goes through its mask on the way, and loses one that hides
+        // nothing.
+        let mut mask = mask;
+        if photo {
+            mask = mask.filter(|m| m.data.iter().any(|a| *a != 255));
+            if let Some(m) = &mask {
+                crate::photo::through(&mut data, &m.data, components);
+            }
         }
         // One like it, with a mask like its own, is the same one.
         let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask };
@@ -3248,7 +3260,7 @@ fn unit(v: f64) -> f64 {
 
 /// An image's size, its bytes, and whether they're to be interpolated: of 8
 /// bits a component, with none but the usual keys and those said.
-fn samples(image: &Stream, more: &[&str]) -> Result<(usize, usize, Vec<u8>, bool), String> {
+fn samples(image: &Stream, more: &[&str]) -> Result<(usize, usize, Vec<u8>, bool, bool), String> {
     let dict = image.dict();
     let kind = "an image of this kind in a PDF is not supported by this actool";
     for key in dict.keys() {
@@ -3265,17 +3277,22 @@ fn samples(image: &Stream, more: &[&str]) -> Result<(usize, usize, Vec<u8>, bool
         Some(a) => a.iter::<Name>().map(|n| n.as_ref().to_vec()).collect(),
         None => dict.get::<Name>(b"Filter").iter().map(|n| n.as_ref().to_vec()).collect(),
     };
-    if filters.iter().any(|f| f == b"DCTDecode") {
-        return fail("a PDF with a JPEG image is not supported by this actool");
-    }
-    if filters != [b"FlateDecode"] {
+    let photo = filters == [b"DCTDecode"];
+    if !photo && filters != [b"FlateDecode"] || photo && dict.contains_key(b"DecodeParms") {
         return fail(kind);
     }
     let interpolate = match dict.contains_key(b"Interpolate") {
         true => dict.get::<bool>(b"Interpolate").ok_or(kind)?,
         false => false,
     };
-    Ok((width, height, image.decoded().map_err(|_| kind)?.into_owned(), interpolate))
+    if photo {
+        let picture = crate::photo::decode(&image.raw_data())?;
+        if (picture.width, picture.height) != (width, height) {
+            return fail("a JPEG of another size than its image's in a PDF is not supported by this actool");
+        }
+        return Ok((width, height, picture.data, interpolate, true));
+    }
+    Ok((width, height, image.decoded().map_err(|_| kind)?.into_owned(), interpolate, false))
 }
 
 /// The profile of `[ /ICCBased … ]` and its components: one or three from 0
