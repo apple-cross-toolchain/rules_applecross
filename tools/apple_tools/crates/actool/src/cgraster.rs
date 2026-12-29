@@ -1008,8 +1008,7 @@ struct Cuts {
     swaps: Vec<Swap>,
     /// Ys near which CoreGraphics may cut otherwise than here.
     doubtful: Vec<i64>,
-    /// Those of an upright edge and one at 45 degrees that cross right on a
-    /// unit.
+    /// Those of edges that cross right on a unit.
     on_units: Vec<i64>,
 }
 
@@ -1070,7 +1069,7 @@ fn crossings(polys: &[Vec<Fixed>]) -> Cuts {
             let y = ((q0.0 - p0.0) as f64 * UNIT as f64 + p0.1 as f64 * m1 as f64 - q0.1 as f64 * m2 as f64) / (m1 - m2) as f64;
             if y > start as f64 && y < end as f64 {
                 let at = y.floor() as i64 + 1;
-                if y.fract() == 0.0 && m1 * m2 == 0 && (m1 + m2).abs() == UNIT {
+                if y.fract() == 0.0 {
                     on_units.push(at);
                 }
                 ys.push(at);
@@ -1217,11 +1216,10 @@ fn without_edges(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
     sliver(polys) || in_whole_pixels(polys, w, h) || rect_spans(polys, w, h).or_else(|| rounded_rect(polys, w, h)).is_some()
 }
 
-/// Whether a pixel hangs on where an upright edge and one at 45 degrees are cut
-/// that cross right on a unit. CoreGraphics nearly always does it above the
-/// crossing, and sometimes at it: of 300,000 shapes near pixels' edges it shows
-/// in 135, all of such edges, of which 4 were cut at it. What sets those apart
-/// isn't known.
+/// Whether a pixel hangs on where two edges are cut that cross right on a
+/// unit. CoreGraphics nearly always does it above the crossing, and at it in 4
+/// or 5 of 100, whatever the edges' slopes (33,204 shapes). What sets those
+/// apart isn't known.
 fn crossing_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
     let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
     let cuts = crossings(&polys);

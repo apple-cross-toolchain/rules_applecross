@@ -1978,17 +1978,33 @@ was written, which the second rule needs.
 **Refused:** one of several outlines a unit high in all (16 of 171 were drawn otherwise), a side a
 unit high that another upright one goes on from, and a side that leans by a unit in an outline
 otherwise near pixels' edges; and of all but plain fills, whatever this could change. Also a pixel
-that hangs on where an upright edge and one at 45 degrees are cut that cross right on a unit
-("Open" below).
+that hangs on where two edges are cut that cross right on a unit ("Open" below).
 
 **Open:** where two edges cross right on a unit, CoreGraphics nearly always changes their order just
 above it, and sometimes at it. Of the 300,000 shapes drawn for this section a pixel shows which in
 135, all with an upright edge and one at 45 degrees: 131 were cut above the crossing and 4 at it.
-What sets the 4 apart isn't known: neither the edges' order in the path nor their lengths do. One is
-in set 2 below, a diamond over a box, in units (13834.55, 5860.99), (18647.64, 10674.08),
-(23460.73, 5860.99), (18647.64, 1047.90) and x 11075.65 to 16391.98, y 2318.39 to 7138.15, a level
-of 255 off in one pixel. An app's file can hold such a shape, corners on quarters of a pixel being
-enough, so it's refused; 4 of the survey's image sets that were Xcode's are refused with it.
+One of the 4 is in set 2 below, a diamond over a box, in units (13834.55, 5860.99),
+(18647.64, 10674.08), (23460.73, 5860.99), (18647.64, 1047.90) and x 11075.65 to 16391.98,
+y 2318.39 to 7138.15, a level of 255 off in one pixel.
+
+So 33,204 more were made for a pixel to hang on it (drawn through CoreGraphics' public API in the
+Linux container):
+
+| Edges that cross | Hang on it | Cut at the crossing |
+| --- | --- | --- |
+| upright and 45 degrees | 13,409 | 582 |
+| upright and slope 2 | 5,302 | 246 |
+| upright and slope 1/2 | 4,305 | 209 |
+| upright and slope 1/4 | 1,419 | 57 |
+| 45 degrees both ways | 4,999 | 196 |
+| 45 degrees and slope 2 | 3,770 | 176 |
+
+Every slope goes either way, 4 or 5 in 100 at the crossing. It's more on a row's edge (454 of 1,681
+against 831 of 24,143 elsewhere, of those told apart), and there nearly always where the winding rule
+leaves a gap that closes at the crossing (369 of 402). Neither that, nor the edges' order in the path,
+lengths and directions, nor rounding, nor other cuts nearby tells the rest apart. An app's file can
+hold such a shape, corners on quarters of a pixel being enough, so all whose pixels hang on it are
+refused; 7 of the survey's image sets that were Xcode's are refused with them.
 
 **Untouched checks.** Shapes through CoreGraphics on the Mac, and image sets of SVGs and PDFs
 (a third PDFs) compiled by Xcode 27.2 at 1x, 2x and 3x, all made to come near pixels' edges,
