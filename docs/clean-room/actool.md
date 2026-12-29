@@ -1873,8 +1873,9 @@ height, as a last point beside the first may not be. Of 846 accepted random
 images of rectangles written ten ways 2 weren't Xcode's, both of this kind, which
 16 of the 846 are; the 92 others with a side on that edge are right, a plain
 rectangle drawn to it among them. Of 6,446 drawings made to be of this kind, 236
-aren't CoreGraphics', none by more than 1/255. Strict mode prints one warning for
-each such file.
+aren't CoreGraphics', none by more than 1/255. Of 396 more bitmaps of this kind from
+Xcode one was far off, in one run only: compiled twice more, it was ours both times.
+Strict mode prints one warning for each such file.
 
 How they are drawn:
 
@@ -2090,6 +2091,12 @@ round opaque colours otherwise).
   soft mask the very same rectangle counts again too: its edge is then there three
   times over (62 of 255 becomes 3). What was painted first can lie beside the
   page. Such pages are refused; of 5,236 drawn of 6,000 made to come near it, 7 are off.
+- **A shape whose step is at the clip's edge is refused** where it matters: an L whose
+  rest in the clip's pixels is a rectangle but for what runs along their edge is taken for
+  a rectangle in some bitmaps (up to 73 levels off here), one that leaves a sliver no wider than
+  30/4096 of a pixel isn't drawn at all, and a clip that is over a pixel's edge by less than 1/512 of
+  a pixel can cut the shape at that edge and not a pixel further out. Each is drawn both ways here, and
+  refused where the two differ.
 - **Open:** a shape through a clip or a mask can be a level off in a single pixel, as
   those 7 are, and right without the clip: about 1 in 1,000 of such random pages. How
   the shape is cut to the clip's canvas must differ in something.
@@ -2739,6 +2746,14 @@ CoreGraphics' own stroke in every case accepted.
   round one, starting at (−√½, +√½) of the half width; for a square one, a
   square turned 45 degrees, starting at its left corner; for a butt one,
   nothing.
+- **Off level by a hair is refused or warned of.** A stroke wider than a pixel along a line
+  that is level or upright but for 2/256 of a pixel at most comes out otherwise in Xcode's bitmaps
+  now and then. Where an edge of it is as near a pixel's, a whole row or column of pixels can be
+  filled that the edge only just touches, or not: refused. Elsewhere a level or two differ along it: a
+  warning. `0 G 3 w 0 6.5000953 m 33 6.5000958 l S` is one of the first kind, a row
+  more at 2x and 3x. Of 2,400 of ours that are level or upright to the last bit, none of
+  the 1,938 bitmaps accepted differed; round ends with an edge that near a pixel's,
+  and a leg no longer than 8/256 of a pixel, count as off level too. Which of them Xcode draws which way isn't known.
 - **Curves** are cut into pieces in four steps, found from the outlines the
   public call returns for our own random curves (`d` is half the width):
   1. If the control polygon's two turns aren't the same way, the curve is cut

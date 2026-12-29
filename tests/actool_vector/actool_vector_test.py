@@ -31,6 +31,7 @@ DOUBTFUL = {
     "edges on each other": (16, "evenodd", "M12 2L13 15L13 3L5 5L15 4L11 6L13 9z", "outline runs along itself"),
     "a cut": (16, "nonzero", "M8 10L4 5L2 9L10 14L7 2L14 4zM12 7L3 9L4 8L5 12L7 1L2 11L13 12zM13 13L1 6L3 7L3 15z", "cross or touch at one place"),
     "a near-level edge": (40, "nonzero", "M6.14502 38.47803L39.3359 38.6311L35.5591 38.48511z", "an edge that is almost level"),
+    "a stroke off level by a hair": (28, 'nonzero" fill="none" stroke="#000" stroke-width="3', "M2 6.75L20 6.7501", "a stroke that is level or upright but for a hair"),
 }
 PLAIN = (16, "nonzero", "M2 2L14 3L8 13z", None)
 

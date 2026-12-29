@@ -591,6 +591,9 @@ pub struct Fill {
     pub clip: Option<Through>,
     /// The path is stroked so, instead of filled.
     pub stroke: Option<Stroke>,
+    /// Where the path is a stroke's outline already, whether that stroke is off
+    /// level by a hair (cgstroke::off_level).
+    pub hair: Option<bool>,
     /// Premultiplied.
     pub colour: [u8; 4],
     /// The same in 16 bits of Display P3, where a page with colours outside
@@ -1184,10 +1187,10 @@ impl Drawer<'_> {
         if let (Colour::Pattern(p), "f" | "f*") = (state.fill.0, op) {
             let pattern = &self.resources.patterns[p];
             let shading = self.shading(pattern.shading, pattern.matrix, state)?;
-            fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
+            fills.push(Fill { hair: None, path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
         } else if matches!(op, "f" | "f*" | "B" | "B*") {
             let Some((colour, deep)) = self.bytes(state.fill, state.intent) else { return None };
-            fills.push(Fill { path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
+            fills.push(Fill { hair: None, path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         if matches!(op, "S" | "B" | "B*") {
             let Some((colour, deep)) = self.bytes(state.stroke, state.intent) else { return None };
@@ -1202,7 +1205,7 @@ impl Drawer<'_> {
             let style = Style { join: [Join::Miter, Join::Round, Join::Bevel][state.join as usize], cap: [Cap::Butt, Cap::Round, Cap::Square][state.cap as usize], miter_limit: state.miter };
             let thin = Some(elements(&as_written(path, &state.ctm)));
             let stroke = Stroke { thin, width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY, turned: b != 0.0 };
-            fills.push(Fill { path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
+            fills.push(Fill { hair: None, path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
         }
         self.masked(state, fills)
     }
@@ -1233,7 +1236,7 @@ impl Drawer<'_> {
         }
         let shading = self.shading(shading, state.ctm, state)?;
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
+        self.masked(state, vec![Fill { hair: None, path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
     }
 
     /// An image through the clip.
@@ -1257,7 +1260,7 @@ impl Drawer<'_> {
         }
         let image = image.sized(&state.ctm, self.scale)?;
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image, state.ctm)), layer: None }])
+        self.masked(state, vec![Fill { hair: None, path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image, state.ctm)), layer: None }])
     }
 
     /// Fills of a painting, through the state's mask.
@@ -1443,7 +1446,7 @@ impl Drawer<'_> {
 
 /// `fills` as a layer.
 fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Through>) -> Fill {
-    Fill { path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, alpha: f64::from(opacity) / 255.0, srgb: true, mask, direct: false }) }
+    Fill { hair: None, path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, alpha: f64::from(opacity) / 255.0, srgb: true, mask, direct: false }) }
 }
 
 /// Items as fills, when every one is of a kind this actool draws.
