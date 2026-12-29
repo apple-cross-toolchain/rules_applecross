@@ -261,6 +261,24 @@
    ]
   }
  },
+ "exact-strokes-both-ways": {
+  "mac": {
+   "Assets.car": [
+    "d79e6d1f82b5346d7d38d9e68e4b3da0211bf374dd6041029cf55e8f3209b0f2"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "c0427d451568a07160abfa10f31a45c62b58457fea6db5e060f05a20b6083280"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-svg": {
   "mac": {
    "Assets.car": [

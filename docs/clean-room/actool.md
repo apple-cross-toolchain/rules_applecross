@@ -2817,6 +2817,12 @@ CoreGraphics' own stroke in every case accepted.
   none differs (by more than 1e-7 px); the 17,103 refused have 822 that do.
   Before, 29,799 were accepted. Refused still: near the
   two limits, and a cut within 0.0003 px of the curve's own end.
+  Compiled by Xcode, 10,000 images of ours of such strokes, one to three each, drawn after
+  the rules were fixed: 14,309 of the 14,313 bitmaps accepted without a warning are Xcode's, and
+  the other 4 too when compiled again, twice. Of 4,566 with a warning 5 are a level off, and 3 more were
+  only in Xcode's first run. A set of 3,000 before it had one bitmap a level off in one pixel: a
+  square cap that the canvas cuts to a rectangle, whose curve goes under the canvas beside it.
+  Such strokes are refused since where drawing them as a rectangle comes to something else.
 - **A line shorter than 1e-4 px** is left out, and what comes next starts where
   it did, not where it ended: all 3,147 first, last, middle and closing lines
   of 3e-5 to 1e-4 beside others that aren't in doubt, and in 4,000 shapes with a
