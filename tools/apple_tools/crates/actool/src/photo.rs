@@ -609,6 +609,24 @@ pub mod tests {
         }
     }
 
+    /// A marker after every so many blocks is read, in its order, and one
+    /// that's missing, of another number or too many isn't let through.
+    #[test]
+    fn markers_between_blocks_are_read() {
+        let j = plain(80, 9);
+        let scan = j.windows(2).position(|w| w == [0xff, 0xda]).unwrap();
+        // 20 blocks, two and two of them in four bits and then ones.
+        let with = |numbers: &[u8]| {
+            let mut data = vec![0x0f];
+            numbers.iter().for_each(|n| data.extend([0xff, 0xd0 + n, 0x0f]));
+            Photo::read(&[&j[..scan], b"\xff\xdd\0\x04\0\x02", &j[scan..scan + 10], &data, b"\xff\xd9"].concat()).and_then(|p| p.pixels(1))
+        };
+        assert_eq!(with(&[0, 1, 2, 3, 4, 5, 6, 7, 0]).unwrap(), vec![128; 720]);
+        for numbers in [&[0, 1, 2, 3, 4, 5, 6, 7][..], &[0, 1, 2, 3, 4, 5, 6, 7, 1], &[1, 2, 3, 4, 5, 6, 7, 0, 1], &[0, 1, 2, 3, 4, 5, 6, 7, 0, 1], &[]] {
+            assert!(with(numbers).is_err(), "{numbers:?}");
+        }
+    }
+
     /// The smaller pictures of a block: its mean alone, and with the first
     /// coefficients across and down.
     #[test]

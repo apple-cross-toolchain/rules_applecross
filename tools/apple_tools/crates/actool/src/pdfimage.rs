@@ -133,7 +133,9 @@ const TIE: i64 = 1 << 19;
 /// image has its last bits worked out anew, in a way not found (1 in 100 had a
 /// row or a column wrong): the last of what is given is whether it isn't one,
 /// and wouldn't be with its ends a rounding away. A JPEG is cut from fewer rows
-/// on, each end by itself: with `hidden` rows at one it isn't known either.
+/// on, each end by itself and to the row: it is known but where the number of
+/// rows or a last bit decides a pixel, and not at all where `hidden` has that
+/// it wasn't measured.
 fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, exact: bool, rows: bool, hidden: Option<f64>) -> Option<(i64, Vec<Tap>, bool)> {
     const ONE: i64 = 1 << 32;
     let (from, to) = Axis { n, edge, size, step, seen }.pixels();
@@ -363,13 +365,27 @@ mod tests {
     }
 
     #[test]
-    fn a_jpeg_cut_at_one_end_is_not_known() {
-        // 33 bitmap rows are 15.6 of its own.
-        for (most, last) in [(HIDDEN, 33), (1.0, 2)] {
+    fn a_jpeg_cut_at_one_end_is_known_past_16_rows() {
+        // 33 bitmap rows are 15.6 of its own, 34 are 16.06, 37 are 17.5.
+        for (most, last, next) in [(HIDDEN, 33, Some(37)), (1.0, 2, None)] {
             for ends in [|n| (n, 0), |n| (0, n), |n| (n, n)] {
                 assert!(known(Some(most), (0, 0)) && known(Some(most), ends(last)) && !known(Some(most), ends(last + 1)));
+                assert_eq!(known(Some(most), ends(37)), next.is_some());
             }
         }
         assert!(known(None, (36, 0)) && known(None, (0, 36)));
+    }
+
+    /// Of a JPEG with 17 rows hidden the first row seen isn't mixed with the one
+    /// before it, and with 15 it is.
+    #[test]
+    fn a_cut_jpeg_ends_at_the_rows_seen() {
+        let first = |hidden: Option<f64>, rows: usize| {
+            let data = (0..85).flat_map(|y| [if y < rows { 0 } else { 200 }; 6]).collect();
+            let image = Image { width: 2, height: 85, space: 1, components: 3, data, interpolate: false, mask: None, photo: None, hidden, file: None };
+            let top = 3 * rows;
+            image.drawn(&[30.0, 0.0, 0.0, 85.0, 0.0, 0.0], 3.0, (90, 255), (0, 0), 255, ((0, 90), (0, 255 - top)), false).unwrap().0[90 * top][0]
+        };
+        assert_eq!([first(Some(HIDDEN), 17), first(Some(HIDDEN), 15), first(None, 17)], [200, 150, 150]);
     }
 }
