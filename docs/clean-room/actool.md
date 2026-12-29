@@ -1717,7 +1717,7 @@ still differ from Xcode's.
 | JPEGs in PDFs | 18 | 2 |
 
 Left refused in PDFs, with the number of the survey's image sets that each stops from
-being stored: text (`BT` 63, `TL` 12), JPEGs (54), a group whose box is on a tie between
+being stored: text (`BT` 63, `TL` 12), JPEGs (54; most since [stored](#jpegs-in-pdfs)), a group whose box is on a tie between
 two digits (33), blend modes (18), layer styles (7), and images' `ImageName` (4) and
 `Intent` (3). Drawing stops others, among them those in colours other than sRGB and grey
 (225 PDFs in 9 catalogs; since drawn, 193 of 205 image sets), groups in another colour space (122 in 12), and images cut so
@@ -2231,7 +2231,8 @@ How they are drawn:
   is painted wholly or not at all: not in or through a soft mask, and through no clip but
   a rectangle that is around all of it or has its four sides within 1/512 of a pixel's
   edges.
-- **Refused:** images with `/Interpolate true` made smaller, JPEGs and other filters,
+- **Refused:** images with `/Interpolate true` made smaller, some JPEGs
+  ([below](#jpegs-in-pdfs)) and all other filters,
   other colour spaces, turned ones, RGB ones in a luminosity mask, and one that meets its
   clip within a pixel only.
 - **An open question:** of an image that is cut, the rows far from what's seen aren't
@@ -2247,6 +2248,91 @@ Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on 
 the same, 162 refused and 611 that differed without a warning, for the byte order above.
 The second, with the rules measured again and a new seed, had 2,048 the same (2 with a
 warning), 352 refused and none that differed.
+
+#### JPEGs in PDFs
+
+`crates/actool/src/photo.rs`. A JPEG decodes to different levels in different decoders,
+by one or two and more around edges. A baseline JPEG of at most a million pixels, grey or in
+colour, is decoded here as CoreGraphics decodes it, drawn by the rules for images above, and
+stored as Xcode stores it.
+
+**How it was measured.** We wrote JPEGs of our own from coefficients we chose, a PDF page
+around each, and had the public `CGContextDrawPDFPage` draw them into a bitmap of the
+kind above, in the container with Xcode 27.2. Only our files went in and only
+pixels came out. Pages with one coefficient a block gave the transform's factors, single
+edges at different heights and tables gave when a block is smoothed and to what, and
+squares of one colour gave the colours. 1,500 more pages drawn smaller gave the reduced
+sizes, and catalogs of such pages compiled by Xcode's actool what is stored.
+
+- **The transform** is the usual fast one (Arai, Agui and Nakajima's) in whole numbers:
+  a coefficient times its table's entry is multiplied by a factor with 12 bits below the
+  point, products inside are rounded at 15 bits, rows go before columns, and
+  `((v + 16) >> 5) + 128` is cut to 0…255. Its steps wrap at 16 bits, which only
+  coefficients far from a picture's reach: refused from 32,000 on.
+- **Blocks with an edge are smoothed** in a picture of at most 640 pixels a side, in the grey or the brightness and never in a
+  colour difference. Such a block has all of these: a table whose first entry is 4 or
+  more; a coefficient other than 0 on the seventh diagonal or past it; 32 levels or more
+  between its lowest and highest; more than 32 pixels whose neighbours up, down, left and
+  right in the block are all on their own side of the middle of those two; and at most 12
+  changes of side from a pixel to the one below.
+- **To what:** each of those pixels becomes the rounded mean of itself and those
+  neighbours. The block is transformed forward again, and each coefficient but the first
+  is kept within half its table's entry of the file's; the first stays the file's. Then
+  it is transformed back.
+- **Colour differences of half the size** are enlarged within their block of 8 by 8:
+  nine parts of the pixel, three each of the nearer one beside and above or below, and one
+  of that between them, `(sum + 7 + x % 2) >> 4`. The block's outermost pixels stand in
+  for those beyond it.
+- **Colours,** with `r` and `b` the differences less 128: `R = Y + ((179 r + 64) >> 7)`,
+  `G = Y + ((−44 b − 91 r + 64) >> 7)`, `B = Y + ((227 b + 64) >> 7)`, cut to 0…255.
+
+- **Made smaller,** a picture is decoded at an eighth, a quarter or a half of its size where
+  at least 8, 4 or 2 of its pixels go to each one drawn, both across and down. The size is
+  rounded down, and the pixels that this leaves are then drawn as any image's. Nothing is smoothed.
+  - A block comes from its first coefficients, 1, 2 by 2 or 4 by 4, each times its table's
+    entry, as `((v + 4) >> 3) + 128` cut to 0…255. The first alone is `v`; four are added
+    and taken away; sixteen go through the usual 4-point transform, down and then across,
+    with 17734, 25080 and 60547 at 15 bits, each product rounded.
+  - A colour difference of half the size is made only half as small, so none is enlarged.
+- **Other segments change nothing:** Exif's (whatever orientation it says), a colour profile,
+  Photoshop's, a comment, Adobe's where it says the usual colours, no JFIF one, and
+  components numbered from 0.
+- **Stored,** a JPEG without a mask is kept byte for byte (`/DCTDecode`), and a grey one also
+  with a mask. One in colour with a mask is stored decoded: each colour goes through
+  `p = round(c × a / 255)` and back, `min(round(255 p / a), 255)`, 0 where `a` is, and is
+  drawn like that too. A mask of 255 everywhere is left out, but a grey JPEG keeps it.
+
+**Untouched checks,** each from a new seed after the rules were fixed and compared
+once.
+
+- Coefficients at the picture's own size, grey: the first, of 38,400 blocks, had 6 different, all
+  on a page of coefficients so large that the steps wrap; those have been refused since, and the
+  second, of 38,400 new blocks (6,928 of them smoothed), had 96 refused and none different.
+- Colour at its own size: 400 pictures of 1 to 170 pixels a side, 100 with colour differences of
+  full size and 300 of half, had none refused and no sample different in 2,808,088 pixels.
+- Whole image sets compiled by Xcode's actool, at 1x, 2x and 3x: 600 pages with a JPEG of 8 to 699
+  pixels a side, smaller and larger than drawn, mirrored, clipped, faint, with shapes before and
+  after, masks and the segments above. 428 were accepted: none of their 1,284 bitmaps and none of
+  their 428 stored PDFs differed. The other 172 were refused, 10 for a comment in the JPEG;
+  those are read since, and none of their 30 bitmaps and 10 PDFs differed.
+- The ICC's `sRGB2014.icc`: 200 new pages that carry it, compiled by Xcode's actool on a Mac.
+  148 were accepted, 124 of them with a colour JPEG and 24 with a grey one: none of their 444 bitmaps and
+  none of their 148 stored PDFs differed.
+
+Of the app survey's 107 image sets with a JPEG in a PDF, 32 now compile, and all their 33 stored PDFs
+and 99 bitmaps are Xcode's. No catalog compiles as a whole for it: each one holds something
+else that is refused. Rarer cases can remain.
+
+**Refused, since not measured or not known:**
+
+- one with a mask that is made to a half or less: its colours are then drawn in another way;
+- one of more than a million pixels, which is decoded in another way, or of more than 4,096 a side;
+- one in a group or a soft mask, with `/Interpolate true`, or in a colour space other than
+  `/DeviceGray`, `/DeviceRGB` and an sRGB profile;
+- one compressed again by another filter, or of another size than its image's;
+- restarts, any other segment, colours that Adobe's says are something else, components numbered in another way,
+  something after the file's end;
+- progressive ones, and colour differences of other sizes.
 
 #### Document types in SVGs
 

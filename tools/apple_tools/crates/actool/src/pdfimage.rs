@@ -4,6 +4,10 @@
 //! draws of images of our own, noise and single pixels, at 1x, 2x and 3x
 //! (docs/clean-room/actool.md, "Images in PDFs").
 
+use std::rc::Rc;
+
+use crate::photo::Photo;
+
 /// An image of a page's: 8 bits a component, one or three of them, and maybe a
 /// mask of its own size.
 #[derive(PartialEq)]
@@ -16,6 +20,10 @@ pub struct Image {
     pub data: Vec<u8>,
     pub interpolate: bool,
     pub mask: Option<Mask>,
+    /// The JPEG its pixels are from.
+    pub photo: Option<Photo>,
+    /// And that file, where it's stored as it is.
+    pub file: Option<Vec<u8>>,
 }
 
 #[derive(PartialEq)]
@@ -166,6 +174,22 @@ impl Image {
     pub fn averaged(&self, matrix: &[f64; 6]) -> bool {
         let smaller = matrix[0].abs() < self.width as f64 || matrix[3].abs() < self.height as f64;
         smaller && (self.interpolate || self.mask.as_ref().is_some_and(|m| m.interpolate))
+    }
+
+    /// A JPEG as it's decoded for a place: at a half, a quarter or an eighth of
+    /// its size where at least so many of its pixels go to each drawn both ways.
+    /// None where what's drawn isn't known.
+    pub fn sized(self: &Rc<Self>, matrix: &[f64; 6], scale: f64) -> Option<Rc<Image>> {
+        let Some(photo) = &self.photo else { return Some(self.clone()) };
+        let step = (self.width as f64 / (matrix[0].abs() * scale)).min(self.height as f64 / (matrix[3].abs() * scale));
+        let Some(smaller) = [8, 4, 2].into_iter().find(|n| step >= *n as f64) else { return Some(self.clone()) };
+        let (width, height) = (self.width / smaller, self.height / smaller);
+        // (Its colours go through a mask in another way there.)
+        if self.mask.is_some() || width == 0 || height == 0 {
+            return None;
+        }
+        let data = photo.pixels(smaller).ok()?;
+        Some(Rc::new(Image { width, height, data, space: self.space, components: self.components, interpolate: false, mask: None, photo: None, file: None }))
     }
 
     /// A pixel's colour times its alpha, and that.
