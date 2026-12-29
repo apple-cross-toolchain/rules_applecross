@@ -54,6 +54,17 @@ pub const HIDDEN: f64 = 16.0;
 const SHIFTS: [u32; 8] = [0, 4, 3, 2, 1, 2, 3, 4];
 
 impl Tap {
+    /// What it takes of which pixels, all of one being the same as none of the
+    /// next.
+    fn takes(&self) -> (usize, usize, u32, bool) {
+        match self.eighths {
+            0 => (self.first, self.first, 0, false),
+            8 => (self.second, self.second, 0, false),
+            _ if self.first == self.second => (self.first, self.first, 0, false),
+            e => (self.first, self.second, e, self.nearer),
+        }
+    }
+
     fn of(self, (a, b): (u8, u8)) -> u8 {
         if self.eighths == 0 {
             return a;
@@ -107,7 +118,8 @@ impl Axis {
 ///
 /// Where both axes are `whole` an output pixel at an end of the image takes
 /// the pixel nearest its middle, and else the image's outermost one; `nearest`
-/// is whether all of them take the nearest (25,788 images, none wrong).
+/// is whether all of them take the nearest (25,788 images, none wrong). A step
+/// of just one or two pixels counts as that if `exact`.
 ///
 /// Only the `seen` output pixels are painted, and the walk starts at the first
 /// of them. Of its `rows` those far above and below aren't there: they go in
@@ -117,7 +129,7 @@ impl Axis {
 /// row or a column wrong): the last of what is given is whether it isn't one,
 /// and wouldn't be with its ends a rounding away. A JPEG is cut from fewer rows
 /// on, each end by itself: with `hidden` rows at one it isn't known either.
-fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, rows: bool, hidden: Option<f64>) -> Option<(i64, Vec<Tap>, bool)> {
+fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, exact: bool, rows: bool, hidden: Option<f64>) -> Option<(i64, Vec<Tap>, bool)> {
     const ONE: i64 = 1 << 32;
     let (from, to) = Axis { n, edge, size, step, seen }.pixels();
     if !(1e-4..1e4).contains(&size.abs()) || !(1e-4..1e4).contains(&step.abs()) || !(0.0..1048576.0).contains(&(to - from)) {
@@ -128,7 +140,7 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ro
     let start = (((begin + 0.5) * step - (from + off) * step) * ONE as f64) as i64 - ONE / 2;
     let end = off + n as f64 * (size as f32 as f64);
     // Exactly one or two pixels a step.
-    let coarse = step.abs() == 1.0 || step.abs() == 2.0;
+    let coarse = exact && (step.abs() == 1.0 || step.abs() == 2.0);
     let all = (0, n as i64 - 1);
     // The rows left where the seen ones are from `a` to `b` of the image's.
     let left = |a: f64, b: f64| {
@@ -245,14 +257,34 @@ impl Image {
         let over = 1.0 / (x * y);
         let across = Axis { n: self.width, edge: e * scale, size: wide, step: y * over, seen: (at.0 as i64 + columns.0 as i64, at.0 as i64 + columns.1 as i64) };
         let seen = (tall as i64 - (at.1 + rows.1) as i64, tall as i64 - (at.1 + rows.0) as i64);
-        let down = Axis { n: self.height, edge: tall as f64 - (f * scale + self.height as f64 * high), size: high, step: x * over, seen };
-        // Four pixels a step and more: an axis by itself, but in a whole image
-        // both have to, or have nothing to go between.
-        let whole = hard && across.whole() && down.whole();
-        let [far, fine] = [across, down].map(|a| (a.step.abs() >= 4.0, a.step.abs() == 1.0 || a.n == 1)).into_iter().fold([false, true], |[any, all], (far, still)| [any || far, all && (far || still)]);
-        let nearest = |a: Axis| if whole { far && fine } else { a.step.abs() >= 4.0 };
-        let (left, across, _) = taps(across, whole, nearest(across), false, None)?;
-        let (top, down, known) = taps(down, whole, nearest(down), true, self.hidden)?;
+        // Its top, rounded once or, as two operations are, twice.
+        let tops = [(self.height as f64).mul_add(high, f * scale), f * scale + self.height as f64 * high];
+        let drawn = |edge: f64, fine: bool| {
+            let down = Axis { n: self.height, edge: tall as f64 - edge, size: high, step: x * over, seen };
+            let whole = hard && across.whole() && down.whole();
+            // Whether a step of one or two pixels counts as just that. A whole
+            // image that starts beside the bitmap may do so inside a pixel.
+            let exact = [across, down].map(|a| !(fine && whole) || (a.edge - a.edge.round()).abs() < 1.0 / 512.0);
+            // Four pixels a step and more: an axis by itself, but in a whole image
+            // both have to, or have nothing to go between.
+            let far = [across, down].map(|a| a.step.abs() >= 4.0);
+            let still = [0, 1].map(|i| [across, down][i].step.abs() == 1.0 && exact[i] || [across, down][i].n == 1);
+            let nearest = if whole { [(far[0] || far[1]) && (far[0] || still[0]) && (far[1] || still[1]); 2] } else { far };
+            let (left, across, _) = taps(across, whole, nearest[0], exact[0], false, None)?;
+            let (top, down, known) = taps(down, whole, nearest[1], exact[1], true, self.hidden)?;
+            Some(((left, across), (top, down), known))
+        };
+        let ((left, across), (top, down), known) = drawn(tops[0], true)?;
+        // 3 of 348 bitmaps of ours that an image reaches past at the top or foot
+        // were other than with its top rounded twice and any step as it is: two
+        // where it started 0.0866 and 0.1 of a pixel above, one pixel a step, and
+        // one for the rounding. How those are drawn was only seen there, so it
+        // isn't known.
+        let takes = |t: &[Tap]| t.iter().map(Tap::takes).collect::<Vec<_>>();
+        let known = known
+            && [(tops[0], false), (tops[1], true), (tops[1], false)]
+                .into_iter()
+                .all(|(edge, fine)| drawn(edge, fine).is_some_and(|((_, a), (t, d), _)| t == top && takes(&a) == takes(&across) && takes(&d) == takes(&down)));
         let (left, top) = (left - at.0 as i64, top - (tall as i64 - at.1 as i64 - height as i64));
         let mut out = vec![[0; 4]; width * height];
         for (y, v) in down.iter().enumerate() {
@@ -289,6 +321,22 @@ mod tests {
         // is cut, where single precision says 16.99999.
         assert!(known(None, (0, 0)) && known(None, (30, 30)) && known(None, (34, 34)));
         assert!(!known(None, (36, 36)) && !known(None, (38, 38)));
+    }
+
+    /// Whether an image of so many rows, `high` points up from `foot`, is known
+    /// on a bitmap of 20 rows.
+    fn on_twenty(rows: usize, high: f64, foot: f64) -> bool {
+        let image = Image { width: 4, height: rows, space: 1, components: 1, data: (0..4 * rows).map(|i| i as u8).collect(), interpolate: false, mask: None, photo: None, hidden: None, file: None };
+        image.drawn(&[4.0, 0.0, 0.0, high, 0.0, foot], 1.0, (4, 20), (0, 0), 20, ((0, 4), (0, 20)), true).unwrap().1
+    }
+
+    #[test]
+    fn a_whole_image_that_starts_inside_a_pixel_is_not_known() {
+        // One pixel a step, from 4.1 or just 4 above the bitmap.
+        assert!(on_twenty(30, 30.0, -6.0) && !on_twenty(30, 30.0, -5.9));
+        // One and a half, where two thirds 54 times is 36 rounded twice and a
+        // little less rounded once.
+        assert!(!on_twenty(54, 36.0, -16.0) && on_twenty(48, 32.0, -12.0));
     }
 
     #[test]

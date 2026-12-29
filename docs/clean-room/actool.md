@@ -2377,6 +2377,19 @@ How they are drawn:
 Of 25,788 whole images of all sizes none had a pixel wrong; of 7,060 pages with
 masks, clips, groups and opacity none accepted had.
 
+Those didn't cover a whole image that reaches past the bitmap, or past what clips it, at
+the top or the foot. Of 348 such bitmaps of ours, compiled by Xcode 27.2 and compared with
+its pixels, 3 were other than drawn by these rules, without a warning:
+
+- Two started 0.0866 and 0.1 of a pixel above the bitmap and went down at exactly one pixel
+  a step. All their rows were other: a step counts as just one pixel only where the image
+  starts on a pixel's edge.
+- One had its first row other. Its top is its foot plus its rows times a row's height, and
+  Xcode's pixels fit that being rounded once, not after each of the two.
+
+An image is refused where either changes one of its pixels. With both as said all 348 are the
+same, but they were found on those, and no untouched set has been compared yet.
+
 Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on macOS
 27.0.1) after the rules were fixed, and compared once, byte for byte. The first had 1,627
 the same, 162 refused and 611 that differed without a warning, for the byte order above.
