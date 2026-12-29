@@ -437,7 +437,8 @@ fn held(p: &[Point], w: usize, h: usize) -> Vec<Fixed> {
 
 /// The ends along each axis (`rect_spans`) of the rectangle the outlines are
 /// once rounded to units, if they are one: points along its level sides and
-/// outlines without a height don't count.
+/// outlines without a height don't count, and an end that leans by so little
+/// that it's drawn upright (`rect_spans`) is upright.
 fn rounded_rect(polys: &[Vec<Point>], w: usize, h: usize) -> Option<[(i64, i64); 2]> {
     let mut tall = polys.iter().map(|p| (p, held(p, w, h))).filter(|(_, at)| at.iter().any(|q| q.1 != at[0].1));
     let (Some((p, at)), None) = (tall.next(), tall.next()) else { return None };
@@ -452,7 +453,7 @@ fn rounded_rect(polys: &[Vec<Point>], w: usize, h: usize) -> Option<[(i64, i64);
         corners.remove(i);
     }
     // Four, each across from another.
-    let upright = |i: usize| corners[i].0 == corners[(i + 1) % 4].0 && corners[i].1 != corners[(i + 1) % 4].1;
+    let upright = |i: usize| (corners[i].0 - corners[(i + 1) % 4].0).abs() * UNIT < (corners[i].1 - corners[(i + 1) % 4].1).abs();
     let level = |i: usize| corners[i].1 == corners[(i + 1) % 4].1 && corners[i].0 != corners[(i + 1) % 4].0;
     if corners.len() != 4 || !(0..2).any(|i| upright(i) && level(i + 1) && upright(i + 2) && level((i + 3) % 4)) {
         return None;
@@ -1130,11 +1131,7 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
     if crossed && (rect_spans(polys, w, h).is_some() || rounded_rect(polys, w, h).is_some()) {
         return (swept(polys, w, h, rule), known);
     }
-    let rows = match rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none()) {
-        Some([x, y]) => box_of(&covered(x, w), &covered(y, h)),
-        None => by_edges(polys, w, h, rule),
-    };
-    (rows, known)
+    (nearly_box(polys, w, h).unwrap_or_else(|| by_edges(polys, w, h, rule)), known)
 }
 
 /// The coverage of what isn't a fill of its own: a clip, what's painted through
@@ -1150,8 +1147,26 @@ pub fn coverage_of_other(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -
     let known = !doubt && !nearly_aligned_to(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
     let rows = by_edges(polys, w, h, rule);
-    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows);
+    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows) && nearly_box(polys, w, h).is_none_or(|b| b == rows);
     (rows, known)
+}
+
+/// What `coverage` has of outlines that are a rectangle only once they are
+/// rounded to units.
+fn nearly_box(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<u8>>> {
+    let [x, y] = rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none())?;
+    Some(box_of(&covered(x, w), &covered(y, h)))
+}
+
+/// The coverage of a stroke, as `coverage_of_other`'s, but that one whose
+/// outline is a rectangle once it's rounded to units is drawn as that: a level
+/// line's, its long sides in several pieces a hair off level.
+pub fn coverage_of_stroke(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Vec<u8>>, bool) {
+    let (cut, doubt) = cut_to_rect(polys, w, h);
+    if doubt || cut.is_some() || sliver(polys) || in_whole_pixels(polys, w, h) || nearly_aligned_to(polys, w, h) {
+        return coverage_of_other(polys, w, h, rule);
+    }
+    nearly_box(polys, w, h).map_or_else(|| coverage_of_other(polys, w, h, rule), |rows| (rows, true))
 }
 
 /// A rectangle's coverage from what it covers along each axis.
