@@ -326,7 +326,12 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
         _ => (path, rounded) = outline(n, &p)?,
     }
     if path.is_empty() {
-        return Some(());
+        // With a gradient it isn't always nothing: one in `userSpaceOnUse` fills
+        // the whole canvas in Xcode's bitmaps, or all of a clip (measured for an
+        // empty `d` or none, and a `rect` or `circle` without a size; one in the
+        // shape's own box draws nothing). A stroke's isn't measured.
+        let gradient = |paint: &Option<Source>| matches!(paint, Some(Source::Url(_)));
+        return (!gradient(&paint.fill) && !gradient(&paint.stroke)).then_some(());
     }
     // One paint takes the element's opacity as its own; two are drawn apart.
     // An opacity of its own takes the groups' around it as well, as a group's
@@ -344,13 +349,11 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 let colour = [*r, *g, *b, 255].map(|c| (c as f32 / 255.0 * alpha).round() as u8);
                 Fill { path, even_odd, clip: paint.through.clone(), stroke: None, colour, deep: None, gradient: None, shading: None, whole: None, image: None, layer: None }
             }
-            // (Nor how a gradient does.)
-            Source::Url(_) if paint.through.is_some() => return None,
             Source::Url(id) => {
                 let mut gradient = gradient(n, id, &path, stroked, opacity, &ctm, scale, to_pixels)?;
                 gradient.opacity = (alone * 255.0).round() as u8;
                 gradient.boxes = boxes;
-                Fill { path, even_odd, clip: None, stroke: None, colour: [0; 4], deep: None, gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
+                Fill { path, even_odd, clip: paint.through.clone(), stroke: None, colour: [0; 4], deep: None, gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
             }
         })
     };
@@ -583,7 +586,7 @@ fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Ma
     // turns (none of 703); else a last bit decides (55 of 971 wrong).
     let straight = |m: &Matrix| m[1] == 0.0 && m[2] == 0.0;
     let mut certain = *ctm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    let (mut path, mut shapes) = (Vec::new(), 0);
+    let (mut path, mut shapes, mut element) = (Vec::new(), 0, false);
     for c in clip.children().filter(|c| c.is_element()) {
         let tag = c.tag_name().name();
         // (What it's painted with says nothing.)
@@ -606,6 +609,7 @@ fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Ma
             None => *ctm,
         };
         let (outline, _) = outline(c, &|x, y| to_pixels(&own, (x, y)))?;
+        element |= tag == "rect";
         certain |= tag == "rect" && straight(ctm) && straight(&own) && own[0] * ctm[0] > 0.0 && own[3] * ctm[3] > 0.0;
         path.extend(outline);
         shapes += 1;
@@ -623,7 +627,7 @@ fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Ma
     if doubt && path.len() > 5 {
         return None;
     }
-    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, path }))
+    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, svg: true, element, of: n.id().get(), path }))
 }
 
 /// Whether a path is a lone upright rectangle (within so many pixels), which is
@@ -881,8 +885,8 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
-    /// What isn't known of a clip isn't drawn: one in another, with an opacity
-    /// or a gradient, and a box a last bit decides about that draws its last side.
+    /// What isn't known of a clip isn't drawn: one in another, with an
+    /// opacity, and a box a last bit decides about that draws its last side.
     #[test]
     fn other_clips_are_refused() {
         let drawn = |view: &str, body: &str| {
@@ -893,8 +897,41 @@ mod tests {
         assert!(drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)">{shape}</g>"#)));
         assert!(!drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)"><g clip-path="url(#b)">{shape}</g></g>"#)));
         assert!(!drawn("0 0 24 24", &format!(r#"<g clip-path="url(#a)" opacity=".5">{shape}</g>"#)));
-        assert!(!drawn("0 0 24 24", r##"<g clip-path="url(#a)"><path fill="url(#g)" d="M1 1h9v9z"/></g>"##));
+        assert!(drawn("0 0 24 24", r##"<g clip-path="url(#a)"><path fill="url(#g)" d="M1 1h9v9z"/></g>"##));
         assert!(drawn("0 0 24 24", &format!(r#"<g clip-path="url(#b)">{shape}</g>"#)));
         assert!(!drawn("2 3 20 20", &format!(r#"<g clip-path="url(#b)">{shape}</g>"#)));
+    }
+
+    /// Gradients through a clip are drawn, and warned of or refused where what was
+    /// painted before leaves something not known.
+    #[test]
+    fn gradients_go_through_clips() {
+        let sure = |body: &str| {
+            let clips = r#"<clipPath id="path"><path d="M2 3h9v9z"/></clipPath><clipPath id="box"><path d="M2 2h12v12H2z"/></clipPath><clipPath id="part"><path d="M2.5 2h12v12h-12z"/></clipPath><clipPath id="element"><rect x="4" y="4" width="8" height="8"/></clipPath>"#;
+            let gradient = r##"<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="1" x2="20" y1="0" y2="0"><stop stop-color="#00f"/><stop offset="1" stop-color="red"/></linearGradient>"##;
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{body}<defs>{clips}{gradient}</defs></svg>"#);
+            let (fills, known) = super::fills(svg.as_bytes(), 1.0, 24.0, false)?;
+            Some(known && crate::vector::draw_fills(&fills, 1.0, None, false, 24, 24).1)
+        };
+        let shape = |clip: &str, fill: &str, d: &str| format!(r#"<g clip-path="url(#{clip})"><path fill="{fill}" d="{d}"/></g>"#);
+        let (curve, square) = ("M1 1h9v9z", "M3 3h6v6H3z");
+        for clip in ["path", "box", "part", "element"] {
+            assert_eq!(sure(&shape(clip, "url(#g)", curve)), Some(true), "{clip}");
+            assert_eq!(sure(&shape(clip, "url(#g)", square)), Some(true), "{clip}");
+        }
+        // Twice through a path.
+        assert_eq!(sure(&shape("path", "url(#g)", curve).repeat(2)), Some(false));
+        // Through a rectangle in one that ends inside a pixel, and is no `path`.
+        let first = shape("part", "red", curve);
+        assert_eq!(sure(&format!("{first}{}", shape("box", "url(#g)", square))), Some(true));
+        assert_eq!(sure(&format!("{first}{}", shape("element", "red", curve))), Some(false));
+        // In another shape, through a rectangle in another.
+        assert_eq!(sure(&format!("{}{}", shape("box", "red", curve), shape("element", "url(#g)", curve))), Some(false));
+        // One with nothing in it fills all the clip, or the canvas without one.
+        assert_eq!(sure(&shape("box", "url(#g)", "")), None);
+        for nothing in ["<path fill=\"url(#g)\" d=\"\"/>", "<rect fill=\"url(#g)\" width=\"0\" height=\"5\"/>", "<path stroke=\"url(#g)\" fill=\"none\" d=\"\"/>"] {
+            assert_eq!(sure(nothing), None, "{nothing}");
+        }
+        assert_eq!(sure(r#"<path fill="red" d=""/>"#), Some(true));
     }
 }

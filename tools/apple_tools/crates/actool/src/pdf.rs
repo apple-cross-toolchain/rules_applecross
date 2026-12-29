@@ -646,6 +646,14 @@ pub struct Through {
     pub rect: bool,
     /// Whether that hangs on a last bit.
     pub doubt: bool,
+    /// Whether it's an SVG's, where what was painted through it counts for
+    /// what comes after (a page where that would show isn't drawn:
+    /// `clipped_twice`).
+    pub svg: bool,
+    /// Whether that is one `rect`.
+    pub element: bool,
+    /// Which element's it is.
+    pub of: u32,
 }
 
 /// How a path is stroked.
@@ -1290,8 +1298,8 @@ impl Drawer<'_> {
         // One clip at most.
         Some(match (state.clip.as_slice(), self.rectangle(state).filter(|r| !whole(*r))) {
             ([], None) => None,
-            ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, doubt: false }),
-            ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false, doubt: false }),
+            ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, doubt: false, svg: false, element: false, of: 0 }),
+            ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false, doubt: false, svg: false, element: false, of: 0 }),
             _ => return None,
         })
     }
