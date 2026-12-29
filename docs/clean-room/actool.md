@@ -2098,7 +2098,8 @@ round opaque colours otherwise).
   where the canvas leaves only sides near pixels' edges of a shape that has others beyond it (drawn in
   whole pixels in some bitmaps, by its edges in others) and the two differ; clips of several
   outlines with sides a hair apart at a pixel's edge; and strokes and gradients, for which none of
-  this was measured.
+  this was measured. Untouched: 6,000 clips of our own on two new seeds, 10,715 bitmaps accepted, none
+  different (4 more were left out, Xcode not repeating them).
 - **A shape whose step is at the clip's edge is refused** where it matters: an L whose
   rest in the clip's pixels is a rectangle but for what runs along their edge is taken for
   a rectangle in some bitmaps (up to 73 levels off here), and a clip that is over a pixel's edge by less than 1/512 of
@@ -2771,6 +2772,8 @@ CoreGraphics' own stroke in every case accepted.
   more at 2x and 3x. Of 2,400 of ours that are level or upright to the last bit, none of
   the 1,938 bitmaps accepted differed; one with an edge that near a pixel's gets the warning all the same,
   and so does a leg no longer than 8/256 of a pixel. Which of them Xcode draws which way isn't known.
+  Untouched: of 4,000 level strokes with round ends on a new seed 1,542 bitmaps were accepted without
+  the warning, none different, and of 8,818 with it 26 were, each by one level (5 more were left out).
 - **Curves** are cut into pieces in four steps, found from the outlines the
   public call returns for our own random curves (`d` is half the width):
   1. If the control polygon's two turns aren't the same way, the curve is cut
