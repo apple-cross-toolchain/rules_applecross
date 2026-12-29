@@ -2439,8 +2439,12 @@ whole row hidden, it blended two. That's 18 images, too few to say where the one
 other begins, so an image is refused wherever the two come to other pixels. So is one of
 two pixels a step that starts within a pixel, down or across: of an untouched set of 3,000 images
 past the page or a clip, most of them cut, 1 of the 7,554 bitmaps accepted was wrong, of that kind,
-and Xcode took whole rows and columns in it. With those refused 7,542 are accepted, but they were
-seen before, so that isn't a check of the rules as they are now.
+and Xcode took whole rows and columns in it. With those refused too, a new untouched set was drawn
+after the rules were fixed: 2,200 PDFs with an image that is cut and 800 of smaller ones, whole and
+cut (seeds 29211100 and 29211101), compiled by Xcode 27.2 and compared once. All 7,458 bitmaps
+accepted have Xcode's pixels at 1x, 2x and 3x; the other 1,542 are refused, 19 of which would have
+differed. In 5 of the 3,000 it is the refusal that is wrong: they were right without it. 1,827 of
+the accepted were compiled twice more, picked by the seed, and all came out the same. Rarer cases can remain.
 
 Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on macOS
 27.0.1) after the rules were fixed, and compared once, byte for byte. The first had 1,627
