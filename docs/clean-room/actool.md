@@ -1830,18 +1830,9 @@ the scan converter's:
   strokes of one line closed onto itself (`m l h`), strokes along curves outside the domain below,
   and in PDFs strokes under a transform that skews or stretches, or adjusted
   (`SA`);
-- any other outline of upright and level sides that near pixels' edges, by the
-  same rule, as CoreGraphics may draw it as if it were on them too;
-- a rectangle whose sides are all within 1/128 of a pixel of pixels' edges but
-  not all on them, at any scale compiled, which CoreGraphics may draw as if they
-  were. Where the path first goes up or down, three sides are enough: the level
-  one it starts on can be anywhere. Xcode draws `M0 2.4V12H12.9945V2.4z` in a
-  view of 13 by 12 so at 1x, and not the same path started along its top. To
-  have such a drawing compile, put the sides exactly on pixels' edges or, where
-  one level side is well off them, start the path along a level side (a `rect`
-  does). In 1,200 random images made to come near this limit, strict mode
-  accepts 1,043 and all are Xcode's; without the rule for three sides it took
-  98 more, of which 17 were a level off and 81 right;
+- where all sides of an upright outline are near pixels' edges without being on them:
+  clips, what is painted through one, strokes, the shapes of gradients and what a
+  group's own canvas holds, and a few fills ("Sides near pixels' edges" below);
 - a rectangle with a side in the part of a pixel a canvas ends in;
 - strokes of a `rect` with a side that is all corners (5 of 15 turned ones
   differed, and 1 of 16 upright ones), and strokes with a line of 1/10,000
@@ -1956,6 +1947,53 @@ The rasteriser was also run over every plain path of the app survey's SVGs at 1x
 2x and 3x, against CoreGraphics' own drawing of each: of 14,232 drawings 347 are
 refused and none of the others is wrong. Two were before the rule for cut
 rectangles, and a dozen before the one for edges on each other.
+
+#### Sides near pixels' edges
+
+`in_whole_pixels` and `whole_pixels` in `crates/actool/src/cgraster.rs`. Found by filling shapes
+of our own through CoreGraphics' public drawing API on a Mac (macOS 27.0.1): rectangles, Ls,
+staircases, several boxes and a box with a point along a side, their sides swept across pixels'
+edges in 1/4096 of a pixel (a *unit* below), and only the bitmaps read. In units, as points are
+rounded to them:
+
+- **An outline is drawn in whole pixels** where each of its sides is upright or level, and each
+  is from 31 units before a pixel's edge to 30 past it. That holds for a page's or an SVG's
+  fills by themselves.
+- **The side that closes it by itself isn't looked at** where it is level, so a box that starts up
+  or down may have one level side anywhere: Xcode draws `M0 2.4V12H12.9945V2.4z` in a view of 13
+  by 12 so at 1x, and not the same path started along its top. It is looked at where the path
+  draws back to its start before it closes, or the canvas' left or right cuts it.
+- **A rectangle** drawn so covers what its sides do, but its right and top ends from 63/8192 of a
+  pixel before an edge are on it. One with more points along its level sides, or whose corners
+  only meet once rounded, is still one; one with a point along an upright side isn't.
+- **Any other** covers each pixel it touches whole: along a row from 16 units in, up and down
+  from one.
+- **A side that crosses the canvas' left or right**, even by a hair, is cut there, and what is
+  left is no rectangle.
+- Whatever is at most 30 units wide or high draws nothing, as before.
+
+A PDF's box of four lines is stored as a rectangle, but drawn from the corner and the way it
+was written, which the second rule needs.
+
+**Refused:** one of several outlines a unit high in all (16 of 171 were drawn otherwise), a side a
+unit high that another upright one goes on from, and a side that leans by a unit in an outline
+otherwise near pixels' edges; and of all but plain fills, whatever this could change.
+
+**Untouched checks.** Shapes through CoreGraphics on the Mac, and image sets of SVGs and PDFs
+(a third PDFs) compiled by Xcode 27.2 at 1x, 2x and 3x, all made to come near pixels' edges,
+drawn before the rules were pushed, opened after it and compared once:
+
+| Set | Compared | Accepted without a warning | of which differ |
+| --- | --- | --- | --- |
+| 1, shapes | 120,000 | 119,208 | 4 |
+| 1, image sets | 900 | 822 (2,466 bitmaps) | 0 |
+| 2, shapes | 60,000 | 59,648 | 1 |
+| 2, image sets | 900 | 838 (2,514 bitmaps) | 0 |
+
+The four in set 1 were boxes with a side across the canvas' by a hair, the fifth rule, which was
+found from them; set 2 was compared after that. Its one is a diamond that crosses a box, a level
+off in one pixel, and was so before. Of the 1,800 image sets this actool took 623 before, with 2
+bitmaps wrong. Rarer cases can remain.
 
 #### Clips, opacity and strokes in PDFs
 

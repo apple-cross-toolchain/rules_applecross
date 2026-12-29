@@ -35,6 +35,8 @@
 //!   edge with the sum of their windings (`Twins` has when not), as an outline
 //!   that turns straight back has them, or two that share a side.
 //! - A lone axis-aligned rectangle takes a path of its own (`rect_fast`).
+//! - A fill of upright and level sides, all of them within 31/4096 px of
+//!   pixels' edges, is drawn in whole pixels (`in_whole_pixels`).
 //! - Cubics are halved at t = 1/2 until the largest second difference of
 //!   their control points, per coordinate, is at most 1/15 of a pixel (`FLAT`).
 //!
