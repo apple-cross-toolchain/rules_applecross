@@ -2339,6 +2339,10 @@ How they are drawn:
   read, by sixteens (48 and more above, or 33 and more below, and fewer where both are cut).
   About 1 in 100 of those has a row or a column drawn by another last bit, for a reason not
   found, so all of them are refused.
+  So is one whose clip ends right on a row of the image's own where that decides whether it
+  is cut: 17 of its rows above came out as 16.999999 here, and Xcode 27.2 has it cut. (One
+  JPEG of ours of 459 bitmaps, clipped at rows 17 and 68 of 85; its first and last row differ
+  at 2x and 3x, and are the same with exactly those rows kept.)
 
 Of 25,788 whole images of all sizes none had a pixel wrong; of 7,060 pages with
 masks, clips, groups and opacity none accepted had.
