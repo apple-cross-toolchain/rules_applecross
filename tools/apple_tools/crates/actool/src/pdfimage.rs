@@ -37,7 +37,7 @@ pub struct Mask {
 
 /// The pixels an output pixel takes along an axis: two next to each other, how
 /// many eighths of the way it is, and whether the second is the nearer.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Tap {
     first: usize,
     second: usize,
@@ -107,6 +107,29 @@ impl Axis {
     }
 }
 
+impl Axis {
+    /// The first and last of the image's rows that are there where only these
+    /// are seen, and whether that is sure: those far above and below go in
+    /// sixteens, but for 1/256 of a row as in `pixels`, by the numbers found
+    /// here (images of 40 to 161 rows, each cut at every row above and below).
+    fn kept(&self) -> ((i64, i64), bool) {
+        let n = self.n as i64;
+        let (from, _) = self.pixels();
+        let off = (self.edge - from) as f32 as f64;
+        let source = |v: i64| ((v as f64 - (from + off)) * self.step).clamp(0.0, n as f64);
+        let (a, b) = if self.step > 0.0 { (source(self.seen.0), source(self.seen.1)) } else { (source(self.seen.1), source(self.seen.0)) };
+        let left = |a: f64, b: f64| {
+            let (above, kept) = ((a + 1.0 / 256.0).floor() as i64, (b - 1.0 / 256.0).ceil() as i64);
+            let below = n - kept;
+            let first = if above >= 48 || above >= 32 && below >= 17.max(16 + n % 16) { above / 16 * 16 } else { 0 };
+            let last = if below >= 33 || below >= 17 && above >= 17 { ((kept + 15) / 16 * 16).min(n) - 1 } else { n - 1 };
+            if first > last { (0, n - 1) } else { (first, last) }
+        };
+        let rows = left(a, b);
+        (rows, [-1e-4, 1e-4].iter().all(|p| [-1e-4, 1e-4].iter().all(|q| left(a + p, b + q) == rows)))
+    }
+}
+
 /// How far the walk over a JPEG that's cut may start from where it does here, in
 /// its own units, and by how much an output pixel may leave the rows there are.
 const CUT_BITS: i64 = 1 << 12;
@@ -127,15 +150,11 @@ const TIE: i64 = 1 << 19;
 /// of just one or two pixels counts as that if `exact`.
 ///
 /// Only the `seen` output pixels are painted, and the walk starts at the first
-/// of them. Of its `rows` those far above and below aren't there: they go in
-/// sixteens, by the numbers found here (images of 40 to 161 rows, each cut at
-/// every row above and below), and what is left ends as an image does. Such an
-/// image has its last bits worked out anew, in a way not found (1 in 100 had a
-/// row or a column wrong): the last of what is given is whether it isn't one,
-/// and wouldn't be with its ends a rounding away. A JPEG is cut from fewer rows
-/// on, each end by itself and to the row: it is known but where the number of
+/// of them. Of a JPEG's `rows` those far above and below aren't there, each end
+/// by itself and to the row, and what is left ends as an image does: the last of
+/// what is given is whether it is known, which it isn't where the number of
 /// rows or a last bit decides a pixel, and not at all where `hidden` has that
-/// it wasn't measured.
+/// it wasn't measured. (Of another image: `Image::cut`.)
 fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, exact: bool, rows: bool, hidden: Option<f64>) -> Option<(i64, Vec<Tap>, bool)> {
     const ONE: i64 = 1 << 32;
     let (from, to) = Axis { n, edge, size, step, seen }.pixels();
@@ -149,41 +168,18 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ex
     // Exactly one or two pixels a step.
     let coarse = exact && (step.abs() == 1.0 || step.abs() == 2.0);
     let all = (0, n as i64 - 1);
-    // The rows left where the seen ones are from `a` to `b` of the image's.
-    let left = |a: f64, b: f64| {
-        let (mut first, mut last) = all;
-        let (above, kept) = (a.floor() as i64, b.ceil() as i64);
-        let below = n as i64 - kept;
-        if above >= 48 || above >= 32 && below >= 17.max(16 + n as i64 % 16) {
-            first = above / 16 * 16;
-        }
-        if below >= 33 || below >= 17 && above >= 17 {
-            last = last.min((kept + 15) / 16 * 16 - 1);
-        }
-        if first > last {
-            all
-        } else {
-            (first, last)
-        }
-    };
     let (mut first, mut last, mut settled) = (all.0, all.1, true);
-    if rows {
+    if let Some(most) = hidden.filter(|_| rows) {
         let source = |v: i64| ((v as f64 - (from + off)) * step).clamp(0.0, n as f64);
         let (a, b) = if step > 0.0 { (source(seen.0), source(seen.1)) } else { (source(seen.1), source(seen.0)) };
-        if let Some(most) = hidden {
-            // Of a JPEG just the seen rows are there, but for 1/256 of one as in
-            // `pixels`, once there are 17 hidden at that end.
-            let ends = [a, n as f64 - b].map(|v| v + 1.0 / 256.0);
-            settled = ends.iter().all(|v| *v < most || most == HIDDEN && *v >= most + 1.0 && (v - v.round()).abs() > 1e-4);
-            let [above, below] = ends.map(|v| if v >= most + 1.0 { v.floor() as i64 } else { 0 });
-            (first, last) = (above, all.1 - below);
-            if first > last {
-                (first, last, settled) = (all.0, all.1, false);
-            }
-        } else {
-            (first, last) = left(a, b);
-            // One cut right on a row of its own may be cut there or not.
-            settled = [-1e-4, 1e-4].iter().all(|p| [-1e-4, 1e-4].iter().all(|q| left(a + p, b + q) == (first, last)));
+        // Of a JPEG just the seen rows are there, but for 1/256 of one as in
+        // `pixels`, once there are 17 hidden at that end.
+        let ends = [a, n as f64 - b].map(|v| v + 1.0 / 256.0);
+        settled = ends.iter().all(|v| *v < most || most == HIDDEN && *v >= most + 1.0 && (v - v.round()).abs() > 1e-4);
+        let [above, below] = ends.map(|v| if v >= most + 1.0 { v.floor() as i64 } else { 0 });
+        (first, last) = (above, all.1 - below);
+        if first > last {
+            (first, last, settled) = (all.0, all.1, false);
         }
     }
     let step = (step * ONE as f64) as i64;
@@ -223,8 +219,65 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ex
     // A JPEG that's cut is known where its last bits change no pixel.
     let cut = (first, last) != all;
     let same = |by: i64, tie: i64| walk(start + by * CUT_BITS, step + by, tie).iter().map(Tap::takes).eq(taps.iter().map(Tap::takes));
-    let known = !cut || hidden.is_some() && [-1, 0, 1].iter().all(|by| [-TIE, 0, TIE].iter().all(|tie| same(*by, *tie)));
+    let known = !cut || [-1, 0, 1].iter().all(|by| [-TIE, 0, TIE].iter().all(|tie| same(*by, *tie)));
     Some((begin as i64, taps, settled && known))
+}
+
+/// Whether each axis takes the nearest pixel (`taps`): one of four pixels a step
+/// and more, by itself, but in a whole image both have to be that or have
+/// nothing to go between, as with a step of one pixel if `exact`.
+fn nearest(axes: [Axis; 2], exact: [bool; 2], whole: bool) -> [bool; 2] {
+    let far = axes.map(|a| a.step.abs() >= 4.0);
+    let still = [0, 1].map(|i| axes[i].step.abs() == 1.0 && exact[i] || axes[i].n == 1);
+    if whole { [(far[0] || far[1]) && (far[0] || still[0]) && (far[1] || still[1]); 2] } else { far }
+}
+
+type Taps = (i64, Vec<Tap>);
+
+/// The taps across and down (`taps`) of an image cut to its rows from `first`
+/// to `last`, `wide` output pixels wide: a smaller image, whose place is worked
+/// out anew from its own top and foot. What rounding leaves of the left side
+/// is what one fused step leaves of it, 1e-15 of a pixel or so, which is enough
+/// to make the first column one the image isn't all of. In a whole image a step
+/// of one or two pixels is only taken for just that if it starts on a pixel's
+/// edge, or across where the pixels are that large. Found from the pixels of
+/// 4,152 bitmaps of ours that were cut, of which 6 differ; `known` is whether
+/// all would be the same with those roundings a little larger or smaller, which
+/// they weren't in 5 of the 6 and 126 more, nor counts the kind of the sixth.
+fn cut((across, wide): (Axis, f64), down: Axis, (first, last): (i64, i64), whole: bool) -> Option<(Taps, Taps, bool)> {
+    let single = |v: f64| v as f32 as f64;
+    let n = (last + 1 - first) as usize;
+    let size = wide / across.n as f64;
+    let [top, foot] = [first, last + 1].map(|r| down.edge + r as f64 * down.size);
+    let high = (foot - top) / n as f64;
+    let over = 1.0 / (single(size) * single(high));
+    let far = across.edge + wide;
+    let edge = (-(across.n as f64)).mul_add(size, far);
+    let even = |size: f64| size.abs() == 1.0 || size.abs() == 0.5;
+    let exact = if whole { [even(size), top == top.round()] } else { [true; 2] };
+    let ulp = |v: f64| (v.abs() * f64::EPSILON).max(f64::MIN_POSITIVE);
+    let (dx, dy) = (ulp(far.abs().max(wide.abs())), 4.0 * ulp(top.abs().max(foot.abs()).max(down.seen.1 as f64)));
+    // (Neither moves where nothing was rounded.)
+    let (dx, dy) = (if size.mul_add(across.n as f64, -wide) == 0.0 { 0.0 } else { dx }, if top == top.round() && down.size.mul_add(down.n as f64, down.edge - (down.edge + down.n as f64 * down.size)) == 0.0 && down.size.mul_add(n as f64, top - foot) == 0.0 { 0.0 } else { dy });
+    // (Upside down a tie between two eighths went the other way in one of ours,
+    // so there one within what single precision leaves of a place isn't known.)
+    let dy = if down.size < 0.0 && single(high) != high { dy.max(1.0 / 65536.0) } else { dy };
+    let drawn = |x: f64, y: f64, exact: [bool; 2]| {
+        let across = Axis { edge: edge + x, size, step: single(high) * over, ..across };
+        let down = Axis { n, edge: top + y, size: high, step: single(size) * over, seen: down.seen };
+        let nearest = nearest([across, down], exact, whole);
+        let (left, across, _) = taps(across, whole, nearest[0], exact[0], false, None)?;
+        let (top, down, _) = taps(down, whole, nearest[1], exact[1], false, None)?;
+        let moved = |i: usize| i + first as usize;
+        Some(((left, across), (top, down.into_iter().map(|t| Tap { first: moved(t.first), second: moved(t.second), ..t }).collect::<Vec<_>>())))
+    };
+    let is = drawn(0.0, 0.0, exact)?;
+    let takes = |t: &Taps| (t.0, t.1.iter().map(Tap::takes).collect::<Vec<_>>());
+    let same = |x: f64, y: f64, exact: [bool; 2]| drawn(x, y, exact).is_some_and(|d| takes(&d.0) == takes(&is.0) && takes(&d.1) == takes(&is.1));
+    // (Mirrored ones weren't measured, and one of a step of one that starts
+    // inside a pixel is like an uncut one: `Image::drawn`.)
+    let known = wide > 0.0 && same(0.0, 0.0, [exact[0], true]) && [-1.0, 1.0].iter().all(|x| [-1.0, 1.0].iter().all(|y| same(x * dx, y * dy, exact)));
+    Some((is.0, is.1, known))
 }
 
 impl Image {
@@ -281,35 +334,39 @@ impl Image {
         let (x, y) = (wide as f32 as f64, high as f32 as f64);
         let over = 1.0 / (x * y);
         let across = Axis { n: self.width, edge: e * scale, size: wide, step: y * over, seen: (at.0 as i64 + columns.0 as i64, at.0 as i64 + columns.1 as i64) };
-        let seen = (tall as i64 - (at.1 + rows.1) as i64, tall as i64 - (at.1 + rows.0) as i64);
-        // Its top, rounded once or, as two operations are, twice.
+        // What rounding leaves of its top decides a row where a step is a tie, and
+        // is what one fused step leaves of it (348 of 348 uncut bitmaps, one of
+        // them wrong otherwise). A JPEG's wasn't measured: either has to do.
         let tops = [(self.height as f64).mul_add(high, f * scale), f * scale + self.height as f64 * high];
-        let drawn = |edge: f64, fine: bool| {
-            let down = Axis { n: self.height, edge: tall as f64 - edge, size: high, step: x * over, seen };
-            let whole = hard && across.whole() && down.whole();
-            // Whether a step of one or two pixels counts as just that. A whole
-            // image that starts beside the bitmap may do so inside a pixel.
-            let exact = [across, down].map(|a| !(fine && whole) || (a.edge - a.edge.round()).abs() < 1.0 / 512.0);
-            // Four pixels a step and more: an axis by itself, but in a whole image
-            // both have to, or have nothing to go between.
-            let far = [across, down].map(|a| a.step.abs() >= 4.0);
-            let still = [0, 1].map(|i| [across, down][i].step.abs() == 1.0 && exact[i] || [across, down][i].n == 1);
-            let nearest = if whole { [(far[0] || far[1]) && (far[0] || still[0]) && (far[1] || still[1]); 2] } else { far };
-            let (left, across, _) = taps(across, whole, nearest[0], exact[0], false, None)?;
-            let (top, down, known) = taps(down, whole, nearest[1], exact[1], true, self.hidden)?;
-            Some(((left, across), (top, down), known))
+        let seen = (tall as i64 - (at.1 + rows.1) as i64, tall as i64 - (at.1 + rows.0) as i64);
+        let down = Axis { n: self.height, edge: tall as f64 - tops[0], size: high, step: x * over, seen };
+        let whole = hard && across.whole() && down.whole();
+        let all = (0, self.height as i64 - 1);
+        let (kept, settled) = if self.hidden.is_none() { down.kept() } else { (all, true) };
+        let ((left, across), (top, down), known) = if kept != all {
+            let (across, down, known) = cut((across, a * scale), down, kept, whole)?;
+            (across, down, known && settled)
+        } else {
+            let drawn = |edge: f64, exact: [bool; 2]| {
+                let down = Axis { edge, ..down };
+                let nearest = nearest([across, down], exact, whole);
+                Some((taps(across, whole, nearest[0], exact[0], false, None)?, taps(down, whole, nearest[1], exact[1], true, self.hidden)?))
+            };
+            // A whole image that starts or ends beside the bitmap may do so
+            // within a pixel. A step of one or two then counts as just that in
+            // some of ours and not in others (nearest in 8 that started 0.1 to
+            // 0.17 of a pixel off with more than two rows hidden, and between two
+            // rows in 3 with none hidden and those from 0.17 on), so there the
+            // image is known only if it comes to the same.
+            let near = |v: f64| !whole || (v - v.round()).abs() < 1.0 / 512.0;
+            let exact = [near(across.edge), near(down.edge) && near(down.edge + down.n as f64 * high)];
+            let ((left, across), (top, down, known)) = drawn(down.edge, exact).map(|((l, a, _), d)| ((l, a), d))?;
+            let takes = |t: &[Tap]| t.iter().map(Tap::takes).collect::<Vec<_>>();
+            let same = |edge: f64, other: [bool; 2]| drawn(edge, other).is_some_and(|((_, a, _), (t, d, _))| t == top && takes(&a) == takes(&across) && takes(&d) == takes(&down));
+            let feet = if self.hidden.is_none() { &tops[..1] } else { &tops[..] };
+            let known = known && settled && feet.iter().all(|t| same(tall as f64 - t, exact) && same(tall as f64 - t, [true; 2]));
+            ((left, across), (top, down), known)
         };
-        let ((left, across), (top, down), known) = drawn(tops[0], true)?;
-        // 3 of 348 bitmaps of ours that an image reaches past at the top or foot
-        // were other than with its top rounded twice and any step as it is: two
-        // where it started 0.0866 and 0.1 of a pixel above, one pixel a step, and
-        // one for the rounding. How those are drawn was only seen there, so it
-        // isn't known.
-        let takes = |t: &[Tap]| t.iter().map(Tap::takes).collect::<Vec<_>>();
-        let known = known
-            && [(tops[0], false), (tops[1], true), (tops[1], false)]
-                .into_iter()
-                .all(|(edge, fine)| drawn(edge, fine).is_some_and(|((_, a), (t, d), _)| t == top && takes(&a) == takes(&across) && takes(&d) == takes(&down)));
         let (left, top) = (left - at.0 as i64, top - (tall as i64 - at.1 as i64 - height as i64));
         let mut out = vec![[0; 4]; width * height];
         for (y, v) in down.iter().enumerate() {
@@ -341,11 +398,14 @@ mod tests {
     }
 
     #[test]
-    fn an_image_cut_right_on_a_row_is_not_known() {
-        // 34 bitmap rows are 16.06 of its own and 36 are 17, from where on it
-        // is cut, where single precision says 16.99999.
-        assert!(known(None, (0, 0)) && known(None, (30, 30)) && known(None, (34, 34)));
-        assert!(!known(None, (36, 36)) && !known(None, (38, 38)));
+    fn an_image_is_cut_by_sixteens() {
+        // 34 bitmap rows are 16.06 of its own and 36 are 17, which counts though
+        // single precision says 16.99999.
+        assert!((28..46).all(|n| known(None, (n, n))));
+        let kept = |above: f64| Axis { n: 85, edge: 0.0, size: 1.0, step: above / 36.0, seen: (36, 180) }.kept();
+        assert_eq!([31.9, 32.0, 48.0].map(|above| kept(above).0 .0), [0, 0, 48]);
+        // Right at 1/256 of a row short it isn't known.
+        assert_eq!([48.0, 48.0 - 1.0 / 256.0, 47.99].map(|above| kept(above)), [((48, 84), true), ((48, 84), false), ((0, 84), true)]);
     }
 
     /// Whether an image of so many rows, `high` points up from `foot`, is known
@@ -357,11 +417,20 @@ mod tests {
 
     #[test]
     fn a_whole_image_that_starts_inside_a_pixel_is_not_known() {
-        // One pixel a step, from 4.1 or just 4 above the bitmap.
+        // One pixel a step, from 4.1 or just 4 above the bitmap, and from 80.1
+        // or 80, where it's cut.
         assert!(on_twenty(30, 30.0, -6.0) && !on_twenty(30, 30.0, -5.9));
+        assert!(on_twenty(140, 140.0, -40.0) && !on_twenty(140, 140.0, -39.9));
         // One and a half, where two thirds 54 times is 36 rounded twice and a
         // little less rounded once.
-        assert!(!on_twenty(54, 36.0, -16.0) && on_twenty(48, 32.0, -12.0));
+        assert!(on_twenty(54, 36.0, -16.0) && on_twenty(48, 32.0, -12.0));
+    }
+
+    #[test]
+    fn a_cut_image_upside_down_with_a_tie_is_not_known() {
+        // 411 rows on 376: 23.5 of them are 25.6875 of its own.
+        assert!(on_twenty(411, 376.0, -100.0) && !on_twenty(411, -376.0, 353.0 - 4.0));
+        assert!(on_twenty(376, -376.0, 349.0));
     }
 
     #[test]
