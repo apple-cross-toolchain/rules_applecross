@@ -811,6 +811,14 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         if let Some([l, b, r, t]) = through.map(|c| extent(&c, page).0) {
             painted = [painted[0].max(l), painted[1].max(b), painted[2].min(r), painted[3].min(t)];
         }
+        // (An edge without an area beside it may count or not.)
+        let reached = |rows: &[Vec<u8>], ((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), l: f64, t: f64| {
+            let (first, top) = ((l + 1e-4).floor() as usize, ((t - 1e-4).ceil() as usize).saturating_sub(1));
+            x0 >= x1 || y0 >= y1 || rows[y0..y1].iter().any(|row| row[first.clamp(x0, x1 - 1)] != 0) && rows[top.clamp(y0, y1 - 1)][x0..x1].iter().any(|a| *a != 0)
+        };
+        if f.whole.as_ref().is_some_and(|w| !w.rect) && steps.is_empty() && gradient.is_some() {
+            sure &= reached(&rows, everything, painted[0], painted[3]);
+        }
         // (Through several, of what each leaves on the pixels those before it do.)
         if gradient.is_some() && !steps.is_empty() {
             painted = [0.0, 0.0, width as f64, height as f64];
@@ -826,6 +834,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 let without: Vec<Vec<Point>> = outline.iter().map(|p| p.iter().map(|p| Point { x: off(p.x, left.0), y: off(p.y, left.1) }).collect()).collect();
                 let ([other, _, _, over], _) = extent(&without, left);
                 sure &= !doubts.contains(&true) && (other + 1e-2).floor() == (l + 1e-2).floor() && (over - 1e-2).ceil() == (t - 1e-2).ceil();
+                sure &= reached(&coverage(&outline, width, height, step.rule).0, left, l, t);
             }
         }
         // (And of what a gradient that ends paints of the pixels that touches.)

@@ -229,6 +229,8 @@ struct State {
     /// last bit decides whether CoreGraphics takes the two for one
     /// (`clipped_twice`).
     clip_doubt: bool,
+    /// How often a rectangle was clipped to that it isn't within, nor around it.
+    crossed: usize,
     /// The overprint mode, `OPM`.
     overprint_mode: i64,
     /// The rendering intent.
@@ -250,6 +252,8 @@ struct State {
     made: Vec<Clip>,
     /// The clips something was painted through on the way here, in order.
     seen: Vec<Seen>,
+    /// How many clips were made on the way here.
+    cuts: usize,
 }
 
 /// What a page, a group or a mask paints, in order.
@@ -333,6 +337,7 @@ impl State {
             clip: Vec::new(),
             clip_rect: None,
             clip_doubt: false,
+            crossed: 0,
             overprint_mode: 0,
             intent: INTENTS[0],
             adjust: false,
@@ -340,6 +345,7 @@ impl State {
             alphas: (1.0, 1.0),
             clip_number: 0,
             seen: Vec::new(),
+            cuts: 0,
             mask: None,
             within: None,
             turned: false,
@@ -1510,7 +1516,9 @@ impl Drawer<'_> {
         if shown {
             self.around = self.through[..self.through.len() - 1].iter().map(|(r, _)| sides(*r)).collect();
         }
-        doubt || shown && state.mask.is_some()
+        // (Of one that several rectangles across each other leave, 1 of 60 pages
+        // counted one more.)
+        doubt || shown && (state.mask.is_some() || state.crossed > 1)
     }
 
     /// A colour's premultiplied sRGB bytes, where they're known: in single
@@ -2599,7 +2607,11 @@ impl Reader<'_> {
                 }
                 "Q" => {
                     want(0)?;
-                    state = stack.pop().ok_or("a PDF's content restores more than it saves")?;
+                    let inner = std::mem::replace(&mut state, stack.pop().ok_or("a PDF's content restores more than it saves")?);
+                    // (What was painted since through the same clip counts here too.)
+                    if inner.cuts == state.cuts {
+                        state.seen = inner.seen;
+                    }
                 }
                 "cm" => {
                     want(6)?;
@@ -2893,6 +2905,7 @@ impl Reader<'_> {
                     if let Some(even_odd) = pending_clip.take() {
                         let number = self.number();
                         add_clip(&mut state, &path, even_odd, number)?;
+                        state.cuts += 1;
                     }
                     path.clear();
                 }
@@ -3555,6 +3568,9 @@ fn add_clipped(state: &mut State, path: Vec<Segment>, even_odd: bool, number: us
             let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
             r != [*x, *y, *w, *h] && near(r[0], x0) && near(r[1], y0) && near(r[0] + r[2], x1) && near(r[1] + r[3], y1) && (near(x + w, x1) || near(y + h, y1) || near(*x, x0) || near(*y, y0))
         });
+        let left = [x0, y0, x1, y1];
+        let around = |[a, b, c, d]: [f64; 4]| (0..4).all(|i| ([a, b, a + c, b + d][i] - left[i]).abs() < 1e-6);
+        state.crossed += (state.clip_rect.is_some_and(|r| !around(r)) && !around([*x, *y, *w, *h])) as usize;
         // One around the last changes nothing, though it does where it's only
         // around what the last and those before leave.
         let last = state.made.iter().rev().find_map(|c| if let [Segment::Rect(a, b, c, d)] = c.path[..] { Some([a, b, a + c, b + d]) } else { None });
