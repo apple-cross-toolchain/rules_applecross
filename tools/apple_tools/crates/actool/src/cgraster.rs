@@ -1008,6 +1008,9 @@ struct Cuts {
     swaps: Vec<Swap>,
     /// Ys near which CoreGraphics may cut otherwise than here.
     doubtful: Vec<i64>,
+    /// Those of an upright edge and one at 45 degrees that cross right on a
+    /// unit.
+    on_units: Vec<i64>,
 }
 
 /// The x a line through `from` at the slope `m` has at `y`, in 1/4096 units.
@@ -1035,7 +1038,7 @@ fn crossings(polys: &[Vec<Fixed>]) -> Cuts {
     }
     let slope = |(a, b): (Fixed, Fixed)| (b.0 - a.0) * UNIT / (b.1 - a.1);
     let bent = |(a, b): (Fixed, Fixed)| stepped(a, b) != (a, b);
-    let (mut ys, mut swaps, mut doubtful) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut ys, mut swaps, mut doubtful, mut on_units) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for i in 0..edges.len() {
         for j in i + 1..edges.len() {
             let (p, q) = if block(i) != block(j) { (edges[j], edges[i]) } else { (edges[i], edges[j]) };
@@ -1067,6 +1070,9 @@ fn crossings(polys: &[Vec<Fixed>]) -> Cuts {
             let y = ((q0.0 - p0.0) as f64 * UNIT as f64 + p0.1 as f64 * m1 as f64 - q0.1 as f64 * m2 as f64) / (m1 - m2) as f64;
             if y > start as f64 && y < end as f64 {
                 let at = y.floor() as i64 + 1;
+                if y.fract() == 0.0 && m1 * m2 == 0 && (m1 + m2).abs() == UNIT {
+                    on_units.push(at);
+                }
                 ys.push(at);
                 swaps.push(Swap { edges: (i, j), from: y, at });
             }
@@ -1104,7 +1110,7 @@ fn crossings(polys: &[Vec<Fixed>]) -> Cuts {
     }
     doubtful.sort_unstable();
     doubtful.dedup();
-    Cuts { ys, swaps, doubtful }
+    Cuts { ys, swaps, doubtful, on_units }
 }
 
 /// The 8-bit coverage of `polys` filled by `rule` on a `w` x `h` canvas,
@@ -1125,6 +1131,7 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
     if crossed && (rect_spans(polys, w, h).is_some() || rounded_rect(polys, w, h).is_some()) {
         return (swept(polys, w, h, rule), known);
     }
+    let known = known && (rect_spans(polys, w, h).is_some() || !crossing_in_doubt(polys, w, h, rule));
     let rows = match rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none()) {
         Some([x, y]) => box_of(&covered(x, w), &covered(y, h)),
         None => by_edges(polys, w, h, rule),
@@ -1145,7 +1152,7 @@ pub fn coverage_of_other(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -
     let known = !doubt && !nearly_aligned_to(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
     let rows = by_edges(polys, w, h, rule);
-    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows);
+    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows) && (rect_spans(polys, w, h).is_some() || !crossing_in_doubt(polys, w, h, rule));
     (rows, known)
 }
 
@@ -1208,6 +1215,30 @@ fn unit_in_doubt(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
 /// Whether the outlines are drawn some other way than edge by edge.
 fn without_edges(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
     sliver(polys) || in_whole_pixels(polys, w, h) || rect_spans(polys, w, h).or_else(|| rounded_rect(polys, w, h)).is_some()
+}
+
+/// Whether a pixel hangs on where an upright edge and one at 45 degrees are cut
+/// that cross right on a unit. CoreGraphics nearly always does it above the
+/// crossing, and sometimes at it: of 300,000 shapes near pixels' edges it shows
+/// in 135, all of such edges, of which 4 were cut at it. What sets those apart
+/// isn't known.
+fn crossing_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> bool {
+    let polys: Vec<Vec<Fixed>> = polys.iter().map(|p| clip(p, w as f64, h as f64)).filter(|p| !p.is_empty()).collect();
+    let cuts = crossings(&polys);
+    let mut tried = cuts.on_units.clone();
+    tried.sort_unstable();
+    tried.dedup();
+    tried.into_iter().any(|at| {
+        let near = |row: usize| (floor_div(at - 2, UNIT)..=floor_div(at, UNIT)).contains(&(row as i64));
+        let rows = |ys: &[i64], swaps: &[Swap]| sweep(&polys, w, h, rule, ys, swaps, Twins::Known, near).0;
+        let lower = |y: i64| if y == at { at - 1 } else { y };
+        // (Alone, and where another cut is there as well, beside it.)
+        let ys: Vec<i64> = cuts.ys.iter().map(|&y| lower(y)).collect();
+        let both: Vec<i64> = cuts.ys.iter().copied().chain([at - 1]).collect();
+        let swaps: Vec<Swap> = cuts.swaps.iter().map(|s| Swap { at: lower(s.at), ..*s }).collect();
+        let known = rows(&cuts.ys, &cuts.swaps);
+        [rows(&ys, &swaps), rows(&both, &swaps)].iter().any(|other| (0..h).filter(|&row| near(row)).any(|row| other[row] != known[row]))
+    })
 }
 
 /// Whether a pixel hangs on a cut in doubt: a byte changes with it made or not

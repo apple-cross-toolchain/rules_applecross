@@ -1977,7 +1977,18 @@ was written, which the second rule needs.
 
 **Refused:** one of several outlines a unit high in all (16 of 171 were drawn otherwise), a side a
 unit high that another upright one goes on from, and a side that leans by a unit in an outline
-otherwise near pixels' edges; and of all but plain fills, whatever this could change.
+otherwise near pixels' edges; and of all but plain fills, whatever this could change. Also a pixel
+that hangs on where an upright edge and one at 45 degrees are cut that cross right on a unit
+("Open" below).
+
+**Open:** where two edges cross right on a unit, CoreGraphics nearly always changes their order just
+above it, and sometimes at it. Of the 300,000 shapes drawn for this section a pixel shows which in
+135, all with an upright edge and one at 45 degrees: 131 were cut above the crossing and 4 at it.
+What sets the 4 apart isn't known: neither the edges' order in the path nor their lengths do. One is
+in set 2 below, a diamond over a box, in units (13834.55, 5860.99), (18647.64, 10674.08),
+(23460.73, 5860.99), (18647.64, 1047.90) and x 11075.65 to 16391.98, y 2318.39 to 7138.15, a level
+of 255 off in one pixel. An app's file can hold such a shape, corners on quarters of a pixel being
+enough, so it's refused; 4 of the survey's image sets that were Xcode's are refused with it.
 
 **Untouched checks.** Shapes through CoreGraphics on the Mac, and image sets of SVGs and PDFs
 (a third PDFs) compiled by Xcode 27.2 at 1x, 2x and 3x, all made to come near pixels' edges,
@@ -1991,8 +2002,8 @@ drawn before the rules were pushed, opened after it and compared once:
 | 2, image sets | 900 | 838 (2,514 bitmaps) | 0 |
 
 The four in set 1 were boxes with a side across the canvas' by a hair, the fifth rule, which was
-found from them; set 2 was compared after that. Its one is a diamond that crosses a box, a level
-off in one pixel, and was so before. Of the 1,800 image sets this actool took 623 before, with 2
+found from them; set 2 was compared after that. Its one is the diamond above, was so before, and is
+refused since. Of the 1,800 image sets this actool took 623 before, with 2
 bitmaps wrong. Rarer cases can remain.
 
 #### Clips, opacity and strokes in PDFs
