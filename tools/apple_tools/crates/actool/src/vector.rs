@@ -560,7 +560,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
     let mut missed = false;
     let mut shaded_through: Vec<String> = Vec::new();
     // The path last clipped to, and the pixels it was covered in.
-    let mut covered_in: Option<(String, [f64; 4])> = None;
+    let mut covered_in: Option<(u32, [f64; 4])> = None;
     // Premultiplied `c`, scaled by `a`, over `d`.
     let over = |c: [u8; 4], a: u8, d: &mut [u8]| {
         let c = c.map(|c| (c as u32 * a as u32 + if in_mask { 254 } else { 127 }) / 255);
@@ -808,7 +808,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                         None => {
                             // The path is covered within the pixels the box touches.
                             let inner = [sides[0].floor(), sides[1].floor(), sides[2].ceil().min(width as f64), sides[3].ceil().min(height as f64)];
-                            let key = format!("{:?}", c.path);
+                            let key = c.of;
                             let inner = match &covered_in {
                                 Some((k, before)) if *k == key && within(inner, *before) => {
                                     known &= !missed;
@@ -842,7 +842,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             if gradient.is_none() {
                 // (By something beside it, in a way not found.)
                 missed = !seen();
-                covered_in = Some((format!("{:?}", c.path), [0.0, 0.0, width as f64, height as f64]));
+                covered_in = Some((c.of, [0.0, 0.0, width as f64, height as f64]));
             } else {
                 covered_in = None;
             }

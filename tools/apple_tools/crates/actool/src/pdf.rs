@@ -652,6 +652,8 @@ pub struct Through {
     pub svg: bool,
     /// Whether that is one `rect`.
     pub element: bool,
+    /// Which element's it is.
+    pub of: u32,
 }
 
 /// How a path is stroked.
@@ -1291,8 +1293,8 @@ impl Drawer<'_> {
         // One clip at most.
         Some(match (state.clip.as_slice(), self.rectangle(state).filter(|r| !whole(*r))) {
             ([], None) => None,
-            ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, doubt: false, svg: false, element: false }),
-            ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false, doubt: false, svg: false, element: false }),
+            ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, doubt: false, svg: false, element: false, of: 0 }),
+            ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false, doubt: false, svg: false, element: false, of: 0 }),
             _ => return None,
         })
     }

@@ -623,7 +623,7 @@ fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Ma
     if doubt && path.len() > 5 {
         return None;
     }
-    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, svg: true, element, path }))
+    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, svg: true, element, of: n.id().get(), path }))
 }
 
 /// Whether a path is a lone upright rectangle (within so many pixels), which is

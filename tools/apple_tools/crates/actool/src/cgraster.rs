@@ -777,6 +777,10 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
             let of = |i: usize, own: i64, side: &dyn Fn(&[f64; 4]) -> i64| around.iter().fold(own, |a, b| if i < n { a * side(b) / 255 } else { a });
             axis.iter().enumerate().map(|(i, (a, b))| (of(i, *a, &|r| starts(r[k], from + i)), of(i, *b, &|r| clipped(r[k + 2], from + i)))).collect()
         };
+        // (Where the shape and the clip both end in one pixel, what they share
+        // isn't known.)
+        let both = |f: Vec<(i64, i64)>, c: &[(i64, i64)]| f.iter().zip(c).any(|(f, c)| *f != (255, 255) && *c != (255, 255) && (f.0 == 255) != (c.0 == 255));
+        sure &= around.is_empty() || !both(sides(x, x1 - x0), &cx[x0..x1]) && !both(sides(y, y1 - y0), &cy[y0..y1]);
         let (cx, cy) = if first {
             (through(x, &with(&cx[x0..x1], x0, 0, w)), through(y, &with(&cy[y0..y1], y0, 1, h)))
         } else {
