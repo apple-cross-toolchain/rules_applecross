@@ -106,7 +106,8 @@ impl Axis {
 /// sixteens, by the numbers found here (images of 40 to 161 rows, each cut at
 /// every row above and below), and what is left ends as an image does. Such an
 /// image has its last bits worked out anew, in a way not found (1 in 100 had a
-/// row or a column wrong): the last of what is given is whether it isn't one.
+/// row or a column wrong): the last of what is given is whether it isn't one,
+/// and wouldn't be with its ends a rounding away.
 fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, rows: bool) -> Option<(i64, Vec<Tap>, bool)> {
     const ONE: i64 = 1 << 32;
     let (from, to) = Axis { n, edge, size, step, seen }.pixels();
@@ -119,10 +120,10 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ro
     let end = off + n as f64 * (size as f32 as f64);
     // Exactly one or two pixels a step.
     let coarse = step.abs() == 1.0 || step.abs() == 2.0;
-    let (mut first, mut last) = (0, n as i64 - 1);
-    if rows {
-        let source = |v: i64| ((v as f64 - (from + off)) * step).clamp(0.0, n as f64);
-        let (a, b) = if step > 0.0 { (source(seen.0), source(seen.1)) } else { (source(seen.1), source(seen.0)) };
+    let all = (0, n as i64 - 1);
+    // The rows left where the seen ones are from `a` to `b` of the image's.
+    let left = |a: f64, b: f64| {
+        let (mut first, mut last) = all;
         let (above, kept) = (a.floor() as i64, b.ceil() as i64);
         let below = n as i64 - kept;
         if above >= 48 || above >= 32 && below >= 17.max(16 + n as i64 % 16) {
@@ -132,8 +133,19 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ro
             last = last.min((kept + 15) / 16 * 16 - 1);
         }
         if first > last {
-            (first, last) = (0, n as i64 - 1);
+            all
+        } else {
+            (first, last)
         }
+    };
+    let (mut first, mut last, mut settled) = (all.0, all.1, true);
+    if rows {
+        let source = |v: i64| ((v as f64 - (from + off)) * step).clamp(0.0, n as f64);
+        let (a, b) = if step > 0.0 { (source(seen.0), source(seen.1)) } else { (source(seen.1), source(seen.0)) };
+        (first, last) = left(a, b);
+        // One cut right on a row of its own, where single precision may put it
+        // on either side.
+        settled = [-1e-4, 1e-4].iter().all(|p| [-1e-4, 1e-4].iter().all(|q| left(a + p, b + q) == (first, last)));
     }
     let step = (step * ONE as f64) as i64;
     let pixel = |i: i64| i.clamp(first, last) as usize;
@@ -165,7 +177,7 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ro
             Tap { first: pixel(i), second: pixel(i + 1), eighths, nearer: 2 * f >= ONE }
         })
         .collect();
-    Some((begin as i64, taps, (first, last) == (0, n as i64 - 1)))
+    Some((begin as i64, taps, settled && (first, last) == all))
 }
 
 impl Image {
@@ -247,5 +259,25 @@ impl Image {
             }
         }
         Some((out, known))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 85 rows on 90 points at 2x, seen through a clip of so many of the
+    /// bitmap's rows from the top and the bottom.
+    fn known(cut: usize) -> bool {
+        let image = Image { width: 2, height: 85, space: 1, components: 3, data: vec![9; 2 * 85 * 3], interpolate: false, mask: None, photo: None, file: None };
+        image.drawn(&[30.0, 0.0, 0.0, 90.0, 0.0, 0.0], 2.0, (60, 180), (0, 0), 180, ((0, 60), (cut, 180 - cut)), false).unwrap().1
+    }
+
+    #[test]
+    fn an_image_cut_right_on_a_row_is_not_known() {
+        // 34 bitmap rows are 16.06 of its own and 36 are 17, from where on it
+        // is cut: Xcode has it cut there, where single precision says 16.99999.
+        assert!(known(0) && known(30) && known(34));
+        assert!(!known(36) && !known(38));
     }
 }
