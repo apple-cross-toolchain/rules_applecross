@@ -849,13 +849,38 @@ fn through(fill: (i64, i64), clip: &[(i64, i64)]) -> Vec<i64> {
         .collect()
 }
 
+/// The rectangle the canvas leaves of a single outline, if it's one once what
+/// runs along itself is dropped, as a part beside the canvas does along its side
+/// (within a unit of it counts), and it isn't taken for one as it is.
+fn box_left(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<Point>>> {
+    let [p] = polys else { return None };
+    if rect_spans(polys, w, h).is_some() {
+        return None;
+    }
+    let on = |v: f64, end: f64| if v * UNIT as f64 <= 1.0 { 0.0 } else if (end - v) * UNIT as f64 <= 1.0 { end } else { v };
+    let mut p: Vec<Point> = p.iter().map(|q| Point { x: on(q.x, w as f64), y: on(q.y, h as f64) }).collect();
+    while let Some(i) = (0..p.len()).find(|&i| {
+        let (a, b, c) = (p[(i + p.len() - 1) % p.len()], p[i], p[(i + 1) % p.len()]);
+        a.x == b.x && b.x == c.x || a.y == b.y && b.y == c.y
+    }) {
+        p.remove(i);
+    }
+    (p.len() == 4 && (0..4).all(|i| p[i].x == p[(i + 1) % 4].x || p[i].y == p[(i + 1) % 4].y)).then(|| vec![p])
+}
+
 /// The pixels the box of `polys` touches, as columns and rows: of what `clip`
 /// leaves of them (a clip's tip off the page would make the canvas of what it
 /// cuts larger, and an edge a level off).
 pub fn pixel_box(polys: &[Vec<Point>], w: usize, h: usize) -> ((usize, usize), (usize, usize)) {
+    pixel_box_to(1, polys, w, h)
+}
+
+/// `pixel_box` of a box whose sides are rounded to so many units.
+fn pixel_box_to(units: i64, polys: &[Vec<Point>], w: usize, h: usize) -> ((usize, usize), (usize, usize)) {
     let points: Vec<Fixed> = polys.iter().flat_map(|p| clip(p, w as f64, h as f64)).collect();
     let span = |c: fn(&Fixed) -> i64| {
-        let (lo, hi) = points.iter().map(c).fold((i64::MAX, 0), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        let round = |v: i64| (v + units / 2).div_euclid(units) * units;
+        let (lo, hi) = points.iter().map(c).map(round).fold((i64::MAX, 0), |(lo, hi), v| (lo.min(v), hi.max(v)));
         ((lo / UNIT) as usize, ((hi + UNIT - 1) / UNIT) as usize)
     };
     (span(|p| p.0), span(|p| p.1))
@@ -876,7 +901,20 @@ pub fn is_rect(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
 /// the two, each product rounded as the coverage in it is. And whether both
 /// are of a kind measured exact. The boxes `around` it count as clips too, `first`
 /// or after the shape.
-pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize, (around, first): (&[[f64; 4]], bool)) -> (Vec<Vec<u8>>, bool) {
+pub fn coverage_through(clip: (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize, around: (&[[f64; 4]], bool)) -> (Vec<Vec<u8>>, bool) {
+    let outline = polygons(clip.0);
+    let touched = veil.map_or_else(|| pixel_box(&outline, w, h), |v| v.touched);
+    let (rows, sure) = coverage_through_on(touched, clip, veil, polys, rule, w, h, around);
+    // (A clip whose side is over a pixel's edge by less than 1/512 of one may have
+    // the shape cut at that edge: seen where `d="M16 25.99985V23L23.5 9L31 23"` is
+    // painted at 2x through a rectangle from 13.0001, a level off otherwise.)
+    let nearer = veil.map_or_else(|| pixel_box_to(UNIT / 256, &outline, w, h), |v| v.touched);
+    let same = nearer == touched || coverage_through_on(nearer, clip, veil, polys, rule, w, h, around).0 == rows;
+    (rows, sure && same)
+}
+
+/// `coverage_through`, the shape cut to the pixels `touched`.
+fn coverage_through_on(((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), (clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize, (around, first): (&[[f64; 4]], bool)) -> (Vec<Vec<u8>>, bool) {
     let outline = polygons(clip);
     // The clip's sides along each axis, where it's taken for a rectangle.
     let (axes, (mut rows, mut sure)) = match rect.then(|| clip_rect(clip, w, h, None)).flatten() {
@@ -893,7 +931,6 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
     if let Some(veil) = veil {
         through_veil(&mut rows, &veil.levels, axes.is_some());
     }
-    let ((x0, x1), (y0, y1)) = veil.map_or_else(|| pixel_box(&outline, w, h), |v| v.touched);
     if x0 >= x1 || y0 >= y1 {
         return (vec![vec![0; w]; h], sure);
     }
@@ -904,6 +941,9 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
     sure &= known;
     let square = rect_spans(moved, x1 - x0, y1 - y0);
     if let (Some([x, y]), Some((cx, cy)), None) = (square, &axes, veil) {
+        // (A sliver, which by itself isn't drawn at all, isn't known through one:
+        // the four seen weren't drawn.)
+        sure &= !sliver(moved);
         // (Where the shape and the clip both end in one pixel, what they share
         // isn't known.)
         let both = |f: Vec<(i64, i64)>, c: &[(i64, i64)]| f.iter().zip(c).any(|(f, c)| *f != (255, 255) && *c != (255, 255) && (f.0 == 255) != (c.0 == 255));
@@ -931,6 +971,29 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
             }
         }
         return (rows, sure);
+    }
+    // (A shape whose rest in the clip's pixels is a rectangle but for what runs
+    // along their sides may be taken for one: seen where an L's step is right on
+    // the pixels' edge the clip's box ends at, up to 73 levels off. A row or
+    // column the clip leaves nothing of doesn't count.)
+    if let (None, Some((cx, cy))) = (square, &axes) {
+        let held = |axis: &[(i64, i64)], from: usize, to: usize| {
+            let some = |i: &usize| axis[*i].0 > 0 && axis[*i].1 > 0;
+            (from..to).find(some).zip((from..to).rfind(some)).map(|(a, b)| (a, b + 1))
+        };
+        if let Some(((a, b), (c, d))) = held(cx, x0, x1).zip(held(cy, y0, y1)) {
+            let inside: Vec<Vec<Point>> = moved.iter().map(|p| p.iter().map(|p| Point { x: p.x - (a - x0) as f64, y: p.y - (c - y0) as f64 }).collect()).collect();
+            if let Some(left) = box_left(&inside, b - a, d - c) {
+                let drawn = rect_spans(&left, b - a, d - c).map(|[x, y]| (through(x, &cx[a..b]), through(y, &cy[c..d])));
+                sure &= !nearly_aligned(&left, b - a, d - c)
+                    && drawn.is_some_and(|(cx, cy)| (c..d).all(|j| (a..b).all(|i| rows[j][i] as i64 * within[j - y0][i - x0] as i64 / 255 == cx[i - a] * cy[j - c] / 255)));
+            }
+        }
+    }
+    // (Which way the product is rounded, for one that may be taken for a
+    // rectangle.)
+    if square.is_none() && axes.is_none() && box_left(moved, x1 - x0, y1 - y0).is_some() {
+        sure &= (y0..y1).all(|j| (x0..x1).all(|i| (rows[j][i] as u32 * within[j - y0][i - x0] as u32) % 255 <= 127));
     }
     let truncated = square.is_some() || axes.is_some() && veil.is_none();
     let around: Vec<[Vec<i64>; 2]> = around.iter().map(|b| [(0, w), (1, h)].map(|(k, n)| (0..n).map(|i| side(b[k], b[k + 2], i)).collect())).collect();

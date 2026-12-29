@@ -693,7 +693,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             if !relax && !doubtful.contains(&name) {
                 let at = by * drawn.0 / points.0;
                 let doubt = if crate::vector::uneven_at_foot(kind, &data, points, at) {
-                    Some("in pixels of a rectangle on its lower edge, which its path also goes below or meets at uneven heights")
+                    Some("by a level in pixels of a rectangle on its lower edge, which its path also goes below or meets at uneven heights")
                 } else if crate::vector::twins_in_doubt(kind, &data, points, at, pixels) {
                     Some("by a level in a pixel where a path's outline runs along itself")
                 } else if crate::vector::cuts_in_doubt(kind, &data, points, at, pixels) {
@@ -702,6 +702,8 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                     Some("by a level or two in a pixel beside an edge that is almost level")
                 } else if crate::vector::thin_curves_in_doubt(kind, &data, points, at, pixels) {
                     Some("by a level in a pixel of a curve stroked at most a pixel wide")
+                } else if crate::vector::leaning_strokes_in_doubt(kind, &data, points, at) {
+                    Some("by a level or two along a stroke that is level or upright but for a hair")
                 } else if close {
                     Some("by a level in a gradient's pixel that is too close to call")
                 } else {

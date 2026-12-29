@@ -224,6 +224,19 @@ pub fn thin_curves_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: 
     }
 }
 
+/// Whether it has a wider stroke with a level that may be another one because it
+/// leans by a hair (`leans_a_hair`).
+pub fn leaning_strokes_in_doubt(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -> bool {
+    match kind {
+        Kind::Svg => crate::svgfills::fills(data, scale, points.1, false).is_some_and(|(f, _)| leaning(&f, 1.0)),
+        Kind::Pdf => crate::pdf::fills(data, scale).is_some_and(|(f, _)| leaning(&f, scale)),
+    }
+}
+
+fn leaning(fills: &[crate::pdf::Fill], scale: f64) -> bool {
+    fills.iter().any(|f| f.layer.as_ref().is_some_and(|l| leaning(&l.fills, scale) || l.mask.as_ref().is_some_and(|m| leaning(&m.fills, scale))) || leans_a_hair(f, scale).is_some())
+}
+
 fn thin_curves(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32)) -> bool {
     fills.iter().any(|f| match (&f.layer, &f.stroke) {
         (Some(l), _) => thin_curves(&l.fills, scale, (w, h)) || l.mask.as_ref().is_some_and(|m| thin_curves(&m.fills, scale, (w, h))),
@@ -341,7 +354,7 @@ fn render_in(kind: Kind, data: &[u8], points: (f64, f64), scale: f64, pixels: (u
                 let edge = glyph && on_an_edge(&fills, &drawn, clip, pixels);
                 doubts.on_edge |= edge && clipped;
                 doubts.level |= glyph && any_hangs(&fills, 1.0, pixels, &crate::cgraster::level_edges_in_doubt);
-                let exact = exact && !(glyph && (close || any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt) || thin_curves(&fills, 1.0, pixels))) && (clipped || !edge);
+                let exact = exact && !(glyph && (close || any_hangs(&fills, 1.0, pixels, &crate::cgraster::cuts_in_doubt) || thin_curves(&fills, 1.0, pixels) || leaning(&fills, 1.0))) && (clipped || !edge);
                 return Ok((straight(drawn, width, height), known && exact));
             }
             let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or("an empty image")?;
@@ -430,7 +443,7 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
                         PathSegment::QuadTo(..) => return None,
                     });
                 }
-                out.push(crate::pdf::Fill { path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], deep: None, gradient: None, shading: None, whole: None, image: None, layer: None });
+                out.push(crate::pdf::Fill { hair: None, path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], deep: None, gradient: None, shading: None, whole: None, image: None, layer: None });
             }
             _ => return None,
         }
@@ -455,6 +468,12 @@ fn outline(f: &crate::pdf::Fill, scale: f64) -> (std::borrow::Cow<'_, [crate::cg
 fn thin(f: &crate::pdf::Fill, scale: f64) -> Option<f64> {
     let plain = f.clip.is_none() && f.gradient.is_none() && f.shading.is_none() && f.whole.is_none() && f.image.is_none();
     f.stroke.as_ref().map(|s| s.width * scale).filter(|w| *w <= 1.0 && plain)
+}
+
+/// Whether a fill is a stroke wider than a pixel that is off level by a hair
+/// (cgstroke::off_level).
+fn leans_a_hair(f: &crate::pdf::Fill, scale: f64) -> Option<bool> {
+    f.hair.or_else(|| f.stroke.as_ref().and_then(|s| crate::cgstroke::off_level(&scaled(&f.path, scale), s.width * scale, &s.style)))
 }
 
 /// The path a fill or stroke fills, none for a thin one.
@@ -702,7 +721,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         }
         let hair = thin(f, scale).filter(|_| veil.is_none());
         let (path, known) = if hair.is_some() { (Vec::new().into(), true) } else { outline(f, scale) };
-        sure &= known;
+        sure &= known && leans_a_hair(f, scale) != Some(true);
         let path = scaled(&path, scale);
         let rule = if f.even_odd { Rule::EvenOdd } else { Rule::NonZero };
         let polys = polygons(&path);
@@ -1009,7 +1028,7 @@ pub fn csi(name: &str, kind: Kind, data: &[u8], flags: u32) -> (Vec<u8>, Option<
 
 #[cfg(test)]
 mod tests {
-    use super::{cuts_in_doubt, draw_fills, level_edges_in_doubt, twins_in_doubt, uneven_at_foot, Kind};
+    use super::{cuts_in_doubt, draw_fills, leaning_strokes_in_doubt, level_edges_in_doubt, twins_in_doubt, uneven_at_foot, Kind};
 
     #[test]
     fn rectangles_uneven_at_the_foot() {
@@ -1026,6 +1045,46 @@ mod tests {
         assert!(!at("M4 4h8v30h-8z"));
         // Not rectangles.
         assert!(!at("M4 29L12 29L9 31L8 32z"));
+    }
+
+    /// Whether an SVG is known to be drawn as Xcode does, and whether it's warned of
+    /// for a stroke.
+    fn known(size: (u32, u32), body: &str, scale: f64) -> (bool, bool) {
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{0}" height="{1}" viewBox="0 0 {0} {1}">{body}</svg>"#, size.0, size.1);
+        let points = (size.0 as f64, size.1 as f64);
+        let pixels = ((points.0 * scale) as u32, (points.1 * scale) as u32);
+        let (_, _, exact) = super::render(Kind::Svg, svg.as_bytes(), points, scale, pixels, &mut false).unwrap();
+        (exact, leaning_strokes_in_doubt(Kind::Svg, svg.as_bytes(), points, scale))
+    }
+
+    /// Strokes that are level or upright but for a hair: refused with an edge near a
+    /// pixel's, where Xcode draws a whole row more, and warned of elsewhere.
+    #[test]
+    fn strokes_off_level_by_a_hair() {
+        let at = |d: &str, width: f64, cap: &str| known((28, 16), &format!(r##"<path d="{d}" fill="none" stroke="#000" stroke-width="{width}" stroke-linecap="{cap}"/>"##), 1.0);
+        assert_eq!(at("M0 6.5001L28 6.5002", 3.0, "butt"), (false, true));
+        assert_eq!(at("M2 6.75L20 6.7501", 3.0, "butt"), (true, true));
+        // Level, or leaning by more than that.
+        assert_eq!(at("M2 6.75L20 6.75", 3.0, "butt"), (true, false));
+        assert_eq!(at("M2 6.75L20 7.25", 3.0, "butt"), (true, false));
+        // A last leg hardly there, and round ends a hair off a pixel's edge.
+        assert_eq!(at("M2 6.75L20 6.75L20.004 6.75", 3.0, "butt").1, true);
+        assert_eq!(at("M4 6.5002L20 6.5002", 3.0, "round"), (false, true));
+    }
+
+    /// Shapes through a rectangle that ends right at their step or leaves a sliver
+    /// of them, as in the probes that Xcode drew otherwise.
+    #[test]
+    fn shapes_a_hair_inside_a_clip() {
+        let through = |size, clip: &str, d: &str, scale| known(size, &format!(r##"<g clip-path="url(#a)"><path d="{d}" fill="#24e7fd"/></g><defs><clipPath id="a"><path d="{clip}"/></clipPath></defs>"##), scale).0;
+        let step = "M7 9L5.7 9L5.7 0L-1 0L-1 -1L7 -1Z";
+        assert!(!through((7, 10), "M5.7135 7L0 7L0 0L5.7135 0Z", step, 1.0));
+        assert!(through((7, 10), "M7 7L0 7L0 0L7 0Z", step, 1.0));
+        let sliver = "M0 -1L1.005 -1L1.005 4.002L4 4.002L4 10L0 10Z";
+        assert!(!through((11, 15), "M1 4L2 4L2 0.0116L1 0.0116Z", sliver, 1.0));
+        let house = "M16 25.99985L16 23L23.5 9L31 23L31 25.99985Z";
+        assert!(!through((31, 30), "M29.5539 13.0001L9.996 13.0001L9.996 5L29.5539 5Z", house, 2.0));
+        assert!(through((31, 30), "M29.5539 13L9.996 13L9.996 5L29.5539 5Z", house, 2.0));
     }
 
     /// The bitmaps strict mode draws a level off without a warning, in the
