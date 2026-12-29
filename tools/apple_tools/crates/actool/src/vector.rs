@@ -473,7 +473,7 @@ fn thin(f: &crate::pdf::Fill, scale: f64) -> Option<f64> {
 /// Whether a fill is a stroke wider than a pixel that is off level by a hair
 /// (cgstroke::off_level).
 fn leans_a_hair(f: &crate::pdf::Fill, scale: f64) -> Option<bool> {
-    f.hair.or_else(|| f.stroke.as_ref().and_then(|s| crate::cgstroke::off_level(&scaled(&f.path, scale), s.width * scale, &s.style)))
+    f.hair.or_else(|| f.stroke.as_ref().and_then(|s| crate::cgstroke::off_level(&scaled(&f.path, scale), s.width * scale)))
 }
 
 /// The path a fill or stroke fills, none for a thin one.
@@ -802,6 +802,8 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         let next = Next { clip: f.clip.as_ref(), of_clip, own: rect.as_ref().filter(|_| f.gradient.is_some()).map(|r| r.1), gradient: gradient.is_some(), seen: seen(), canvas: (width, height) };
         let (around, settled) = if f.gradient.is_some() || f.clip.as_ref().is_none_or(|c| c.svg) { before.around(&next) } else { (Vec::new(), true) };
         sure &= settled;
+        // A fill of one colour, of a path of its own.
+        let plain = f.stroke.is_none() && f.whole.is_none() && gradient.is_none() && image.is_none();
         // The pixels a path was covered in, to clip a gradient's box.
         let mut covered = None;
         let (rows, exact) = match (&rect, clip) {
@@ -823,7 +825,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
                 let rule_of = if c.even_odd { Rule::EvenOdd } else { Rule::NonZero };
-                let drawn = |rect: bool| coverage_through((&scaled(&c.path, scale), rule_of, rect), veil.as_ref(), &polys, rule, width, height, (&around, gradient.is_none()));
+                let drawn = |rect: bool| coverage_through((&scaled(&c.path, scale), rule_of, rect), veil.as_ref(), (&polys, rule, plain), width, height, (&around, gradient.is_none()));
                 let (mut rows, mut known) = drawn(c.rect);
                 let settled = !c.doubt || drawn(!c.rect).0 == rows;
                 match (&rect, next.sides().filter(|_| of_clip.is_some())) {
@@ -843,12 +845,12 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 let v = veil.as_ref().unwrap();
                 let [a, b, c, d] = [v.touched.0 .0, v.touched.1 .0, v.touched.0 .1, v.touched.1 .1].map(|v| v as f64);
                 let square = [Element::Move(Point { x: a, y: b }), Element::Line(Point { x: c, y: b }), Element::Line(Point { x: c, y: d }), Element::Line(Point { x: a, y: d }), Element::Close];
-                coverage_through((&square, Rule::NonZero, false), Some(v), &polys, rule, width, height, (&[], true))
+                coverage_through((&square, Rule::NonZero, false), Some(v), (&polys, rule, plain), width, height, (&[], true))
             }
             (Some((_, sides, sure)), _) if !around.is_empty() => (boxes(*sides, &around, (width, height)), *sure && gradient.is_none_or(|g| g.boxes.is_some())),
             (Some((rows, _, sure)), _) => (rows.clone(), *sure && gradient.is_none_or(|g| g.boxes.is_some())),
             (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip, own),
-            (None, None) if at == (0, 0) && f.stroke.is_none() && f.whole.is_none() && gradient.is_none() && image.is_none() && veil.is_none() => coverage(&polys, width, height, rule),
+            (None, None) if at == (0, 0) && plain && veil.is_none() => coverage(&polys, width, height, rule),
             (None, None) if f.stroke.is_some() => coverage_of_stroke(&polys, width, height, rule),
             (None, None) => coverage_of_other(&polys, width, height, rule),
         };
@@ -895,7 +897,8 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         let doubt = flat || sliver || beyond && curved || beside && (f.clip.is_some() || in_mask || veil.is_some()) || just(left) || just(top) || corner_of(-4e-6) != corner || corner_of(4e-6) != corner;
         let exact = exact && (gradient.is_none() || !doubt);
         let across = (right.max(0.0).ceil() as usize).min(width).saturating_sub(corner.0);
-        sure &= exact;
+        // (One with no opacity paints nothing, wherever it is.)
+        sure &= exact || plain && f.colour[3] == 0;
         for (y, row) in rows.iter().enumerate() {
             let at = (height - 1 - y) * width * 4;
             let source = gradient.map(|g| g.row(height - 1 - y, height, corner, across));
@@ -1067,9 +1070,9 @@ mod tests {
         // Level, or leaning by more than that.
         assert_eq!(at("M2 6.75L20 6.75", 3.0, "butt"), (true, false));
         assert_eq!(at("M2 6.75L20 7.25", 3.0, "butt"), (true, false));
-        // A last leg hardly there, and round ends a hair off a pixel's edge.
+        // A last leg hardly there, and a level one a hair off a pixel's edge.
         assert_eq!(at("M2 6.75L20 6.75L20.004 6.75", 3.0, "butt").1, true);
-        assert_eq!(at("M4 6.5002L20 6.5002", 3.0, "round"), (false, true));
+        assert_eq!(at("M4 6.5002L20 6.5002", 3.0, "round"), (true, true));
     }
 
     /// What the canvas leaves of a square cap is a rectangle, whose curve goes
@@ -1086,16 +1089,16 @@ mod tests {
         assert!(at(63.4));
     }
 
-    /// Shapes through a rectangle that ends right at their step or leaves a sliver
-    /// of them, as in the probes that Xcode drew otherwise.
+    /// Shapes through a rectangle that ends right at their step, as in the probes that
+    /// Xcode drew otherwise, or leaves a sliver of them, which isn't drawn.
     #[test]
     fn shapes_a_hair_inside_a_clip() {
         let through = |size, clip: &str, d: &str, scale| known(size, &format!(r##"<g clip-path="url(#a)"><path d="{d}" fill="#24e7fd"/></g><defs><clipPath id="a"><path d="{clip}"/></clipPath></defs>"##), scale).0;
         let step = "M7 9L5.7 9L5.7 0L-1 0L-1 -1L7 -1Z";
-        assert!(!through((7, 10), "M5.7135 7L0 7L0 0L5.7135 0Z", step, 1.0));
+        assert!(through((7, 10), "M5.7135 7L0 7L0 0L5.7135 0Z", step, 1.0));
         assert!(through((7, 10), "M7 7L0 7L0 0L7 0Z", step, 1.0));
         let sliver = "M0 -1L1.005 -1L1.005 4.002L4 4.002L4 10L0 10Z";
-        assert!(!through((11, 15), "M1 4L2 4L2 0.0116L1 0.0116Z", sliver, 1.0));
+        assert!(through((11, 15), "M1 4L2 4L2 0.0116L1 0.0116Z", sliver, 1.0));
         let house = "M16 25.99985L16 23L23.5 9L31 23L31 25.99985Z";
         assert!(!through((31, 30), "M29.5539 13.0001L9.996 13.0001L9.996 5L29.5539 5Z", house, 2.0));
         assert!(through((31, 30), "M29.5539 13L9.996 13L9.996 5L29.5539 5Z", house, 2.0));
