@@ -2231,7 +2231,8 @@ How they are drawn:
   is painted wholly or not at all: not in or through a soft mask, and through no clip but
   a rectangle that is around all of it or has its four sides within 1/512 of a pixel's
   edges.
-- **Refused:** images with `/Interpolate true` made smaller, JPEGs and other filters,
+- **Refused:** images with `/Interpolate true` made smaller, JPEGs
+  ([but for some](#jpegs-in-pdfs)) and other filters,
   other colour spaces, turned ones, RGB ones in a luminosity mask, and one that meets its
   clip within a pixel only.
 - **An open question:** of an image that is cut, the rows far from what's seen aren't
@@ -2247,6 +2248,65 @@ Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on 
 the same, 162 refused and 611 that differed without a warning, for the byte order above.
 The second, with the rules measured again and a new seed, had 2,048 the same (2 with a
 warning), 352 refused and none that differed.
+
+#### JPEGs in PDFs
+
+`crates/actool/src/photo.rs`. A JPEG decodes to different levels in different decoders,
+by one or two and more around edges. CoreGraphics' are followed here for one case: a
+baseline JPEG of at most 170 pixels a side, without a mask, that is the whole page at 1x,
+pixel for pixel. Anything else is refused as before, and so is storing the PDF.
+
+**How it was measured.** We wrote JPEGs of our own from coefficients we chose, a PDF page
+around each, and had the public `CGContextDrawPDFPage` draw them into a bitmap of the
+kind above, at 1x, in the container with Xcode 27.2. Only our files went in and only
+pixels came out. Pages with one coefficient a block gave the transform's factors, single
+edges at different heights and tables gave when a block is smoothed and to what, and
+squares of one colour gave the colours.
+
+- **The transform** is the usual fast one (Arai, Agui and Nakajima's) in whole numbers:
+  a coefficient times its table's entry is multiplied by a factor with 12 bits below the
+  point, products inside are rounded at 15 bits, rows go before columns, and
+  `((v + 16) >> 5) + 128` is cut to 0…255. Its steps wrap at 16 bits, which only
+  coefficients far from a picture's reach: refused from 32,000 on.
+- **Blocks with an edge are smoothed,** in the grey or the brightness and never in a
+  colour difference. Such a block has all of these: a table whose first entry is 4 or
+  more; a coefficient other than 0 on the seventh diagonal or past it; 32 levels or more
+  between its lowest and highest; more than 32 pixels whose neighbours up, down, left and
+  right in the block are all on their own side of the middle of those two; and at most 12
+  changes of side from a pixel to the one below.
+- **To what:** each of those pixels becomes the rounded mean of itself and those
+  neighbours. The block is transformed forward again, and each coefficient but the first
+  is kept within half its table's entry of the file's; the first stays the file's. Then
+  it is transformed back.
+- **Colour differences of half the size** are enlarged within their block of 8 by 8:
+  nine parts of the pixel, three each of the nearer one beside and above or below, and one
+  of that between them, `(sum + 7 + x % 2) >> 4`. The block's outermost pixels stand in
+  for those beyond it.
+- **Colours,** with `r` and `b` the differences less 128: `R = Y + ((179 r + 64) >> 7)`,
+  `G = Y + ((−44 b − 91 r + 64) >> 7)`, `B = Y + ((227 b + 64) >> 7)`, cut to 0…255.
+
+**Untouched checks,** each drawn from a new seed after the rules were fixed and compared
+once. Grey: the first, of 38,400 blocks, had 6 different, all on a page of coefficients so
+large that the steps wrap; those have been refused since, and the second, of 38,400 new
+blocks (6,928 of them smoothed), had 96 refused and none different. Colour: 400 pictures of
+1 to 170 pixels a side, 100 with colour differences of full size and 300 of half, had none
+refused and no sample different in 2,808,088 pixels. Rarer cases can remain.
+
+**Refused, since not measured:**
+
+- a JPEG drawn at another size than its own, at 2x or 3x, turned, on a part of the page, through a
+  clip, a mask or an opacity, or in a group;
+- one with a mask, with `/Interpolate true`, or in a colour space other than `/DeviceGray`
+  and `/DeviceRGB`;
+- one of more than 170 pixels a side. Large ones are decoded in another way: where that
+  begins isn't known, and one of 464 x 766 pixels in the survey already seems to be;
+- one with any segment besides the first JFIF one, the tables, the frame and the scan
+  (Exif, a colour profile, Adobe's, a comment, restarts), with components numbered other
+  than from 1, or with something after its end;
+- progressive ones, and colour differences of other sizes.
+
+A vector image is drawn at more scales than 1x on nearly every platform, so this alone
+makes no more catalogs compile: none of the survey's changed.
 
 #### Document types in SVGs
 

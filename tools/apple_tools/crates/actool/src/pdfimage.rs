@@ -16,6 +16,8 @@ pub struct Image {
     pub data: Vec<u8>,
     pub interpolate: bool,
     pub mask: Option<Mask>,
+    /// Whether its pixels are a JPEG's.
+    pub photo: bool,
 }
 
 #[derive(PartialEq)]
@@ -166,6 +168,13 @@ impl Image {
     pub fn averaged(&self, matrix: &[f64; 6]) -> bool {
         let smaller = matrix[0].abs() < self.width as f64 || matrix[3].abs() < self.height as f64;
         smaller && (self.interpolate || self.mask.as_ref().is_some_and(|m| m.interpolate))
+    }
+
+    /// Whether it's a page of so many points by itself, one of its pixels for
+    /// each.
+    pub fn covers(&self, matrix: &[f64; 6], page: (f64, f64)) -> bool {
+        let (w, h) = (self.width as f64, self.height as f64);
+        *matrix == [w, 0.0, 0.0, h, 0.0, 0.0] && page == (w, h)
     }
 
     /// A pixel's colour times its alpha, and that.

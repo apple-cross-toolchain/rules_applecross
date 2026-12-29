@@ -32,6 +32,7 @@ mod jpeg;
 mod launchimage;
 mod pdf;
 mod pdfimage;
+mod photo;
 mod qsort;
 mod shading;
 mod stack;
