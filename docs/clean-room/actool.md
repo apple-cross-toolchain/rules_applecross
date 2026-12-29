@@ -2396,7 +2396,13 @@ gradient in one is itself painted through that rectangle ("Coverage" under "Grad
 - **Several rectangles** are multiplied along each axis: the product of their starts and that
   of their ends, less 255, each product over 255 and truncated; then the two axes' product.
   For a fill that comes before the shape's coverage, for a gradient after it.
-- **A gradient on a shape without an area** fills the whole clip in Xcode's bitmaps (refused).
+- **A gradient on a shape with nothing in it** (an empty `d` or none, a `rect` without a width
+  or a height, a `circle` without a radius) fills the whole clip in Xcode's bitmaps, and
+  without a clip the whole canvas, when it is in `userSpaceOnUse`. One in the shape's own box,
+  or a plain colour, draws nothing there, and neither does any of them on a path of one
+  point or one line. Measured with 195 SVGs of our own on a Mac with Xcode 27.2. All
+  gradients on such shapes are refused, those of strokes too, which weren't measured. Before,
+  40 of the 195 were compiled without a warning and differed; now 78 are, and none differs.
 
 In PDFs, a page where a rectangle would count again was refused before and still is.
 

@@ -326,8 +326,12 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
         _ => (path, rounded) = outline(n, &p)?,
     }
     if path.is_empty() {
-        // (With a gradient it's not nothing: it fills all of a clip.)
-        return (!matches!(paint.fill, Some(Source::Url(_)))).then_some(());
+        // With a gradient it isn't always nothing: one in `userSpaceOnUse` fills
+        // the whole canvas in Xcode's bitmaps, or all of a clip (measured for an
+        // empty `d` or none, and a `rect` or `circle` without a size; one in the
+        // shape's own box draws nothing). A stroke's isn't measured.
+        let gradient = |paint: &Option<Source>| matches!(paint, Some(Source::Url(_)));
+        return (!gradient(&paint.fill) && !gradient(&paint.stroke)).then_some(());
     }
     // One paint takes the element's opacity as its own; two are drawn apart.
     // An opacity of its own takes the groups' around it as well, as a group's
@@ -923,7 +927,11 @@ mod tests {
         assert_eq!(sure(&format!("{first}{}", shape("element", "red", curve))), Some(false));
         // In another shape, through a rectangle in another.
         assert_eq!(sure(&format!("{}{}", shape("box", "red", curve), shape("element", "url(#g)", curve))), Some(false));
-        // One without an area fills all the clip.
+        // One with nothing in it fills all the clip, or the canvas without one.
         assert_eq!(sure(&shape("box", "url(#g)", "")), None);
+        for nothing in ["<path fill=\"url(#g)\" d=\"\"/>", "<rect fill=\"url(#g)\" width=\"0\" height=\"5\"/>", "<path stroke=\"url(#g)\" fill=\"none\" d=\"\"/>"] {
+            assert_eq!(sure(nothing), None, "{nothing}");
+        }
+        assert_eq!(sure(r#"<path fill="red" d=""/>"#), Some(true));
     }
 }
