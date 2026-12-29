@@ -651,10 +651,10 @@ pub fn stroke(path: &[Element], width: f64, style: &Style, to_the_bit: bool) -> 
 /// and if so whether either of its edges is that near a pixel's. Of 7,200
 /// strokes of ours like that 33 came out otherwise than Xcode's, by a whole row
 /// or column of pixels where an edge is so near and by a level or two
-/// elsewhere, and of 2,400 that don't lean at all none. One with round ends
-/// counts as leaning where an edge is near a pixel's, and so does a leg that is
-/// hardly there.
-pub fn off_level(path: &[Element], width: f64, style: &Style) -> Option<bool> {
+/// elsewhere, and of 2,400 that don't lean at all none. One that doesn't lean,
+/// with an edge so near, counts as one that has none there, and so does a leg that
+/// is hardly there.
+pub fn off_level(path: &[Element], width: f64) -> Option<bool> {
     const HAIR: std::ops::RangeInclusive<f64> = 1e-9..=2.5 / 256.0;
     if width <= 1.0 {
         return None;
@@ -666,7 +666,7 @@ pub fn off_level(path: &[Element], width: f64, style: &Style) -> Option<bool> {
         };
         let near = p.iter().flat_map(|p| [of(p) - width / 2.0, of(p) + width / 2.0]).any(|edge| HAIR.contains(&(edge - edge.round()).abs()));
         let (lean, long) = (spread(of), spread(other));
-        let leans = long > lean && (HAIR.contains(&lean) || lean < *HAIR.start() && style.cap == Cap::Round && near);
+        let leans = long > lean && HAIR.contains(&lean);
         let short = long > *HAIR.start() && lean.max(long) <= 8.0 / 256.0;
         // (One that doesn't lean at all with an edge so near was a level off once
         // in 4,287.)

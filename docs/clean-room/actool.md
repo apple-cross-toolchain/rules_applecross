@@ -2762,8 +2762,8 @@ CoreGraphics' own stroke in every case accepted.
   filled that the edge only just touches, or not: refused. Elsewhere a level or two differ along it: a
   warning. `0 G 3 w 0 6.5000953 m 33 6.5000958 l S` is one of the first kind, a row
   more at 2x and 3x. Of 2,400 of ours that are level or upright to the last bit, none of
-  the 1,938 bitmaps accepted differed; round ends with an edge that near a pixel's,
-  and a leg no longer than 8/256 of a pixel, count as off level too. Which of them Xcode draws which way isn't known.
+  the 1,938 bitmaps accepted differed; one with an edge that near a pixel's gets the warning all the same,
+  and so does a leg no longer than 8/256 of a pixel. Which of them Xcode draws which way isn't known.
 - **Curves** are cut into pieces in four steps, found from the outlines the
   public call returns for our own random curves (`d` is half the width):
   1. If the control polygon's two turns aren't the same way, the curve is cut

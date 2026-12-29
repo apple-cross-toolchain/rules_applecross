@@ -473,7 +473,7 @@ fn thin(f: &crate::pdf::Fill, scale: f64) -> Option<f64> {
 /// Whether a fill is a stroke wider than a pixel that is off level by a hair
 /// (cgstroke::off_level).
 fn leans_a_hair(f: &crate::pdf::Fill, scale: f64) -> Option<bool> {
-    f.hair.or_else(|| f.stroke.as_ref().and_then(|s| crate::cgstroke::off_level(&scaled(&f.path, scale), s.width * scale, &s.style)))
+    f.hair.or_else(|| f.stroke.as_ref().and_then(|s| crate::cgstroke::off_level(&scaled(&f.path, scale), s.width * scale)))
 }
 
 /// The path a fill or stroke fills, none for a thin one.
@@ -1067,9 +1067,9 @@ mod tests {
         // Level, or leaning by more than that.
         assert_eq!(at("M2 6.75L20 6.75", 3.0, "butt"), (true, false));
         assert_eq!(at("M2 6.75L20 7.25", 3.0, "butt"), (true, false));
-        // A last leg hardly there, and round ends a hair off a pixel's edge.
+        // A last leg hardly there, and a level one a hair off a pixel's edge.
         assert_eq!(at("M2 6.75L20 6.75L20.004 6.75", 3.0, "butt").1, true);
-        assert_eq!(at("M4 6.5002L20 6.5002", 3.0, "round"), (false, true));
+        assert_eq!(at("M4 6.5002L20 6.5002", 3.0, "round"), (true, true));
     }
 
     /// What the canvas leaves of a square cap is a rectangle, whose curve goes
