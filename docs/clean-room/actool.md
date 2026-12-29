@@ -2772,7 +2772,10 @@ CoreGraphics' own stroke in every case accepted.
      an axis are cut at whatever parameter the rounding gives. Such a cut at
      the curve's own end is left out; with one at its start, none of these cuts
      is made. Both sides are cut as the curve is drawn (1,500 curves with a cut
-     at an end, each side).
+     at an end, each side). A cut whose point is less than 0.0003 px from the
+     cut before it isn't made: of 11,397 such pairs the farthest that left out
+     the piece between them were 0.00029952 apart, the nearest that didn't
+     0.00030010. Of two parameters less than 1e-6 apart x's counts as the first.
   2. A piece whose control polygon turns more than a right angle at either
      corner is halved, until none does.
   3. Each of those is fitted: ends on the exact offsets, and handles along the
@@ -2804,6 +2807,16 @@ CoreGraphics' own stroke in every case accepted.
   41,691 differed; where it had more, 10 of 6,711 did, and no way of searching
   that was tried gives them all. A cusp in the offset of an S-shaped curve,
   refused before, was behind none of the differences.
+- **Curves that turn both ways** were refused where one of the two turns was
+  all but nothing or two cuts were near each other. On 2026-12-29 the same call,
+  in the same container, outlined 160,000 curves of ours, most of them of those
+  kinds. From the first 80,000 come the two rules on near cuts above; a small turn
+  changes nothing down to 1e-9 px². They also narrowed three of the
+  margins around step 4's limits, none of whose 3,400 curves differed. The
+  other 80,000 were compared once, after the rules were fixed: of 62,897 accepted
+  none differs (by more than 1e-7 px); the 17,103 refused have 822 that do.
+  Before, 29,799 were accepted. Refused still: near the
+  two limits, and a cut within 0.0003 px of the curve's own end.
 - **A line shorter than 1e-4 px** is left out, and what comes next starts where
   it did, not where it ended: all 3,147 first, last, middle and closing lines
   of 3e-5 to 1e-4 beside others that aren't in doubt, and in 4,000 shapes with a
