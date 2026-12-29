@@ -243,6 +243,24 @@
    ]
   }
  },
+ "exact-svg-clipped-gradients": {
+  "mac": {
+   "Assets.car": [
+    "9bee5ebe6b9fdb550deb1a80d5b2631b9b394c3f4312cd2872987a0f24f808f1"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "47c091ad2722e23db78945f777d1c8b0551c31b7f506b0d10b25cb016667603e"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-svg-clips": {
   "mac": {
    "Assets.car": [

@@ -1699,6 +1699,7 @@ rather than refused, with gradients in PDFs, with images in them, and with clip 
 | clip paths in SVGs | 118 | 10 | 1 | 101 | 0 |
 | watchOS (its 13 catalogs alone compiled again) | 110 | 10 | 1 | 109 | 0 |
 | gradients in SVGs to the last bit, and near-level edges warned of | 103 | 12 | 1 | 114 | 0 |
+| JPEGs in PDFs and gradients through a clip in SVGs (of 2026-12-29, with all between) | 77 | 20 | 2 | 132 | 0 |
 
 An app counts as compiled strictly only without a refusal and without a warning.
 
@@ -1821,8 +1822,8 @@ the scan converter's:
   colours "Colours of other profiles in PDFs" below leaves out, in PDFs;
 - in PDFs, masks and groups of the kinds "Groups and soft masks" below leaves out,
   and gradients of those "Gradients in PDFs" does;
-- in SVGs, what goes through a clip and has a gradient, an opacity of its own or
-  another clip around it, and a mask ("Clip paths in SVGs" below);
+- in SVGs, what goes through a clip and has an opacity of its own or another clip around
+  it, some gradients through one ("Gradients through a clip" below), and a mask;
 - in PDFs, what goes through more than one clip that isn't a rectangle, or
   through a rectangle after another whose edge shows in it ("Clips" below);
 - strokes at most a pixel wide of the kinds "Thin strokes" below leaves out, wider
@@ -2370,6 +2371,55 @@ An untouched check: 3,000 new random SVGs, with colours, overlaps, several shape
 other canvas sizes, compiled by Xcode 27.2 once the rules were fixed, and compared once,
 byte for byte. Strict mode accepts 2,516 (178 with a warning) and refuses 484; none of
 those accepted differs.
+
+#### Gradients through a clip
+
+`crates/actool/src/clips.rs`. Found from the bitmaps that Xcode 27.2's actool makes of SVGs of
+our own, with shapes, clips and gradients placed at random or one apart from the other. Below,
+a *box* is a closed `path` that is an upright rectangle, as a clip or as a gradient's shape; a
+gradient in one is itself painted through that rectangle ("Coverage" under "Gradients" below).
+
+- **A gradient in a box, through a box:** what the two share is one rectangle, rounded to
+  1/256 of a pixel after that.
+- **A gradient in another shape, through a clip:** the shape's coverage is multiplied by the
+  clip's, as a fill's is.
+- **A gradient in a box, through a path:** the path is covered as if the bitmap were only the
+  pixels the box touches, which moves its last bits, and the dither starts there too.
+  Something painted before through the same element's clip leaves the path covered in more
+  pixels, and that holds.
+- **A rectangle painted through counts again** for what is painted after it through one inside
+  it. Whatever ends inside a pixel is then thinner there than its own clip makes it. That goes
+  on, one in another, until something is painted through a rectangle that isn't inside the
+  last, which drops that one, or without a clip, or through a path, which drops all. The same
+  rectangle again doesn't count, but a gradient in another shape counts its own clip once more
+  if something was painted through it before.
+- **Several rectangles** are multiplied along each axis: the product of their starts and that
+  of their ends, less 255, each product over 255 and truncated; then the two axes' product.
+  For a fill that comes before the shape's coverage, for a gradient after it.
+- **A gradient on a shape without an area** fills the whole clip in Xcode's bitmaps (refused).
+
+In PDFs, a page where a rectangle would count again was refused before and still is.
+
+**Not known, so refused:** a second gradient through one path; a gradient in another shape
+through a clip inside a larger one; one inside a rectangle that ends inside a pixel, when
+there were two before or the clip is a `rect`; a box through a path, inside such a rectangle,
+or after something that was painted beside the path; a shape and a clip that both end in one
+pixel, inside another rectangle.
+
+**Untouched checks.** Four sets of new random SVGs, each from a seed chosen after the rules
+were pushed, compiled by Xcode 27.2 at 1x, 2x and 3x and compared once. After each difference
+the kind was refused or its rule corrected, and a new set drawn:
+
+| Set | SVGs | Bitmaps accepted without a warning | of which differ |
+| --- | --- | --- | --- |
+| 1 | 1,600 | 3,639 | 14 |
+| 2 | 2,400 | 4,758 | 7 |
+| 3 | 2,400 | 4,707 | 11 |
+| 4 | 2,400 | 4,611 | 1 |
+
+In set 4, 1 of 4,611 differed; two repeat runs of Xcode matched ours. Of its 2,400 SVGs, 1,537
+were accepted, 20 more with a warning, and 843 refused. The final rules, used on the earlier
+sets again, leave none of their accepted bitmaps different. Rarer cases can remain.
 
 #### Opacity
 
