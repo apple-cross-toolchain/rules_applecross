@@ -12,6 +12,7 @@ pub enum BundleFile {
     Resampled(image::Bgra),
 }
 
+#[derive(Clone)]
 pub struct Slot {
     pub idiom: &'static str,
     /// CoreUI's subtype: a watch size, or 0.

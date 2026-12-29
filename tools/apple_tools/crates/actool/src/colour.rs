@@ -381,6 +381,14 @@ pub fn from_black_to_white(profile: &[u8]) -> bool {
     [b"A2B0", b"A2B1", b"A2B2"].iter().all(|sig| tag(sig).is_none()) && curves.iter().all(|sig| spans(sig))
 }
 
+/// Whether a grey profile has sRGB's curve: it changes no pixel of a grey image
+/// (6 probes; ones of gamma 1, 1.8 and 2.2 do).
+pub fn is_srgb_grey(profile: &[u8]) -> bool {
+    let Some(tags) = tags(profile) else { return false };
+    let tag = |sig: &[u8; 4]| tags.iter().find(|t| &t.0 == sig).map(|t| t.1);
+    profile.get(16..24) == Some(b"GRAYXYZ ") && tag(b"A2B0").is_none() && tag(b"kTRC").is_some_and(|t| Curve::parse(t) == Ok(Curve::Parametric(SRGB_PARAMETERS)))
+}
+
 /// Whether an RGB profile is Display P3's: its colorants, and sRGB's curve
 /// for every channel.
 pub fn is_display_p3(profile: &[u8]) -> bool {

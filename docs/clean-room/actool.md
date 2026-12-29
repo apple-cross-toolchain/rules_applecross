@@ -386,7 +386,17 @@ Building for iOS without `--include-all-app-icons` (refused, as is
 `--alternate-app-icon`), Xcode ignores the app icon sets `--app-icon`
 doesn't name, and all of them without `--app-icon`: the outputs are as if
 those sets weren't there (three probes, rules_apple's catalog with an
-alternate icon). Other platforms' are refused.
+alternate icon). So it does for macOS, whatever sizes the sets hold, and in
+folders without a namespace; it says nothing of them (`mac-other-icon-sets`,
+`mac-icon-sets-unnamed`, `icon-sets-in-folders`). In a folder with a namespace
+an icon set is an error of Xcode's, and refused. Other platforms' are refused.
+
+A folder `X.iconset` of the ten images `iconutil` takes (`icon_16x16.png` to
+`icon_512x512@2x.png`) compiles for macOS without `--app-icon` as an app icon
+set of those images named by it would, but for the .icns and the partial
+Info.plist's entries, which Xcode leaves out. For iOS, tvOS and watchOS it
+compiles to nothing (`mac-icon-family`, `mac-icon-family-elsewhere`). Refused:
+one beside another or an app icon, or of other files.
 
 ## App icon sets with an image per size
 
@@ -910,11 +920,27 @@ converted, then premultiplied. Refused:
 - profiles with lookup tables (`A2B0` and the like);
 - a different curve per channel (below);
 - curves not established (below);
-- profiles beside `gAMA` or `cHRM`;
-- greyscale PNGs with profiles;
+- a profile beside an `sRGB` chunk, which wins over it (as the format has it, a
+  PNG holds one or the other);
+- a profile beside a `cHRM` that isn't a display's (below);
+- greyscale PNGs with other profiles than those with sRGB's tone curve;
 - indexed PNGs with colours outside sRGB, by a profile or by a gamma and
   `cHRM`: Xcode adds no 16-bit rendition to an opaque one, but one to one with
   transparency (a probe each).
+
+A profile is what counts beside a `gAMA`, whatever the gamma, and beside a
+`cHRM` that a display could have: 300 image sets with a Display P3 profile, 206
+of them with a `gAMA` of 20000 to 220000 too, and chromaticities near those of sRGB,
+Display P3, Adobe RGB and others or drawn at random with the white point inside
+the triangle, compiled byte-identical. Beside some other chromaticities, not
+all, Xcode leaves the profile out and stores the pixels as they are. This
+actool refuses those whose white point isn't inside the triangle of red, green
+and blue by a twentieth of its area on every side.
+
+A greyscale PNG keeps its pixels with any grey profile (`GRAY`, `XYZ`) that has
+sRGB's parametric curve, ours too (`png-grey-profiles`,
+`png-gamma-beside-profile`). Curves of gamma 1, 1.8 and 2.2 convert them, by a
+rule not measured.
 
 What compiled byte-identical against Xcode 27.0:
 - Generic RGB and ITU-709: 50 image sets (gradients, noise, few colours
@@ -949,8 +975,8 @@ and their pixels drawn into an 8-bit sRGB `CGContext`:
   `curv` gamma of a profile, with sRGB's primaries or, by its `cHRM`, Display
   P3's: 45000, which some editors write, is 569/256.
 
-A `gAMA` of 0, under 20000 or over 200000, a grey image's, other primaries',
-and one beside a profile that is converted are refused.
+A `gAMA` of 0, under 20000 or over 200000, a grey image's and other primaries'
+are refused.
 
 123 of our image sets with gammas in colour PNGs, opaque, translucent, indexed
 and beside vector images, and three icon sets, compiled byte-identical.
@@ -1178,6 +1204,10 @@ component count and the components as doubles.
   - `0x` and hex digits, over 16^n - 1 ("0x33" is 0.2, "0x1FF" 511/4095);
   - otherwise the leading integer over 255, alpha included ("1" is 1/255,
     "1e-1" too, "256" is 256/255).
+
+  A component written as a number, not as text, is the value itself, whole or
+  not, in single precision (1 is 1.0, 0.1 is 0.10000000149011612; 34 probes,
+  `color-numbers`).
 
   Leading spaces are skipped and nothing is clamped (1.5 and -0.25 stay).
 - **Appearances:** none 0 (`UIAppearanceAny`), dark 1 (`UIAppearanceDark`),
@@ -3434,6 +3464,19 @@ sets name no files, as Xcode's watch app template makes it, gives no
 Assets.car and an empty partial Info.plist for a catalog of nothing else
 (two of the corpus's catalogs).
 
+## The file rules' untouched check
+
+What kinds of asset compile for which platform, components as numbers, grey
+profiles and gammas beside profiles (above) were found from 121 catalogs of our
+own and a learning set of 150 random ones, compiled by Xcode 27.2 in the Linux
+container. Then 500 more were drawn from a seed chosen after the code was
+committed, and compared once: 125 of PNGs with profiles, gammas and
+chromaticities, 124 of colour sets, 69 of several macOS app icon sets, 28 of
+iOS's, 86 of tvOS image stacks and 68 of icon families. 498 compiled as Xcode
+does (17 to nothing, as Xcode's do; in 36 only the appearances' names are in the other order,
+which Xcode's own runs vary), 2 were refused, for an `sRGB` chunk beside a
+profile, and none differs. Rarer cases can remain.
+
 ## Image stacks
 
 tvOS brand assets that `--app-icon` doesn't name are left out, for every
@@ -3454,8 +3497,14 @@ rules_apple's build. That covers a stack at a catalog's top level and one in
 brand assets that their Contents.json doesn't list. It counts the layers
 listed: two without images are no error. This actool reports the same
 error (16 probes on iOS, tvOS and visionOS; tests/actool_catalog's
-brand-stack-one-layer and solid-stack-one-layer). A stack at the top level
-with two layers or more is refused.
+brand-stack-one-layer and solid-stack-one-layer). 
+A stack outside brand assets compiles for tvOS whether or not anything names
+it, as one of theirs does, at 1x or at 1x and 2x and as large as its back layer.
+The size measured is 400x240. Its radiosity image at 2x has a margin, blur
+radius and sigma twice as large and as many cells. For iOS and macOS it
+compiles to nothing (`tv-image-stacks`, `tv-image-stacks-beside-icon`,
+`tv-stack-clear-back`). Refused: other sizes and scales, other platforms, and
+one that `--app-icon` names.
 
 Two more errors are of a stack's last layer with an image, again on every
 platform and for stacks that don't compile: its image must fill the stack

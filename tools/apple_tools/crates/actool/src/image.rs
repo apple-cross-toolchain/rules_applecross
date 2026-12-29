@@ -77,6 +77,17 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// Generic Gray Gamma 2.2 profiles, two variants, under which a grey PNG's
+/// pixels are what they are without one.
+const GREY_PROFILES: [u64; 2] = [0x9fde_a0ba_004c_3fdc, 0xaf58_4d57_de4d_8492];
+
+/// Whether a profile changes no pixel of an image of this colour type.
+fn is_identity(profile: &[u8], colour: png::ColorType) -> bool {
+    let hash = fnv1a(profile);
+    let grey = matches!(colour, png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha);
+    IDENTITY_PROFILES.contains(&hash) || grey && (GREY_PROFILES.contains(&hash) || crate::colour::is_srgb_grey(profile))
+}
+
 /// A PNG's first chunk of a kind before its pixels.
 fn find_chunk<'a>(bytes: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     let mut p = 8;
@@ -122,6 +133,21 @@ fn gamma(bytes: &[u8]) -> Gamma {
     }
 }
 
+/// Whether a PNG's `cHRM`, where it has one, is a display's: the white point
+/// well within the triangle of red, green and blue, which go round it that
+/// way. Beside some others Xcode leaves the PNG's profile out.
+fn sensible_chromaticities(bytes: &[u8]) -> bool {
+    let Some(chunk) = find_chunk(bytes, b"cHRM") else { return true };
+    let v: Vec<f64> = chunk.chunks_exact(4).map(|v| u32::from_be_bytes(v.try_into().unwrap()) as f64 / 1e5).collect();
+    let &[wx, wy, rx, ry, gx, gy, bx, by] = v.as_slice() else { return false };
+    let area = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    let (w, r, g, b) = ((wx, wy), (rx, ry), (gx, gy), (bx, by));
+    let all = area(r, g, b);
+    [w, r, g, b].iter().all(|p| p.0 > 0.0 && p.1 >= 0.01 && p.0 + p.1 <= 1.0)
+        && all > 0.02
+        && [area(w, r, g), area(w, g, b), area(w, b, r)].iter().all(|part| *part >= 0.05 * all)
+}
+
 /// Refuses a PNG Xcode colour-manages: an ICC profile other than the sRGB
 /// ones above, or a gamma, or chromaticities beside one, other than sRGB's
 /// ([`gamma`]). Xcode converts those to sRGB before encoding image sets
@@ -132,8 +158,8 @@ pub fn check_color_management(bytes: &[u8]) -> Result<(), String> {
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
-    let managed = info.icc_profile.as_ref().is_some_and(|p| !IDENTITY_PROFILES.contains(&fnv1a(p)))
-        || !matches!(gamma(bytes), Gamma::Srgb);
+    let managed = info.icc_profile.as_ref().is_some_and(|p| !is_identity(p, info.color_type))
+        || info.icc_profile.is_none() && !matches!(gamma(bytes), Gamma::Srgb);
     if managed {
         return Err("this PNG is colour-managed (an ICC profile, or a gamma or chromaticities, other than sRGB's), which Xcode converts in a way not established for this actool".into());
     }
@@ -158,7 +184,7 @@ pub fn decode_png_extended(bytes: &[u8]) -> Result<(Rgba, Option<Vec<u16>>), Str
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
-    let Some(profile) = info.icc_profile.as_ref().filter(|p| !IDENTITY_PROFILES.contains(&fnv1a(p))) else {
+    let Some(profile) = info.icc_profile.as_ref().filter(|p| !is_identity(p, info.color_type)) else {
         let rgb = matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba | png::ColorType::Indexed);
         // Without a profile: beside sRGB's or a grey one a gamma isn't
         // established.
@@ -174,9 +200,14 @@ pub fn decode_png_extended(bytes: &[u8]) -> Result<(Rgba, Option<Vec<u16>>), Str
         check_depth(bytes, false)?;
         return Ok((decode_png(bytes)?, None));
     };
-    // Chromaticities without a gamma change nothing (check_color_management).
-    if info.source_gamma.is_some() || !matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba | png::ColorType::Indexed) {
-        return Err("this PNG's ICC profile with a gamma, chromaticities or grey pixels is not supported by this actool".into());
+    // A profile is what counts, whatever a gamma and a display's
+    // chromaticities beside it say; but an sRGB chunk isn't one the format
+    // allows there.
+    if find_chunk(bytes, b"sRGB").is_some() || !matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba | png::ColorType::Indexed) {
+        return Err("this PNG's ICC profile with an sRGB chunk or grey pixels is not supported by this actool".into());
+    }
+    if !sensible_chromaticities(bytes) {
+        return Err("chromaticities that aren't a display's, beside this PNG's ICC profile, are not supported by this actool".into());
     }
     check_depth(bytes, true)?;
     let conversion = crate::colour::conversion(profile)?;
