@@ -1702,7 +1702,7 @@ for text and 75 for a JPEG.
   group whose box has a digit that hangs on a double's last bit, or ends all but on
   a whole point under a turn; and in a group, `Q` back from a clip that cut nothing
   off (3 of some 30 such pages were written another way, for a reason not found), and a clip that
-  leaves the same box as the one before it (Xcode wrote it again in 1 of 9 such pages; until
+  leaves the same box as the one before it (Xcode wrote it again in 2 of 16 such pages; until
   2026-12-29 this actool always did, without a warning).
 - Known, and stored without a warning: in one page of ours a group's box is a digit off,
   2.006998 for Xcode's 2.006999. That side is a curve's that turns back just before it ends
