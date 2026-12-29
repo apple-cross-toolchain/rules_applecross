@@ -658,8 +658,13 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         // (Beside the canvas nothing is painted, and no table made.)
         let seen = || {
             let ((a, c), (b, d)) = pixel_box(&polys, width, height);
-            let ((e, g), (f, h)) = f.clip.as_ref().map_or(((0, width), (0, height)), |c| pixel_box(&polygons(&scaled(&c.path, scale)), width, height));
-            a.max(e) < c.min(g) && b.max(f) < d.min(h)
+            // (Of several clips, each.)
+            let paths = f.clip.iter().flat_map(|c| if c.steps.is_empty() { vec![&c.path] } else { c.steps.iter().map(|s| &s.path).collect() });
+            let ((a, c), (b, d)) = paths.fold(((a, c), (b, d)), |((a, c), (b, d)), path| {
+                let ((e, g), (f, h)) = pixel_box(&polygons(&scaled(path, scale)), width, height);
+                ((a.max(e), c.min(g)), (b.max(f), d.min(h)))
+            });
+            a < c && b < d
         };
         let shaded = f.shading.as_ref().map(|(s, matrix)| tables.gradient(s, matrix, scale, at, seen()));
         if matches!(shaded, Some(None)) {
