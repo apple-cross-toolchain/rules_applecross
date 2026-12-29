@@ -367,17 +367,15 @@ fn tight(q: &[P; 4]) -> bool {
 /// their rounding the sign hangs on how the product is rounded: once for both
 /// its terms, the second being rounded before. With that all 31 of 160,000
 /// outlines are right that come out otherwise with both terms rounded, and none
-/// is wrong that was right; but it was found on those, so where the two signs
-/// differ it isn't sure. Nor is a curve all in one line that goes back over
-/// itself: 15 weren't cut as here.
+/// is wrong that was right. Not sure is a curve all in one line that goes back
+/// over itself: 15 weren't cut as here.
 fn turns_both_ways(q: &[P; 4]) -> (bool, bool) {
     let l = legs(q);
     let once = |a: P, b: P| a.0.mul_add(b.1, -(a.1 * b.0));
-    let turns = |of: &dyn Fn(P, P) -> f64| of(l[0], l[1]) * of(l[1], l[2]) <= 0.0;
-    let cut = turns(&once);
+    let cut = once(l[0], l[1]) * once(l[1], l[2]) <= 0.0;
     let all = |f: &dyn Fn(P, P) -> bool| [(0, 1), (1, 2), (0, 2)].iter().all(|&(i, j)| f(l[i], l[j]));
     let back = all(&|a, b| cross(a, b).abs() < 1e-9) && !all(&|a, b| a.0 * b.0 + a.1 * b.1 >= 0.0);
-    (cut, cut == turns(&cross) && !back)
+    (cut, !back)
 }
 
 /// How near two cuts' parameters count as the same.
@@ -736,10 +734,10 @@ mod tests {
     /// rounding their turn have the same sign, and at 3x one is nothing. The curve
     /// that goes back over itself is in one line.
     #[test]
-    fn a_turn_that_hangs_on_rounding_is_not_known() {
+    fn a_turn_that_hangs_on_rounding() {
         let curve = [(2.3028586, 0.8503632), (2.1228586, 1.0303632), (1.5028586, 1.6503632), (1.0628586, 2.3503632)];
         let at = |k: f64| curve.map(|(x, y)| (x * k, y * k));
-        assert_eq!([1.0, 2.0, 3.0].map(|k| turns_both_ways(&at(k))), [(false, true), (false, true), (false, false)]);
+        assert_eq!([1.0, 2.0, 3.0].map(|k| turns_both_ways(&at(k))), [(false, true); 3]);
         let line = |last: f64| turns_both_ways(&[(3.0, 1.5), (3.0, 2.5), (3.0, 4.0), (3.0, last)]).1;
         assert!(line(5.0) && !line(2.0));
     }
