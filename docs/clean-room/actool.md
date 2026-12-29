@@ -2007,7 +2007,8 @@ leaves a gap that closes at the crossing (369 of 402). Neither that, nor the edg
 lengths and directions, nor rounding, nor other cuts nearby tells the rest apart. An app's file can
 hold such a shape, corners on quarters of a pixel being enough, so all whose pixels hang on it get the
 warning that the image may differ by a level in a pixel (an error with
-`--config=strict_actool_vector`); 7 of the survey's image sets that are Xcode's get it too.
+`--config=strict_actool_vector`). 6 of the survey's image
+sets had no warning before and get it, and one of them is a level off in a pixel.
 
 **Untouched checks.** Shapes through CoreGraphics on the Mac, and image sets of SVGs and PDFs
 (a third PDFs) compiled by Xcode 27.2 at 1x, 2x and 3x, all made to come near pixels' edges,
