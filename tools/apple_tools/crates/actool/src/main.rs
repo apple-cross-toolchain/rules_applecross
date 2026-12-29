@@ -8,6 +8,7 @@ mod car;
 mod cgraster;
 mod cgstroke;
 mod cgthin;
+mod clips;
 mod colorset;
 mod colorsync;
 mod colour;
