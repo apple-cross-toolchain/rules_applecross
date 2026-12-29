@@ -122,6 +122,8 @@ fn clipped(clip: &crate::pdf::Through, path: &[crate::cgraster::Element], width:
 fn draw_deep(fills: &[crate::pdf::Fill], srgb: bool, scale: f64, width: usize, height: usize) -> (crate::deep::Page, bool) {
     let (mut page, mut sure) = (crate::deep::Page::new(width, height), true);
     for f in fills {
+        // (Not measured in 16 bits.)
+        sure &= f.blend == crate::pdf::Blend::Normal;
         match (&f.layer, f.deep) {
             (Some(l), _) if !l.direct && l.mask.is_none() => {
                 let through = f.clip.as_ref().map(|c| clipped(c, &scaled(&c.path, scale), width, height));
@@ -443,7 +445,7 @@ fn svg_fills(group: &usvg::Group, fit: (f64, f64), height: f64) -> Option<Vec<cr
                         PathSegment::QuadTo(..) => return None,
                     });
                 }
-                out.push(crate::pdf::Fill { hair: None, path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], deep: None, gradient: None, shading: None, whole: None, image: None, layer: None });
+                out.push(crate::pdf::Fill { hair: None, path, even_odd: fill.rule() == usvg::FillRule::EvenOdd, clip: None, stroke: None, colour: [c.red, c.green, c.blue, 255], deep: None, gradient: None, shading: None, whole: None, image: None, layer: None, blend: Default::default() });
             }
             _ => return None,
         }
@@ -600,6 +602,50 @@ impl Inside {
     }
 }
 
+/// How what is painted meets what's below it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mixed {
+    Over,
+    Multiply,
+    /// A whole group at full opacity: what shows of each beside the other is
+    /// rounded, then the product.
+    MultiplyTwice,
+    Overlay,
+}
+
+impl Mixed {
+    fn of(blend: crate::pdf::Blend, whole: bool) -> Self {
+        match blend {
+            crate::pdf::Blend::Normal => Self::Over,
+            crate::pdf::Blend::Multiply if whole => Self::MultiplyTwice,
+            crate::pdf::Blend::Multiply => Self::Multiply,
+            crate::pdf::Blend::Overlay => Self::Overlay,
+        }
+    }
+
+    /// Premultiplied `s` onto `d`, as the PDF reference has the two modes, all
+    /// of it rounded once (13 tables of ours of 65,536 pairs of colours, at
+    /// some 40 opacities of each, none off for either mode).
+    fn mix(self, s: [u32; 4], d: &mut [u8]) {
+        let (a, e) = (s[3], d[3] as u32);
+        let near = |v: u32| (v + 127) / 255;
+        for (&s, d) in s.iter().zip(d.iter_mut()).take(3) {
+            let below = *d as u32;
+            let beside = s * (255 - e) + below * (255 - a);
+            *d = match self {
+                Self::MultiplyTwice => near(beside) + near(s * below),
+                Self::Overlay if 2 * below > e => near(beside + a * e - 2 * (e - below) * (a - s)),
+                Self::Overlay => near(beside + 2 * s * below),
+                _ => near(beside + s * below),
+            } as u8;
+        }
+        d[3] = match self {
+            Self::MultiplyTwice => near(a * (255 - e) + e * (255 - a)) + near(a * e),
+            _ => a + e - near(a * e),
+        } as u8;
+    }
+}
+
 /// `draw_fills`, or a mask's fills: there what is painted is rounded up, and
 /// what is below shows through rounded down (62 sets of ours of a level, an
 /// alpha and an edge over each other, and every pair of levels, none off).
@@ -615,9 +661,13 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
     let mut before = Painted::default();
     // Premultiplied `c`, scaled by `a`, over `d`.
-    let over = |c: [u8; 4], a: u8, d: &mut [u8]| {
+    let over = |c: [u8; 4], a: u8, d: &mut [u8], how: Mixed| {
         let c = c.map(|c| (c as u32 * a as u32 + if in_mask { 254 } else { 127 }) / 255);
         let alpha = c[3];
+        if how != Mixed::Over {
+            how.mix(c, d);
+            return;
+        }
         for (c, d) in c.iter().zip(d) {
             *d = (c + (*d as u32 * (255 - alpha) + if in_mask { 0 } else { 127 }) / 255) as u8;
         }
@@ -664,6 +714,9 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             let mut through = vec![255u8; width * height];
             let rect = |p: &[crate::cgraster::Element]| is_rect(&polygons(&scaled(p, scale)), width, height);
             let mut upright = false;
+            let how = Mixed::of(f.blend, l.opacity == 255);
+            // (Not measured: one in a mask, or through a mask at an opacity.)
+            sure &= how == Mixed::Over || !in_mask && (l.mask.is_none() || l.opacity == 255);
             // It's all drawn on the pixels the clip's box touches that the
             // mask's box does too: beside them nothing is painted.
             let ((x0, x1), (y0, y1)) = l.mask.as_ref().map_or(((0, width), (0, height)), |m| touched(m, &mut sure));
@@ -715,10 +768,12 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                     }
                     continue;
                 }
-                over(c, *t, d);
+                over(c, *t, d, how);
             }
             continue;
         }
+        let how = Mixed::of(f.blend, false);
+        sure &= how == Mixed::Over || !in_mask && veil.is_none() && f.gradient.is_none() && f.shading.is_none() && f.image.is_none();
         let hair = thin(f, scale).filter(|_| veil.is_none());
         let (path, known) = if hair.is_some() { (Vec::new().into(), true) } else { outline(f, scale) };
         sure &= known && leans_a_hair(f, scale) != Some(true);
@@ -922,7 +977,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                     }
                     continue;
                 }
-                over(colour, a, to);
+                over(colour, a, to, how);
             }
         }
     }
@@ -1031,7 +1086,31 @@ pub fn csi(name: &str, kind: Kind, data: &[u8], flags: u32) -> (Vec<u8>, Option<
 
 #[cfg(test)]
 mod tests {
-    use super::{cuts_in_doubt, draw_fills, leaning_strokes_in_doubt, level_edges_in_doubt, twins_in_doubt, uneven_at_foot, Kind};
+    use super::{cuts_in_doubt, draw_fills, leaning_strokes_in_doubt, level_edges_in_doubt, twins_in_doubt, uneven_at_foot, Kind, Mixed};
+
+    /// Premultiplied colours, what is below them and what Xcode 27.2 made of
+    /// the two: pixels in which another order of rounding gives another value.
+    #[test]
+    fn multiply_and_overlay_are_xcode_s() {
+        type Pixel = [u8; 4];
+        let cases: &[(Mixed, Pixel, Pixel, Pixel)] = &[
+            (Mixed::Multiply, [78, 71, 150, 204], [15, 19, 5, 20], [79, 75, 142, 208]),
+            (Mixed::Multiply, [52, 39, 56, 87], [70, 35, 11, 156], [81, 44, 31, 190]),
+            (Mixed::Multiply, [103, 141, 71, 161], [98, 73, 73, 153], [117, 124, 76, 217]),
+            (Mixed::Multiply, [49, 25, 11, 61], [25, 95, 55, 102], [53, 97, 51, 139]),
+            (Mixed::MultiplyTwice, [14, 14, 16, 20], [7, 37, 17, 59], [17, 47, 29, 75]),
+            (Mixed::MultiplyTwice, [115, 19, 67, 209], [7, 77, 122, 158], [48, 27, 79, 237]),
+            (Mixed::MultiplyTwice, [28, 39, 3, 102], [77, 61, 109, 231], [57, 49, 67, 240]),
+            (Mixed::Overlay, [90, 163, 109, 194], [77, 108, 3, 128], [119, 200, 58, 225]),
+            (Mixed::Overlay, [54, 39, 110, 181], [43, 18, 16, 77], [71, 38, 95, 203]),
+            (Mixed::Overlay, [11, 64, 64, 95], [229, 121, 193, 232], [229, 141, 204, 241]),
+        ];
+        for &(how, s, d, want) in cases {
+            let mut got = d;
+            how.mix(s.map(u32::from), &mut got);
+            assert_eq!(got, want, "{how:?} {s:?} on {d:?}");
+        }
+    }
 
     #[test]
     fn rectangles_uneven_at_the_foot() {

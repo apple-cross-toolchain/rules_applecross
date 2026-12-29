@@ -230,6 +230,7 @@ struct State {
     /// The alphas `ca` and `CA` say. Those in `fill` and `stroke` are 1
     /// after `cs` and `CS` until a colour or an alpha is set (14 probes).
     alphas: (f64, f64),
+    blend: Blend,
     /// The soft mask, and which it is: another each time one is set.
     mask: Option<(usize, Rc<Mask>)>,
     /// What the clips made since the page or the group began leave, as sides.
@@ -238,6 +239,28 @@ struct State {
     turned: bool,
     /// The clips as they were made, but for rectangles around the last one.
     made: Vec<Clip>,
+}
+
+/// How something is painted over what's below it, `BM`: those this actool knows.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Blend {
+    #[default]
+    Normal,
+    Multiply,
+    Overlay,
+}
+
+impl Blend {
+    /// Of a name, or of an array of one.
+    fn of(dict: &Dict) -> Option<Blend> {
+        let name = dict.get::<Name>(b"BM").or_else(|| dict.get::<Array>(b"BM").and_then(|a| <[Name; 1]>::try_from(a.iter::<Name>().collect::<Vec<_>>()).ok()).map(|[n]| n))?;
+        match name.as_ref() {
+            b"Normal" | b"Compatible" => Some(Blend::Normal),
+            b"Multiply" => Some(Blend::Multiply),
+            b"Overlay" => Some(Blend::Overlay),
+            _ => None,
+        }
+    }
 }
 
 /// What a page, a group or a mask paints, in order.
@@ -317,6 +340,7 @@ impl State {
             adjust: false,
             adjusted: false,
             alphas: (1.0, 1.0),
+            blend: Blend::Normal,
             clip_number: 0,
             mask: None,
             within: None,
@@ -610,6 +634,7 @@ pub struct Fill {
     pub image: Option<(Rc<crate::pdfimage::Image>, Matrix)>,
     /// Instead of the path.
     pub layer: Option<Layer>,
+    pub blend: Blend,
 }
 
 /// Fills drawn apart, then over what is there with this opacity.
@@ -680,6 +705,7 @@ pub struct Stroke {
 #[derive(Clone)]
 enum Setting {
     Number(&'static str, f64),
+    Blend(Blend),
     Mask(usize, Rc<Mask>),
     NoMask,
 }
@@ -901,7 +927,8 @@ impl Writer<'_, '_> {
         } else if self.written.made == state.made {
             true
         } else {
-            state.made.starts_with(&self.written.made) && state.clip == self.written_paths && left_by(&state.made) == left_by(&self.written.made) && state.clip_rect != Some([0.0; 4])
+            // (So does another rectangle that leaves the same.)
+            !self.written.made.starts_with(&state.made) && state.clip == self.written_paths && left_by(&state.made) == left_by(&self.written.made) && state.clip_rect != Some([0.0; 4])
         };
         // Back from a rectangle that cut nothing off: mostly again after `Q q`,
         // but in 3 of some 30 random pages not, for a reason not found.
@@ -952,6 +979,7 @@ impl Writer<'_, '_> {
             (Setting::Number(a, x), Setting::Number(b, y)) => a == b && x == y,
             (Setting::Mask(a, _), Setting::Mask(b, _)) => a == b,
             (Setting::NoMask, Setting::NoMask) => true,
+            (Setting::Blend(a), Setting::Blend(b)) => a == b,
             _ => false,
         };
         let states = &mut self.document.states;
@@ -967,6 +995,19 @@ impl Writer<'_, '_> {
 
     fn number_state(&mut self, key: &'static str, value: f64) -> String {
         self.state(Setting::Number(key, four_decimals(value)))
+    }
+
+    /// The blend mode, where it's another: after the mask.
+    fn blend(&mut self, state: &State) {
+        if state.blend != self.written.blend {
+            if state.overprint_mode != 0 {
+                self.error.get_or_insert("a blend mode with an overprint mode in a PDF is not supported by this actool".into());
+            }
+            let name = self.state(Setting::Blend(state.blend));
+            self.push(name);
+            self.push("gs");
+            self.written.blend = state.blend;
+        }
     }
 
     /// The overprint mode, where it's another: after the alpha, before the mask.
@@ -1004,6 +1045,7 @@ impl Writer<'_, '_> {
         }
         self.overprint(state);
         self.mask(state);
+        self.blend(state);
         let (number, resources, object) = self.document.form();
         self.document.grouped = true;
         self.used.forms.push(Form { number, resources, object, group: group.clone() });
@@ -1032,6 +1074,7 @@ impl Writer<'_, '_> {
         }
         self.overprint(state);
         self.mask(state);
+        self.blend(state);
         let i = self.document.shading(shading);
         if !self.used.shadings.contains(&i) {
             self.used.shadings.push(i);
@@ -1069,6 +1112,7 @@ impl Writer<'_, '_> {
         }
         self.overprint(state);
         self.mask(state);
+        self.blend(state);
         let i = self.document.image(image);
         if !self.used.images.contains(&i) {
             self.used.images.push(i);
@@ -1156,6 +1200,7 @@ impl Writer<'_, '_> {
         }
         self.overprint(state);
         self.mask(state);
+        self.blend(state);
         let split = if op == "S" { pieces(path) } else { vec![path.to_vec()] };
         for path in split.iter().map(|p| transformed(p, &state.ctm)) {
             if strokes && state.ctm != IDENTITY {
@@ -1187,10 +1232,10 @@ impl Drawer<'_> {
         if let (Colour::Pattern(p), "f" | "f*") = (state.fill.0, op) {
             let pattern = &self.resources.patterns[p];
             let shading = self.shading(pattern.shading, pattern.matrix, state)?;
-            fills.push(Fill { hair: None, path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
+            fills.push(Fill { hair: None, path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: None, image: None, layer: None, blend: state.blend });
         } else if matches!(op, "f" | "f*" | "B" | "B*") {
             let Some((colour, deep)) = self.bytes(state.fill, state.intent) else { return None };
-            fills.push(Fill { hair: None, path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
+            fills.push(Fill { hair: None, path: outline.clone(), even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None, blend: state.blend });
         }
         if matches!(op, "S" | "B" | "B*") {
             let Some((colour, deep)) = self.bytes(state.stroke, state.intent) else { return None };
@@ -1205,7 +1250,7 @@ impl Drawer<'_> {
             let style = Style { join: [Join::Miter, Join::Round, Join::Bevel][state.join as usize], cap: [Cap::Butt, Cap::Round, Cap::Square][state.cap as usize], miter_limit: state.miter };
             let thin = Some(elements(&as_written(path, &state.ctm)));
             let stroke = Stroke { thin, width: state.width * a.hypot(b), style, mirrored: a * d - b * c < 0.0, plain: state.ctm == IDENTITY, turned: b != 0.0 };
-            fills.push(Fill { hair: None, path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None });
+            fills.push(Fill { hair: None, path: elements(&transformed(path, &state.ctm)), even_odd: false, clip: clip.clone(), stroke: Some(stroke), colour, deep, gradient: None, shading: None, whole: None, image: None, layer: None, blend: state.blend });
         }
         self.masked(state, fills)
     }
@@ -1236,7 +1281,7 @@ impl Drawer<'_> {
         }
         let shading = self.shading(shading, state.ctm, state)?;
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { hair: None, path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
+        self.masked(state, vec![Fill { hair: None, path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None, blend: state.blend }])
     }
 
     /// An image through the clip.
@@ -1260,7 +1305,7 @@ impl Drawer<'_> {
         }
         let image = image.sized(&state.ctm, self.scale)?;
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { hair: None, path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image, state.ctm)), layer: None }])
+        self.masked(state, vec![Fill { hair: None, path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image, state.ctm)), layer: None, blend: state.blend }])
     }
 
     /// Fills of a painting, through the state's mask.
@@ -1271,7 +1316,7 @@ impl Drawer<'_> {
                 return None;
             }
             let mask = self.mask(state)?;
-            fills = vec![Fill { layer: Some(Layer { fills, opacity: 255, alpha: 1.0, srgb: true, mask, direct: true }), ..apart(Vec::new(), 255, None, None) }];
+            fills = vec![Fill { layer: Some(Layer { fills, opacity: 255, alpha: 1.0, srgb: true, mask, direct: true }), blend: state.blend, ..apart(Vec::new(), 255, None, None) }];
         }
         self.fills.extend(fills);
         Some(())
@@ -1358,6 +1403,7 @@ impl Drawer<'_> {
         if let Some(l) = &mut layer.layer {
             (l.alpha, l.srgb) = (state.fill.1, group.space != GENERIC);
         }
+        layer.blend = state.blend;
         self.fills.push(layer);
         Some(())
     }
@@ -1446,7 +1492,7 @@ impl Drawer<'_> {
 
 /// `fills` as a layer.
 fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Through>) -> Fill {
-    Fill { hair: None, path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, alpha: f64::from(opacity) / 255.0, srgb: true, mask, direct: false }) }
+    Fill { hair: None, path: Vec::new(), even_odd: false, clip, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(Layer { fills, opacity, alpha: f64::from(opacity) / 255.0, srgb: true, mask, direct: false }), blend: Blend::Normal }
 }
 
 /// Items as fills, when every one is of a kind this actool draws.
@@ -2083,8 +2129,21 @@ fn read(data: &[u8]) -> Result<Page, String> {
     let content = page.page_stream().ok_or("a PDF page without content")?;
     let resources = page.resources();
 
-    let mut reader = Reader { pdf: &pdf, resources: Resources::default(), numbers: 0, depth: 0, size, space: GENERIC, moved: false, inner: false, beside: false, base: IDENTITY, stream: 0, streams: 0, again: false };
-    let items = reader.replay(content, resources, State::initial())?;
+    let start = || Reader { pdf: &pdf, resources: Resources::default(), numbers: 0, depth: 0, size, space: GENERIC, moved: false, inner: false, beside: false, base: IDENTITY, stream: 0, streams: 0, again: false };
+    let mut reader = start();
+    let mut items = reader.replay(content, resources, State::initial())?;
+    if items.iter().any(|i| i.state().blend != Blend::Normal) {
+        // All of a page with something blended on it goes into a group.
+        let page = [Segment::Rect(0.0, 0.0, size.0, size.1)];
+        let clip = Clip { path: page.to_vec(), even_odd: false };
+        reader = Reader { inner: true, ..start() };
+        let state = State { clip_rect: Some([0.0, 0.0, size.0, size.1]), clip_number: reader.number(), made: vec![clip], ..State::initial() };
+        items = reader.replay(content, resources, state)?;
+        reader.leave_out(&mut items);
+        if let Some(bounds) = bounds(&items) {
+            items = vec![Item::Group(State::initial(), Rc::new(Group { items, space: GENERIC, bounds }))];
+        }
+    }
     Ok(Page { items, size, beside: reader.beside, resources: reader.resources })
 }
 
@@ -2367,18 +2426,22 @@ impl Reader<'_> {
         let matrix = multiply(&form.matrix, &state.ctm);
         let own = hull(&transformed(&[Segment::Rect(x, y, w, h)], &matrix)).expect("a box has corners");
         let around = sized(common(left, sized(own)));
-        // Whether two boxes, not meeting in this, touch the same pixels.
-        let shared = |[x0, y0, x1, y1]: [f64; 4]| x1.ceil() > x0.floor() && y1.ceil() > y0.floor();
         if around[0] >= around[2] || around[1] >= around[3] {
             self.beside |= form.group.is_some() && shared(around);
             return Ok(Vec::new());
         }
-        let Some(space) = form.group else { return self.inside(form, state.clone(), true) };
+        let Some(space) = form.group else {
+            if state.blend != Blend::Normal {
+                return fail("a form blended without a group in a PDF is not supported by this actool");
+            }
+            return self.inside(form, state.clone(), true);
+        };
         let mut inner = state.clone();
         inner.fill.1 = 1.0;
         inner.stroke.1 = 1.0;
         inner.alphas = (1.0, 1.0);
         inner.mask = None;
+        inner.blend = Blend::Normal;
         // A side a last bit beside a whole point may be taken out to the next or
         // not where things are turned: the box's, or a clip's.
         let beside = |v: f64| (v - v.round()).abs() < 1e-9;
@@ -2403,8 +2466,22 @@ impl Reader<'_> {
         let items = self.inside(form, inner, true);
         (self.space, self.inner) = outer;
         let mut items = items?;
-        // What's wholly beside its box and the clips in it isn't kept.
-        for item in &mut items {
+        self.leave_out(&mut items);
+        Ok(match bounds(&items) {
+            // (One wholly beside what's left isn't painted.)
+            Some(b) if { let c = common(b, left); c[0] >= c[2] || c[1] >= c[3] } => {
+                self.beside |= shared(common(b, left));
+                vec![Item::Beside(state.clone(), Some(b))]
+            }
+            Some(bounds) => vec![Item::Group(state.clone(), Rc::new(Group { items, space, bounds }))],
+            None => vec![Item::Beside(state.clone(), None)],
+        })
+    }
+
+    /// Of a group's items, what's wholly beside its box and the clips in it
+    /// isn't kept.
+    fn leave_out(&mut self, items: &mut [Item]) {
+        for item in items {
             if bounds(std::slice::from_ref(item)).is_none() {
                 // (An image or a path is painted on the pixels it shares with
                 // its clip, though, in a way not known here.)
@@ -2426,15 +2503,6 @@ impl Reader<'_> {
                 *item = Item::Beside(item.state().clone(), None);
             }
         }
-        Ok(match bounds(&items) {
-            // (One wholly beside what's left isn't painted.)
-            Some(b) if { let c = common(b, left); c[0] >= c[2] || c[1] >= c[3] } => {
-                self.beside |= shared(common(b, left));
-                vec![Item::Beside(state.clone(), Some(b))]
-            }
-            Some(bounds) => vec![Item::Group(state.clone(), Rc::new(Group { items, space, bounds }))],
-            None => vec![Item::Beside(state.clone(), None)],
-        })
     }
 
     /// The soft mask of an ExtGState.
@@ -2474,6 +2542,9 @@ impl Reader<'_> {
         self.again = again;
         (self.space, self.inner) = outer;
         let (items, placed) = (items?, placed?);
+        if blends(&items) {
+            return fail("a blend mode in a soft mask in a PDF is not supported by this actool");
+        }
         // (Its box is cut to the page's, whatever its matrix.)
         let [x, y, w, h] = own.bounds;
         let bounds = common([x, y, x + w, y + h], [0.0, 0.0, self.size.0, self.size.1]);
@@ -2658,7 +2729,7 @@ impl Reader<'_> {
                             // What CoreGraphics leaves out (27 probes).
                             "AIS" | "TK" => {}
                             "SA" => state.adjust = dict.get::<bool>(b"SA").ok_or("an ExtGState's SA isn't true or false")?,
-                            "BM" if dict.get::<Name>(b"BM").is_some_and(|n| [&b"Normal"[..], b"Compatible"].contains(&n.as_ref())) => {}
+                            "BM" => state.blend = Blend::of(&dict).ok_or("this blend mode in a PDF is not supported by this actool")?,
                             "SMask" if dict.get::<Name>(b"SMask").is_some_and(|n| n.as_ref() == b"None") => state.mask = None,
                             "SMask" => {
                                 let mask = dict.get::<Dict>(b"SMask").ok_or("an ExtGState's SMask isn't a mask")?;
@@ -2926,6 +2997,16 @@ fn put_together(items: &[Item], sized: &dyn Fn([f64; 4]) -> [f64; 4]) -> Option<
         }
     }
     all
+}
+
+/// Whether two boxes, not meeting in this, touch the same pixels.
+fn shared([x0, y0, x1, y1]: [f64; 4]) -> bool {
+    x1.ceil() > x0.floor() && y1.ceil() > y0.floor()
+}
+
+/// Whether any of what's painted is blended.
+fn blends(items: &[Item]) -> bool {
+    items.iter().any(|i| i.state().blend != Blend::Normal || matches!(i, Item::Group(_, g) if blends(&g.items)))
 }
 
 /// Joins what a line isn't broken inside, a reference or a box.
@@ -3229,6 +3310,7 @@ impl Document<'_> {
                     Setting::Number("SA", value) => format!("/SA {}", value == 1.0),
                     Setting::Number(key, value) => format!("/{key} {}", number(value)?),
                     Setting::NoMask => "/SMask /None".into(),
+                    Setting::Blend(mode) => format!("/BM /{mode:?}"),
                     Setting::Mask(_, mask) => {
                         let (_, resources, form) = self.form();
                         let transfer = mask.transfer.is_some().then(|| self.take());
@@ -3824,6 +3906,39 @@ mod tests {
             let file = read(&pdf_of(content, resources, "", "", forms)).unwrap().write(&[], &["0".repeat(32), "0".repeat(32)], &|_| Ok(vec![0; 9])).unwrap();
             assert_eq!(objects_of(&file), *want, "{content}");
         }
+    }
+
+    /// Blend modes as CoreGraphics writes them, on macOS 27.2: a page that
+    /// blends is one group, and the mode follows the alpha and the mask.
+    #[test]
+    fn blend_modes_are_coregraphics_s() {
+        let states = "/ExtGState << /H << /ca 0.5 >> /M << /BM /Multiply >> /O << /BM [/Overlay] >> /N << /BM /Normal >> >>";
+        let group = "/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << /ExtGState << /M << /BM /Multiply >> >> >>";
+        let written = |content: &str, resources: &str, forms: &[(&str, &str)]| {
+            let file = read(&pdf_of(content, resources, "", "", forms)).unwrap().write(&[], &["0".repeat(32), "0".repeat(32)], &|_| Ok(vec![0; 9])).unwrap();
+            objects_of(&file).into_iter().filter(|o| o.contains(">> [") && !o.contains("[icc]") || o.contains("/BM")).collect::<Vec<_>>()
+        };
+        let whole = |contents: &str| ["4 << /Filter /FlateDecode >> [q Q q /Fm1 Do Q]".to_string(), format!("6 << /Type /XObject /Subtype /Form /FormType 1 /BBox [1 1 15 15] /Resources 5 0 R /Group << /S /Transparency /CS 7 0 R /I true /K false >> /Filter /FlateDecode >> [q Q q 0 0 32 32 re W n {contents} Q]")];
+        let page = written("1 0 0 rg 2 2 9 9 re f /H gs /M gs 4 4 9 9 re f /O gs 6 6 9 9 re f /N gs 1 1 3 3 re f", states, &[]);
+        assert_eq!(page[..2], whole("/Cs2 cs 1 0 0 sc 2 2 9 9 re f /Cs2 cs 1 0 0 sc /Gs1 gs /Gs2 gs 4 4 9 9 re f /Gs3 gs 6 6 9 9 re f /Gs4 gs 1 1 3 3 re f"));
+        assert_eq!(page[2..], ["10 << /Type /ExtGState /BM /Multiply >>", "11 << /Type /ExtGState /BM /Overlay >>", "12 << /Type /ExtGState /BM /Normal >>"]);
+        // A group that blends within itself leaves the page as it is.
+        let inside = written("1 0 0 rg 1 1 14 14 re f /F Do", &format!("{states} /XObject << /F 6 0 R >>"), &[(group, "/M gs 0 1 0 rg 4 4 9 9 re f")]);
+        assert!(inside[0].ends_with("re f Q q /Fm1 Do Q]") && inside.iter().filter(|o| o.contains("/Form")).count() == 1, "{inside:?}");
+    }
+
+    /// What isn't known of blend modes is refused.
+    #[test]
+    fn other_blend_modes_are_refused() {
+        let error = |content: &str, state: &str, forms: &[(&str, &str)]| read(&pdf_of(content, &format!("/ExtGState << /M << {state} >> >> /XObject << /F 6 0 R >>"), "", "", forms)).err();
+        let form = ("/BBox [0 0 32 32] /Resources << >>", "0 0 9 9 re f");
+        let group = ("/BBox [0 0 32 32] /Group << /S /Transparency >> /Resources << >>", "0 0 9 9 re f");
+        let blended = "0 0 9 9 re f /M gs /F Do";
+        assert_eq!(error(blended, "/BM /Multiply", &[group]), None);
+        assert_eq!(error(blended, "/BM /Normal", &[form]), None);
+        assert!(error(blended, "/BM /Screen", &[group]).unwrap().starts_with("this blend mode in a PDF"));
+        assert!(error(blended, "/BM [/Multiply /Overlay]", &[group]).unwrap().starts_with("this blend mode in a PDF"));
+        assert!(error(blended, "/BM /Multiply", &[form]).unwrap().starts_with("a form blended without a group"));
     }
 
     /// Where CoreGraphics breaks the lines of a group's and a mask's

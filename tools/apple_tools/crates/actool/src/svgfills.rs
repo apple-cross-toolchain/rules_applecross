@@ -160,6 +160,8 @@ impl Paint {
             ("clip-rule", _) => {}
             // About the whole document's backdrop, which filters alone use.
             ("enable-background", _) => {}
+            // CoreSVG paints what's blended like anything else.
+            ("mix-blend-mode", "normal" | "multiply" | "overlay") => {}
             _ => return None,
         }
         Some(())
@@ -347,13 +349,13 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
                 // channel times each hundredth).
                 let alpha = opacity as f32 * 255.0;
                 let colour = [*r, *g, *b, 255].map(|c| (c as f32 / 255.0 * alpha).round() as u8);
-                Fill { hair: None, path, even_odd, clip: paint.through.clone(), stroke: None, colour, deep: None, gradient: None, shading: None, whole: None, image: None, layer: None }
+                Fill { hair: None, path, even_odd, clip: paint.through.clone(), stroke: None, colour, deep: None, gradient: None, shading: None, whole: None, image: None, layer: None, blend: Default::default() }
             }
             Source::Url(id) => {
                 let mut gradient = gradient(n, id, &path, stroked, opacity, &ctm, scale, to_pixels)?;
                 gradient.opacity = (alone * 255.0).round() as u8;
                 gradient.boxes = boxes;
-                Fill { hair: None, path, even_odd, clip: paint.through.clone(), stroke: None, colour: [0; 4], deep: None, gradient: Some(gradient), shading: None, whole: None, image: None, layer: None }
+                Fill { hair: None, path, even_odd, clip: paint.through.clone(), stroke: None, colour: [0; 4], deep: None, gradient: Some(gradient), shading: None, whole: None, image: None, layer: None, blend: Default::default() }
             }
         })
     };
@@ -656,7 +658,7 @@ fn around(path: &[Element], (w, h): (f64, f64)) -> bool {
 
 /// `fills` drawn apart, then with this opacity.
 fn apart(fills: Vec<Fill>, opacity: f64) -> Fill {
-    Fill { hair: None, path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(crate::pdf::Layer { fills, opacity: (opacity * 255.0).round() as u8, alpha: opacity, srgb: true, mask: None, direct: false }) }
+    Fill { hair: None, path: Vec::new(), even_odd: false, clip: None, stroke: None, colour: [0; 4], deep: None, gradient: None, shading: None, whole: None, image: None, layer: Some(crate::pdf::Layer { fills, opacity: (opacity * 255.0).round() as u8, alpha: opacity, srgb: true, mask: None, direct: false }), blend: Default::default() }
 }
 
 /// The gradient `id` for the shape `path` (in pixels; a stroke's
