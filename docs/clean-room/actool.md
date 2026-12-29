@@ -2776,6 +2776,12 @@ CoreGraphics' own stroke in every case accepted.
      cut before it isn't made: of 11,397 such pairs the farthest that left out
      the piece between them were 0.00029952 apart, the nearest that didn't
      0.00030010. Of two parameters less than 1e-6 apart x's counts as the first.
+     Which way a corner turns is the sign of a.x · b.y − a.y · b.x rounded once,
+     with a.y · b.x rounded before: of the 160,000 curves below 31 whose first or
+     last three points are in line but for rounding come out otherwise with both
+     products rounded, and none does with this. Found on those, so strict mode
+     refuses a curve where the two signs differ, as it does one in a single line
+     that goes back over itself (15 weren't cut as here).
   2. A piece whose control polygon turns more than a right angle at either
      corner is halved, until none does.
   3. Each of those is fitted: ends on the exact offsets, and handles along the
@@ -2823,6 +2829,10 @@ CoreGraphics' own stroke in every case accepted.
   only in Xcode's first run. A set of 3,000 before it had one bitmap a level off in one pixel: a
   square cap that the canvas cuts to a rectangle, whose curve goes under the canvas beside it.
   Such strokes are refused since where drawing them as a rectangle comes to something else.
+  Of 1,000 more images later that day one bitmap was a level off in two pixels, without a
+  warning: a curve whose first three points are in line, at 3x, where the two ways of rounding
+  differ (step 1). The curves outlined before were accepted only where no turn was that near
+  nothing, which a PDF's strokes needn't be, so that check hadn't seen it.
 - **A line shorter than 1e-4 px** is left out, and what comes next starts where
   it did, not where it ended: all 3,147 first, last, middle and closing lines
   of 3e-5 to 1e-4 beside others that aren't in doubt, and in 4,000 shapes with a

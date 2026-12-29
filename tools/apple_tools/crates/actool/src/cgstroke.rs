@@ -362,6 +362,24 @@ fn tight(q: &[P; 4]) -> bool {
     let limit = 9f64.to_radians();
     missing[0] && first >= limit || missing[1] && last >= limit
 }
+/// Whether the control polygon's two turns, as the curve is drawn, aren't the
+/// same way, and whether that's sure. Where three points are in line but for
+/// their rounding the sign hangs on how the product is rounded: once for both
+/// its terms, the second being rounded before. With that all 31 of 160,000
+/// outlines are right that come out otherwise with both terms rounded, and none
+/// is wrong that was right; but it was found on those, so where the two signs
+/// differ it isn't sure. Nor is a curve all in one line that goes back over
+/// itself: 15 weren't cut as here.
+fn turns_both_ways(q: &[P; 4]) -> (bool, bool) {
+    let l = legs(q);
+    let once = |a: P, b: P| a.0.mul_add(b.1, -(a.1 * b.0));
+    let turns = |of: &dyn Fn(P, P) -> f64| of(l[0], l[1]) * of(l[1], l[2]) <= 0.0;
+    let cut = turns(&once);
+    let all = |f: &dyn Fn(P, P) -> bool| [(0, 1), (1, 2), (0, 2)].iter().all(|&(i, j)| f(l[i], l[j]));
+    let back = all(&|a, b| cross(a, b).abs() < 1e-9) && !all(&|a, b| a.0 * b.0 + a.1 * b.1 >= 0.0);
+    (cut, cut == turns(&cross) && !back)
+}
+
 /// How near two cuts' parameters count as the same.
 const TIED: f64 = 1e-6;
 /// How near the points of two cuts leave out the piece between them, in pixels.
@@ -466,13 +484,13 @@ fn seg_off(s: &Seg, d: f64, reversed: bool, sure: &mut bool) -> Vec<El> {
         }
         Seg::Cubic(q) => q,
     };
-    let l = legs(&q);
-    let (a, b) = (cross(l[0], l[1]), cross(l[1], l[2]));
     let mut cuts = vec![0.0];
     // A curve 1e-4 px long that goes back on itself wasn't cut as here.
-    *sure &= !tight(&q) && l.iter().map(|v| v.0.hypot(v.1)).sum::<f64>() >= 1e-2;
-    if a * b <= 0.0 {
-        let way = if reversed { [q[3], q[2], q[1], q[0]] } else { q };
+    *sure &= !tight(&q) && legs(&q).iter().map(|v| v.0.hypot(v.1)).sum::<f64>() >= 1e-2;
+    let way = if reversed { [q[3], q[2], q[1], q[0]] } else { q };
+    let (cut, certain) = turns_both_ways(&way);
+    *sure &= certain;
+    if cut {
         let mut own = coord_inflections(&way);
         *sure &= without_short_pieces(&way, &mut own);
         if reversed {
@@ -712,6 +730,18 @@ mod tests {
         assert!(!sure);
         assert_ne!(longer.len(), plain.len());
         assert!(!stroke(&[Element::Move(at(1.0, 1.0)), Element::Line(at(1.00005, 1.0))], 2.0, &style, true).1);
+    }
+
+    /// Three points in line but for their rounding: at 1x and 2x the two ways of
+    /// rounding their turn have the same sign, and at 3x one is nothing. The curve
+    /// that goes back over itself is in one line.
+    #[test]
+    fn a_turn_that_hangs_on_rounding_is_not_known() {
+        let curve = [(2.3028586, 0.8503632), (2.1228586, 1.0303632), (1.5028586, 1.6503632), (1.0628586, 2.3503632)];
+        let at = |k: f64| curve.map(|(x, y)| (x * k, y * k));
+        assert_eq!([1.0, 2.0, 3.0].map(|k| turns_both_ways(&at(k))), [(false, true), (false, true), (false, false)]);
+        let line = |last: f64| turns_both_ways(&[(3.0, 1.5), (3.0, 2.5), (3.0, 4.0), (3.0, last)]).1;
+        assert!(line(5.0) && !line(2.0));
     }
 
     /// Curves of every kind accepted, stroked with butt caps, against the
