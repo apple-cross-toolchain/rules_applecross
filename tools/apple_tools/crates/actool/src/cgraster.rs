@@ -744,7 +744,7 @@ pub fn is_rect(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
 /// a time (`through`). A mask (`veil`, a level for each pixel) comes between
 /// the two, each product rounded as the coverage in it is. And whether both
 /// are of a kind measured exact.
-pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize, around: &[[f64; 4]]) -> (Vec<Vec<u8>>, bool) {
+pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize, (around, first): (&[[f64; 4]], bool)) -> (Vec<Vec<u8>>, bool) {
     let outline = polygons(clip);
     // The clip's sides along each axis, where it's taken for a rectangle.
     let (axes, (mut rows, mut sure)) = match rect.then(|| clip_rect(clip, w, h, None)).flatten() {
@@ -772,12 +772,22 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
     sure &= known;
     let square = rect_spans(moved, x1 - x0, y1 - y0);
     if let (Some([x, y]), Some((cx, cy)), None) = (square, &axes, veil) {
-        let (mut cx, mut cy) = (through(x, &cx[x0..x1]), through(y, &cy[y0..y1]));
-        for [l, b, r, t] in around {
-            for (axis, lo, hi, from) in [(&mut cx, l, r, x0), (&mut cy, b, t, y0)] {
-                axis.iter_mut().enumerate().for_each(|(i, a)| *a = *a * side(*lo, *hi, from + i) / 255);
+        // (Those around it go with the clip, before the shape.)
+        let with = |axis: &[(i64, i64)], from: usize, k: usize, n: usize| -> Vec<(i64, i64)> {
+            let of = |i: usize, own: i64, side: &dyn Fn(&[f64; 4]) -> i64| around.iter().fold(own, |a, b| if i < n { a * side(b) / 255 } else { a });
+            axis.iter().enumerate().map(|(i, (a, b))| (of(i, *a, &|r| starts(r[k], from + i)), of(i, *b, &|r| clipped(r[k + 2], from + i)))).collect()
+        };
+        let (cx, cy) = if first {
+            (through(x, &with(&cx[x0..x1], x0, 0, w)), through(y, &with(&cy[y0..y1], y0, 1, h)))
+        } else {
+            let (mut cx, mut cy) = (through(x, &cx[x0..x1]), through(y, &cy[y0..y1]));
+            for [l, b, r, t] in around {
+                for (axis, lo, hi, from) in [(&mut cx, l, r, x0), (&mut cy, b, t, y0)] {
+                    axis.iter_mut().enumerate().for_each(|(i, a)| *a = *a * side(*lo, *hi, from + i) / 255);
+                }
             }
-        }
+            (cx, cy)
+        };
         let mut rows = vec![vec![0; w]; h];
         for (row, ay) in rows[y0..y1].iter_mut().zip(cy) {
             for (a, ax) in row[x0..x1].iter_mut().zip(&cx) {
@@ -791,10 +801,9 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
     for (y, row) in rows.iter_mut().enumerate() {
         for (x, a) in row.iter_mut().enumerate() {
             let f = if (x0..x1).contains(&x) && (y0..y1).contains(&y) { within[y - y0][x - x0] as u32 } else { 0 };
-            *a = ((*a as u32 * f + if truncated { 0 } else { 127 }) / 255) as u8;
-            for b in &around {
-                *a = (*a as i64 * (b[0][x] * b[1][y] / 255) / 255) as u8;
-            }
+            let with = |a: u8| around.iter().fold(a, |a, b| (a as i64 * (b[0][x] * b[1][y] / 255) / 255) as u8);
+            let shaped = |a: u8| ((a as u32 * f + if truncated { 0 } else { 127 }) / 255) as u8;
+            *a = if first { shaped(with(*a)) } else { with(shaped(*a)) };
         }
     }
     (rows, sure)
@@ -1464,11 +1473,11 @@ mod tests {
             path
         };
         let fill = [of(&[(7.0, 1.7), (2.7, 0.1), (1.8, 4.2)])];
-        let (rows, sure) = coverage_through((&path(&[(3.6, 3.1), (1.8, 1.8), (5.4, -2.0)]), Rule::NonZero, false), None, &fill, Rule::NonZero, 6, 4, &[]);
+        let (rows, sure) = coverage_through((&path(&[(3.6, 3.1), (1.8, 1.8), (5.4, -2.0)]), Rule::NonZero, false), None, &fill, Rule::NonZero, 6, 4, (&[], true));
         assert_eq!(rows, vec![vec![0, 0, 9, 133, 30, 0], vec![0, 0, 129, 255, 42, 0], vec![0, 0, 65, 188, 0, 0], vec![0, 0, 0, 1, 0, 0]]);
         assert!(sure);
         let square = [of(&[(0.5, 0.5), (2.5, 0.5), (2.5, 2.5), (0.5, 2.5)])];
-        let (rows, _) = coverage_through((&path(&[(0.5, 0.5), (3.0, 0.5), (3.0, 3.0), (0.5, 3.0)]), Rule::NonZero, true), None, &square, Rule::NonZero, 3, 3, &[]);
+        let (rows, _) = coverage_through((&path(&[(0.5, 0.5), (3.0, 0.5), (3.0, 3.0), (0.5, 3.0)]), Rule::NonZero, true), None, &square, Rule::NonZero, 3, 3, (&[], true));
         assert_eq!(rows, vec![vec![15, 63, 31], vec![63, 255, 127], vec![31, 127, 63]]);
     }
 

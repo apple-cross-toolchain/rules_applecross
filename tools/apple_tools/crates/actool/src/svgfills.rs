@@ -326,7 +326,8 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
         _ => (path, rounded) = outline(n, &p)?,
     }
     if path.is_empty() {
-        return Some(());
+        // (With a gradient it's not nothing: it fills all of a clip.)
+        return (!matches!(paint.fill, Some(Source::Url(_)))).then_some(());
     }
     // One paint takes the element's opacity as its own; two are drawn apart.
     // An opacity of its own takes the groups' around it as well, as a group's
@@ -581,7 +582,7 @@ fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Ma
     // turns (none of 703); else a last bit decides (55 of 971 wrong).
     let straight = |m: &Matrix| m[1] == 0.0 && m[2] == 0.0;
     let mut certain = *ctm == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-    let (mut path, mut shapes) = (Vec::new(), 0);
+    let (mut path, mut shapes, mut element) = (Vec::new(), 0, false);
     for c in clip.children().filter(|c| c.is_element()) {
         let tag = c.tag_name().name();
         // (What it's painted with says nothing.)
@@ -604,6 +605,7 @@ fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Ma
             None => *ctm,
         };
         let (outline, _) = outline(c, &|x, y| to_pixels(&own, (x, y)))?;
+        element |= tag == "rect";
         certain |= tag == "rect" && straight(ctm) && straight(&own) && own[0] * ctm[0] > 0.0 && own[3] * ctm[3] > 0.0;
         path.extend(outline);
         shapes += 1;
@@ -621,7 +623,7 @@ fn through(n: roxmltree::Node, value: &str, ctm: &Matrix, to_pixels: &dyn Fn(&Ma
     if doubt && path.len() > 5 {
         return None;
     }
-    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, svg: true, path }))
+    Some(Some(Through { even_odd: false, rect: lone_box(&path, 0.0), doubt, svg: true, element, path }))
 }
 
 /// Whether a path is a lone upright rectangle (within so many pixels), which is

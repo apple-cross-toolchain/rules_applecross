@@ -555,6 +555,9 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
     let mut painted_through: Vec<[f64; 4]> = Vec::new();
+    // How often something was painted through a rectangle since.
+    let mut turns = 0;
+    let mut missed = false;
     let mut shaded_through: Vec<String> = Vec::new();
     // The path last clipped to, and the pixels it was covered in.
     let mut covered_in: Option<(String, [f64; 4])> = None;
@@ -745,20 +748,29 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         }
         let mut around = Vec::new();
         let svg = f.gradient.is_some() || f.clip.as_ref().is_some_and(|c| c.svg);
+        let now = now.filter(|_| f.clip.as_ref().is_none_or(|c| c.rect));
         if let (Some(now), None, false, true) = (now, &veil, in_mask, svg) {
             while painted_through.last().is_some_and(|last| !within(now, *last)) {
                 painted_through.pop();
             }
-            // (One of a path as well isn't kept.)
-            let shaped = gradient.is_some() && rect.is_none() || f.clip.as_ref().is_some_and(|c| !c.rect);
+            // (One of a path as well isn't kept, unless it was there before:
+            // then it counts once more from there on.)
+            let shaped = gradient.is_some() && rect.is_none();
+            around = painted_through.iter().copied().filter(|b| shaped || *b != now).collect();
             if painted_through.last() != Some(&now) && !shaped {
                 painted_through.push(now);
             }
-            around = painted_through[..painted_through.len() - usize::from(!shaped)].to_vec();
+            // (Where one of them ends inside a pixel and there were two before,
+            // or the clip is a `rect`, a last bit seems to decide whether two
+            // that are the same count as one: 5 of 1,200 pictures of ours.)
+            let ends = around.iter().flatten().any(|v| (v - v.round()).abs() > 1.0 / 512.0);
+            sure &= !ends || turns < 2 && f.clip.as_ref().is_none_or(|c| !c.element);
+            turns += 1;
             // (Another shape through one around it was so in 1 of some 100.)
             sure &= !(shaped && f.gradient.is_some()) || around.iter().all(|b| *b == now);
-        } else if f.clip.is_none() {
+        } else if f.clip.is_none() || of_clip.is_none() {
             painted_through.clear();
+            turns = 0;
         }
         let (rows, exact) = match (&rect, clip) {
             _ if hair.is_some() => {
@@ -779,8 +791,8 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
                 let rule_of = if c.even_odd { Rule::EvenOdd } else { Rule::NonZero };
-                let drawn = |rect: bool| coverage_through((&scaled(&c.path, scale), rule_of, rect), veil.as_ref(), &polys, rule, width, height, &around);
-                let (mut rows, known) = drawn(c.rect);
+                let drawn = |rect: bool| coverage_through((&scaled(&c.path, scale), rule_of, rect), veil.as_ref(), &polys, rule, width, height, (&around, gradient.is_none()));
+                let (mut rows, mut known) = drawn(c.rect);
                 let settled = !c.doubt || drawn(!c.rect).0 == rows;
                 let clip_box = c.rect.then(|| clip_rect(&scaled(&c.path, scale), width, height, None)).flatten();
                 if let Some((own, sides, _)) = &rect {
@@ -791,11 +803,15 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                             let inner = [sides[0].floor(), sides[1].floor(), sides[2].ceil().min(width as f64), sides[3].ceil().min(height as f64)];
                             let key = format!("{:?}", c.path);
                             let inner = match &covered_in {
-                                Some((k, before)) if *k == key && within(inner, *before) => *before,
+                                Some((k, before)) if *k == key && within(inner, *before) => {
+                                    known &= !missed;
+                                    *before
+                                }
                                 _ => inner,
                             };
                             covered_in = Some((key, inner));
-                            let inside = coverage_within(&scaled(&c.path, scale), rule_of, inner, width, height);
+                            let (inside, certain) = coverage_within(&scaled(&c.path, scale), rule_of, inner, width, height);
+                            known &= certain;
                             times(own, &inside)
                         }
                     };
@@ -808,7 +824,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 let v = veil.as_ref().unwrap();
                 let [a, b, c, d] = [v.touched.0 .0, v.touched.1 .0, v.touched.0 .1, v.touched.1 .1].map(|v| v as f64);
                 let square = [Element::Move(Point { x: a, y: b }), Element::Line(Point { x: c, y: b }), Element::Line(Point { x: c, y: d }), Element::Line(Point { x: a, y: d }), Element::Close];
-                coverage_through((&square, Rule::NonZero, false), Some(v), &polys, rule, width, height, &[])
+                coverage_through((&square, Rule::NonZero, false), Some(v), &polys, rule, width, height, (&[], true))
             }
             (Some((rows, _, sure)), _) => (rows.clone(), *sure && gradient.is_none_or(|g| g.boxes.is_some())),
             (None, Some(clip)) => coverage_in(&polys, width, height, rule, clip, own),
@@ -817,6 +833,8 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         let mut rows = rows;
         if let (Some(c), None) = (f.clip.as_ref().filter(|c| !c.rect), &rect) {
             if gradient.is_none() {
+                // (By something beside it, in a way not found.)
+                missed = !seen();
                 covered_in = Some((format!("{:?}", c.path), [0.0, 0.0, width as f64, height as f64]));
             } else {
                 covered_in = None;
@@ -936,17 +954,20 @@ fn times(a: &[Vec<u8>], b: &[Vec<u8>]) -> Vec<Vec<u8>> {
     a.iter().zip(b).map(|(a, b)| a.iter().zip(b).map(|(a, b)| (u16::from(*a) * u16::from(*b) / 255) as u8).collect()).collect()
 }
 
-/// A path's coverage of the pixels of a box alone, whose corner is its origin.
-fn coverage_within(path: &[crate::cgraster::Element], rule: crate::cgraster::Rule, [l, b, r, t]: [f64; 4], width: usize, height: usize) -> Vec<Vec<u8>> {
+/// A path's coverage of the pixels of a box alone, whose corner is its origin,
+/// and whether it's certain.
+fn coverage_within(path: &[crate::cgraster::Element], rule: crate::cgraster::Rule, [l, b, r, t]: [f64; 4], width: usize, height: usize) -> (Vec<Vec<u8>>, bool) {
     use crate::cgraster::{coverage, polygons, Point};
-    let mut rows = vec![vec![0; width]; height];
+    let (mut rows, mut known) = (vec![vec![0; width]; height], true);
     if l < r && b < t {
         let moved: Vec<Vec<Point>> = polygons(path).iter().map(|p| p.iter().map(|p| Point { x: p.x - l, y: p.y - b }).collect()).collect();
-        for (y, row) in coverage(&moved, (r - l) as usize, (t - b) as usize, rule).0.iter().enumerate() {
+        let (inside, certain) = coverage(&moved, (r - l) as usize, (t - b) as usize, rule);
+        known = certain;
+        for (y, row) in inside.iter().enumerate() {
             rows[y + b as usize][l as usize..l as usize + row.len()].copy_from_slice(row);
         }
     }
-    rows
+    (rows, known)
 }
 
 /// The box (left, bottom, right, top) of what some columns and rows of pixels
