@@ -17,6 +17,10 @@ pub struct Image {
     pub interpolate: bool,
     pub mask: Option<Mask>,
     pub less: Vec<std::rc::Rc<Image>>,
+    /// SCRATCH: written as this JPEG.
+    pub file: Option<Vec<u8>>,
+    /// SCRATCH: its mask, drawn by itself.
+    pub veil: Option<std::rc::Rc<Image>>,
 }
 
 #[derive(PartialEq)]
@@ -222,6 +226,13 @@ impl Image {
                 let (p, q) = (two(u.first), two(u.second));
                 out[row * width + column] = std::array::from_fn(|k| u.of((p[k], q[k])));
             }
+        }
+        if let Some(v) = &self.veil {
+            let (mask, sure) = v.drawn(matrix, scale, (width, height), at, tall, (columns, rows), hard)?;
+            for (o, m) in out.iter_mut().zip(mask) {
+                *o = o.map(|c| ((c as u32 * m[0] as u32 + 127) / 255) as u8);
+            }
+            return Some((out, known && sure));
         }
         Some((out, known))
     }

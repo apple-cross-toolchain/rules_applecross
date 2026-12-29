@@ -1245,9 +1245,22 @@ impl Drawer<'_> {
         }
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
         let step = (image.width as f64 / (state.ctm[0].abs() * self.scale)).min(image.height as f64 / (state.ctm[3].abs() * self.scale));
-        let slack: f64 = std::env::var("REDUCE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
-        let image = if image.less.is_empty() || step < 2.0 * slack { image } else { &image.less[if step >= 8.0 * slack { 2 } else if step >= 4.0 * slack { 1 } else { 0 }] };
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
+        // A JPEG drawn at a half its size or less is decoded that much smaller.
+        let ctm = state.ctm;
+        let image = match [8usize, 4, 2].into_iter().find(|&by| step >= by as f64) {
+            Some(by) if !image.less.is_empty() => {
+                // (Its colours go through a mask in a way not known.)
+                if image.mask.is_some() {
+                    return None;
+                }
+                let less = &image.less[by.ilog2() as usize - 1];
+                let (w, h) = (image.width / by, image.height / by);
+                let data = (0..h).flat_map(|y| less.data[y * less.width * less.components..][..w * less.components].iter().copied()).collect();
+                &Rc::new(crate::pdfimage::Image { width: w, height: h, space: less.space, components: less.components, data, interpolate: false, mask: None, less: Vec::new(), file: None, veil: None })
+            }
+            _ => image,
+        };
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), ctm)), layer: None }])
     }
 
     /// Fills of a painting, through the state's mask.
@@ -2225,18 +2238,21 @@ impl Reader<'_> {
         // nothing.
         let mut mask = mask;
         if photo {
-            mask = mask.filter(|m| m.data.iter().any(|a| *a != 255));
+            mask = mask.filter(|m| components == 1 || m.data.iter().any(|a| *a != 255));
             if let Some(m) = &mask {
                 crate::photo::through(&mut data, &m.data, components);
             }
         }
         // One like it, with a mask like its own, is the same one.
-        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask, less: Vec::new() };
+        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask, less: Vec::new(), file: None, veil: None };
         let mut image = image;
-        if photo && image.mask.is_none() && std::env::var_os("REDUCE").is_some() {
+        if photo && (image.components == 1 || !dict.contains_key(b"SMask")) {
+            image.file = Some(photo_bytes.clone());
+        }
+        if photo {
             for by in [2, 4, 8] {
                 let p = crate::photo::decode_at(&photo_bytes, by)?;
-                image.less.push(Rc::new(crate::pdfimage::Image { width: p.width, height: p.height, space, components, data: p.data, interpolate, mask: None, less: Vec::new() }));
+                image.less.push(Rc::new(crate::pdfimage::Image { width: p.width, height: p.height, space, components, data: p.data, interpolate, mask: None, less: Vec::new(), file: None, veil: None }));
             }
         }
         if let Some(i) = self.resources.images.iter().position(|(_, i)| **i == image) {
@@ -2958,6 +2974,15 @@ impl Document<'_> {
         self.object(n, &s);
     }
 
+    /// A JPEG kept as it is.
+    fn kept(&mut self, n: usize, dict: &str, file: &[u8]) {
+        let mut s = wrap(&format!("<< {dict}/Length {} /Filter /DCTDecode >>", file.len())).into_bytes();
+        s.extend_from_slice(b"\nstream\n");
+        s.extend_from_slice(file);
+        s.extend_from_slice(b"\nendstream");
+        self.object(n, &s);
+    }
+
     /// The place of a space, with a name and an object from now on.
     fn space(&mut self, space: usize) -> usize {
         self.spaces.iter().position(|s| s.0 == space).unwrap_or_else(|| {
@@ -3059,6 +3084,10 @@ impl Document<'_> {
                 dict.push_str(&format!("/SMask {} ", reference(object)));
             }
             dict.push_str("/BitsPerComponent 8 ");
+            if let Some(file) = &i.file {
+                self.kept(object, &dict, file);
+                continue;
+            }
             self.stream(object, &dict, &i.data);
         }
     }
@@ -3585,6 +3614,32 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{} of {}: {wrong:#?}", wrong.len(), pages.len());
+    }
+
+    #[test]
+    #[ignore = "wants PAGES_IN and PAGES_OUT"]
+    fn all_pages() {
+        let bytes = std::fs::read(std::env::var("PAGES_IN").unwrap()).unwrap();
+        let mut b = &bytes[..];
+        let mut files = Vec::new();
+        while !b.is_empty() {
+            let n = u32::from_be_bytes(b[..4].try_into().unwrap()) as usize;
+            files.push(&b[8..8 + n]);
+            b = &b[8 + n..];
+        }
+        let one = |file: &[u8]| -> Vec<u8> {
+            let none = vec![0; 9];
+            let Ok(page) = read(file) else { return none };
+            let Some((fills, _)) = fills(file, 1.0) else { return none };
+            let (w, h) = (page.size.0.round() as usize, page.size.1.round() as usize);
+            let (drawn, sure) = crate::vector::draw_fills(&fills, 1.0, None, false, w, h);
+            [&(w as u32).to_be_bytes()[..], &(h as u32).to_be_bytes(), &[1 + sure as u8], &drawn].concat()
+        };
+        let out: Vec<Vec<u8>> = std::thread::scope(|s| {
+            let handles: Vec<_> = files.chunks(files.len().div_ceil(8)).map(|c| s.spawn(move || c.iter().flat_map(|f| one(f)).collect::<Vec<u8>>())).collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        std::fs::write(std::env::var("PAGES_OUT").unwrap(), out.concat()).unwrap();
     }
 
     /// What is painted through a mask and the very rectangle something went

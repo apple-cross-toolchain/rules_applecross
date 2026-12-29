@@ -286,19 +286,34 @@ pub fn decode(j: &[u8]) -> Result<Photo, String> {
     decode_at(j, 1)
 }
 
-/// SCRATCH: levels of a k by k picture of a block, from its first k by k coefficients.
+/// The levels of a k by k picture of a block, from its first k by k coefficients.
 fn reduced(block: &Block, table: &[i32; 64], k: usize) -> Block {
-    let c = |x: usize, u: usize| ((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI / (2 * k) as f64).cos() * if u == 0 { (1.0 / k as f64).sqrt() } else { (2.0 / k as f64).sqrt() };
+    let c = |v: usize, u: usize| block[v * 8 + u] * table[v * 8 + u];
     let mut out = [0; 64];
-    for y in 0..k {
-        for x in 0..k {
-            let mut t = 0.0;
-            for v in 0..k {
-                for u in 0..k {
-                    t += (block[v * 8 + u] * table[v * 8 + u]) as f64 * c(y, v) * c(x, u);
+    let level = |v: i32| (((v + 4) >> 3) + 128).clamp(0, 255);
+    match k {
+        1 => out[0] = level(c(0, 0)),
+        2 => {
+            let [a, b, d, e] = [c(0, 0), c(0, 1), c(1, 0), c(1, 1)];
+            (out[0], out[1], out[8], out[9]) = (level(a + b + d + e), level(a - b + d - e), level(a + b - d - e), level(a - b - d + e));
+        }
+        _ => {
+            let four = |y: [i32; 4]| {
+                let z = by(y[1] + y[3], 17734);
+                let (even, odd) = (z + by(y[1], 25080), z - by(y[3], 60547));
+                let (a, b) = (y[0] + y[2], y[0] - y[2]);
+                [a + even, b + odd, b - odd, a - even]
+            };
+            let mut t = [[0; 4]; 4];
+            for u in 0..4 {
+                let col = four([c(0, u), c(1, u), c(2, u), c(3, u)]);
+                (0..4).for_each(|y| t[y][u] = col[y]);
+            }
+            for (y, row) in t.into_iter().enumerate() {
+                for (x, v) in four(row).into_iter().enumerate() {
+                    out[y * 8 + x] = level(v);
                 }
             }
-            out[y * 8 + x] = ((t * k as f64 / 8.0 + 128.5).floor() as i32).clamp(0, 255);
         }
     }
     out
@@ -313,7 +328,7 @@ pub fn decode_at(j: &[u8], by: usize) -> Result<Photo, String> {
     let mut tables: [Option<[i32; 64]>; 4] = [None; 4];
     let mut codes: [[Option<Codes>; 4]; 2] = Default::default();
     let (mut size, mut parts) = ((0, 0), Vec::<Part>::new());
-    let (mut adobe, mut interval) = (None, 0);
+    let (mut adobe, interval) = (None, 0usize);
     let mut i = 2;
     let scan = loop {
         let head = j.get(i..i + 4).filter(|h| h[0] == 0xff).ok_or_else(broken)?;
@@ -322,10 +337,10 @@ pub fn decode_at(j: &[u8], by: usize) -> Result<Photo, String> {
         i += 2 + len;
         match marker {
             0xe0 if body.starts_with(b"JFIF\0") => {}
-            0xe1 | 0xe2 | 0xed if std::env::var_os("SCRATCH").is_some() => {}
+            0xe1 | 0xe2 | 0xed => {}
             // Whether the three are brightness and colour differences.
             0xee if body.len() == 12 && body.starts_with(b"Adobe") => adobe = Some(body[11]),
-            0xdd if body.len() == 2 => interval = be(body),
+            0xdd if body == [0, 0] => {}
             0xdb => {
                 let mut b = body;
                 while let Some((&kind, rest)) = b.split_first() {
@@ -363,6 +378,10 @@ pub fn decode_at(j: &[u8], by: usize) -> Result<Photo, String> {
                 size = (be(&body[3..]), be(&body[1..]));
                 if body[0] != 8 || size.0 == 0 || size.1 == 0 || size.0 > 20_000 || size.1 > 20_000 {
                     return Err(unsupported("a frame of this kind"));
+                }
+                // (Over this most are drawn in another way.)
+                if size.0 * size.1 > 1_000_000 {
+                    return Err(unsupported("more than a million pixels"));
                 }
                 let mut each = body[6..].chunks(3).map(|c| (c[0], c[1], c[2] as usize));
                 let all: Vec<_> = each.by_ref().collect();
@@ -447,7 +466,7 @@ pub fn decode_at(j: &[u8], by: usize) -> Result<Photo, String> {
                 return Ok(reduced(&block, table, k));
             }
         }
-        if p == 0 && !as_is {
+        if p == 0 && !as_is && full_w.max(full_h) <= 640 {
             return bright(&block, table).ok_or_else(odd);
         }
         levels(std::array::from_fn(|i| scaled(i, block[i] * table[i]))).ok_or_else(odd)
