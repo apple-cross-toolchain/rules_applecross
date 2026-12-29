@@ -2091,10 +2091,18 @@ round opaque colours otherwise).
   soft mask the very same rectangle counts again too: its edge is then there three
   times over (62 of 255 becomes 3). What was painted first can lie beside the
   page. Such pages are refused; of 5,236 drawn of 6,000 made to come near it, 7 are off.
+- **A fill through a clip is a fill of that canvas** in everything: the rules for sides near
+  pixels' edges, slivers and rectangles are those of a fill by itself, applied to what the
+  clip's canvas leaves of it. An L whose step is up to 30/4096 of a pixel inside the canvas isn't
+  drawn at all, and an outline wholly beside the canvas, within its height, is left out. Refused still:
+  where the canvas leaves only sides near pixels' edges of a shape that has others beyond it (drawn in
+  whole pixels in some bitmaps, by its edges in others) and the two differ; clips of several
+  outlines with sides a hair apart at a pixel's edge; and strokes and gradients, for which none of
+  this was measured. Untouched: 6,000 clips of our own on two new seeds, 10,715 bitmaps accepted, none
+  different (4 more were left out, Xcode not repeating them).
 - **A shape whose step is at the clip's edge is refused** where it matters: an L whose
   rest in the clip's pixels is a rectangle but for what runs along their edge is taken for
-  a rectangle in some bitmaps (up to 73 levels off here), one that leaves a sliver no wider than
-  30/4096 of a pixel isn't drawn at all, and a clip that is over a pixel's edge by less than 1/512 of
+  a rectangle in some bitmaps (up to 73 levels off here), and a clip that is over a pixel's edge by less than 1/512 of
   a pixel can cut the shape at that edge and not a pixel further out. Each is drawn both ways here, and
   refused where the two differ.
   Together with the strokes "off level by a hair" ("Strokes" below) this was checked on 2026-12-29 with
@@ -2762,8 +2770,10 @@ CoreGraphics' own stroke in every case accepted.
   filled that the edge only just touches, or not: refused. Elsewhere a level or two differ along it: a
   warning. `0 G 3 w 0 6.5000953 m 33 6.5000958 l S` is one of the first kind, a row
   more at 2x and 3x. Of 2,400 of ours that are level or upright to the last bit, none of
-  the 1,938 bitmaps accepted differed; round ends with an edge that near a pixel's,
-  and a leg no longer than 8/256 of a pixel, count as off level too. Which of them Xcode draws which way isn't known.
+  the 1,938 bitmaps accepted differed; one with an edge that near a pixel's gets the warning all the same,
+  and so does a leg no longer than 8/256 of a pixel. Which of them Xcode draws which way isn't known.
+  Untouched: of 4,000 level strokes with round ends on a new seed 1,542 bitmaps were accepted without
+  the warning, none different, and of 8,818 with it 26 were, each by one level (5 more were left out).
 - **Curves** are cut into pieces in four steps, found from the outlines the
   public call returns for our own random curves (`d` is half the width):
   1. If the control polygon's two turns aren't the same way, the curve is cut

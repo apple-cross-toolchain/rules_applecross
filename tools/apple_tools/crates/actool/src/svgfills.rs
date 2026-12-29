@@ -391,7 +391,7 @@ fn walk(n: roxmltree::Node, ctm: &Matrix, paint: &Paint, sheet: &[Rule], scale: 
             // A gradient is clipped to the outline by the shape's own rule.
             let even_odd = paint.even_odd && matches!(source, Source::Url(_));
             let mut fill = painted(source, mirrored(&outline, across), even_odd, paint.stroke_opacity, None, true)?;
-            fill.hair = crate::cgstroke::off_level(&path, width, &paint.style);
+            fill.hair = crate::cgstroke::off_level(&path, width);
             Some(fill)
         }
         _ => None,

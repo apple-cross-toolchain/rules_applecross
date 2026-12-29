@@ -507,6 +507,31 @@ fn crossed(polys: &[Vec<Point>], w: usize) -> bool {
     polys.iter().flat_map(sides).any(|(a, b)| fixed(a.y) != fixed(b.y) && fixed(a.x) == fixed(b.x) && (over(a.x, b.x) || over(b.x, a.x)))
 }
 
+/// The outlines but those wholly beside the canvas and within its height, which
+/// CoreGraphics leaves out.
+fn not_beside(polys: &[Vec<Point>], w: usize, h: usize) -> Vec<Vec<Point>> {
+    let beside = |p: &Vec<Point>| (p.iter().all(|q| q.x <= 0.0) || p.iter().all(|q| q.x > w as f64)) && p.iter().all(|q| (0.0..=h as f64).contains(&q.y));
+    polys.iter().filter(|p| !beside(p)).cloned().collect()
+}
+
+/// A side with its end on a pixel's edge where it's up to 63/8192 before it.
+fn on_edge((start, end): (i64, i64)) -> (i64, i64) {
+    (start, if (-63..0).contains(&((end + 4096).rem_euclid(8192) - 4096)) { (end + 63).div_euclid(8192) * 8192 } else { end })
+}
+
+/// The ends along each axis (`rect_spans`) of the rectangle a fill is drawn as
+/// (`coverage`), if it's drawn as one.
+fn fill_spans(polys: &[Vec<Point>], w: usize, h: usize) -> Option<[(i64, i64); 2]> {
+    let polys = &not_beside(polys, w, h)[..];
+    if crossed(polys, w) {
+        return None;
+    }
+    let (cut, _) = cut_to_rect(polys, w, h);
+    let cut = cut.as_deref().unwrap_or(polys);
+    let spans = rect_spans(cut, w, h).or_else(|| rounded_rect(cut, w, h));
+    if in_whole_pixels(polys, w, h) { spans.map(|[x, y]| [on_edge(x), on_edge(y)]) } else { spans }
+}
+
 /// The coverage of outlines drawn `in_whole_pixels`. What is a rectangle once
 /// rounded to units, points along its level sides aside, is drawn as
 /// `rect_fast` does, but its right and top sides up to 63/8192 before a pixel's
@@ -514,8 +539,7 @@ fn crossed(polys: &[Vec<Point>], w: usize) -> bool {
 /// row by 16 units or more, up and down by one.
 fn whole_pixels(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, cut: bool) -> Vec<Vec<u8>> {
     if let Some([x, y]) = rect_spans(polys, w, h).or_else(|| rounded_rect(polys, w, h)).filter(|_| !cut) {
-        let on = |(start, end): (i64, i64)| (start, if (-63..0).contains(&((end + 4096).rem_euclid(8192) - 4096)) { (end + 63).div_euclid(8192) * 8192 } else { end });
-        return box_of(&covered(on(x), w), &covered(on(y), h));
+        return box_of(&covered(on_edge(x), w), &covered(on_edge(y), h));
     }
     // The upright sides, each with its foot, its top and its way.
     let mut sides: Vec<(i64, i64, i64, i32)> = Vec::new();
@@ -900,21 +924,22 @@ pub fn is_rect(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
 /// a time (`through`). A mask (`veil`, a level for each pixel) comes between
 /// the two, each product rounded as the coverage in it is. And whether both
 /// are of a kind measured exact. The boxes `around` it count as clips too, `first`
-/// or after the shape.
-pub fn coverage_through(clip: (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize, around: (&[[f64; 4]], bool)) -> (Vec<Vec<u8>>, bool) {
+/// or after the shape. A `fill` is drawn as one by itself (`coverage`) on that
+/// canvas; a stroke or a gradient's shape isn't known near pixels' edges.
+pub fn coverage_through(clip: (&[Element], Rule, bool), veil: Option<&Veil>, shape: (&[Vec<Point>], Rule, bool), w: usize, h: usize, around: (&[[f64; 4]], bool)) -> (Vec<Vec<u8>>, bool) {
     let outline = polygons(clip.0);
     let touched = veil.map_or_else(|| pixel_box(&outline, w, h), |v| v.touched);
-    let (rows, sure) = coverage_through_on(touched, clip, veil, polys, rule, w, h, around);
+    let (rows, sure) = coverage_through_on(touched, clip, veil, shape, w, h, around);
     // (A clip whose side is over a pixel's edge by less than 1/512 of one may have
     // the shape cut at that edge: seen where `d="M16 25.99985V23L23.5 9L31 23"` is
     // painted at 2x through a rectangle from 13.0001, a level off otherwise.)
     let nearer = veil.map_or_else(|| pixel_box_to(UNIT / 256, &outline, w, h), |v| v.touched);
-    let same = nearer == touched || coverage_through_on(nearer, clip, veil, polys, rule, w, h, around).0 == rows;
+    let same = nearer == touched || coverage_through_on(nearer, clip, veil, shape, w, h, around).0 == rows;
     (rows, sure && same)
 }
 
 /// `coverage_through`, the shape cut to the pixels `touched`.
-fn coverage_through_on(((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), (clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, polys: &[Vec<Point>], rule: Rule, w: usize, h: usize, (around, first): (&[[f64; 4]], bool)) -> (Vec<Vec<u8>>, bool) {
+fn coverage_through_on(((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), (clip, clip_rule, rect): (&[Element], Rule, bool), veil: Option<&Veil>, (polys, rule, fill): (&[Vec<Point>], Rule, bool), w: usize, h: usize, (around, first): (&[[f64; 4]], bool)) -> (Vec<Vec<u8>>, bool) {
     let outline = polygons(clip);
     // The clip's sides along each axis, where it's taken for a rectangle.
     let (axes, (mut rows, mut sure)) = match rect.then(|| clip_rect(clip, w, h, None)).flatten() {
@@ -935,15 +960,26 @@ fn coverage_through_on(((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), (
         return (vec![vec![0; w]; h], sure);
     }
     let moved: Vec<Vec<Point>> = polys.iter().map(|p| p.iter().map(|p| Point { x: p.x - x0 as f64, y: p.y - y0 as f64 }).collect()).collect();
-    let cut = cut_to_rect(&moved, x1 - x0, y1 - y0).0;
+    let (whole, cut) = (&moved, cut_to_rect(&moved, x1 - x0, y1 - y0).0);
     let moved = cut.as_deref().unwrap_or(&moved);
-    let (within, known) = coverage_of_other(moved, x1 - x0, y1 - y0, rule);
-    sure &= known;
-    let square = rect_spans(moved, x1 - x0, y1 - y0);
+    // (A clip of outlines with sides a hair apart isn't known: one of two boxes,
+    // the first's right side 1/66 of a pixel past the other's left, let more through.)
+    sure &= !fill || axes.is_some() || !sides_beside(&outline);
+    // (What isn't drawn by itself isn't through a clip.)
+    if fill && (sliver(whole) || left_a_sliver(whole, x1 - x0, y1 - y0)) {
+        return (vec![vec![0; w]; h], sure);
+    }
+    let (within, known) = if fill { coverage(whole, x1 - x0, y1 - y0, rule) } else { coverage_of_other(moved, x1 - x0, y1 - y0, rule) };
+    sure &= known && (!fill || settled(&not_beside(whole, x1 - x0, y1 - y0), x1 - x0, y1 - y0, rule, &within));
+    let square = if fill {
+        fill_spans(whole, x1 - x0, y1 - y0)
+    } else {
+        rect_spans(moved, x1 - x0, y1 - y0)
+    };
     if let (Some([x, y]), Some((cx, cy)), None) = (square, &axes, veil) {
         // (A sliver, which by itself isn't drawn at all, isn't known through one:
         // the four seen weren't drawn.)
-        sure &= !sliver(moved);
+        sure &= fill || !sliver(moved);
         // (Where the shape and the clip both end in one pixel, what they share
         // isn't known.)
         let both = |f: Vec<(i64, i64)>, c: &[(i64, i64)]| f.iter().zip(c).any(|(f, c)| *f != (255, 255) && *c != (255, 255) && (f.0 == 255) != (c.0 == 255));
@@ -992,10 +1028,10 @@ fn coverage_through_on(((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), (
     }
     // (Which way the product is rounded, for one that may be taken for a
     // rectangle.)
-    if square.is_none() && axes.is_none() && box_left(moved, x1 - x0, y1 - y0).is_some() {
+    if square.is_none() && axes.is_none() && (box_left(moved, x1 - x0, y1 - y0).is_some() || fill && left_a_box(whole, x1 - x0, y1 - y0)) {
         sure &= (y0..y1).all(|j| (x0..x1).all(|i| (rows[j][i] as u32 * within[j - y0][i - x0] as u32) % 255 <= 127));
     }
-    let truncated = square.is_some() || axes.is_some() && veil.is_none();
+    let truncated = square.is_some() || axes.is_some() && veil.is_none() || fill && left_a_box(whole, x1 - x0, y1 - y0);
     let around: Vec<[Vec<i64>; 2]> = around.iter().map(|b| [(0, w), (1, h)].map(|(k, n)| (0..n).map(|i| side(b[k], b[k + 2], i)).collect())).collect();
     for (y, row) in rows.iter_mut().enumerate() {
         for (x, a) in row.iter_mut().enumerate() {
@@ -1006,6 +1042,17 @@ fn coverage_through_on(((x0, x1), (y0, y1)): ((usize, usize), (usize, usize)), (
         }
     }
     (rows, sure)
+}
+
+/// Whether the canvas leaves one outline of upright and level sides, of four
+/// corners.
+fn left_a_box(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    let mut left = polys.iter().map(|p| clip_rounded(p, w as f64, h as f64)).filter(|p| p.iter().any(|q| q.1 != p[0].1));
+    let (Some(p), None) = (left.next(), left.next()) else { return false };
+    let n = p.len();
+    let along = |i: usize| p[(i + n - 1) % n].1 == p[i].1 && p[i].1 == p[(i + 1) % n].1;
+    let corners: Vec<Fixed> = (0..n).filter(|&i| !along(i)).map(|i| p[i]).collect();
+    corners.len() == 4 && (0..4).all(|i| corners[i].0 == corners[(i + 1) % 4].0 || corners[i].1 == corners[(i + 1) % 4].1)
 }
 
 /// A mask painted through: a level for each pixel, from the bottom row up, and
@@ -1191,17 +1238,26 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
     if sliver(polys) {
         return (vec![vec![0; w]; h], true);
     }
+    let polys = &not_beside(polys, w, h)[..];
+    if polys.is_empty() {
+        return (vec![vec![0; w]; h], true);
+    }
     let (cut, doubt) = cut_to_rect(polys, w, h);
     let known = !doubt && !unit_in_doubt(polys, w, h);
-    let (whole, crossed) = (in_whole_pixels(polys, w, h), crossed(polys, w));
+    let hair = left_a_sliver(polys, w, h);
+    let crossed = crossed(polys, w);
+    let whole = in_whole_pixels(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
-    if whole {
-        return (whole_pixels(polys, w, h, rule, crossed), known);
-    }
-    if crossed && (rect_spans(polys, w, h).is_some() || rounded_rect(polys, w, h).is_some()) {
-        return (swept(polys, w, h, rule), known);
-    }
-    (nearly_box(polys, w, h).unwrap_or_else(|| by_edges(polys, w, h, rule)), known)
+    let rows = if whole {
+        whole_pixels(polys, w, h, rule, crossed)
+    } else if crossed && (rect_spans(polys, w, h).is_some() || rounded_rect(polys, w, h).is_some()) {
+        swept(polys, w, h, rule)
+    } else {
+        nearly_box(polys, w, h).unwrap_or_else(|| by_edges(polys, w, h, rule))
+    };
+    // (A sliver the canvas leaves isn't drawn through a clip; by itself it isn't known.)
+    let known = known && !(hair && rows.iter().flatten().any(|a| *a != 0));
+    (rows, known)
 }
 
 /// The coverage of what isn't a fill of its own: a clip, what's painted through
@@ -1434,6 +1490,44 @@ pub fn level_edges_in_doubt(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule
             hangs(floor_div(b.0 + t.0, 2), y) || hangs(b.0, y) || hangs(t.0, y) || at.any(|x| hangs(x, y))
         })
     })
+}
+
+/// Whether a fill's coverage `rows` on a clip's canvas is the same whichever way it's
+/// drawn: what the canvas leaves only upright and level sides of, near pixels' edges,
+/// comes out in whole pixels in some bitmaps, though the outline has others beyond it.
+fn settled(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, rows: &[Vec<u8>]) -> bool {
+    if in_whole_pixels(polys, w, h) || polys.iter().all(|p| held_whole(p, w, h)) {
+        return true;
+    }
+    let unit = |v: i64| v as f64 / UNIT as f64;
+    let left = polys.iter().map(|p| clip_rounded(p, w as f64, h as f64)).filter(|p| p.iter().any(|q| q.0 != p[0].0) && p.iter().any(|q| q.1 != p[0].1));
+    let left: Vec<Vec<Point>> = left.map(|p| p.iter().map(|&(x, y)| Point { x: unit(x), y: unit(y) }).collect()).collect();
+    left.is_empty() || !in_whole_pixels(&left, w, h) || [false, true].iter().all(|cut| whole_pixels(&left, w, h, rule, *cut) == rows)
+}
+
+/// Whether upright or level sides of two outlines, half a pixel long or more, are
+/// beside each other by a hair, 1/64 of a pixel at most, near a pixel's edge.
+fn sides_beside(polys: &[Vec<Point>]) -> bool {
+    let near = |v: i64| ((v + UNIT / 2).rem_euclid(UNIT) - UNIT / 2).abs() <= UNIT / 64;
+    [false, true].iter().any(|level| {
+        // Each side's place, and from where to where it goes.
+        let of = |p: &Vec<Point>| -> Vec<(i64, i64, i64)> {
+            let at = |q: &Point| if *level { (fixed(q.y), fixed(q.x)) } else { (fixed(q.x), fixed(q.y)) };
+            let ends = (0..p.len()).map(|i| (at(&p[i]), at(&p[(i + 1) % p.len()])));
+            ends.filter(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() >= UNIT / 2 && near(a.0)).map(|(a, b)| (a.0, a.1.min(b.1), a.1.max(b.1))).collect()
+        };
+        let sides: Vec<_> = polys.iter().map(of).collect();
+        let hair = |a: &(i64, i64, i64), b: &(i64, i64, i64)| (1..=UNIT / 64).contains(&(a.0 - b.0).abs()) && a.1 < b.2 && b.1 < a.2;
+        sides.iter().enumerate().any(|(i, a)| sides[..i].iter().flatten().any(|b| a.iter().any(|a| hair(a, b))))
+    })
+}
+
+/// Whether what the canvas leaves of outlines that go past it is a `sliver`: an L
+/// whose step is a hair inside the canvas, say.
+fn left_a_sliver(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
+    let unit = |v: i64| v as f64 / UNIT as f64;
+    let left: Vec<Vec<Point>> = polys.iter().map(|p| clip(p, w as f64, h as f64).into_iter().map(|(x, y)| Point { x: unit(x), y: unit(y) }).collect()).collect();
+    !polys.iter().all(|p| held_whole(p, w, h)) && sliver(&left)
 }
 
 /// Whether CoreGraphics draws nothing of the path: at most 30/4096 of a pixel
@@ -1678,6 +1772,21 @@ mod tests {
         Point { x, y }
     }
 
+    /// What a clip's canvas leaves of a fill: an L's hair inside it isn't drawn, and a
+    /// rectangle near pixels' edges all round comes out either way.
+    #[test]
+    fn fills_a_clip_cuts() {
+        let path = |p: &[(f64, f64)]| -> Vec<Element> { p.iter().enumerate().map(|(i, &(x, y))| if i == 0 { Element::Move(Point { x, y }) } else { Element::Line(Point { x, y }) }).chain([Element::Close]).collect() };
+        let through = |p: &[(f64, f64)], (w, h): (f64, f64)| coverage_through((&path(&[(2.0, 1.0), (2.0 + w, 1.0), (2.0 + w, 1.0 + h), (2.0, 1.0 + h)]), Rule::NonZero, true), None, (&polygons(&path(p)), Rule::NonZero, true), 12, 12, (&[], true));
+        let step = |x: f64| through(&[(x, 1.0), (1.0, 1.0), (1.0, 11.0), (9.0, 11.0), (9.0, 8.0), (x, 8.0)], (5.0, 7.0));
+        assert_eq!(step(2.0057), (vec![vec![0; 12]; 12], true));
+        assert_ne!(step(2.02).0, vec![vec![0; 12]; 12]);
+        // 1/200 of a pixel short of one above, and on beside the canvas through its foot.
+        let across = |y: f64| through(&[(19.0, 2.0), (19.0, -5.0), (4.0, -5.0), (4.0, y), (22.0, y), (22.0, 2.0)], (4.0, 8.0)).1;
+        assert!(!across(6.995));
+        assert!(across(6.9));
+    }
+
     /// A pixel that hangs on a vertex lying on another edge is in doubt (this
     /// one of ours is a level off in CoreGraphics' drawing), but not the same
     /// without the shape whose vertex it is, nor a plain one.
@@ -1889,11 +1998,11 @@ mod tests {
             path
         };
         let fill = [of(&[(7.0, 1.7), (2.7, 0.1), (1.8, 4.2)])];
-        let (rows, sure) = coverage_through((&path(&[(3.6, 3.1), (1.8, 1.8), (5.4, -2.0)]), Rule::NonZero, false), None, &fill, Rule::NonZero, 6, 4, (&[], true));
+        let (rows, sure) = coverage_through((&path(&[(3.6, 3.1), (1.8, 1.8), (5.4, -2.0)]), Rule::NonZero, false), None, (&fill, Rule::NonZero, true), 6, 4, (&[], true));
         assert_eq!(rows, vec![vec![0, 0, 9, 133, 30, 0], vec![0, 0, 129, 255, 42, 0], vec![0, 0, 65, 188, 0, 0], vec![0, 0, 0, 1, 0, 0]]);
         assert!(sure);
         let square = [of(&[(0.5, 0.5), (2.5, 0.5), (2.5, 2.5), (0.5, 2.5)])];
-        let (rows, _) = coverage_through((&path(&[(0.5, 0.5), (3.0, 0.5), (3.0, 3.0), (0.5, 3.0)]), Rule::NonZero, true), None, &square, Rule::NonZero, 3, 3, (&[], true));
+        let (rows, _) = coverage_through((&path(&[(0.5, 0.5), (3.0, 0.5), (3.0, 3.0), (0.5, 3.0)]), Rule::NonZero, true), None, (&square, Rule::NonZero, true), 3, 3, (&[], true));
         assert_eq!(rows, vec![vec![15, 63, 31], vec![63, 255, 127], vec![31, 127, 63]]);
     }
 
