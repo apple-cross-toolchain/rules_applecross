@@ -668,7 +668,9 @@ pub fn off_level(path: &[Element], width: f64, style: &Style) -> Option<bool> {
         let (lean, long) = (spread(of), spread(other));
         let leans = long > lean && (HAIR.contains(&lean) || lean < *HAIR.start() && style.cap == Cap::Round && near);
         let short = long > *HAIR.start() && lean.max(long) <= 8.0 / 256.0;
-        leans.then_some(near).max(short.then_some(false))
+        // (One that doesn't lean at all with an edge so near was a level off once
+        // in 4,287.)
+        leans.then_some(near).max((short || long > lean && lean < *HAIR.start() && near).then_some(false))
     };
     let (mut start, mut at, mut worst) = (Point { x: 0.0, y: 0.0 }, Point { x: 0.0, y: 0.0 }, None);
     for e in path {
