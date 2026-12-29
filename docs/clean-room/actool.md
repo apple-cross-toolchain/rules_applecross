@@ -2340,9 +2340,17 @@ How they are drawn:
   About 1 in 100 of those has a row or a column drawn by another last bit, for a reason not
   found, so all of them are refused.
   So is one whose clip ends right on a row of the image's own where that decides whether it
-  is cut: 17 of its rows above came out as 16.999999 here, and Xcode 27.2 has it cut. (One
-  JPEG of ours of 459 bitmaps, clipped at rows 17 and 68 of 85; its first and last row differ
-  at 2x and 3x, and are the same with exactly those rows kept.)
+  is cut.
+- **A JPEG is cut sooner, and otherwise.** 900 PDFs of our own (seed 1 of a generator that
+  hides 1 to 52 of an image's rows at the top, the bottom or both), each compiled by Xcode
+  27.2 at 1x, 2x and 3x, and drawn here twice: with all rows there, and with just the seen
+  ones. Up to 15 rows hidden at an end all of them are there; from 17 on just the seen ones
+  are, to the row and not in sixteens; and each end goes by itself. That explains 2,301 of
+  the 2,340 bitmaps with JPEGs. The other 39, of 25 PDFs, aren't explained one by one; some
+  have the cut right on a row, where the last bits decide, and 16 rows came out either way.
+  Where a pixel steps over a row or more nothing of this showed. (Of plain pixels the 246
+  bitmaps that are accepted are all the same.) So a JPEG with 16 rows or more hidden at an end is refused, and one decoded at a
+  smaller size with any row hidden, which wasn't measured.
 
 Of 25,788 whole images of all sizes none had a pixel wrong; of 7,060 pages with
 masks, clips, groups and opacity none accepted had.
