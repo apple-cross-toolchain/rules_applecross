@@ -1243,14 +1243,13 @@ impl Drawer<'_> {
         if !known || turned(&state.ctm) || image.averaged(&state.ctm) {
             return None;
         }
-        // (A JPEG only as measured: the whole page at 1x, pixel for pixel. One
-        // made smaller is decoded another way.)
-        let alone = !self.apart && clip.is_none() && state.mask.is_none() && state.fill.1 == 1.0 && state.intent == INTENTS[0];
-        if image.photo && !(alone && self.scale == 1.0 && image.covers(&state.ctm, self.size)) {
+        // (A JPEG in or through a soft mask wasn't measured.)
+        if image.photo.is_some() && (self.apart || state.mask.is_some() || state.intent != INTENTS[0]) {
             return None;
         }
+        let image = image.sized(&state.ctm, self.scale)?;
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image.clone(), state.ctm)), layer: None }])
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image, state.ctm)), layer: None }])
     }
 
     /// Fills of a painting, through the state's mask.
@@ -1338,11 +1337,11 @@ impl Drawer<'_> {
         if self.clipped_twice(state) {
             return None;
         }
-        let fills = drawn(&group.items, self.size, self.scale, self.resources, self.spaces, self.apart)?;
-        // (A JPEG in a group wasn't measured.)
-        if fills.iter().any(|f| f.image.as_ref().is_some_and(|(i, _)| i.photo)) {
+        // (A JPEG in one wasn't measured.)
+        if group.items.iter().any(|i| matches!(i, Item::Image(_, n) if self.resources.images[*n].1.photo.is_some())) {
             return None;
         }
+        let fills = drawn(&group.items, self.size, self.scale, self.resources, self.spaces, self.apart)?;
         let mask = self.mask(state)?;
         let mut layer = apart(fills, (state.fill.1 * 255.0).round() as u8, mask, clip);
         if let Some(l) = &mut layer.layer {
@@ -1704,10 +1703,6 @@ fn profile_in(developer: &std::path::Path, space: usize) -> Result<Vec<u8>, Stri
 /// The PDF Xcode stores for a vector set's `data`.
 pub fn rewrite(data: &[u8]) -> Result<Vec<u8>, String> {
     let page = read(data)?;
-    // (How CoreGraphics writes one isn't known.)
-    if page.resources.images.iter().any(|(_, i)| i.photo) {
-        return fail("a PDF with a JPEG image is not supported by this actool");
-    }
     let pdf = Pdf::new(data.to_vec()).map_err(|e| format!("not a PDF Xcode could read ({e:?})"))?;
     page.write(&info(&pdf)?, &file_id(data, &pdf)?, &profile)
 }
@@ -2203,16 +2198,7 @@ impl Reader<'_> {
         if let Some(i) = self.resources.images.iter().position(|(s, _)| *s == source) {
             return Ok(i);
         }
-        let (width, height, data, interpolate, photo) = samples(image, &["SMask", "ColorSpace"])?;
-        // (A JPEG's colours were measured in the Device spaces alone, and what
-        // a mask does to them isn't known.)
-        let plain = match dict.get::<Object>(b"ColorSpace") {
-            Some(Object::Name(n)) => n.as_ref() == b"DeviceGray" && default_gray.is_none() || n.as_ref() == b"DeviceRGB" && default_rgb.is_none(),
-            _ => false,
-        };
-        if photo && (interpolate || !plain || dict.contains_key(b"SMask")) {
-            return fail("a JPEG of this kind in a PDF is not supported by this actool");
-        }
+        let (width, height, mut data, interpolate, photo) = samples(image, &["SMask", "ColorSpace"])?;
         let odd = "an image in a colour space of this kind in a PDF is not supported by this actool";
         let (space, components) = match dict.get::<Object>(b"ColorSpace") {
             Some(Object::Name(n)) if n.as_ref() == b"DeviceGray" => (default_gray.unwrap_or(GRAY), 1),
@@ -2223,10 +2209,21 @@ impl Reader<'_> {
             }
             _ => return fail(odd),
         };
-        let mask = match dict.get::<Stream>(b"SMask") {
+        // (A JPEG's colours were measured in the Device spaces and in sRGB.)
+        let named = matches!(dict.get::<Object>(b"ColorSpace"), Some(Object::Name(_)));
+        let srgb = match space {
+            GRAY => named,
+            SRGB => true,
+            GENERIC => false,
+            own => self.resources.profiles[own - 2].srgb,
+        };
+        if photo.is_some() && (interpolate || !srgb || named && (default_gray.is_some() || default_rgb.is_some())) {
+            return fail("a JPEG of this kind in a PDF is not supported by this actool");
+        }
+        let mut mask = match dict.get::<Stream>(b"SMask") {
             Some(mask) => {
                 let (w, h, data, interpolate, photo) = samples(&mask, &["ColorSpace"])?;
-                if photo || (w, h) != (width, height) || data.len() != w * h || mask.dict().get::<Name>(b"ColorSpace").is_none_or(|n| n.as_ref() != b"DeviceGray") {
+                if photo.is_some() || (w, h) != (width, height) || data.len() != w * h || mask.dict().get::<Name>(b"ColorSpace").is_none_or(|n| n.as_ref() != b"DeviceGray") {
                     return fail("an image's mask of this kind in a PDF is not supported by this actool");
                 }
                 Some(crate::pdfimage::Mask { data, interpolate })
@@ -2237,8 +2234,18 @@ impl Reader<'_> {
         if data.len() != width * height * components {
             return fail("an image in a PDF with other than its size's bytes is not supported by this actool");
         }
+        // A JPEG is stored as it is without a mask, and in grey always. Its
+        // colours go through the mask, and one that hides nothing is dropped.
+        let mut file = photo.is_some().then(|| image.raw_data().to_vec());
+        if photo.is_some() && components == 3 {
+            if let Some(m) = &mask {
+                crate::photo::through(&mut data, &m.data, components);
+                file = None;
+            }
+            mask = mask.filter(|m| m.data.iter().any(|a| *a != 255));
+        }
         // One like it, with a mask like its own, is the same one.
-        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask, photo };
+        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask, photo, file };
         if let Some(i) = self.resources.images.iter().position(|(_, i)| **i == image) {
             return Ok(i);
         }
@@ -2950,10 +2957,14 @@ impl Document<'_> {
     }
 
     fn stream(&mut self, n: usize, dict: &str, data: &[u8]) {
-        let deflated = crate::image::zlib_level_1(data);
-        let mut s = wrap(&format!("<< {dict}/Length {} /Filter /FlateDecode >>", deflated.len())).into_bytes();
+        self.filtered(n, dict, "FlateDecode", &crate::image::zlib_level_1(data));
+    }
+
+    /// One of bytes already through its filter.
+    fn filtered(&mut self, n: usize, dict: &str, filter: &str, data: &[u8]) {
+        let mut s = wrap(&format!("<< {dict}/Length {} /Filter /{filter} >>", data.len())).into_bytes();
         s.extend_from_slice(b"\nstream\n");
-        s.extend_from_slice(&deflated);
+        s.extend_from_slice(data);
         s.extend_from_slice(b"\nendstream");
         self.object(n, &s);
     }
@@ -3059,7 +3070,10 @@ impl Document<'_> {
                 dict.push_str(&format!("/SMask {} ", reference(object)));
             }
             dict.push_str("/BitsPerComponent 8 ");
-            self.stream(object, &dict, &i.data);
+            match &i.file {
+                Some(file) => self.filtered(object, &dict, "DCTDecode", file),
+                None => self.stream(object, &dict, &i.data),
+            }
         }
     }
 
@@ -3270,9 +3284,9 @@ fn unit(v: f64) -> f64 {
 }
 
 /// An image's size, its bytes, and whether they're to be interpolated: of 8
-/// bits a component, with none but the usual keys and those said. And whether
-/// they were a JPEG's.
-fn samples(image: &Stream, more: &[&str]) -> Result<(usize, usize, Vec<u8>, bool, bool), String> {
+/// bits a component, with none but the usual keys and those said. And the JPEG
+/// they're from.
+fn samples(image: &Stream, more: &[&str]) -> Result<(usize, usize, Vec<u8>, bool, Option<crate::photo::Photo>), String> {
     let dict = image.dict();
     let kind = "an image of this kind in a PDF is not supported by this actool";
     for key in dict.keys() {
@@ -3301,13 +3315,13 @@ fn samples(image: &Stream, more: &[&str]) -> Result<(usize, usize, Vec<u8>, bool
         false => false,
     };
     if photo {
-        let picture = crate::photo::decode(&image.raw_data())?;
+        let picture = crate::photo::Photo::read(&image.raw_data())?;
         if (picture.width, picture.height) != (width, height) {
             return fail("a JPEG of another size than its image's in a PDF is not supported by this actool");
         }
-        return Ok((width, height, picture.data, interpolate, true));
+        return Ok((width, height, picture.pixels(1)?, interpolate, Some(picture)));
     }
-    Ok((width, height, image.decoded().map_err(|_| kind)?.into_owned(), interpolate, false))
+    Ok((width, height, image.decoded().map_err(|_| kind)?.into_owned(), interpolate, None))
 }
 
 /// The profile of `[ /ICCBased … ]` and its components: one or three from 0
@@ -3509,6 +3523,9 @@ mod tests {
                 if dict.contains("/N ") {
                     return b" [icc]".to_vec();
                 }
+                if dict.contains("/DCTDecode") {
+                    return body[i + 8..].strip_suffix(b"\nendstream").unwrap().to_vec();
+                }
                 let (packed, mut plain) = (&body[i + 8..], vec![0u8; 1 << 16]);
                 let mut n = plain.len() as libz_sys::uLongf;
                 // SAFETY: both buffers have the lengths given.
@@ -3591,40 +3608,40 @@ mod tests {
         assert!(wrong.is_empty(), "{} of {}: {wrong:#?}", wrong.len(), pages.len());
     }
 
-    /// A JPEG is drawn where it's the whole page at 1x, pixel for pixel, and not
-    /// in any other way; and none is written.
+    /// A JPEG is drawn at every size, and stored as it is; what wasn't measured is
+    /// refused.
     #[test]
-    fn a_jpeg_is_drawn_at_its_own_size() {
+    fn jpegs_are_drawn_and_kept() {
         let j = crate::photo::tests::plain(32, 16);
-        let file = |content: &str, entries: &str, height: u32| {
+        let file = |content: &str, entries: &str| {
             let stream = |dict: &str, bytes: &[u8]| [format!("<< {dict} /Length {} >>\nstream\n", bytes.len()).as_bytes(), bytes, b"\nendstream"].concat();
             file_of(
                 &[
                     b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
                     b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-                    format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 {height}] /Contents 4 0 R /Resources << /ExtGState << /H << /ca 0.5 >> >> /XObject << /I 5 0 R /G 6 0 R >> >> >>").into_bytes(),
+                    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 32 16] /Contents 4 0 R /Resources << /ExtGState << /H << /ca 0.5 >> >> /XObject << /I 5 0 R /G 6 0 R >> >> >>".to_vec(),
                     stream("", content.as_bytes()),
                     stream(&format!("/Type /XObject /Subtype /Image /Width 32 /Height 16 /BitsPerComponent 8 /Filter /DCTDecode {entries}"), &j),
                     stream("/Type /XObject /Subtype /Form /BBox [0 0 32 16] /Group << /S /Transparency >> /Resources << /XObject << /I 5 0 R >> >>", b"32 0 0 16 0 0 cm /I Do"),
-                    stream("/Type /XObject /Subtype /Image /Width 32 /Height 16 /BitsPerComponent 8 /ColorSpace /DeviceGray", &[255; 512]),
+                    stream("/Type /XObject /Subtype /Image /Width 32 /Height 16 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /FlateDecode", &crate::image::zlib_level_1(&[128; 512])),
                 ],
                 "",
             )
         };
         let (whole, grey) = ("32 0 0 16 0 0 cm /I Do", "/ColorSpace /DeviceGray");
-        let drawn = |content: &str, entries: &str, height: u32, scale: f64| fills(&file(content, entries, height), scale).is_some();
-        assert!(drawn(whole, grey, 16, 1.0));
-        assert!(rewrite(&file(whole, grey, 16)).is_err());
-        // Smaller, larger, on a part of the page, cut, faint, in a group.
-        for scale in [0.5, 2.0, 3.0] {
-            assert!(!drawn(whole, grey, 16, scale));
+        // The sizes drawn from.
+        let drawn = |content: &str, entries: &str, scale: f64| Some(fills(&file(content, entries), scale)?.0[0].image.as_ref()?.0.width);
+        for (content, scale, width) in [(whole, 1.0, 32), (whole, 3.0, 32), (whole, 0.51, 32), (whole, 0.5, 16), (whole, 0.25, 8), (whole, 0.1, 4), ("16 0 0 16 0 0 cm /I Do", 1.0, 32), ("-16 0 0 8 16 0 cm /I Do", 1.0, 16), ("0 0 9 9 re W n 8 0 0 4 0 0 cm /I Do", 1.0, 8), ("/H gs 32 0 0 16 0 1 cm /I Do", 1.0, 32)] {
+            assert_eq!(drawn(content, grey, scale), Some(width), "{content} at {scale}");
         }
-        assert!(!drawn("16 0 0 8 0 0 cm /I Do", grey, 16, 2.0) && !drawn(whole, grey, 17, 1.0));
-        for content in ["32 0 0 15 0 0 cm /I Do", "32 0 0 -16 0 16 cm /I Do", "32 0 0 16 0 1 cm /I Do", "0 0 9 9 re W n 32 0 0 16 0 0 cm /I Do", "/H gs 32 0 0 16 0 0 cm /I Do", "/G Do"] {
-            assert!(!drawn(content, grey, 16, 1.0), "{content}");
-        }
-        for entries in ["/ColorSpace /DeviceRGB", "/ColorSpace /DeviceGray /Interpolate true", "/ColorSpace /DeviceGray /SMask 7 0 R", "/ColorSpace /DeviceGray /Decode [1 0]", "/ColorSpace [/CalGray << /WhitePoint [1 1 1] >>]"] {
-            assert!(!drawn(whole, entries, 16, 1.0), "{entries}");
+        let stored = read(&file(whole, grey)).unwrap().write(&[], &Default::default(), &|_| Ok(Vec::new())).unwrap();
+        assert!(objects_in(&stored).iter().any(|(dict, stream)| dict.contains("/DCTDecode") && *stream == j));
+        // In a group, and with a mask where it's made smaller.
+        assert_eq!(drawn("/G Do", grey, 1.0), None);
+        let masked = "/ColorSpace /DeviceGray /SMask 7 0 R";
+        assert!(drawn(whole, masked, 1.0).is_some() && drawn(whole, masked, 0.5).is_none());
+        for entries in ["/ColorSpace /DeviceRGB", "/ColorSpace /DeviceGray /Interpolate true", "/ColorSpace /DeviceGray /Decode [1 0]", "/ColorSpace [/CalGray << /WhitePoint [1 1 1] >>]", "/ColorSpace /DeviceGray /DecodeParms << /ColorTransform 0 >>"] {
+            assert!(read(&file(whole, entries)).is_err(), "{entries}");
         }
     }
 

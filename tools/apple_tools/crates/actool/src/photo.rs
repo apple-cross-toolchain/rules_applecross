@@ -5,19 +5,13 @@
 //! (docs/clean-room/actool.md, "JPEGs in PDFs"). What wasn't measured is
 //! refused.
 
-/// The longest side of a picture this decodes: that of the longest measured.
-/// CoreGraphics decodes large ones another way, and where that begins isn't
-/// known yet.
-const LONGEST: usize = 170;
+/// The most pixels, and the longest side, of the pictures measured. Those of
+/// more than a million are decoded in another way.
+const MOST: usize = 1_000_000;
+const LONGEST: usize = 4096;
 
-/// A decoded picture: one component (grey) or three (red, green and blue).
-#[derive(Debug, PartialEq)]
-pub struct Photo {
-    pub width: usize,
-    pub height: usize,
-    pub components: usize,
-    pub data: Vec<u8>,
-}
+/// The longest side of a picture whose blocks are smoothed.
+const SMOOTHED: usize = 640;
 
 type Block = [i32; 64];
 
@@ -146,6 +140,8 @@ const C2: i32 = 12540;
 const C3: i32 = 17734;
 const C4: i32 = 42813;
 const C5: i32 = 23170;
+const C6: i32 = 25080;
+const C7: i32 = 60547;
 
 /// The largest number the 16-bit steps are let reach. CoreGraphics' wrap at
 /// 32768, which only coefficients far from a picture's do.
@@ -271,6 +267,42 @@ fn doubled(c: &Block, y: usize, x: usize) -> i32 {
     (3 * row(x / 2) + row(near(x)) + 7 + (x % 2) as i32) >> 4
 }
 
+/// The levels of a block made smaller, `side` by `side` in its first rows and
+/// columns, from as many of its coefficients. None where those are far from a
+/// picture's.
+fn reduced(block: &Block, table: &[i32; 64], side: usize) -> Option<Block> {
+    let v: Block = std::array::from_fn(|i| block[i] * table[i]);
+    if v.iter().any(|c| c.abs() > LARGEST / 2) {
+        return None;
+    }
+    let level = |v: i32| (((v + 4) >> 3) + 128).clamp(0, 255);
+    let mut out = [0; 64];
+    match side {
+        1 => out[0] = level(v[0]),
+        2 => {
+            let [a, b, c, d] = [v[0], v[1], v[8], v[9]];
+            (out[0], out[1], out[8], out[9]) = (level(a + b + c + d), level(a - b + c - d), level(a + b - c - d), level(a - b - c + d));
+        }
+        _ => {
+            // The 4-point inverse transform, down first.
+            let four = |y: [i32; 4]| {
+                let z = by(y[1] + y[3], C3);
+                let (outer, inner) = (z + by(y[1], C6), z - by(y[3], C7));
+                [y[0] + y[2] + outer, y[0] - y[2] + inner, y[0] - y[2] - inner, y[0] + y[2] - outer]
+            };
+            let columns: [[i32; 4]; 4] = std::array::from_fn(|x| four(std::array::from_fn(|y| v[8 * y + x])));
+            for y in 0..4 {
+                for (x, l) in four(std::array::from_fn(|x| columns[x][y])).into_iter().enumerate() {
+                    out[8 * y + x] = level(l);
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// A part of the picture: the grey or the brightness, or a colour difference.
+#[derive(Debug, PartialEq)]
 struct Part {
     id: u8,
     table: usize,
@@ -279,171 +311,224 @@ struct Part {
     size: usize,
 }
 
-/// The pixels of a JPEG: baseline, grey or of brightness and two colour
-/// differences, these as large or half as large each way. Only a file made like
-/// those measured: a JFIF segment first, then tables, one frame and one scan,
-/// with no other segment and no restarts.
-pub fn decode(j: &[u8]) -> Result<Photo, String> {
-    let broken = || "a JPEG in a PDF this actool can't read".to_string();
-    let be = |b: &[u8]| u16::from_be_bytes([b[0], b[1]]) as usize;
-    if !j.starts_with(&[0xff, 0xd8]) {
-        return Err(broken());
-    }
-    let mut tables: [Option<[i32; 64]>; 4] = [None; 4];
-    let mut codes: [[Option<Codes>; 4]; 2] = Default::default();
-    let (mut size, mut parts) = ((0, 0), Vec::<Part>::new());
-    let mut i = 2;
-    let scan = loop {
-        let head = j.get(i..i + 4).filter(|h| h[0] == 0xff).ok_or_else(broken)?;
-        let (marker, len) = (head[1], be(&head[2..]));
-        let body = j.get(i + 4..(i + 2 + len).max(i + 4)).filter(|_| len >= 2).ok_or_else(broken)?;
-        let first = i == 2;
-        i += 2 + len;
-        match marker {
-            // (Without a thumbnail.)
-            0xe0 if first && body.len() == 14 && body.starts_with(b"JFIF\0") => {}
-            _ if first => return Err(unsupported("no JFIF segment first")),
-            0xdb => {
-                let mut b = body;
-                while let Some((&kind, rest)) = b.split_first() {
-                    if kind > 3 || rest.len() < 64 {
-                        return Err(unsupported("tables of this kind"));
+/// A JPEG read, its coefficients not yet pixels.
+#[derive(Debug, PartialEq)]
+pub struct Photo {
+    pub width: usize,
+    pub height: usize,
+    parts: Vec<Part>,
+    tables: [Option<[i32; 64]>; 4],
+    /// As the scan has them: unit by unit, in each part by part.
+    blocks: Vec<Block>,
+}
+
+impl Photo {
+    /// Reads a JPEG: baseline, grey or of brightness and two colour differences,
+    /// these as large or half as large each way. What was measured not to change
+    /// the picture is passed over: a JFIF segment or none, Exif (its orientation
+    /// too), a colour profile, Photoshop's, a comment, and Adobe's where it says
+    /// what holds without it.
+    pub fn read(j: &[u8]) -> Result<Photo, String> {
+        let broken = || "a JPEG in a PDF this actool can't read".to_string();
+        let be = |b: &[u8]| u16::from_be_bytes([b[0], b[1]]) as usize;
+        if !j.starts_with(&[0xff, 0xd8]) {
+            return Err(broken());
+        }
+        let mut tables: [Option<[i32; 64]>; 4] = [None; 4];
+        let mut codes: [[Option<Codes>; 4]; 2] = Default::default();
+        let (mut size, mut parts, mut adobe) = ((0, 0), Vec::<Part>::new(), None);
+        let mut i = 2;
+        let scan = loop {
+            let head = j.get(i..i + 4).filter(|h| h[0] == 0xff).ok_or_else(broken)?;
+            let (marker, len) = (head[1], be(&head[2..]));
+            let body = j.get(i + 4..(i + 2 + len).max(i + 4)).filter(|_| len >= 2).ok_or_else(broken)?;
+            i += 2 + len;
+            match marker {
+                // (Without a thumbnail.)
+                0xe0 if body.len() == 14 && body.starts_with(b"JFIF\0") => {}
+                0xe1 | 0xe2 | 0xed | 0xfe => {}
+                0xee if body.len() == 12 && body.starts_with(b"Adobe") => adobe = Some(body[11]),
+                0xdb => {
+                    let mut b = body;
+                    while let Some((&kind, rest)) = b.split_first() {
+                        if kind > 3 || rest.len() < 64 {
+                            return Err(unsupported("tables of this kind"));
+                        }
+                        let mut table = [0; 64];
+                        for (v, &z) in rest.iter().zip(&ZIGZAG) {
+                            table[z as usize] = *v as i32;
+                        }
+                        if table.contains(&0) {
+                            return Err(broken());
+                        }
+                        tables[kind as usize] = Some(table);
+                        b = &rest[64..];
                     }
-                    let mut table = [0; 64];
-                    for (v, &z) in rest.iter().zip(&ZIGZAG) {
-                        table[z as usize] = *v as i32;
+                }
+                0xc4 => {
+                    let mut b = body;
+                    while !b.is_empty() {
+                        let (kind, counts) = (b[0], b.get(1..17).ok_or_else(broken)?);
+                        let n = counts.iter().map(|c| *c as usize).sum::<usize>();
+                        let symbols = b.get(17..17 + n).ok_or_else(broken)?;
+                        if kind & 0xec != 0 {
+                            return Err(broken());
+                        }
+                        codes[(kind >> 4) as usize][(kind & 3) as usize] = Some(Codes::new(counts, symbols).ok_or_else(broken)?);
+                        b = &b[17 + n..];
                     }
-                    if table.contains(&0) {
+                }
+                0xc0 if parts.is_empty() => {
+                    if body.len() < 6 || body.len() != 6 + 3 * body[5] as usize {
                         return Err(broken());
                     }
-                    tables[kind as usize] = Some(table);
-                    b = &rest[64..];
-                }
-            }
-            0xc4 => {
-                let mut b = body;
-                while !b.is_empty() {
-                    let (kind, counts) = (b[0], b.get(1..17).ok_or_else(broken)?);
-                    let n = counts.iter().map(|c| *c as usize).sum::<usize>();
-                    let symbols = b.get(17..17 + n).ok_or_else(broken)?;
-                    if kind & 0xec != 0 {
-                        return Err(broken());
+                    size = (be(&body[3..]), be(&body[1..]));
+                    if body[0] != 8 || size.0 == 0 || size.1 == 0 {
+                        return Err(unsupported("a frame of this kind"));
                     }
-                    codes[(kind >> 4) as usize][(kind & 3) as usize] = Some(Codes::new(counts, symbols).ok_or_else(broken)?);
-                    b = &b[17 + n..];
+                    if size.0.max(size.1) > LONGEST || size.0 * size.1 > MOST {
+                        return Err(unsupported("so many pixels"));
+                    }
+                    let all: Vec<_> = body[6..].chunks(3).map(|c| (c[0], c[1], c[2] as usize)).collect();
+                    // From 0 or 1.
+                    let numbered = all.iter().zip(all.first().map_or(0, |c| c.0.min(1))..).all(|(c, n)| c.0 == n);
+                    if !numbered || !matches!(all.iter().map(|c| c.1).collect::<Vec<_>>()[..], [0x11] | [0x11, 0x11, 0x11] | [0x22, 0x11, 0x11]) {
+                        return Err(unsupported("components of this kind"));
+                    }
+                    parts = all.iter().map(|c| Part { id: c.0, table: c.2, codes: (0, 0), size: (c.1 & 15) as usize }).collect();
                 }
-            }
-            0xc0 if parts.is_empty() => {
-                if body.len() < 6 || body.len() != 6 + 3 * body[5] as usize {
-                    return Err(broken());
-                }
-                size = (be(&body[3..]), be(&body[1..]));
-                if body[0] != 8 || size.0 == 0 || size.1 == 0 {
-                    return Err(unsupported("a frame of this kind"));
-                }
-                if size.0.max(size.1) > LONGEST {
-                    return Err(unsupported("so many pixels"));
-                }
-                let all: Vec<_> = body[6..].chunks(3).map(|c| (c[0], c[1], c[2] as usize)).collect();
-                let numbered = all.iter().enumerate().all(|(i, c)| c.0 as usize == i + 1);
-                if !numbered || !matches!(all.iter().map(|c| c.1).collect::<Vec<_>>()[..], [0x11] | [0x11, 0x11, 0x11] | [0x22, 0x11, 0x11]) {
-                    return Err(unsupported("components of this kind"));
-                }
-                parts = all.iter().map(|c| Part { id: c.0, table: c.2, codes: (0, 0), size: (c.1 & 15) as usize }).collect();
-            }
-            0xda => {
-                let n = parts.len();
-                if n == 0 || body.len() != 4 + 2 * n || body[0] as usize != n || body[1 + 2 * n..] != [0, 63, 0] {
-                    return Err(unsupported("scans of this kind"));
-                }
-                for (part, b) in parts.iter_mut().zip(body[1..].chunks(2)) {
-                    if part.id != b[0] || b[1] & 0xcc != 0 {
+                0xda => {
+                    let n = parts.len();
+                    if n == 0 || body.len() != 4 + 2 * n || body[0] as usize != n || body[1 + 2 * n..] != [0, 63, 0] {
                         return Err(unsupported("scans of this kind"));
                     }
-                    part.codes = ((b[1] >> 4) as usize, (b[1] & 15) as usize);
+                    for (part, b) in parts.iter_mut().zip(body[1..].chunks(2)) {
+                        if part.id != b[0] || b[1] & 0xcc != 0 {
+                            return Err(unsupported("scans of this kind"));
+                        }
+                        part.codes = ((b[1] >> 4) as usize, (b[1] & 15) as usize);
+                    }
+                    break &j[i..];
                 }
-                break &j[i..];
+                0xc1..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => return Err(unsupported("a compression other than the baseline")),
+                m => return Err(unsupported(&format!("the marker {m:#04x}"))),
             }
-            0xc1..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => return Err(unsupported("a compression other than the baseline")),
-            m => return Err(unsupported(&format!("the marker {m:#04x}"))),
+        };
+        // Whether the three are a brightness and differences.
+        if adobe.is_some_and(|a| a != (parts.len() == 3) as u8) {
+            return Err(unsupported("components of this kind"));
         }
-    };
-    let (width, height) = size;
-    let unit = 8 * parts[0].size;
-    let (across, down) = (width.div_ceil(unit), height.div_ceil(unit));
-    // A block is two bits at the least: no more memory than the file is worth.
-    if across * down > scan.len().saturating_mul(4) {
-        return Err(broken());
+        let (width, height) = size;
+        let lights = parts[0].size * parts[0].size;
+        let units = width.div_ceil(8 * parts[0].size) * height.div_ceil(8 * parts[0].size);
+        // A block is two bits at the least: no more memory than the file is worth.
+        if units > scan.len().saturating_mul(4) {
+            return Err(broken());
+        }
+        let mut bits = Bits { bytes: scan, at: 0, held: 0, left: 0 };
+        let mut last = [0i32; 3];
+        let mut read = |p: usize| -> Option<Block> {
+            let part = &parts[p];
+            tables.get(part.table)?.as_ref()?;
+            let (dc, ac) = (codes[0][part.codes.0].as_ref()?, codes[1][part.codes.1].as_ref()?);
+            let mut block = [0; 64];
+            let size = bits.symbol(dc).filter(|s| *s <= 11)?;
+            last[p] += bits.number(size as u32)?;
+            // What a picture's can't go past.
+            if last[p].abs() > 2048 {
+                return None;
+            }
+            block[0] = last[p];
+            let mut k = 1;
+            while k < 64 {
+                let s = bits.symbol(ac)?;
+                let (run, size) = ((s >> 4) as usize, s & 15);
+                match (run, size) {
+                    (0, 0) => break,
+                    (15, 0) => k += 16,
+                    (_, 0) | (_, 11..) => return None,
+                    _ => {
+                        k += run;
+                        let v = bits.number(size as u32)?;
+                        *block.get_mut(*ZIGZAG.get(k)? as usize)? = v;
+                        k += 1;
+                    }
+                }
+            }
+            (k <= 64).then_some(block)
+        };
+        let mut blocks = Vec::with_capacity(units * (lights + parts.len() - 1));
+        for _ in 0..units {
+            for _ in 0..lights {
+                blocks.push(read(0).ok_or_else(broken)?);
+            }
+            for p in 1..parts.len() {
+                blocks.push(read(p).ok_or_else(broken)?);
+            }
+        }
+        // Then the end, and nothing between.
+        if scan[bits.at..] != [0xff, 0xd9] {
+            return Err(unsupported("something after its picture"));
+        }
+        Ok(Photo { width, height, parts, tables, blocks })
     }
-    let mut bits = Bits { bytes: scan, at: 0, held: 0, left: 0 };
-    let colour = parts.len() == 3;
-    let mut data = vec![0u8; width * height * parts.len()];
-    let mut last = [0i32; 3];
-    let read = |bits: &mut Bits, last: &mut [i32; 3], p: usize| -> Result<Block, String> {
-        let part = &parts[p];
-        let table = tables.get(part.table).and_then(|t| t.as_ref()).ok_or_else(broken)?;
-        let (dc, ac) = (codes[0][part.codes.0].as_ref().ok_or_else(broken)?, codes[1][part.codes.1].as_ref().ok_or_else(broken)?);
-        let mut block = [0; 64];
-        let size = bits.symbol(dc).filter(|s| *s <= 11).ok_or_else(broken)?;
-        last[p] += bits.number(size as u32).ok_or_else(broken)?;
-        // What a picture's can't go past.
-        if last[p].abs() > 2048 {
-            return Err(broken());
-        }
-        block[0] = last[p];
-        let mut k = 1;
-        while k < 64 {
-            let s = bits.symbol(ac).ok_or_else(broken)?;
-            let (run, size) = ((s >> 4) as usize, s & 15);
-            match (run, size) {
-                (0, 0) => break,
-                (15, 0) => k += 16,
-                (_, 0) | (_, 11..) => return Err(broken()),
-                _ => {
-                    k += run;
-                    let v = bits.number(size as u32).ok_or_else(broken)?;
-                    *block.get_mut(*ZIGZAG.get(k).ok_or_else(broken)? as usize).ok_or_else(broken)? = v;
-                    k += 1;
-                }
+
+    /// Its pixels, in grey or in red, green and blue, or those of the picture made
+    /// 2, 4 or 8 times smaller, whose size is rounded down.
+    pub fn pixels(&self, smaller: usize) -> Result<Vec<u8>, String> {
+        let (width, height) = (self.width / smaller, self.height / smaller);
+        // A block's side in what's drawn, how many of the brightness' a unit has
+        // each way, and the unit's.
+        let (side, n) = (8 / smaller, self.parts[0].size);
+        let unit = side * n;
+        let smoothed = smaller == 1 && self.width.max(self.height) <= SMOOTHED;
+        let decoded = |p: usize, block: &Block, side: usize| {
+            let table = self.tables[self.parts[p].table].as_ref()?;
+            match side {
+                8 if p == 0 && smoothed => bright(block, table),
+                8 => levels(std::array::from_fn(|i| scaled(i, block[i] * table[i]))),
+                _ => reduced(block, table, side),
             }
-        }
-        if k > 64 {
-            return Err(broken());
-        }
-        let odd = || unsupported("coefficients this large");
-        if p == 0 {
-            return bright(&block, table).ok_or_else(odd);
-        }
-        levels(std::array::from_fn(|i| scaled(i, block[i] * table[i]))).ok_or_else(odd)
-    };
-    for my in 0..down {
-        for mx in 0..across {
-            let n = unit / 8;
-            let mut lights = [[0; 64]; 4];
-            for light in &mut lights[..n * n] {
-                *light = read(&mut bits, &mut last, 0)?;
+        };
+        let components = self.parts.len();
+        let mut data = vec![0u8; width * height * components];
+        let across = self.width.div_ceil(8 * n);
+        for (u, blocks) in self.blocks.chunks(n * n + components - 1).enumerate() {
+            let (left, top) = (u % across * unit, u / across * unit);
+            let mut drawn = [[0; 64]; 6];
+            for (i, block) in blocks.iter().enumerate() {
+                // (A colour difference of half the size is made half as small.)
+                let (p, side) = if i < n * n { (0, side) } else { (i + 1 - n * n, unit.min(8)) };
+                drawn[i] = decoded(p, block, side).ok_or_else(|| unsupported("coefficients this large"))?;
             }
-            let differences = if colour { [read(&mut bits, &mut last, 1)?, read(&mut bits, &mut last, 2)?] } else { [[0; 64]; 2] };
-            for y in 0..unit.min(height - my * unit) {
-                for x in 0..unit.min(width - mx * unit) {
-                    let l = lights[y / 8 * n + x / 8][y % 8 * 8 + x % 8];
-                    let at = (my * unit + y) * width + mx * unit + x;
-                    if !colour {
+            for y in 0..unit.min(height.saturating_sub(top)) {
+                for x in 0..unit.min(width.saturating_sub(left)) {
+                    let l = drawn[y / side * n + x / side][y % side * 8 + x % side];
+                    let at = ((top + y) * width + left + x) * components;
+                    if components == 1 {
                         data[at] = l as u8;
                         continue;
                     }
-                    let [b, r] = differences.map(|c| if n == 2 { doubled(&c, y, x) } else { c[y * 8 + x] } - 128);
+                    let [b, r] = [0, 1].map(|i| &drawn[n * n + i]).map(|c| if unit == 16 { doubled(c, y, x) } else { c[y * 8 + x] } - 128);
                     let rgb = [179 * r, -44 * b - 91 * r, 227 * b].map(|d| (l + ((d + 64) >> 7)).clamp(0, 255) as u8);
-                    data[3 * at..3 * at + 3].copy_from_slice(&rgb);
+                    data[at..at + 3].copy_from_slice(&rgb);
                 }
             }
         }
+        Ok(data)
     }
-    // Then the end, and nothing between.
-    if scan[bits.at..] != [0xff, 0xd9] {
-        return Err(unsupported("something after its picture"));
+}
+
+/// The colours of a JPEG with a mask, as they come back from being multiplied
+/// by it, in whole numbers both ways: 0 where it is.
+pub fn through(data: &mut [u8], mask: &[u8], components: usize) {
+    for (c, &a) in data.chunks_mut(components).zip(mask) {
+        let a = a as u32;
+        for v in c {
+            let times = (2 * a * *v as u32 + 255) / 510;
+            *v = if a == 0 { 0 } else { ((510 * times + a) / (2 * a)).min(255) as u8 };
+        }
     }
-    Ok(Photo { width, height, components: parts.len(), data })
 }
 
 #[cfg(test)]
@@ -478,26 +563,58 @@ pub mod tests {
     #[test]
     fn others_are_refused() {
         let j = plain(20, 9);
-        let photo = decode(&j).unwrap();
-        assert_eq!((photo.width, photo.height, photo.components, photo.data), (20, 9, 1, vec![128; 180]));
-        assert!(decode(&plain(170, 170)).is_ok());
-        assert!(decode(&plain(171, 8)).is_err() && decode(&plain(8, 171)).is_err());
+        let decode = |j: &[u8]| Photo::read(j).and_then(|p| p.pixels(1));
+        let photo = Photo::read(&j).unwrap();
+        assert_eq!((photo.width, photo.height, photo.parts.len()), (20, 9, 1));
+        for (smaller, pixels) in [(1, 180), (2, 40), (4, 10), (8, 2)] {
+            assert_eq!(photo.pixels(smaller).unwrap(), vec![128; pixels]);
+        }
+        assert!(decode(&plain(1000, 1000)).is_ok() && decode(&plain(4096, 8)).is_ok());
+        assert!(decode(&plain(1001, 1000)).is_err() && decode(&plain(4097, 8)).is_err());
         assert!(decode(&plain(65535, 65535)).is_err());
         for n in 0..j.len() {
             assert!(decode(&j[..n]).is_err(), "{n} bytes");
         }
         assert!(decode(&[&j[..], b"\n"].concat()).is_err());
-        // Another segment after the first, or without that.
-        for segment in [&b"\xff\xe1\0\x08Exif\0\0"[..], b"\xff\xe2\0\x04ab", b"\xff\xed\0\x04ab", b"\xff\xee\0\x0eAdobe\0\x64\0\0\0\0\0", b"\xff\xfe\0\x04ab", b"\xff\xdd\0\x04\0\x01"] {
-            assert!(decode(&[&j[..20], segment, &j[20..]].concat()).is_err());
+        // Another segment after the first or before it, or none; and those that
+        // say something else of the picture, or weren't measured.
+        let with = |at: usize, segment: &[u8]| decode(&[&j[..at], segment, &j[at..]].concat());
+        for segment in [&b"\xff\xe1\0\x08Exif\0\0"[..], b"\xff\xe2\0\x04ab", b"\xff\xed\0\x04ab", b"\xff\xfe\0\x04ab", b"\xff\xee\0\x0eAdobe\0\x64\0\0\0\0\0"] {
+            assert_eq!(with(20, segment), decode(&j));
+            assert_eq!(with(2, segment), decode(&j));
         }
-        assert!(decode(&[&j[..2], &j[20..]].concat()).is_err());
-        // Its component of another number, and a progressive one.
+        assert_eq!(decode(&[&j[..2], &j[20..]].concat()), decode(&j));
+        for segment in [&b"\xff\xee\0\x0eAdobe\0\x64\0\0\0\0\x01"[..], b"\xff\xee\0\x04ab", b"\xff\xdd\0\x04\0\x01", b"\xff\xe5\0\x04ab"] {
+            assert!(with(20, segment).is_err());
+        }
+        // Its component of another number, a progressive one, one of 12 bits.
         let frame = j.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
-        for (at, byte) in [(frame + 10, 0), (frame + 1, 0xc2), (frame + 4, 12)] {
+        for (at, byte) in [(frame + 10, 2), (frame + 1, 0xc2), (frame + 4, 12)] {
             let mut j = j.clone();
             j[at] = byte;
             assert!(decode(&j).is_err());
         }
+    }
+
+    /// The smaller pictures of a block: its mean alone, and with the first
+    /// coefficients across and down.
+    #[test]
+    fn blocks_are_made_smaller() {
+        let mut block = [0; 64];
+        (block[0], block[1], block[8]) = (80, 40, 16);
+        let rows = |side: usize| (0..side).map(|y| reduced(&block, &[1; 64], side).unwrap()[8 * y..8 * y + side].to_vec()).collect::<Vec<_>>();
+        assert_eq!(rows(1), [[138]]);
+        assert_eq!(rows(2), [[145, 135], [141, 131]]);
+        assert_eq!(rows(4)[0].len(), 4);
+        block[0] = 16001;
+        assert!(reduced(&block, &[1; 64], 1).is_none());
+    }
+
+    /// Colours lose what their alpha hides.
+    #[test]
+    fn colours_go_through_their_mask() {
+        let mut data = [200, 100, 7, 200, 100, 7, 200, 100, 7];
+        through(&mut data, &[255, 3, 0], 3);
+        assert_eq!(data, [200, 100, 7, 170, 85, 0, 0, 0, 0]);
     }
 }
