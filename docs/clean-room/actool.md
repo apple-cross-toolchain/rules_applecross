@@ -2436,7 +2436,11 @@ An untouched set of 1,500 images past the page's top or foot (4,500 bitmaps, 168
 refused) then showed 8 of 4,332 wrong, all at one pixel a step and starting within a pixel: 0.1 to 0.17
 of one off, with two rows or more hidden, Xcode took whole rows, and from 0.2 off, or with no
 whole row hidden, it blended two. That's 18 images, too few to say where the one ends and the
-other begins, so an image is refused wherever the two come to other pixels.
+other begins, so an image is refused wherever the two come to other pixels. So is one of
+two pixels a step that starts within a pixel, down or across: of an untouched set of 3,000 images
+past the page or a clip, most of them cut, 1 of the 7,554 bitmaps accepted was wrong, of that kind,
+and Xcode took whole rows and columns in it. With those refused 7,542 are accepted, but they were
+seen before, so that isn't a check of the rules as they are now.
 
 Two untouched checks of 2,400 new random pages each, compiled by Xcode 27.2 (on macOS
 27.0.1) after the rules were fixed, and compared once, byte for byte. The first had 1,627
