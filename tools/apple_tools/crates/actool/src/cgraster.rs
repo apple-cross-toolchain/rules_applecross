@@ -435,9 +435,16 @@ fn held(p: &[Point], w: usize, h: usize) -> Vec<Fixed> {
     p.iter().map(|q| (fixed(q.x.clamp(0.0, w as f64)), fixed(q.y.clamp(0.0, h as f64)))).collect()
 }
 
+/// Whether an outline is all on the canvas.
+fn held_whole(p: &[Point], w: usize, h: usize) -> bool {
+    p.iter().all(|q| (0.0..=w as f64).contains(&q.x) && (0.0..=h as f64).contains(&q.y))
+}
+
 /// The ends along each axis (`rect_spans`) of the rectangle the outlines are
 /// once rounded to units, if they are one: points along its level sides and
-/// outlines without a height don't count.
+/// outlines without a height don't count, and an end that leans by so little
+/// that it's drawn upright (`rect_spans`) is upright, where the canvas holds
+/// all of the outline.
 fn rounded_rect(polys: &[Vec<Point>], w: usize, h: usize) -> Option<[(i64, i64); 2]> {
     let mut tall = polys.iter().map(|p| (p, held(p, w, h))).filter(|(_, at)| at.iter().any(|q| q.1 != at[0].1));
     let (Some((p, at)), None) = (tall.next(), tall.next()) else { return None };
@@ -452,7 +459,8 @@ fn rounded_rect(polys: &[Vec<Point>], w: usize, h: usize) -> Option<[(i64, i64);
         corners.remove(i);
     }
     // Four, each across from another.
-    let upright = |i: usize| corners[i].0 == corners[(i + 1) % 4].0 && corners[i].1 != corners[(i + 1) % 4].1;
+    let lean = if held_whole(p, w, h) { UNIT } else { i64::MAX / 2 };
+    let upright = |i: usize| (corners[i].0 - corners[(i + 1) % 4].0).abs().saturating_mul(lean) < (corners[i].1 - corners[(i + 1) % 4].1).abs();
     let level = |i: usize| corners[i].1 == corners[(i + 1) % 4].1 && corners[i].0 != corners[(i + 1) % 4].0;
     if corners.len() != 4 || !(0..2).any(|i| upright(i) && level(i + 1) && upright(i + 2) && level((i + 3) % 4)) {
         return None;
@@ -1130,11 +1138,7 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
     if crossed && (rect_spans(polys, w, h).is_some() || rounded_rect(polys, w, h).is_some()) {
         return (swept(polys, w, h, rule), known);
     }
-    let rows = match rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none()) {
-        Some([x, y]) => box_of(&covered(x, w), &covered(y, h)),
-        None => by_edges(polys, w, h, rule),
-    };
-    (rows, known)
+    (nearly_box(polys, w, h).unwrap_or_else(|| by_edges(polys, w, h, rule)), known)
 }
 
 /// The coverage of what isn't a fill of its own: a clip, what's painted through
@@ -1150,8 +1154,27 @@ pub fn coverage_of_other(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -
     let known = !doubt && !nearly_aligned_to(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
     let rows = by_edges(polys, w, h, rule);
-    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows);
+    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows) && nearly_box(polys, w, h).is_none_or(|b| b == rows);
     (rows, known)
+}
+
+/// What `coverage` has of outlines that are a rectangle only once they are
+/// rounded to units, but not of one with a corner more at the canvas' side.
+fn nearly_box(polys: &[Vec<Point>], w: usize, h: usize) -> Option<Vec<Vec<u8>>> {
+    let [x, y] = rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none() && !crossed(polys, w))?;
+    Some(box_of(&covered(x, w), &covered(y, h)))
+}
+
+/// The coverage of a stroke, as `coverage_of_other`'s, but that one whose
+/// outline is a rectangle once it's rounded to units is drawn as that: a level
+/// line's, its long sides in several pieces a hair off level. Not one that goes
+/// past the canvas, which came out either way.
+pub fn coverage_of_stroke(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Vec<u8>>, bool) {
+    let (cut, doubt) = cut_to_rect(polys, w, h);
+    if doubt || cut.is_some() || !polys.iter().all(|p| held_whole(p, w, h)) || sliver(polys) || in_whole_pixels(polys, w, h) || nearly_aligned_to(polys, w, h) {
+        return coverage_of_other(polys, w, h, rule);
+    }
+    nearly_box(polys, w, h).map_or_else(|| coverage_of_other(polys, w, h, rule), |rows| (rows, true))
 }
 
 /// A rectangle's coverage from what it covers along each axis.
@@ -1592,6 +1615,35 @@ mod tests {
         let path = [Element::Move(p(1.0, 1.0)), Element::Line(p(3.0, 1.0)), Element::Line(p(3.0, 3.0)), Element::Line(p(1.0, 3.0)), Element::Close];
         let (cov, _) = coverage(&polygons(&path), 4, 4, Rule::NonZero);
         assert_eq!(cov, vec![vec![0, 0, 0, 0], vec![0, 255, 255, 0], vec![0, 255, 255, 0], vec![0, 0, 0, 0]]);
+    }
+
+    /// The outlines of three level strokes of ours, off level or upright by
+    /// less than a unit or by one, are drawn as a rectangle, by a fill as by a
+    /// stroke (the levels are of Xcode 27.2's bitmaps of them).
+    #[test]
+    fn a_rectangle_but_for_units_is_one() {
+        let of = |ps: &[(f64, f64)]| [ps.iter().map(|&(x, y)| p(x / 4096.0, y / 4096.0)).collect::<Vec<_>>()];
+        for (outline, rows) in [
+            (
+                of(&[(30193.938, 31793.15), (62221.801, 31793.137), (68365.797, 31793.135), (68365.797, 19505.135), (62221.797, 19505.137), (30193.932, 19505.15), (24049.932, 19505.152), (24049.938, 31793.152), (30193.938, 31793.15)]),
+                [(4, [7, 60, 41]), (5, [32, 255, 176]), (7, [24, 195, 134])],
+            ),
+            (
+                of(&[(24017.393, 38238.586), (59487.309, 38239.082), (64607.309, 38239.152), (64607.453, 27999.154), (59487.453, 27999.082), (24017.537, 27998.586), (18897.537, 27998.516), (18897.393, 38238.516), (24017.393, 38238.586)]),
+                [(6, [16, 42, 32]), (7, [98, 255, 197]), (9, [32, 85, 65])],
+            ),
+            (
+                of(&[(27453.783, 25347.389), (74290.781, 25347.244), (79015.516, 25347.23), (79015.492, 15897.758), (74290.75, 15897.772), (27453.754, 15897.916), (22729.018, 15897.931), (22729.047, 25347.402), (27453.783, 25347.389)]),
+                [(3, [13, 30, 8]), (4, [115, 255, 74]), (6, [21, 48, 13])],
+            ),
+        ] {
+            let (stroke, known) = coverage_of_stroke(&outline, 28, 16, Rule::NonZero);
+            assert!(known && stroke == coverage(&outline, 28, 16, Rule::NonZero).0);
+            for (y, levels) in rows {
+                let row: Vec<u8> = stroke[y].iter().copied().filter(|a| *a != 0).collect();
+                assert_eq!([row[0], row[1], row[row.len() - 1]], levels, "row {y}");
+            }
+        }
     }
 
     /// Two edges on each other, there and back, count as none (as
