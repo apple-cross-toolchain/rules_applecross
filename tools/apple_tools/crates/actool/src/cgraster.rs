@@ -488,13 +488,22 @@ fn in_whole_pixels(polys: &[Vec<Point>], w: usize, h: usize) -> bool {
     })
 }
 
+/// Whether a side that is upright once rounded to units crosses the canvas'
+/// left or right by less than that: cut there it has a corner more, and the
+/// outline is no rectangle.
+fn crossed(polys: &[Vec<Point>], w: usize) -> bool {
+    let sides = |p: &Vec<Point>| (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).collect::<Vec<_>>();
+    let over = |a: f64, b: f64| a < 0.0 && b > 0.0 || a > w as f64 && b < w as f64;
+    polys.iter().flat_map(sides).any(|(a, b)| fixed(a.y) != fixed(b.y) && fixed(a.x) == fixed(b.x) && (over(a.x, b.x) || over(b.x, a.x)))
+}
+
 /// The coverage of outlines drawn `in_whole_pixels`. What is a rectangle once
 /// rounded to units, points along its level sides aside, is drawn as
 /// `rect_fast` does, but its right and top sides up to 63/8192 before a pixel's
 /// edge are on it. Of the rest every pixel touched is covered whole: along a
 /// row by 16 units or more, up and down by one.
-fn whole_pixels(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec<u8>> {
-    if let Some([x, y]) = rect_spans(polys, w, h).or_else(|| rounded_rect(polys, w, h)) {
+fn whole_pixels(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule, cut: bool) -> Vec<Vec<u8>> {
+    if let Some([x, y]) = rect_spans(polys, w, h).or_else(|| rounded_rect(polys, w, h)).filter(|_| !cut) {
         let on = |(start, end): (i64, i64)| (start, if (-63..0).contains(&((end + 4096).rem_euclid(8192) - 4096)) { (end + 63).div_euclid(8192) * 8192 } else { end });
         return box_of(&covered(on(x), w), &covered(on(y), h));
     }
@@ -1106,10 +1115,13 @@ pub fn coverage(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> (Vec<Ve
     }
     let (cut, doubt) = cut_to_rect(polys, w, h);
     let known = !doubt && !unit_in_doubt(polys, w, h);
-    let whole = in_whole_pixels(polys, w, h);
+    let (whole, crossed) = (in_whole_pixels(polys, w, h), crossed(polys, w));
     let polys = cut.as_deref().unwrap_or(polys);
     if whole {
-        return (whole_pixels(polys, w, h, rule), known);
+        return (whole_pixels(polys, w, h, rule, crossed), known);
+    }
+    if crossed && (rect_spans(polys, w, h).is_some() || rounded_rect(polys, w, h).is_some()) {
+        return (swept(polys, w, h, rule), known);
     }
     let rows = match rounded_rect(polys, w, h).filter(|_| rect_spans(polys, w, h).is_none()) {
         Some([x, y]) => box_of(&covered(x, w), &covered(y, h)),
@@ -1131,7 +1143,7 @@ pub fn coverage_of_other(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -
     let known = !doubt && !nearly_aligned_to(polys, w, h);
     let polys = cut.as_deref().unwrap_or(polys);
     let rows = by_edges(polys, w, h, rule);
-    let known = known && (!whole || whole_pixels(polys, w, h, rule) == rows);
+    let known = known && (!whole || whole_pixels(polys, w, h, rule, false) == rows);
     (rows, known)
 }
 
@@ -1146,6 +1158,11 @@ fn by_edges(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec<u8>
     if let Some(rows) = rect_fast(polys, w, h, None) {
         return rows;
     }
+    swept(polys, w, h, rule)
+}
+
+/// The coverage drawn edge by edge, whatever the shape.
+fn swept(polys: &[Vec<Point>], w: usize, h: usize, rule: Rule) -> Vec<Vec<u8>> {
     let polys: Vec<Vec<Fixed>> = polys
         .iter()
         .map(|p| clip(p, w as f64, h as f64))
@@ -1578,6 +1595,16 @@ mod tests {
         assert_eq!(drawn(0.003), (whole(0, 255), true));
         assert_eq!(drawn(0.005), (whole(255, 255), true));
         assert_eq!(drawn(0.02), (whole(5, 5), true));
+    }
+
+    /// CoreGraphics' own drawing: a box whose left side crosses the canvas' by a
+    /// hair isn't drawn as a rectangle (222 where one has 221).
+    #[test]
+    fn a_side_that_crosses_the_canvas() {
+        let at = |left: f64| [(left, 36320.43359375), (12321.0830078125, 36320.43359375), (12321.0830078125, 20480.0), (-9.335068170912564e-05, 20480.0)].map(|(x, y)| p(x / 4096.0, y / 4096.0));
+        let top = |left: f64| coverage(&[at(left).to_vec()], 5, 9, Rule::NonZero).0[8].clone();
+        assert_eq!(top(3.1139313705352833e-06)[..3], [222; 3]);
+        assert_eq!(top(-9.335068170912564e-05)[..3], [221; 3]);
     }
 
     /// Four corners make a rectangle only with their sides upright and level,
