@@ -160,7 +160,7 @@ pub fn uneven_at_foot(kind: Kind, data: &[u8], points: (f64, f64), scale: f64) -
             }
             // The corners, each path apart; None at a curve.
             let mut shapes: Vec<Vec<(f64, f64)>> = Vec::new();
-            for e in f.clip.iter().flat_map(|c| &c.path).chain(filled(f, scale).iter()) {
+            for e in f.clip.iter().flat_map(|c| c.path.iter().chain(c.steps.iter().flat_map(|s| &s.path))).chain(filled(f, scale).iter()) {
                 match *e {
                     Element::Move(p) => shapes.push(vec![(p.x * scale, p.y * scale)]),
                     Element::Line(p) => match shapes.last_mut() {
@@ -233,7 +233,7 @@ fn any_hangs(fills: &[crate::pdf::Fill], scale: f64, (w, h): (u32, u32), doubt_o
     use crate::cgraster::{polygons, Element, Rule};
     fills.iter().any(|f| {
         let doubt = |path: &[Element], even_odd: bool| doubt_of(&polygons(&scaled(path, scale)), w as usize, h as usize, if even_odd { Rule::EvenOdd } else { Rule::NonZero });
-        let clip = f.clip.as_ref().is_some_and(|c| doubt(&c.path, c.even_odd));
+        let clip = f.clip.as_ref().is_some_and(|c| doubt(&c.path, c.even_odd) || c.steps.iter().any(|s| !s.rect && doubt(&s.path, s.even_odd)));
         if let Some(l) = &f.layer {
             return clip || any_hangs(&l.fills, scale, (w, h), doubt_of) || l.mask.as_ref().is_some_and(|m| any_hangs(&m.fills, scale, (w, h), doubt_of));
         }
@@ -451,7 +451,7 @@ fn filled(f: &crate::pdf::Fill, scale: f64) -> std::borrow::Cow<'_, [crate::cgra
 }
 
 /// A path at `scale`.
-fn scaled(path: &[crate::cgraster::Element], scale: f64) -> Vec<crate::cgraster::Element> {
+pub fn scaled(path: &[crate::cgraster::Element], scale: f64) -> Vec<crate::cgraster::Element> {
     use crate::cgraster::{Element, Point};
     let px = |p: Point| Point { x: p.x * scale, y: p.y * scale };
     path.iter()
@@ -550,8 +550,9 @@ impl Tables {
 /// The canvas has its lower left corner at `at` in the bitmap, which is `tall`
 /// pixels high.
 fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, own: bool, width: usize, height: usize, (at, tall): ((usize, usize), usize), in_mask: bool, tables: &Tables) -> (Vec<u8>, bool) {
-    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
+    use crate::cgraster::{clip_rect, coverage, coverage_in, coverage_through, coverage_through_all, is_rect, pixel_box, polygons, through_veil, Element, Point, Rule, Veil};
     use crate::clips::{boxes, times, Next, Painted};
+    use crate::pdf::{Through, Whole};
     // A path in this canvas' pixels.
     let scaled = |path: &[crate::cgraster::Element], scale: f64| moved(scaled(path, scale), at);
     let (mut out, mut sure) = (vec![0u8; width * height * 4], true);
@@ -724,13 +725,18 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
             pixels
         });
         // A gradient fills the canvas through its shape as a clip, as an image does.
-        let boxed = gradient.is_some_and(|g| g.boxes != Some(false) && (f.shading.is_none() || f.whole.is_some_and(|w| w.rect))) || image.is_some() && f.whole.is_some_and(|w| w.rect);
+        let boxed = gradient.is_some_and(|g| g.boxes != Some(false) && (f.shading.is_none() || f.whole.as_ref().is_some_and(|w| w.rect))) || image.is_some() && f.whole.as_ref().is_some_and(|w| w.rect);
         let rect = boxed.then(|| clip_rect(&path, width, height, clip)).flatten();
         // What an SVG painted before counts for what it's painted through.
         let of_clip = f.clip.as_ref().filter(|c| c.rect).and_then(|c| clip_rect(&scaled(&c.path, scale), width, height, None)).map(|r| r.1);
         let next = Next { clip: f.clip.as_ref(), of_clip, own: rect.as_ref().filter(|_| f.gradient.is_some()).map(|r| r.1), gradient: gradient.is_some(), seen: seen(), canvas: (width, height) };
-        let (around, settled) = if f.gradient.is_some() || f.clip.as_ref().is_none_or(|c| c.svg) { before.around(&next) } else { (Vec::new(), true) };
+        let (around, settled) = match (&f.clip, &f.whole) {
+            // (A PDF's says itself what counts again.)
+            (Some(Through { around, svg: false, .. }), None) | (_, Some(Whole { around, .. })) => (around.iter().map(|r| r.map(|v| v * scale)).collect(), true),
+            _ => before.around(&next),
+        };
         sure &= settled;
+        let steps: Vec<_> = f.clip.iter().flat_map(|c| &c.steps).map(|s| s.at(scale)).collect();
         // The pixels a path was covered in, to clip a gradient's box.
         let mut covered = None;
         let (rows, exact) = match (&rect, clip) {
@@ -749,6 +755,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                     None => (rows, known),
                 }
             }
+            _ if !steps.is_empty() => coverage_through_all(&steps, &polys, rule, width, height),
             _ if f.clip.is_some() => {
                 let c = f.clip.as_ref().unwrap();
                 let rule_of = if c.even_odd { Rule::EvenOdd } else { Rule::NonZero };
@@ -790,7 +797,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         // the dither moved 1/8192 past it).
         // (Through a clip, of what the pixels its box touches leave of the
         // shape, then of what the two boxes share.)
-        let through = f.clip.as_ref().filter(|_| gradient.is_some()).map(|c| polygons(&scaled(&c.path, scale)));
+        let through = f.clip.as_ref().filter(|_| gradient.is_some() && steps.is_empty()).map(|c| polygons(&scaled(&c.path, scale)));
         let page = covered.map_or(page, |b| ((b[0] as usize, b[2] as usize), (b[1] as usize, b[3] as usize)));
         let (mut painted, [beside, flat, sliver, beyond]) = extent(&polys, through.as_ref().filter(|_| veil.is_none()).map_or(if f.whole.is_some() { page } else { everything }, |c| pixel_box(c, width, height)));
         if let Some((_, [x0, _, x1, y1], _)) = rect {
@@ -803,6 +810,23 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
         }
         if let Some([l, b, r, t]) = through.map(|c| extent(&c, page).0) {
             painted = [painted[0].max(l), painted[1].max(b), painted[2].min(r), painted[3].min(t)];
+        }
+        // (Through several, of what each leaves on the pixels those before it do.)
+        if gradient.is_some() && !steps.is_empty() {
+            painted = [0.0, 0.0, width as f64, height as f64];
+            let mut left = everything;
+            for step in &steps {
+                let outline = polygons(&step.path);
+                left = step.left(&outline, left, (width, height));
+                let ([l, b, r, t], doubts) = extent(&outline, left);
+                painted = [painted[0].max(l), painted[1].max(b), painted[2].min(r), painted[3].min(t)];
+                // (Nor is it known whether a point that just touches a side of
+                // those counts: 2 of 1,700 gradients.)
+                let off = |v: f64, (from, to): (usize, usize)| v + if (v - from as f64).abs() < 1e-6 { -1e-3 } else if (v - to as f64).abs() < 1e-6 { 1e-3 } else { 0.0 };
+                let without: Vec<Vec<Point>> = outline.iter().map(|p| p.iter().map(|p| Point { x: off(p.x, left.0), y: off(p.y, left.1) }).collect()).collect();
+                let ([other, _, _, over], _) = extent(&without, left);
+                sure &= !doubts.contains(&true) && (other + 1e-2).floor() == (l + 1e-2).floor() && (over - 1e-2).ceil() == (t - 1e-2).ceil();
+            }
         }
         // (And of what a gradient that ends paints of the pixels that touches.)
         let pixels = [painted[0].floor(), painted[1].floor(), painted[2].ceil(), painted[3].ceil()];
@@ -839,7 +863,7 @@ fn draw_over(fills: &[crate::pdf::Fill], scale: f64, clip: Option<(f64, f64)>, o
                 // (A gradient over a clip at full opacity is mixed with what's
                 // below in one rounding, down in a mask: 47,000 and 196,000
                 // pixels of ours.)
-                if f.whole.is_some_and(|w| w.opaque) && colour[3] == 255 {
+                if f.whole.as_ref().is_some_and(|w| w.opaque) && colour[3] == 255 {
                     for (c, d) in colour.iter().zip(to) {
                         *d = ((*c as u32 * a as u32 + *d as u32 * (255 - a as u32) + if in_mask { 0 } else { 127 }) / 255) as u8;
                     }

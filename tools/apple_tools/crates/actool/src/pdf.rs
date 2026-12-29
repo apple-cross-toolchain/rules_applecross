@@ -197,6 +197,16 @@ struct Clip {
     even_odd: bool,
 }
 
+/// A clip as something was painted through it: its rectangle, how many paths it
+/// had, and whether that was a fill or a gradient, whose traces were measured
+/// (`Drawer::steps`).
+#[derive(Clone, PartialEq)]
+struct Seen {
+    rect: Option<[f64; 4]>,
+    paths: usize,
+    known: bool,
+}
+
 #[derive(Clone)]
 struct State {
     ctm: Matrix,
@@ -238,6 +248,8 @@ struct State {
     turned: bool,
     /// The clips as they were made, but for rectangles around the last one.
     made: Vec<Clip>,
+    /// The clips something was painted through on the way here, in order.
+    seen: Vec<Seen>,
 }
 
 /// What a page, a group or a mask paints, in order.
@@ -288,6 +300,15 @@ struct Mask {
 }
 
 impl State {
+    /// Remembers that something was painted: what comes after in a narrower clip
+    /// goes through this one as well.
+    fn see(&mut self, known: bool) {
+        let now = Seen { rect: self.clip_rect, paths: self.clip.len(), known: known && self.mask.is_none() };
+        if self.seen.last() != Some(&now) {
+            self.seen.push(now);
+        }
+    }
+
     /// The clip as written: its paths, then its rectangle.
     fn clips(&self) -> Vec<Clip> {
         let mut clips = self.clip.clone();
@@ -318,6 +339,7 @@ impl State {
             adjusted: false,
             alphas: (1.0, 1.0),
             clip_number: 0,
+            seen: Vec::new(),
             mask: None,
             within: None,
             turned: false,
@@ -571,8 +593,10 @@ impl Resources {
 }
 
 /// How a gradient fills a clip.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Whole {
+    /// `Through::around` of a clip that is a rectangle.
+    pub around: Vec<[f64; 4]>,
     /// With an opacity of just 1 (0.9994, 255 too, mixes otherwise).
     pub opaque: bool,
     /// Whether the clip is kept as a rectangle (`Through::rect`): one that was
@@ -635,6 +659,27 @@ pub struct LayerMask {
     pub bounds: [f64; 4],
 }
 
+/// One clip of several.
+#[derive(Clone)]
+pub struct Step {
+    /// In page space.
+    pub path: Vec<crate::cgraster::Element>,
+    pub even_odd: bool,
+    /// As `Through::rect`.
+    pub rect: bool,
+    /// For a path, the sides of the rectangle that was there too when something
+    /// was first painted through it.
+    pub within: Option<[f64; 4]>,
+}
+
+impl Step {
+    /// It at a scale, for the canvas.
+    pub fn at(&self, scale: f64) -> crate::cgraster::Step {
+        let rule = if self.even_odd { crate::cgraster::Rule::EvenOdd } else { crate::cgraster::Rule::NonZero };
+        crate::cgraster::Step { path: crate::vector::scaled(&self.path, scale), rule, rect: self.rect, within: self.within.map(|sides| sides.map(|v| v * scale)) }
+    }
+}
+
 /// A clip, in page space.
 #[derive(Clone)]
 pub struct Through {
@@ -654,6 +699,23 @@ pub struct Through {
     pub element: bool,
     /// Which element's it is.
     pub of: u32,
+    /// Where it's several, each in the order they count, and `path` is empty.
+    pub steps: Vec<Step>,
+    /// The sides of the rectangles something was painted through before that
+    /// count again, where it's a rectangle (`Drawer::clipped_twice`).
+    pub around: Vec<[f64; 4]>,
+}
+
+impl Through {
+    /// One clip, a PDF's.
+    fn one(path: Vec<crate::cgraster::Element>, even_odd: bool, rect: bool) -> Through {
+        Through { path, even_odd, rect, doubt: false, svg: false, element: false, of: 0, steps: Vec::new(), around: Vec::new() }
+    }
+
+    /// Whether it's one clip, and nothing counts besides.
+    fn alone(&self) -> bool {
+        self.steps.is_empty() && self.around.is_empty()
+    }
 }
 
 /// How a path is stroked.
@@ -760,6 +822,8 @@ struct Drawer<'a> {
     /// The rectangle last painted through, after those around it
     /// and whether without a mask (`clipped_twice`).
     through: Vec<([f64; 4], bool)>,
+    /// The sides of those that count again for what is painted now.
+    around: Vec<[f64; 4]>,
     /// The page's size.
     size: (f64, f64),
     /// Pixels to a point, a watch's own factor in it.
@@ -1172,18 +1236,31 @@ impl Writer<'_, '_> {
     }
 }
 
+/// A box's left, bottom, right and top.
+fn sides([x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    [x, y, x + w, y + h]
+}
+
+/// Whether a box is within another, by their sides, give or take the rounding
+/// of a side's place.
+fn inside([a, b, c, d]: [f64; 4], [e, f, g, h]: [f64; 4]) -> bool {
+    a > e - 1e-6 && b > f - 1e-6 && c < g + 1e-6 && d < h + 1e-6
+}
+
 impl Drawer<'_> {
     /// A painting as fills, where all of it is known.
     fn paint(&mut self, state: &State, path: &[Segment], op: &str) -> Option<()> {
         let mut fills = Vec::new();
-        let clip = self.clip(state)?;
         if self.clipped_twice(state) {
             return None;
         }
+        let clip = self.clip(state)?;
+        // (Patterns and strokes through several weren't measured.)
+        let alone = clip.as_ref().is_none_or(Through::alone);
         let outline = elements(&transformed(path, &state.ctm));
         if let (Colour::Pattern(p), "f" | "f*") = (state.fill.0, op) {
             let pattern = &self.resources.patterns[p];
-            let shading = self.shading(pattern.shading, pattern.matrix, state)?;
+            let shading = self.shading(pattern.shading, pattern.matrix, state).filter(|_| alone)?;
             fills.push(Fill { path: outline, even_odd: op.ends_with('*'), clip: clip.clone(), stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: None, image: None, layer: None });
         } else if matches!(op, "f" | "f*" | "B" | "B*") {
             let Some((colour, deep)) = self.bytes(state.fill, state.intent) else { return None };
@@ -1195,7 +1272,7 @@ impl Drawer<'_> {
             let [a, b, c, d, ..] = state.ctm;
             let similar = (a * a + b * b - c * c - d * d).abs() <= 1e-12 && (a * c + b * d).abs() <= 1e-12;
             let both = op != "S" && (state.fill.1 != 1.0 || state.stroke.1 != 1.0);
-            if !similar || both || state.adjusted || !state.dash.0.is_empty() || pieces(path).len() > 1 {
+            if !alone || !similar || both || state.adjusted || !state.dash.0.is_empty() || pieces(path).len() > 1 {
                 return None;
             }
             use crate::cgstroke::{Cap, Join, Style};
@@ -1227,21 +1304,28 @@ impl Drawer<'_> {
 
     /// A gradient over the clip.
     fn shade(&mut self, state: &State, shading: usize) -> Option<()> {
-        let clip = self.clip(state)?;
         if self.clipped_twice(state) {
             return None;
         }
+        let clip = self.clip(state)?;
         let shading = self.shading(shading, state.ctm, state)?;
-        let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
+        let (path, even_odd, rect, clip) = match clip {
+            // Through several, what they leave of everything.
+            Some(c) if !c.steps.is_empty() => (elements(&[self.everything()]), false, false, Some(c)),
+            Some(c) => (c.path, c.even_odd, c.rect, None),
+            None => (elements(&[self.everything()]), false, true, None),
+        };
+        let around = std::mem::take(&mut self.around);
+        self.masked(state, vec![Fill { path, even_odd, clip, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: Some(shading), whole: Some(Whole { around, opaque: state.fill.1 == 1.0, rect }), image: None, layer: None }])
     }
 
     /// An image through the clip.
     fn image(&mut self, state: &State, image: usize) -> Option<()> {
-        let clip = self.clip(state)?;
         if self.clipped_twice(state) {
             return None;
         }
+        // (Through several clips it wasn't measured.)
+        let clip = self.clip(state).filter(|c| c.as_ref().is_none_or(Through::alone))?;
         let image = &self.resources.images[image].1;
         let known = match image.space {
             GRAY | SRGB => true,
@@ -1257,7 +1341,7 @@ impl Drawer<'_> {
         }
         let image = image.sized(&state.ctm, self.scale)?;
         let (path, even_odd, rect) = clip.map_or_else(|| (elements(&[self.everything()]), false, true), |c| (c.path, c.even_odd, c.rect));
-        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { opaque: false, rect }), image: Some((image, state.ctm)), layer: None }])
+        self.masked(state, vec![Fill { path, even_odd, clip: None, stroke: None, colour: [(state.fill.1 * 255.0).round() as u8; 4], deep: None, gradient: None, shading: None, whole: Some(Whole { around: Vec::new(), opaque: false, rect }), image: Some((image, state.ctm)), layer: None }])
     }
 
     /// Fills of a painting, through the state's mask.
@@ -1286,7 +1370,7 @@ impl Drawer<'_> {
         Some([x0, y0, x1 - x0, y1 - y0])
     }
 
-    /// The path a state paints through, where that's one at most.
+    /// What a state paints through.
     fn clip(&self, state: &State) -> Option<Option<Through>> {
         // A clip to the whole page changes nothing, unless the page ends inside
         // a pixel, as it does too at a watch's own scale. (Its size comes in
@@ -1295,13 +1379,42 @@ impl Drawer<'_> {
         let pixels = |v: f64| (v - v.round()).abs() < 1e-4;
         let whole = |[x, y, across, up]: [f64; 4]| x <= 0.0 && y <= 0.0 && x + across >= w - 1e-4 && y + up >= h - 1e-4 && (pixels(w) || x + across > w.ceil()) && (pixels(h) || y + up > h.ceil())
             && (pixels(w * scale) || (x + across) * scale > (w * scale).ceil()) && (pixels(h * scale) || (y + up) * scale > (h * scale).ceil());
-        // One clip at most.
         Some(match (state.clip.as_slice(), self.rectangle(state).filter(|r| !whole(*r))) {
             ([], None) => None,
-            ([], Some([x, y, w, h])) => Some(Through { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, doubt: false, svg: false, element: false, of: 0 }),
-            ([c], None) => Some(Through { path: elements(&c.path), even_odd: c.even_odd, rect: false, doubt: false, svg: false, element: false, of: 0 }),
-            _ => return None,
+            ([], Some([x, y, w, h])) => Some(Through { around: self.around.clone(), ..Through::one(elements(&[Segment::Rect(x, y, w, h)]), false, true) }),
+            ([c], None) => Some(Through::one(elements(&c.path), c.even_odd, false)),
+            (paths, now) => Some(Through { steps: self.steps(state, paths, now, &whole)?, ..Through::one(Vec::new(), false, false) }),
         })
+    }
+
+    /// Several clips, in the order they count: the paths as they were made, then
+    /// what their rectangles share. And where something was painted on the way
+    /// to a clip, that one counts as it was then, and what was added after it: a
+    /// rectangle painted through is there again for a path or a rectangle in
+    /// it, and a path is covered as it first was (7,000 pages of ours). What
+    /// else was painted, or in a mask, isn't known to do so.
+    fn steps(&self, state: &State, paths: &[Clip], now: Option<[f64; 4]>, whole: &dyn Fn([f64; 4]) -> bool) -> Option<Vec<Step>> {
+        if state.mask.is_some() || state.clip_doubt || state.seen.iter().any(|s| !s.known) {
+            return None;
+        }
+        let mut order: Vec<(Option<[f64; 4]>, usize)> = state.seen.iter().map(|s| (s.rect.filter(|r| !whole(*r)), s.paths)).collect();
+        order.retain(|s| *s != (now, paths.len()));
+        order.push((now, paths.len()));
+        order.dedup();
+        // The rectangles painted through before without a path (`clipped_twice`)
+        // count too, where the first of these is within them.
+        if let Some(first) = order[0].0 {
+            let around: Vec<_> = self.through.iter().filter(|(r, _)| inside(sides(first), sides(*r))).map(|(r, _)| (Some(*r), 0)).collect();
+            order.splice(0..0, around);
+            order.dedup();
+        }
+        let (mut steps, mut done) = (Vec::new(), 0);
+        for (rect, count) in order {
+            steps.extend(paths[done..count].iter().map(|c| Step { path: elements(&c.path), even_odd: c.even_odd, rect: false, within: rect.map(sides) }));
+            steps.extend(rect.map(|[x, y, w, h]| Step { path: elements(&[Segment::Rect(x, y, w, h)]), even_odd: false, rect: true, within: None }));
+            done = count;
+        }
+        Some(steps)
     }
 
     /// A state's soft mask, drawn.
@@ -1341,10 +1454,11 @@ impl Drawer<'_> {
         if !self.spaces.contains(&group.space) && !(self.spaces.contains(&SRGB) && own(group.space)) {
             return None;
         }
-        let clip = self.clip(state)?;
         if self.clipped_twice(state) {
             return None;
         }
+        // (Through several clips it wasn't measured.)
+        let clip = self.clip(state).filter(|c| c.as_ref().is_none_or(Through::alone))?;
         // (A JPEG in one wasn't measured.)
         if group.items.iter().any(|i| matches!(i, Item::Image(_, n) if self.resources.images[*n].1.photo.is_some())) {
             return None;
@@ -1359,28 +1473,28 @@ impl Drawer<'_> {
         Some(())
     }
 
-    /// Whether the edge of an earlier clip counts too: painting through a
-    /// rectangle after a larger one around it, CoreGraphics multiplies the
-    /// two's coverage, though the first was restored away, which shows where it
-    /// ends inside a pixel the later one has too. After a painting without a
-    /// clip, or through a rectangle not within the first, it doesn't (4,000
-    /// pairs of ours, of rectangles and paths). Through a mask, the very same
-    /// rectangle counts again too where something was painted through it
-    /// without one (25 pages of ours).
+    /// Which earlier clips count too, in `around`: painting through a rectangle
+    /// after a larger one around it, CoreGraphics multiplies the two's
+    /// coverage, though the first was restored away, which shows where it ends
+    /// inside a pixel the later one has too. After a painting without a clip,
+    /// or through a rectangle not within the first, it doesn't (4,000 pairs of
+    /// ours, of rectangles and paths), and one through a path as well leaves
+    /// none (7,000 pages). Through a mask, the very same rectangle counts again
+    /// too where something was painted through it without one (25 pages of
+    /// ours). Gives whether that shows in a way that isn't drawn.
     fn clipped_twice(&mut self, state: &State) -> bool {
+        self.around.clear();
+        if !state.clip.is_empty() {
+            return false;
+        }
         let Some(now) = self.rectangle(state) else {
-            if state.clip.is_empty() {
-                self.through.clear();
-            }
+            self.through.clear();
             return false;
         };
         if now == [0.0; 4] {
             return false;
         }
-        let sides = |[x, y, w, h]: [f64; 4]| [x, y, x + w, y + h];
-        // (Give or take the rounding of a side's place.)
-        let within = |[a, b, c, d]: [f64; 4], [e, f, g, h]: [f64; 4]| a > e - 1e-6 && b > f - 1e-6 && c < g + 1e-6 && d < h + 1e-6;
-        while self.through.last().is_some_and(|(last, _)| !within(sides(now), sides(*last))) {
+        while self.through.last().is_some_and(|(last, _)| !inside(sides(now), sides(*last))) {
             self.through.pop();
         }
         if self.through.last().is_none_or(|(last, _)| *last != now) {
@@ -1390,10 +1504,13 @@ impl Drawer<'_> {
         let again = state.mask.is_some() && last.1;
         last.1 |= state.mask.is_none();
         let between = |v: f64| (v - v.round()).abs() > 1e-4;
-        let inside = |v: f64| between(v) || between(v * self.scale);
-        let doubt = (state.clip_doubt || again) && sides(now).into_iter().any(inside);
-        let around = &self.through[..self.through.len() - 1];
-        doubt || around.iter().any(|(r, _)| sides(*r).into_iter().zip(sides(now)).any(|(first, now)| inside(first) && (first - now).abs() < 1.0))
+        let ends_inside = |v: f64| between(v) || between(v * self.scale);
+        let doubt = (state.clip_doubt || again) && sides(now).into_iter().any(ends_inside);
+        let shown = self.through[..self.through.len() - 1].iter().any(|(r, _)| sides(*r).into_iter().zip(sides(now)).any(|(first, now)| ends_inside(first) && (first - now).abs() < 1.0));
+        if shown {
+            self.around = self.through[..self.through.len() - 1].iter().map(|(r, _)| sides(*r)).collect();
+        }
+        doubt || shown && state.mask.is_some()
     }
 
     /// A colour's premultiplied sRGB bytes, where they're known: in single
@@ -1448,7 +1565,7 @@ fn apart(fills: Vec<Fill>, opacity: u8, mask: Option<LayerMask>, clip: Option<Th
 
 /// Items as fills, when every one is of a kind this actool draws.
 fn drawn(items: &[Item], size: (f64, f64), scale: f64, resources: &Resources, spaces: &[usize], apart: bool) -> Option<Vec<Fill>> {
-    let mut drawer = Drawer { fills: Vec::new(), through: Vec::new(), size, scale, resources, spaces, apart };
+    let mut drawer = Drawer { fills: Vec::new(), through: Vec::new(), around: Vec::new(), size, scale, resources, spaces, apart };
     for item in items {
         match item {
             Item::Paint(state, path, op) => drawer.paint(state, path, op)?,
@@ -2650,6 +2767,7 @@ impl Reader<'_> {
                         return fail("a gradient through an empty clip in a PDF is not supported by this actool");
                     }
                     items.push(Item::Shade(state.clone(), shading));
+                    state.see(true);
                 }
                 "Do" => {
                     let [Token::Name(name)] = operands.as_slice() else {
@@ -2662,6 +2780,7 @@ impl Reader<'_> {
                         Some(b"Image") => {
                             let image = self.image(&form, default_gray, default_rgb)?;
                             items.push(Item::Image(state.clone(), image));
+                            state.see(false);
                             operands.clear();
                             continue;
                         }
@@ -2768,6 +2887,7 @@ impl Reader<'_> {
                         }
                         if !path.is_empty() {
                             items.push(Item::Paint(self.placed(&state)?, path.clone(), paint));
+                            state.see(matches!(paint, "f" | "f*"));
                         }
                     }
                     if let Some(even_odd) = pending_clip.take() {
@@ -3832,8 +3952,10 @@ mod tests {
         let first = "q 2 2 9.25 9.25 re W n 0 0 20 20 re f Q ";
         let within = "q 3 3 8 8.1 re W n 0 0 20 20 re f Q ";
         assert!(drawn(first) && drawn(within) && drawn(&format!("{within}{first}")));
-        assert!(!drawn(&format!("{first}{within}")));
-        assert!(!drawn("q 2 2 9.25 9.25 re W n 0 0 20 20 re f 3 3 8 8.1 re W n 0 0 20 20 re f Q"));
+        assert!(drawn(&format!("{first}{within}")));
+        assert!(drawn("q 2 2 9.25 9.25 re W n 0 0 20 20 re f 3 3 8 8.1 re W n 0 0 20 20 re f Q"));
+        // (Strokes there weren't measured.)
+        assert!(!drawn(&format!("{first}{}", within.replace("re f", "re S"))));
         assert!(drawn(&format!("{first}q 4 4 3 3 re W n 0 0 20 20 re f Q ")));
         assert!(drawn(&format!("{first}20 20 2 2 re f {within}")));
         assert!(drawn(&format!("{first}q 9 9 20 20 re W n 0 0 30 30 re f Q {within}")));

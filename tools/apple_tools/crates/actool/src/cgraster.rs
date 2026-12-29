@@ -814,6 +814,103 @@ pub fn coverage_through((clip, clip_rule, rect): (&[Element], Rule, bool), veil:
     (rows, sure)
 }
 
+/// A box of pixels: from and to along each axis.
+type Pixels = ((usize, usize), (usize, usize));
+
+/// One clip of several (crate::pdf::Step), in pixels.
+pub struct Step {
+    pub path: Vec<Element>,
+    pub rule: Rule,
+    pub rect: bool,
+    pub within: Option<[f64; 4]>,
+}
+
+impl Step {
+    /// What it leaves of the pixels there were: of those its rectangle touches,
+    /// the ones its outline really reaches.
+    pub fn left(&self, outline: &[Vec<Point>], left: Pixels, (w, h): (usize, usize)) -> Pixels {
+        let ((x0, x1), (y0, y1)) = self.within.map_or(left, |[l, b, r, t]| {
+            let corners = [(l, b), (r, b), (r, t), (l, t)].map(|(x, y)| Point { x, y }).to_vec();
+            let (across, up) = pixel_box(&[corners], w, h);
+            let shared = |a: (usize, usize), b: (usize, usize)| (a.0.max(b.0), a.1.min(b.1));
+            (shared(left.0, across), shared(left.1, up))
+        });
+        if x0 >= x1 || y0 >= y1 {
+            return ((x0, x0), (y0, y0));
+        }
+        let ((a, b), (c, d)) = pixel_box(&moved(outline, (x0, y0)), x1 - x0, y1 - y0);
+        if a >= b || c >= d {
+            return ((x0, x0), (y0, y0));
+        }
+        ((a + x0, b + x0), (c + y0, d + y0))
+    }
+}
+
+/// Polygons as seen from a pixel's corner.
+fn moved(polys: &[Vec<Point>], (x, y): (usize, usize)) -> Vec<Vec<Point>> {
+    polys.iter().map(|p| p.iter().map(|p| Point { x: p.x - x as f64, y: p.y - y as f64 }).collect()).collect()
+}
+
+/// What a rectangle's starts and its ends cover of each pixel along an axis.
+type Ends = Vec<(i64, i64)>;
+
+/// `coverage_through` several clips one after another: each path is covered in
+/// the pixels those before it leave (`Step::left`), and so is the shape. While
+/// all of them are rectangles there, what their starts and their ends cover is
+/// multiplied apart along each axis, truncated; from the first other one on
+/// each pixel's levels are, to the nearest but where one side is a rectangle or
+/// only rectangles were before (7,000 pages of ours).
+pub fn coverage_through_all(steps: &[Step], polys: &[Vec<Point>], rule: Rule, w: usize, h: usize) -> (Vec<Vec<u8>>, bool) {
+    let on = |polys: &[Vec<Point>], ((x0, x1), (y0, y1)): Pixels, rule: Rule| -> (Vec<Vec<u8>>, bool, Option<[Ends; 2]>) {
+        let mut out = vec![vec![0; w]; h];
+        if x0 >= x1 || y0 >= y1 {
+            return (out, true, Some([vec![(0, 0); w], vec![(0, 0); h]]));
+        }
+        let moved = moved(polys, (x0, y0));
+        let cut = cut_to_rect(&moved, x1 - x0, y1 - y0).0;
+        let moved = cut.as_deref().unwrap_or(&moved);
+        let (inside, known) = coverage(moved, x1 - x0, y1 - y0, rule);
+        for (row, inside) in out[y0..y1].iter_mut().zip(&inside) {
+            row[x0..x1].copy_from_slice(inside);
+        }
+        let placed = |span: (i64, i64), from: usize, to: usize, n: usize| -> Ends {
+            let own = sides(span, to - from);
+            (0..n).map(|i| if (from..to).contains(&i) { own[i - from] } else { (0, 0) }).collect()
+        };
+        (out, known, rect_spans(moved, x1 - x0, y1 - y0).map(|[x, y]| [placed(x, x0, x1, w), placed(y, y0, y1, h)]))
+    };
+    let (mut left, mut sure) = (((0, w), (0, h)), true);
+    let mut rows = vec![vec![255u8; w]; h];
+    let mut axes: Option<[Ends; 2]> = Some([vec![(255, 255); w], vec![(255, 255); h]]);
+    let mut add = |(cover, known, square): (Vec<Vec<u8>>, bool, Option<[Ends; 2]>)| {
+        sure &= known;
+        let truncated = square.is_some() || axes.is_some();
+        axes = axes.take().zip(square).map(|([x, y], [across, up])| {
+            let both = |a: Ends, b: Ends| -> Ends { a.iter().zip(b).map(|(a, b)| (a.0 * b.0 / 255, a.1 * b.1 / 255)).collect() };
+            [both(x, across), both(y, up)]
+        });
+        match &axes {
+            Some(axes) => {
+                let [x, y] = [&axes[0], &axes[1]].map(|a| a.iter().map(|(s, e)| (s + e - 255).max(0)).collect::<Vec<_>>());
+                rows = y.iter().map(|b| x.iter().map(|a| (a * b / 255) as u8).collect()).collect();
+            }
+            None => rows.iter_mut().flatten().zip(cover.iter().flatten()).for_each(|(a, c)| *a = ((*a as u32 * *c as u32 + if truncated { 0 } else { 127 }) / 255) as u8),
+        }
+    };
+    for step in steps {
+        left = step.left(&polygons(&step.path), left, (w, h));
+        add(match step.rect.then(|| clip_rect(&step.path, w, h, None)).flatten() {
+            Some((rows, [x0, y0, x1, y1], sure)) => {
+                let ends = |lo: f64, hi: f64, n: usize| -> Ends { (0..n).map(|i| (starts(lo, i), clipped(hi, i))).collect() };
+                (rows, sure, Some([ends(x0, x1, w), ends(y0, y1, h)]))
+            }
+            None => on(&polygons(&step.path), left, step.rule),
+        });
+    }
+    add(on(polys, left, rule));
+    (rows, sure)
+}
+
 /// A mask painted through: a level for each pixel, from the bottom row up, and
 /// the pixels its box and the clip's both touch.
 pub struct Veil {
