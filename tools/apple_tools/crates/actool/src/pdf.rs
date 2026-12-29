@@ -2278,7 +2278,7 @@ impl Reader<'_> {
             mask = mask.filter(|m| m.data.iter().any(|a| *a != 255));
         }
         // One like it, with a mask like its own, is the same one.
-        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask, photo, file };
+        let image = crate::pdfimage::Image { width, height, space, components, data, interpolate, mask, hidden: photo.is_some().then_some(crate::pdfimage::HIDDEN), photo, file };
         if let Some(i) = self.resources.images.iter().position(|(_, i)| **i == image) {
             return Ok(i);
         }

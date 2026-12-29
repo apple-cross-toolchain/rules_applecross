@@ -22,6 +22,9 @@ pub struct Image {
     pub mask: Option<Mask>,
     /// The JPEG its pixels are from.
     pub photo: Option<Photo>,
+    /// How many rows may be hidden above, and below, before a JPEG of its size
+    /// is drawn from fewer than all.
+    pub hidden: Option<f64>,
     /// And that file, where it's stored as it is.
     pub file: Option<Vec<u8>>,
 }
@@ -41,6 +44,11 @@ struct Tap {
     eighths: u32,
     nearer: bool,
 }
+
+/// The rows of a JPEG that may be hidden at an end with all of them still there
+/// (900 JPEGs and other images of ours, 1 to 52 rows hidden at either end or
+/// both: none different below 16, all from 17 on, and at 16 either).
+pub const HIDDEN: f64 = 16.0;
 
 /// How far down the farther pixel is shifted, by eighths.
 const SHIFTS: [u32; 8] = [0, 4, 3, 2, 1, 2, 3, 4];
@@ -106,8 +114,10 @@ impl Axis {
 /// sixteens, by the numbers found here (images of 40 to 161 rows, each cut at
 /// every row above and below), and what is left ends as an image does. Such an
 /// image has its last bits worked out anew, in a way not found (1 in 100 had a
-/// row or a column wrong): the last of what is given is whether it isn't one.
-fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, rows: bool) -> Option<(i64, Vec<Tap>, bool)> {
+/// row or a column wrong): the last of what is given is whether it isn't one,
+/// and wouldn't be with its ends a rounding away. A JPEG is cut from fewer rows
+/// on, each end by itself: with `hidden` rows at one it isn't known either.
+fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, rows: bool, hidden: Option<f64>) -> Option<(i64, Vec<Tap>, bool)> {
     const ONE: i64 = 1 << 32;
     let (from, to) = Axis { n, edge, size, step, seen }.pixels();
     if !(1e-4..1e4).contains(&size.abs()) || !(1e-4..1e4).contains(&step.abs()) || !(0.0..1048576.0).contains(&(to - from)) {
@@ -119,10 +129,10 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ro
     let end = off + n as f64 * (size as f32 as f64);
     // Exactly one or two pixels a step.
     let coarse = step.abs() == 1.0 || step.abs() == 2.0;
-    let (mut first, mut last) = (0, n as i64 - 1);
-    if rows {
-        let source = |v: i64| ((v as f64 - (from + off)) * step).clamp(0.0, n as f64);
-        let (a, b) = if step > 0.0 { (source(seen.0), source(seen.1)) } else { (source(seen.1), source(seen.0)) };
+    let all = (0, n as i64 - 1);
+    // The rows left where the seen ones are from `a` to `b` of the image's.
+    let left = |a: f64, b: f64| {
+        let (mut first, mut last) = all;
         let (above, kept) = (a.floor() as i64, b.ceil() as i64);
         let below = n as i64 - kept;
         if above >= 48 || above >= 32 && below >= 17.max(16 + n as i64 % 16) {
@@ -132,8 +142,20 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ro
             last = last.min((kept + 15) / 16 * 16 - 1);
         }
         if first > last {
-            (first, last) = (0, n as i64 - 1);
+            all
+        } else {
+            (first, last)
         }
+    };
+    let (mut first, mut last, mut settled) = (all.0, all.1, true);
+    if rows {
+        let source = |v: i64| ((v as f64 - (from + off)) * step).clamp(0.0, n as f64);
+        let (a, b) = if step > 0.0 { (source(seen.0), source(seen.1)) } else { (source(seen.1), source(seen.0)) };
+        (first, last) = left(a, b);
+        // One cut right on a row of its own, where single precision may put it
+        // on either side.
+        settled = [-1e-4, 1e-4].iter().all(|p| [-1e-4, 1e-4].iter().all(|q| left(a + p, b + q) == (first, last)))
+            && hidden.is_none_or(|most| a.max(n as f64 - b) < most - 1e-4);
     }
     let step = (step * ONE as f64) as i64;
     let pixel = |i: i64| i.clamp(first, last) as usize;
@@ -165,7 +187,7 @@ fn taps(Axis { n, edge, size, step, seen }: Axis, whole: bool, nearest: bool, ro
             Tap { first: pixel(i), second: pixel(i + 1), eighths, nearer: 2 * f >= ONE }
         })
         .collect();
-    Some((begin as i64, taps, (first, last) == (0, n as i64 - 1)))
+    Some((begin as i64, taps, settled && (first, last) == all))
 }
 
 impl Image {
@@ -189,7 +211,7 @@ impl Image {
             return None;
         }
         let data = photo.pixels(smaller).ok()?;
-        Some(Rc::new(Image { width, height, data, space: self.space, components: self.components, interpolate: false, mask: None, photo: None, file: None }))
+        Some(Rc::new(Image { width, height, data, space: self.space, components: self.components, interpolate: false, mask: None, photo: None, hidden: Some(1.0), file: None }))
     }
 
     /// A pixel's colour times its alpha, and that.
@@ -229,8 +251,8 @@ impl Image {
         let whole = hard && across.whole() && down.whole();
         let [far, fine] = [across, down].map(|a| (a.step.abs() >= 4.0, a.step.abs() == 1.0 || a.n == 1)).into_iter().fold([false, true], |[any, all], (far, still)| [any || far, all && (far || still)]);
         let nearest = |a: Axis| if whole { far && fine } else { a.step.abs() >= 4.0 };
-        let (left, across, _) = taps(across, whole, nearest(across), false)?;
-        let (top, down, known) = taps(down, whole, nearest(down), true)?;
+        let (left, across, _) = taps(across, whole, nearest(across), false, None)?;
+        let (top, down, known) = taps(down, whole, nearest(down), true, self.hidden)?;
         let (left, top) = (left - at.0 as i64, top - (tall as i64 - at.1 as i64 - height as i64));
         let mut out = vec![[0; 4]; width * height];
         for (y, v) in down.iter().enumerate() {
@@ -247,5 +269,36 @@ impl Image {
             }
         }
         Some((out, known))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 85 rows on 90 points at 2x, seen through a clip of so many of the
+    /// bitmap's rows from the top and the bottom.
+    fn known(hidden: Option<f64>, (top, bottom): (usize, usize)) -> bool {
+        let image = Image { width: 2, height: 85, space: 1, components: 3, data: vec![9; 2 * 85 * 3], interpolate: false, mask: None, photo: None, hidden, file: None };
+        image.drawn(&[30.0, 0.0, 0.0, 90.0, 0.0, 0.0], 2.0, (60, 180), (0, 0), 180, ((0, 60), (bottom, 180 - top)), false).unwrap().1
+    }
+
+    #[test]
+    fn an_image_cut_right_on_a_row_is_not_known() {
+        // 34 bitmap rows are 16.06 of its own and 36 are 17, from where on it
+        // is cut, where single precision says 16.99999.
+        assert!(known(None, (0, 0)) && known(None, (30, 30)) && known(None, (34, 34)));
+        assert!(!known(None, (36, 36)) && !known(None, (38, 38)));
+    }
+
+    #[test]
+    fn a_jpeg_cut_at_one_end_is_not_known() {
+        // 33 bitmap rows are 15.6 of its own.
+        for (most, last) in [(HIDDEN, 33), (1.0, 2)] {
+            for ends in [|n| (n, 0), |n| (0, n), |n| (n, n)] {
+                assert!(known(Some(most), (0, 0)) && known(Some(most), ends(last)) && !known(Some(most), ends(last + 1)));
+            }
+        }
+        assert!(known(None, (36, 0)) && known(None, (0, 36)));
     }
 }
