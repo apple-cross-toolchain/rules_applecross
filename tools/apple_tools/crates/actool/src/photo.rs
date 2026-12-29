@@ -75,6 +75,13 @@ impl Bits<'_> {
         Some(self.held >> self.left & 1)
     }
 
+    /// Past the marker of this number, counted by eights, from the next whole
+    /// byte on.
+    fn restart(&mut self, number: usize) -> Option<()> {
+        self.left = 0;
+        (self.bytes.get(self.at..self.at + 2)? == [0xff, 0xd0 + (number % 8) as u8]).then(|| self.at += 2)
+    }
+
     fn symbol(&mut self, codes: &Codes) -> Option<u8> {
         let mut code = 0;
         for &(first, n, at) in &codes.lengths {
@@ -336,7 +343,7 @@ impl Photo {
         }
         let mut tables: [Option<[i32; 64]>; 4] = [None; 4];
         let mut codes: [[Option<Codes>; 4]; 2] = Default::default();
-        let (mut size, mut parts, mut adobe) = ((0, 0), Vec::<Part>::new(), None);
+        let (mut size, mut parts, mut adobe, mut interval) = ((0, 0), Vec::<Part>::new(), None, 0);
         let mut i = 2;
         let scan = loop {
             let head = j.get(i..i + 4).filter(|h| h[0] == 0xff).ok_or_else(broken)?;
@@ -348,6 +355,7 @@ impl Photo {
                 0xe0 if body.len() == 14 && body.starts_with(b"JFIF\0") => {}
                 0xe1 | 0xe2 | 0xed | 0xfe => {}
                 0xee if body.len() == 12 && body.starts_with(b"Adobe") => adobe = Some(body[11]),
+                0xdd if body.len() == 2 => interval = be(body),
                 0xdb => {
                     let mut b = body;
                     while let Some((&kind, rest)) = b.split_first() {
@@ -427,7 +435,7 @@ impl Photo {
         }
         let mut bits = Bits { bytes: scan, at: 0, held: 0, left: 0 };
         let mut last = [0i32; 3];
-        let mut read = |p: usize| -> Option<Block> {
+        let read = |bits: &mut Bits, last: &mut [i32; 3], p: usize| -> Option<Block> {
             let part = &parts[p];
             tables.get(part.table)?.as_ref()?;
             let (dc, ac) = (codes[0][part.codes.0].as_ref()?, codes[1][part.codes.1].as_ref()?);
@@ -458,12 +466,17 @@ impl Photo {
             (k <= 64).then_some(block)
         };
         let mut blocks = Vec::with_capacity(units * (lights + parts.len() - 1));
-        for _ in 0..units {
+        for unit in 0..units {
+            // Every so many units a marker, and the count of the means from 0.
+            if interval > 0 && unit > 0 && unit % interval == 0 {
+                bits.restart(unit / interval - 1).ok_or_else(broken)?;
+                last = [0; 3];
+            }
             for _ in 0..lights {
-                blocks.push(read(0).ok_or_else(broken)?);
+                blocks.push(read(&mut bits, &mut last, 0).ok_or_else(broken)?);
             }
             for p in 1..parts.len() {
-                blocks.push(read(p).ok_or_else(broken)?);
+                blocks.push(read(&mut bits, &mut last, p).ok_or_else(broken)?);
             }
         }
         // Then the end, and nothing between.
