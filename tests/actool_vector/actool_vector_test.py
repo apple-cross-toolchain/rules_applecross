@@ -10,6 +10,8 @@ strict runs of PDFs need the Mac's colour profiles, in DEVELOPER_DIR, and
 are refused by the name of the one that's missing. What compiles with a
 warning that it may differ from Xcode's is refused with
 --config=strict_actool_vector, and nothing else is (DOUBTFUL, and every case).
+What is refused is refused in one go, a line for each asset, and what is drawn
+only relaxed is named by a warning (listed).
 
     python3 tests/actool_vector/actool_vector_test.py PATH/TO/actool
 """
@@ -57,9 +59,85 @@ def in_doubt(tool, strict):
                 os.makedirs(out)
                 status, log = compile_catalog(tool, os.path.dirname(image), "sim", out, env)
                 runs.append((status == 0, bool(warning) and warning in log, "may differ from Xcode's" in log))
-            want = [(True, True, True), (False, True, True), (True, False, False)] if warning else [(True, False, False)] * 3
+            want = [(True, True, True), (False, True, True), (True, True, True)] if warning else [(True, False, False)] * 3
             if runs != want:
                 wrong.append("in doubt, %s: strict, refusing doubts, relaxed: (compiled, its warning, any) %s, not %s" % (name, runs, want))
+    return wrong
+
+
+def listed(tool, strict):
+    """What is wrong with the list of a catalog's refused assets, and with the
+    warnings of those drawn relaxed."""
+    info = {"info": {"version": 1, "author": "xcode"}}
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="none" stroke="#000" d="M2 2L14 %d" stroke-dasharray="%s"/></svg>'
+    dashed, plain = svg % (3, "3 2"), svg % (13, "none")
+    image = lambda *files: {"images": [{"idiom": "universal", "filename": f, "scale": "%dx" % (i + 1)} for i, f in enumerate(files)]}
+    sets = {
+        "b.imageset": (image("b.svg"), {"b.svg": dashed}),
+        "a.imageset": (image("a.svg", "a2.svg"), {"a.svg": dashed, "a2.svg": dashed}),
+        "fine.imageset": (image("fine.svg"), {"fine.svg": plain}),
+        "Colour.colorset": ({"colors": [{"idiom": "universal", "color": {"color-space": "srgb", "components": {"red": "0", "green": "0", "blue": "0", "alpha": "1"}}}], "other": 1}, {}),
+        "Data.dataset": ({"data": [{"idiom": "universal", "filename": f} for f in ("x.txt", "y.txt")]}, {"x.txt": "x", "y.txt": "y"}),
+        "Odd.unknownset": ({}, {}),
+        "Folder/c.imageset": (dict(image("c.svg"), odd=[]), {"c.svg": plain}),
+    }
+    wrong = []
+    with tempfile.TemporaryDirectory() as root:
+        def write(catalog, names):
+            for name in ["."] + list(names):
+                contents, files = sets.get(name, ({}, {}))
+                directory = os.path.join(root, catalog, name)
+                os.makedirs(directory, exist_ok=True)
+                for file, text in dict(files, **{"Contents.json": json.dumps(dict(info, **contents))}).items():
+                    with open(os.path.join(directory, file), "w") as f:
+                        f.write(text)
+            return os.path.join(root, catalog)
+        drawing = "this vector image holds more than this actool is known to draw as Xcode does"
+        want = [
+            ("Colour.colorset", "the other key of a colour set"),
+            ("Data.dataset", "a data set of more than one file"),
+            ("Folder/c.imageset", "the odd key of an image set"),
+            ("Odd.unknownset", "this kind of asset"),
+            ("a.imageset/a.svg", drawing),
+            ("b.imageset/b.svg", drawing),
+        ]
+        out = os.path.join(root, "all")
+        os.makedirs(out)
+        catalog = write("All.xcassets", sets)
+        status, log = compile_catalog(tool, catalog, "sim", out, strict)
+        lines = [line for line in log.splitlines() if line.startswith(("error: ", "note: "))]
+        right = len(lines) == len(want) + 2 and all(line.startswith("error: %s/%s: %s" % (catalog, name, why)) for line, (name, why) in zip(lines, want))
+        if status == 0 or os.listdir(out) or not right or not lines[-1].startswith("note: %d assets refused" % len(want)):
+            wrong.append("strict, every refused asset listed: status %d, %s written:\n%s" % (status, os.listdir(out), log))
+        # Icons too, which a catalog may have several of.
+        icons = os.path.join(root, "Icons.xcassets")
+        for name in ("one.iconset", "two.iconset"):
+            os.makedirs(os.path.join(icons, name))
+        out = os.path.join(root, "icons")
+        os.makedirs(out)
+        status, log = compile_catalog(tool, write("Icons.xcassets", ["b.imageset"]), "mac", out, strict)
+        named = [line.split(": ")[1] for line in log.splitlines() if line.startswith("error: ")]
+        if status == 0 or named != [os.path.join(icons, n) for n in ("b.imageset/b.svg", "one.iconset", "two.iconset")]:
+            wrong.append("strict, every refused icon listed: status %d:\n%s" % (status, log))
+        # One alone is said without a count, as before there was a list.
+        out = os.path.join(root, "one")
+        os.makedirs(out)
+        status, log = compile_catalog(tool, write("One.xcassets", ["b.imageset", "fine.imageset"]), "sim", out, strict)
+        if status == 0 or log.count("error: ") != 1 or "assets refused" in log:
+            wrong.append("strict, one refused asset: status %d:\n%s" % (status, log))
+        # Relaxed, each image not known to be Xcode's is named, once for all its bitmaps.
+        out = os.path.join(root, "relaxed")
+        os.makedirs(out)
+        status, log = compile_catalog(tool, write("Relaxed.xcassets", ["a.imageset", "b.imageset", "fine.imageset"]), "sim", out, dict(strict, RULES_APPLECROSS_RELAX_ACTOOL_VECTOR="1"))
+        warned = [os.path.basename(line.split(": ")[1]) for line in log.splitlines() if line.startswith("warning: ")]
+        if status or warned != ["a.svg", "a2.svg", "b.svg"]:
+            wrong.append("strict but for vector images, those drawn here warned of: status %d:\n%s" % (status, log))
+        # What xcbuild's actool compiles instead isn't drawn here.
+        out = os.path.join(root, "xcbuild")
+        os.makedirs(out)
+        _, log = compile_catalog(tool, write("Xcbuild.xcassets", ["b.imageset", "Colour.colorset", "Data.dataset"]), "sim", out, dict(strict, RULES_APPLECROSS_RELAX_ACTOOL_VECTOR="1", RULES_APPLECROSS_RELAX_ACTOOL_XCBUILD="1"))
+        if "warning: " in log or log.count("note: ") != 3 or "2 assets refused; compiling with xcbuild's actool instead" not in log:
+            wrong.append("xcbuild's actool instead, and why:\n%s" % log)
     return wrong
 
 
@@ -108,7 +186,7 @@ def main(argv):
                 different = sorted(p for p in set(want) | set(files) if files.get(p) not in want.get(p, []))
                 if different:
                     failures.append("%s %s: strict, not byte for byte Xcode's: %s" % (case, platform, ", ".join(different)))
-    failures += in_doubt(tool, strict)
+    failures += in_doubt(tool, strict) + listed(tool, strict)
     for f in failures:
         print(f)
     print("%d of %d compiled as Xcode does" % (count - len([f for f in failures if "strict" not in f]), count))

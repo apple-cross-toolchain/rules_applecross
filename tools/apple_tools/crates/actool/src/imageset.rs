@@ -70,6 +70,9 @@ pub type DataImage = (u16, image::Rgba, Option<Vec<u16>>);
 /// watchOS keeps only images without an appearance (two probes).
 /// `relax_vector`: vector images (PDF, SVG) drawn by this actool rather
 /// than refused (crate::vector).
+/// `refused`: a line for each image set that can't be compiled, or image that
+/// can't be stored, as Xcode does, the others read all the same; what is
+/// returned then isn't a catalog.
 #[allow(clippy::too_many_arguments)]
 pub fn compile_all(
     sets: &[(String, std::path::PathBuf)],
@@ -81,10 +84,23 @@ pub fn compile_all(
     icons: Vec<crate::iconset::DeferredIcon>,
     symbols: Vec<SymbolBitmap>,
     data: Vec<DataImage>,
+    refused: &mut Vec<String>,
 ) -> Result<Compiled, String> {
     let mut out = Compiled::default();
     let mut images: Vec<SetImage> = Vec::new();
-    read_sets(sets, phone_and_pad, platform, relax_vector, &identifier, &mut out, &mut images)?;
+    read_sets(sets, phone_and_pad, platform, relax_vector, &identifier, &mut out, &mut images, refused);
+    // Without the refused ones the others may pack otherwise: then only what
+    // is stored alone beside whatever images is looked at.
+    let partial = !refused.is_empty();
+    // An error of an image, which names its file alone, with its image set's
+    // directory.
+    let dirs: Vec<(u16, &std::path::PathBuf)> = sets.iter().map(|(name, dir)| (identifier(name), dir)).collect();
+    let located = |i: &SetImage, e: String| match dirs.iter().find(|(id, _)| i.attrs.is_none() && *id == i.identifier) {
+        Some((_, dir)) => format!("{}/{e}", dir.display()),
+        None => e,
+    };
+    // A line for each image set, whichever of its images are refused.
+    let set_of = |e: &str| dirs.iter().map(|(_, dir)| format!("{}/", dir.display())).find(|dir| e.starts_with(dir.as_str()));
     // Drawn from a vector glyph (flag 4), as a vector image's bitmaps.
     for s in symbols {
         images.push(SetImage { scale: s.scale, appearance: 0, device: (0, 0), direction: 0, identifier: s.identifier, flags: 4, filename: s.filename, image: s.image, extended: None, slicing: None, whole: None, deployment: s.deployment, attrs: Some(s.attrs), unlinked: false });
@@ -138,6 +154,7 @@ pub fn compile_all(
                 out.packable.push((scale, appearance, device, opaque, gray));
             }
             let (standalone, packable) = if packable.len() < 2 { (standalone.into_iter().chain(packable).collect::<Vec<_>>(), Vec::new()) } else { (standalone, packable) };
+            let (standalone, packable) = if partial { (standalone.into_iter().filter(|i| i.image.width * i.image.height > cap).collect(), Vec::new()) } else { (standalone, packable) };
             if !packable.is_empty() {
                 if packable.windows(2).any(|w| w[0].image.width * w[0].image.height == w[1].image.width * w[1].image.height && w[0].identifier == w[1].identifier && w[0].direction == w[1].direction && w[0].deployment == 0) {
                     return Err(format!("image sets with equal identifiers and areas in one {scale}x atlas are not supported by this actool"));
@@ -164,12 +181,19 @@ pub fn compile_all(
                 return Err("an app icon packed with image sets but stored on its own is not supported by this actool".into());
             }
             let alone: Vec<&SetImage> = standalone.into_iter().filter(|i| !i.unlinked).collect();
-            out.renditions.extend(crate::threads::map(&alone, |i| {
+            let mut unstored = Vec::new();
+            out.renditions.extend(crate::threads::map(&alone, &mut unstored, |i| {
                 // A bitmap drawn from a vector image (flag 4) isn't Xcode's
                 // in relaxed mode: there the encoder may choose where Xcode's
                 // choice isn't known.
-                if gamut == 0 { crate::dmp2::tolerant(relax_vector && drawn(i), || standalone_rendition(i)) } else { standalone16(i) }
-            })?);
+                let stored = if gamut == 0 { crate::dmp2::tolerant(relax_vector && drawn(i), || standalone_rendition(i)) } else { standalone16(i) };
+                stored.map_err(|e| located(i, e))
+            }));
+            for e in unstored {
+                if set_of(&e).is_none_or(|dir| !refused.iter().any(|r| r.starts_with(&dir))) {
+                    refused.push(e);
+                }
+            }
         }
         // A scale's atlases (per gamut) take their dimension1 group by
         // group, each group's in the order of their indices in it as
@@ -567,7 +591,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
     // runs and from a watch size's in others (24 catalogs, compiled three
     // times and more); here always from it.
     if auto && groups.iter().any(|g| g.0.1.1 != 0) && groups.iter().any(|g| g.0.1 == (car::IDIOM_WATCH, 0)) {
-        crate::in_doubt(&format!("{}: the images of watch sizes without their own may differ from Xcode's, which draws them from a watch size's image in some runs", dir.display()))?;
+        crate::in_doubt(&format!("{}: the images of watch sizes without their own may differ from Xcode's, which draws them from a watch size's image in some runs, by as much as the two images differ", dir.display()))?;
     }
     // A watch's image beside another at a different scale or direction, for one
     // appearance: Xcode draws the sizes of watch from both in some runs and
@@ -576,7 +600,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
     // 13 never); here from both, or from the left-to-right one.
     let used = |g: &&((u16, car::Device, u16), Files)| g.0.1.1 == 0 && g.1.iter().any(|f| f.0 <= 1 || scales.contains(&f.0));
     if auto && groups.iter().filter(used).any(|g| g.0.1.0 == car::IDIOM_WATCH && groups.iter().filter(used).any(|o| o.0 != g.0 && o.0.0 == g.0.0)) {
-        crate::in_doubt(&format!("{}: the images of the sizes of watch may differ from Xcode's, which draws them from another of its images in some runs", dir.display()))?;
+        crate::in_doubt(&format!("{}: the images of the sizes of watch may differ from Xcode's, which draws them from another of its images in some runs, by as much as the two differ", dir.display()))?;
     }
     // Which of them the other sizes are drawn from varies (nine probes).
     if auto && groups.iter().any(|g| g.0.1.1 != 0) && !groups.iter().any(|g| g.0.1 == (car::IDIOM_WATCH, 0)) {
@@ -655,8 +679,9 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             out.renditions.push(Rendition { attrs: attrs_of(car::PART_IMAGE, None), csi: stored(&highest.1, kind, &data)? });
         }
         let one = files.iter().find(|f| f.0 == 1);
-        // The files warned of, once each.
-        let mut doubtful: Vec<&String> = Vec::new();
+        // The files to warn of, once each: by what their images may differ, or
+        // None for one that strict mode refuses.
+        let mut doubtful: Vec<(&String, Option<&str>)> = Vec::new();
         // Auto-scaled, a bitmap for each size of watch too, but those with an
         // image of their own.
         // A PNG in the place of its bitmap for any size leaves none to scale.
@@ -689,8 +714,14 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             if !exact && !relax {
                 return Err(format!("{}: this vector image holds more than this actool is known to draw as Xcode does (fills, plain strokes and most gradients, in PDFs each through one clip at most); --config=relax_actool_vector accepts its own drawing", path.display()));
             }
+            if !exact {
+                match doubtful.iter_mut().find(|d| d.0 == name) {
+                    Some(d) => d.1 = None,
+                    None => doubtful.push((name, None)),
+                }
+            }
             // Accepted without being sure of it.
-            if !relax && !doubtful.contains(&name) {
+            if !doubtful.iter().any(|d| d.0 == name) {
                 let at = by * drawn.0 / points.0;
                 let doubt = if crate::vector::uneven_at_foot(kind, &data, points, at) {
                     Some("by a level in pixels of a rectangle on its lower edge, which its path also goes below or meets at uneven heights")
@@ -709,10 +740,7 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
                 } else {
                     None
                 };
-                if let Some(doubt) = doubt {
-                    crate::in_doubt(&format!("{}: the image may differ from Xcode's {doubt}", path.display()))?;
-                    doubtful.push(name);
-                }
+                doubtful.extend(doubt.map(|d| (name, Some(d))));
             }
             // The slice, where it is short of the bitmap: from its top-left
             // corner (y counting from the bottom).
@@ -721,6 +749,13 @@ fn vector_set(dir: &std::path::Path, listed: &[serde_json::Value], platform: &st
             let slice = (crate::vector::slice_pixels(size.0, scale as f64), crate::vector::slice_pixels(size.1, scale as f64));
             let slicing = (slice != pixels).then(|| car::Slicing { layout: car::LAYOUT_ICON_IMAGE, slices: vec![[0, pixels.1.saturating_sub(slice.1), slice.0, slice.1]] });
             images.push(SetImage { scale, appearance, device, direction, identifier: id, flags: flags | 4 | if preserves { 256 } else { 0 }, filename: name.to_string(), image, extended, slicing, whole: None, deployment: 0, attrs: None, unlinked: false });
+        }
+        for (name, doubt) in doubtful {
+            let what = match doubt {
+                Some(doubt) => format!("the image may differ from Xcode's {doubt}"),
+                None => "this vector image is drawn by this actool, which isn't known to draw it as Xcode does: it may differ from Xcode's, by how much isn't known".into(),
+            };
+            crate::in_doubt_unless(relax, &format!("{}: {what}", dir.join(name).display()))?;
         }
     }
     Ok(())
@@ -755,22 +790,23 @@ fn subtype(entry: &serde_json::Value, platform: &str) -> Result<ScreenWidth, Str
 }
 
 /// Image sets' images, read for packing (`images`), and what they store
-/// otherwise: their facets, JPEGs and vector images' renditions (`out`).
-fn read_sets(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platform: &str, relax_vector: bool, identifier: &impl Fn(&str) -> u16, out: &mut Compiled, images: &mut Vec<SetImage>) -> Result<(), String> {
+/// otherwise: their facets, JPEGs and vector images' renditions (`out`); why
+/// each of the others isn't read (`refused`).
+#[allow(clippy::too_many_arguments)]
+fn read_sets(sets: &[(String, std::path::PathBuf)], phone_and_pad: bool, platform: &str, relax_vector: bool, identifier: &impl Fn(&str) -> u16, out: &mut Compiled, images: &mut Vec<SetImage>, refused: &mut Vec<String>) {
     let named: Vec<(&String, &std::path::PathBuf, u16)> = sets.iter().map(|(name, dir)| (name, dir, identifier(name))).collect();
     let read = |(name, dir, id): &(&String, &std::path::PathBuf, u16)| {
         let (mut out, mut images) = (Compiled::default(), Vec::new());
         read_set(name, dir, *id, phone_and_pad, platform, relax_vector, &mut out, &mut images)?;
         Ok((out, images))
     };
-    for (one, more) in crate::threads::map(&named, read)? {
+    for (one, more) in crate::threads::map(&named, refused, read) {
         out.facets.extend(one.facets);
         out.renditions.extend(one.renditions);
         out.packable.extend(one.packable);
         out.dropped_3x |= one.dropped_3x;
         images.extend(more);
     }
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1205,7 +1241,7 @@ const PART_ATLAS_CONTENTS: u16 = 127;
 /// packed as image sets' atlases are; and, at 1x, the list of its image
 /// sets' names. Images other than PNGs, for an appearance or an idiom,
 /// resizable or beyond sRGB, aren't established and are refused.
-pub fn compile_atlases(atlases: &[Atlas], phone_and_pad: bool, platform: &str, identifier: impl Fn(&str) -> u16) -> Result<Compiled, String> {
+pub fn compile_atlases(atlases: &[Atlas], phone_and_pad: bool, platform: &str, identifier: impl Fn(&str) -> u16, refused: &mut Vec<String>) -> Result<Compiled, String> {
     let mut out = Compiled::default();
     for atlas in atlases {
         let contents = read_json(&atlas.dir.join("Contents.json"))?;
@@ -1216,7 +1252,11 @@ pub fn compile_atlases(atlases: &[Atlas], phone_and_pad: bool, platform: &str, i
         }
         let mut own = Compiled::default();
         let mut images: Vec<SetImage> = Vec::new();
-        read_sets(&atlas.members, phone_and_pad, platform, false, &identifier, &mut own, &mut images)?;
+        let before = refused.len();
+        read_sets(&atlas.members, phone_and_pad, platform, false, &identifier, &mut own, &mut images, refused);
+        if refused.len() > before {
+            continue;
+        }
         if !own.renditions.is_empty() {
             return Err(format!("{}: images other than PNGs in a sprite atlas are not supported by this actool", atlas.dir.display()));
         }

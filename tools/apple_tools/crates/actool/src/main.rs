@@ -257,6 +257,9 @@ struct Scan {
     symbol_sets: Vec<(String, PathBuf)>,
     /// Texture sets, by name.
     texture_sets: Vec<(String, PathBuf)>,
+    /// Why each asset of a kind or form this actool doesn't compile isn't
+    /// among them.
+    refused: Vec<String>,
 }
 
 /// Whether Xcode stores a legacy rendition beside each image, for a
@@ -284,7 +287,7 @@ pub(crate) fn has_entries(contents: &serde_json::Value, list: &str, field: &str)
 }
 
 
-/// Lists a catalog's assets, refusing kinds this actool doesn't compile. A
+/// Lists a catalog's assets, and those of kinds this actool doesn't compile. A
 /// color set without colour components compiles to nothing, as in Xcode.
 fn scan(catalogs: &[PathBuf]) -> Result<Scan, String> {
     let mut found = Scan::default();
@@ -299,14 +302,15 @@ fn scan(catalogs: &[PathBuf]) -> Result<Scan, String> {
 /// one follows no order of their paths probed (likely the file system's
 /// own), so they're compiled only when their files are identical, when the
 /// one kept makes no difference.
-fn one_image_set_per_name(catalogs: &[PathBuf], sets: &mut Vec<(String, PathBuf)>, warnings: &mut Vec<String>) -> Result<(), String> {
+fn one_image_set_per_name(catalogs: &[PathBuf], sets: &mut Vec<(String, PathBuf)>, warnings: &mut Vec<String>, refused: &mut Vec<String>) -> Result<(), String> {
     let mut kept: Vec<(String, PathBuf)> = Vec::new();
     for (name, path) in std::mem::take(sets) {
         match kept.iter().find(|(n, _)| *n == name) {
             None => kept.push((name, path)),
             Some((_, first)) => {
                 if files(first)? != files(&path)? {
-                    return Err(format!("image sets named alike (\"{name}\") with different contents are not supported by this actool: which one Xcode keeps isn't established"));
+                    refused.push(format!("image sets named alike (\"{name}\") with different contents are not supported by this actool: which one Xcode keeps isn't established"));
+                    continue;
                 }
                 for p in [first.clone(), path] {
                     let line = warning_line(catalogs, &p, &name);
@@ -354,32 +358,29 @@ fn warning_line(catalogs: &[PathBuf], set: &Path, name: &str) -> String {
 /// each, which fails rules_apple's build, on every platform and whether or
 /// not --app-icon names it or its brand assets list it. It counts the layers
 /// listed, with or without images (16 probes on iOS, tvOS and visionOS).
-fn stack_layers(scan: &Scan) -> Result<(), String> {
-    let stacks = scan.image_stacks.iter().map(|d| (d, "image stack")).chain(scan.solid_stacks.iter().map(|(_, d)| (d, "visionOS App Icon")));
-    for (dir, kind) in stacks {
-        let name = dir.file_stem().unwrap().to_string_lossy();
-        let contents = read_json(&dir.join("Contents.json"))?;
-        if contents["layers"].as_array().map_or(0, Vec::len) < 2 {
-            return Err(format!("{}: error: The {kind} “{name}” must have at least 2 layers.", dir.display()));
-        }
-        let size = match dir.parent().filter(|_| kind == "image stack" && in_brand_assets(dir)).map(|p| p.join("Contents.json")).filter(|p| p.is_file()) {
-            None if kind == "image stack" => {
-                stack::check_last_layer(dir, None, false)?;
-                continue;
-            }
-            None => (512, 512),
-            Some(brand) => {
-                // A stack its brand assets don't list has no size of theirs.
-                let assets = read_json(&brand)?["assets"].as_array().cloned().unwrap_or_default();
-                let own = assets.iter().find(|a| a["filename"].as_str().is_some_and(|f| dir.ends_with(f)));
-                let Some(size) = own.and_then(|a| a["size"].as_str()).and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) else {
-                    return Err(format!("{}: an image stack its brand assets don't list is not supported by this actool", dir.display()));
-                };
-                size
-            }
-        };
-        stack::check_last_layer(dir, Some(size), kind != "image stack")?;
+fn stack_layers(dir: &Path, kind: &str) -> Result<(), String> {
+    let name = dir.file_stem().unwrap().to_string_lossy();
+    let contents = read_json(&dir.join("Contents.json"))?;
+    if contents["layers"].as_array().map_or(0, Vec::len) < 2 {
+        return Err(format!("{}: error: The {kind} “{name}” must have at least 2 layers.", dir.display()));
     }
+    let size = match dir.parent().filter(|_| kind == "image stack" && in_brand_assets(dir)).map(|p| p.join("Contents.json")).filter(|p| p.is_file()) {
+        None if kind == "image stack" => {
+            stack::check_last_layer(dir, None, false)?;
+            return Ok(());
+        }
+        None => (512, 512),
+        Some(brand) => {
+            // A stack its brand assets don't list has no size of theirs.
+            let assets = read_json(&brand)?["assets"].as_array().cloned().unwrap_or_default();
+            let own = assets.iter().find(|a| a["filename"].as_str().is_some_and(|f| dir.ends_with(f)));
+            let Some(size) = own.and_then(|a| a["size"].as_str()).and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) else {
+                return Err(format!("{}: an image stack its brand assets don't list is not supported by this actool", dir.display()));
+            };
+            size
+        }
+    };
+    stack::check_last_layer(dir, Some(size), kind != "image stack")?;
     Ok(())
 }
 
@@ -392,105 +393,113 @@ fn scan_dir(dir: &Path, prefix: &str, top: bool, found: &mut Scan) -> Result<(),
         .collect::<Result<_, _>>()?;
     entries.sort();
     for p in entries {
-        let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        // Xcode ignores files that aren't assets, such as a README beside
-        // them (three probes).
-        if name == "Contents.json" || name.starts_with('.') || p.is_file() {
-            continue;
+        if let Err(e) = scan_asset(p, prefix, top, found) {
+            found.refused.push(e);
         }
-        // It ignores image, colour and data sets without a Contents.json too
-        // (three probes); an app icon set without one is an empty set.
-        if [".imageset", ".colorset", ".dataset"].iter().any(|e| name.ends_with(e)) && !p.join("Contents.json").is_file() {
-            continue;
+    }
+    Ok(())
+}
+
+/// One of a directory's assets, or a folder with more.
+fn scan_asset(p: PathBuf, prefix: &str, top: bool, found: &mut Scan) -> Result<(), String> {
+    let name = p.file_name().unwrap().to_string_lossy().into_owned();
+    // Xcode ignores files that aren't assets, such as a README beside
+    // them (three probes).
+    if name == "Contents.json" || name.starts_with('.') || p.is_file() {
+        return Ok(());
+    }
+    // It ignores image, colour and data sets without a Contents.json too
+    // (three probes); an app icon set without one is an empty set.
+    if [".imageset", ".colorset", ".dataset"].iter().any(|e| name.ends_with(e)) && !p.join("Contents.json").is_file() {
+        return Ok(());
+    }
+    match name.rsplit_once('.') {
+        Some((stem, "imageset")) => found.image_sets.push((format!("{prefix}{stem}"), p)),
+        Some((_, "colorset")) if !has_entries(&read_json(&p.join("Contents.json"))?, "colors", "color") => {}
+        Some((stem, "colorset")) => found.color_sets.push((format!("{prefix}{stem}"), p)),
+        Some((stem, "dataset")) => found.data_sets.push((format!("{prefix}{stem}"), p)),
+        Some((stem, "appiconset")) if prefix.is_empty() => found.icon_sets.push((stem.to_string(), p)),
+        Some((stem, "iconset")) if prefix.is_empty() => found.icon_families.push((stem.to_string(), p)),
+        Some((stem, "brandassets")) if top => {
+            let mut stacks: Vec<PathBuf> = std::fs::read_dir(&p)
+                .map_err(|e| format!("{}: {e}", p.display()))?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|s| s.extension().is_some_and(|e| e == "imagestack") && s.is_dir())
+                .collect();
+            stacks.sort();
+            found.image_stacks.extend(stacks);
+            found.brand_assets.push((stem.to_string(), p));
         }
-        match name.rsplit_once('.') {
-            Some((stem, "imageset")) => found.image_sets.push((format!("{prefix}{stem}"), p)),
-            Some((_, "colorset")) if !has_entries(&read_json(&p.join("Contents.json"))?, "colors", "color") => {}
-            Some((stem, "colorset")) => found.color_sets.push((format!("{prefix}{stem}"), p)),
-            Some((stem, "dataset")) => found.data_sets.push((format!("{prefix}{stem}"), p)),
-            Some((stem, "appiconset")) if prefix.is_empty() => found.icon_sets.push((stem.to_string(), p)),
-            Some((stem, "iconset")) if prefix.is_empty() => found.icon_families.push((stem.to_string(), p)),
-            Some((stem, "brandassets")) if top => {
-                let mut stacks: Vec<PathBuf> = std::fs::read_dir(&p)
-                    .map_err(|e| format!("{}: {e}", p.display()))?
-                    .filter_map(|e| e.ok().map(|e| e.path()))
-                    .filter(|s| s.extension().is_some_and(|e| e == "imagestack") && s.is_dir())
-                    .collect();
-                stacks.sort();
-                found.image_stacks.extend(stacks);
-                found.brand_assets.push((stem.to_string(), p));
-            }
-            Some((_, "imagestack")) if prefix.is_empty() => found.image_stacks.push(p),
-            Some((stem, "solidimagestack")) if top => found.solid_stacks.push((stem.to_string(), p)),
-            Some((stem, "launchimage")) if top => found.launch_images.push((stem.to_string(), p)),
-            Some((stem, "stickersiconset")) if top => found.sticker_icons.push((stem.to_string(), p)),
-            // A symbol set without a symbol (Xcode's Accessory Setup
-            // Extension template's) compiles to nothing, beside other assets
-            // too (two probes, with and without a symbols list); one with an
-            // SF Symbols template isn't compiled as Xcode compiles it.
-            Some((_, "symbolset")) if !p.join("Contents.json").is_file() || !has_entries(&read_json(&p.join("Contents.json"))?, "symbols", "filename") => {}
-            Some((stem, "symbolset")) => found.symbol_sets.push((format!("{prefix}{stem}"), p)),
-            Some((stem, "textureset")) => found.texture_sets.push((format!("{prefix}{stem}"), p)),
-            // A sprite atlas holds image sets, named with its folder's prefix
-            // but not its own name (a probe in a namespacing folder).
-            Some((stem, "spriteatlas")) => {
-                let mut members = Vec::new();
-                let mut inner: Vec<PathBuf> = std::fs::read_dir(&p)
-                    .map_err(|e| format!("{}: {e}", p.display()))?
-                    .map(|e| e.map(|e| e.path()).map_err(|e| e.to_string()))
-                    .collect::<Result<_, _>>()?;
-                inner.sort();
-                for m in inner {
-                    let n = m.file_name().unwrap().to_string_lossy().into_owned();
-                    if n.starts_with('.') || m.is_file() {
-                        continue;
-                    }
-                    match n.rsplit_once('.') {
-                        Some((s, "imageset")) if m.join("Contents.json").is_file() => members.push((format!("{prefix}{s}"), m)),
-                        Some((_, "imageset")) => {}
-                        _ => return Err(format!("{}: anything but image sets in a sprite atlas is not supported by this actool", m.display())),
-                    }
+        Some((_, "imagestack")) if prefix.is_empty() => found.image_stacks.push(p),
+        Some((stem, "solidimagestack")) if top => found.solid_stacks.push((stem.to_string(), p)),
+        Some((stem, "launchimage")) if top => found.launch_images.push((stem.to_string(), p)),
+        Some((stem, "stickersiconset")) if top => found.sticker_icons.push((stem.to_string(), p)),
+        // A symbol set without a symbol (Xcode's Accessory Setup
+        // Extension template's) compiles to nothing, beside other assets
+        // too (two probes, with and without a symbols list); one with an
+        // SF Symbols template isn't compiled as Xcode compiles it.
+        Some((_, "symbolset")) if !p.join("Contents.json").is_file() || !has_entries(&read_json(&p.join("Contents.json"))?, "symbols", "filename") => {}
+        Some((stem, "symbolset")) => found.symbol_sets.push((format!("{prefix}{stem}"), p)),
+        Some((stem, "textureset")) => found.texture_sets.push((format!("{prefix}{stem}"), p)),
+        // A sprite atlas holds image sets, named with its folder's prefix
+        // but not its own name (a probe in a namespacing folder).
+        Some((stem, "spriteatlas")) => {
+            let mut members = Vec::new();
+            let mut inner: Vec<PathBuf> = std::fs::read_dir(&p)
+                .map_err(|e| format!("{}: {e}", p.display()))?
+                .map(|e| e.map(|e| e.path()).map_err(|e| e.to_string()))
+                .collect::<Result<_, _>>()?;
+            inner.sort();
+            for m in inner {
+                let n = m.file_name().unwrap().to_string_lossy().into_owned();
+                if n.starts_with('.') || m.is_file() {
+                    continue;
                 }
-                found.atlases.push(imageset::Atlas { name: format!("{prefix}{stem}"), dir: p, members });
+                match n.rsplit_once('.') {
+                    Some((s, "imageset")) if m.join("Contents.json").is_file() => members.push((format!("{prefix}{s}"), m)),
+                    Some((_, "imageset")) => {}
+                    _ => return Err(format!("{}: anything but image sets in a sprite atlas is not supported by this actool", m.display())),
+                }
             }
-            // A complication set compiles to nothing, its images too, for
-            // every platform (two probes of empty sets, watchOS; rules_apple's
-            // set of images for iOS, tvOS, watchOS and macOS).
-            Some((_, "complicationset")) => {}
-            // A sticker pack compiles to nothing with rules_apple's arguments
-            // (--include-sticker-content, --stickers-icon-role extension and
-            // a --sticker-pack-identifier-prefix), in a .xcstickers or
-            // .xcassets catalog, beside its icon set or not, for the
-            // simulator or a device, from iOS 10 (probes of Xcode's empty
-            // template and of two stickers). Xcode reads its stickers'
-            // Contents.json, warning when one isn't JSON: refused here.
-            Some((_, "stickerpack")) => sticker_pack(&p)?,
-            None if p.is_dir() => {
-                // A folder: its Contents.json may say it provides a namespace.
-                let contents = p.join("Contents.json");
-                let mut namespace = false;
-                if contents.is_file() {
-                    let j = read_json(&contents)?;
-                    for (k, v) in j.as_object().into_iter().flatten() {
-                        match (k.as_str(), v) {
-                            ("info", _) => {}
-                            ("properties", serde_json::Value::Object(props)) => {
-                                for (pk, pv) in props {
-                                    match (pk.as_str(), pv.as_bool()) {
-                                        ("provides-namespace", Some(b)) => namespace = b,
-                                        _ => return Err(format!("{}: the folder property {pk} is not supported by this actool", p.display())),
-                                    }
+            found.atlases.push(imageset::Atlas { name: format!("{prefix}{stem}"), dir: p, members });
+        }
+        // A complication set compiles to nothing, its images too, for
+        // every platform (two probes of empty sets, watchOS; rules_apple's
+        // set of images for iOS, tvOS, watchOS and macOS).
+        Some((_, "complicationset")) => {}
+        // A sticker pack compiles to nothing with rules_apple's arguments
+        // (--include-sticker-content, --stickers-icon-role extension and
+        // a --sticker-pack-identifier-prefix), in a .xcstickers or
+        // .xcassets catalog, beside its icon set or not, for the
+        // simulator or a device, from iOS 10 (probes of Xcode's empty
+        // template and of two stickers). Xcode reads its stickers'
+        // Contents.json, warning when one isn't JSON: refused here.
+        Some((_, "stickerpack")) => sticker_pack(&p)?,
+        None if p.is_dir() => {
+            // A folder: its Contents.json may say it provides a namespace.
+            let contents = p.join("Contents.json");
+            let mut namespace = false;
+            if contents.is_file() {
+                let j = read_json(&contents)?;
+                for (k, v) in j.as_object().into_iter().flatten() {
+                    match (k.as_str(), v) {
+                        ("info", _) => {}
+                        ("properties", serde_json::Value::Object(props)) => {
+                            for (pk, pv) in props {
+                                match (pk.as_str(), pv.as_bool()) {
+                                    ("provides-namespace", Some(b)) => namespace = b,
+                                    _ => return Err(format!("{}: the folder property {pk} is not supported by this actool", p.display())),
                                 }
                             }
-                            _ => return Err(format!("{}: the {k} key of a folder is not supported by this actool", p.display())),
                         }
+                        _ => return Err(format!("{}: the {k} key of a folder is not supported by this actool", p.display())),
                     }
                 }
-                let inner = if namespace { format!("{prefix}{name}/") } else { prefix.to_string() };
-                scan_dir(&p, &inner, false, found)?;
             }
-            _ => return Err(format!("{}: this kind of asset is not supported by this actool yet", p.display())),
+            let inner = if namespace { format!("{prefix}{name}/") } else { prefix.to_string() };
+            scan_dir(&p, &inner, false, found)?;
         }
+        _ => return Err(format!("{}: this kind of asset is not supported by this actool yet", p.display())),
     }
     Ok(())
 }
@@ -608,7 +617,8 @@ fn app_icon_set(icon_dir: &Path, ios: bool) -> Result<Option<IconSource>, String
     let any: Vec<&&IconImage> = universal.iter().filter(|i| i.appearance == Some(0)).collect();
     if any.len() != 1 || others != universal.len() || universal.iter().any(|i| i.appearance.is_none()) {
         let contents = read_json(&icon_dir.join("Contents.json"))?;
-        return Ok(Some(IconSource::PerSize(iconset::slots(icon_dir, &contents["images"])?)));
+        let slots = iconset::slots(icon_dir, &contents["images"]).map_err(|e| format!("{}/{e}", icon_dir.display()))?;
+        return Ok(Some(IconSource::PerSize(slots)));
     }
     let read = |icon: &IconImage| -> Result<image::Rgba, String> {
         let bytes = std::fs::read(&icon.file).map_err(|e| format!("{}: {e}", icon.file.display()))?;
@@ -646,7 +656,48 @@ fn write_partial_info_plist(o: &Options, mut entries: Vec<(&str, Value)>, output
     Ok(())
 }
 
-fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
+/// `compile` of each set on its own: what it gives of those it compiles, and
+/// why it refuses the others.
+fn each<T>(sets: &[(String, PathBuf)], refused: &mut Vec<String>, compile: impl Fn(&[(String, PathBuf)]) -> Result<T, String>) -> Vec<T> {
+    sets.chunks(1).filter_map(|set| compile(set).map_err(|e| refused.push(e)).ok()).collect()
+}
+
+/// Xcode's own flattened images, pre-rendered beside the document
+/// (tools/icon_flattened.py), which make the output Xcode's; without them the
+/// rasters are this actool's own renderings, where those are accepted.
+fn flattened_images(o: &Options, doc: &Path) -> Result<Option<flattened::Flattened>, String> {
+    let flat = flattened::read(doc)?;
+    if flat.is_none() && !o.relax_icon_composer {
+        return Err(format!("{}: Icon Composer documents' flattened images are Xcode's only when pre-rendered beside the document (tools/icon_flattened.py, on a Mac with Xcode, writes its Flattened folder); else this actool's own renderings, which --config=relax_actool_icon_composer accepts (docs/clean-room/actool.md)", doc.display()));
+    }
+    Ok(flat)
+}
+
+/// Why the app icon is refused, as far as reading it tells: beside other
+/// assets that are, so that all are listed at once.
+fn icon_refusal(o: &Options, platform: &str, scan: &Scan, document: Option<&PathBuf>) -> Option<String> {
+    if let Some(doc) = document {
+        return flattened_images(o, doc).err();
+    }
+    let (_, dir) = scan.icon_sets.iter().find(|(n, _)| Some(n) == o.app_icon.as_ref())?;
+    app_icon_set(dir, platform == "ios").err()
+}
+
+/// Compiles the inputs, or says why it can't, a line for each asset.
+fn run(o: &Options) -> Result<Vec<PathBuf>, Vec<String>> {
+    let mut refused = Vec::new();
+    match compile(o, &mut refused) {
+        Ok(outputs) if refused.is_empty() => return Ok(outputs),
+        Ok(_) => {}
+        Err(e) => refused.push(e),
+    }
+    refused.sort();
+    refused.dedup();
+    Err(refused)
+}
+
+/// The files written; none of an asset is where any is `refused`.
+fn compile(o: &Options, refused: &mut Vec<String>) -> Result<Vec<PathBuf>, String> {
     let out_dir = o.compile.clone().unwrap();
     if !o.alternate_icons.is_empty() && (platform_name(&o.platform)? != "ios" || o.app_icon.is_none() || o.target_devices.iter().any(|d| d == "mac")) {
         return Err("alternate app icons other than an iOS app's beside its --app-icon are not supported by this actool".into());
@@ -676,8 +727,11 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
         }
         assign_identifiers(&names);
     }
-    stack_layers(&scan)?;
-    one_image_set_per_name(&catalogs, &mut scan.image_sets, &mut o.warnings.borrow_mut())?;
+    // An asset refused doesn't keep the others from being looked at.
+    refused.append(&mut scan.refused);
+    let stacked = scan.image_stacks.iter().map(|d| (d, "image stack")).chain(scan.solid_stacks.iter().map(|(_, d)| (d, "visionOS App Icon")));
+    refused.extend(stacked.filter_map(|(dir, kind)| stack_layers(dir, kind).err()));
+    one_image_set_per_name(&catalogs, &mut scan.image_sets, &mut o.warnings.borrow_mut(), refused)?;
     // Below 2019's systems Xcode stores each image twice, a legacy rendition
     // beside one keyed by deployment target (`legacy_images`).
     if legacy_images(platform, &o.minimum_deployment_target) {
@@ -696,9 +750,8 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
         }
     }
     for (kind, sets) in [("colour", &scan.color_sets), ("data", &scan.data_sets)] {
-        if let Some(name) = sets.iter().enumerate().find_map(|(i, (n, _))| sets[..i].iter().any(|(m, _)| m == n).then_some(n)) {
-            return Err(format!("{kind} sets named alike (\"{name}\") are not supported by this actool"));
-        }
+        let again = sets.iter().enumerate().filter(|(i, (n, _))| sets[..*i].iter().any(|(m, _)| m == n));
+        refused.extend(again.map(|(_, (name, _))| format!("{kind} sets named alike (\"{name}\") are not supported by this actool")));
     }
     // tvOS brand assets that --app-icon doesn't name are left out, and
     // visionOS solid image stacks but for visionOS, which compiles them all
@@ -712,6 +765,52 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     if let Some(p) = o.inputs.iter().find(|p| is_document(p) && Some(*p) != document) {
         return Err(format!("{}: only the app icon's own Icon Composer document is supported by this actool", p.display()));
     }
+    let mac = platform == "macosx";
+    // A macOS Icon Composer document's smallest flattened images take the
+    // first atlas at 2x.
+    let reserved: &[(u32, usize)] = if mac && document.is_some() { &[(2, 1)] } else { &[] };
+    let (mut symbol_facets, mut glyphs, mut symbols) = (Vec::new(), Vec::new(), Vec::new());
+    for (facets, own, bitmaps) in each(&scan.symbol_sets, refused, |s| symbol::compile(s, platform, o.relax_vector, name_identifier)) {
+        symbol_facets.extend(facets);
+        glyphs.extend(own);
+        symbols.extend(bitmaps);
+    }
+    let (packed_data, data): (Vec<_>, Vec<_>) = each(&scan.data_sets, refused, |s| Ok((dataset::images(s, name_identifier)?, dataset::compile(s, name_identifier)?))).into_iter().unzip();
+    let packed_data = packed_data.concat();
+    let textures = each(&scan.texture_sets, refused, |s| texture::compile(s, platform, o.relax_texture, name_identifier));
+    let mut atlases = Vec::new();
+    for atlas in &scan.atlases {
+        match imageset::compile_atlases(std::slice::from_ref(atlas), phone && pad, platform, name_identifier, refused) {
+            Ok(atlas) => atlases.push(atlas),
+            Err(e) => refused.push(e),
+        }
+    }
+    let colors = each(&scan.color_sets, refused, |s| colorset::compile(s, phone && pad, platform, name_identifier));
+    let images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, Vec::new(), symbols.clone(), packed_data.clone(), refused);
+    let family = icon_family(o, platform, &mut scan, refused).unwrap_or_else(|e| {
+        refused.push(e);
+        None
+    });
+    let stacks = stacks(o, platform, &scan, refused);
+    // Building for iOS or watchOS without --include-all-app-icons (refused),
+    // Xcode ignores the icon sets --app-icon doesn't name, as if they weren't
+    // there, and all of them without it (three probes, and two for watchOS).
+    if !matches!(platform, "ios" | "watch" | "macosx") && !(platform == "vision" && !scan.solid_stacks.is_empty()) {
+        for (_, dir) in scan.icon_sets.iter().filter(|(name, _)| o.app_icon.as_ref() != Some(name)) {
+            match icon_images(dir) {
+                Ok(images) if images.is_empty() => {}
+                Ok(_) => refused.push(format!("{}: app icon sets other than --app-icon's are not supported by this actool yet", dir.display())),
+                Err(e) => refused.push(e),
+            }
+        }
+    }
+    if !refused.is_empty() {
+        refused.extend(images.err());
+        refused.extend(stacks.err());
+        refused.extend(icon_refusal(o, platform, &scan, document));
+        return Ok(Vec::new());
+    }
+    let (mut images, stacks) = (images?, stacks?);
     // The launch image set --launch-image names is copied into the bundle;
     // the others compile to nothing.
     if let Some(name) = &o.launch_image {
@@ -732,22 +831,17 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
         }
         *o.launch_entries.borrow_mut() = compiled.entries;
     }
-    let mac = platform == "macosx";
-    // A macOS Icon Composer document's smallest flattened images take the
-    // first atlas at 2x.
-    let reserved: &[(u32, usize)] = if mac && document.is_some() { &[(2, 1)] } else { &[] };
-    let (symbol_facets, glyphs, symbols) = symbol::compile(&scan.symbol_sets, platform, o.relax_vector, name_identifier)?;
-    let packed_data = dataset::images(&scan.data_sets, name_identifier)?;
-    let mut images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, Vec::new(), symbols.clone(), packed_data.clone())?;
     // An app icon set of an image per size whose atlases would share a scale
     // and idiom with image sets' packed images: its icons pack with theirs.
-    let family = icon_family(o, platform, &mut scan)?;
     let deferred_icons = per_size_deferral(o, platform, &scan, family.as_ref(), document.is_some(), phone, pad, &images)?;
     if let Some((name, slots, defer)) = &deferred_icons {
         let watch = o.target_devices.iter().any(|d| d == "watch");
         let mac = o.target_devices.iter().any(|d| d == "mac");
         let icons = iconset::compile_deferring(name, name_identifier(name), slots, phone, pad, watch, mac, defer)?.deferred;
-        images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, icons, symbols, packed_data)?;
+        images = imageset::compile_all(&scan.image_sets, phone && pad, platform, reserved, o.relax_vector, name_identifier, icons, symbols, packed_data, refused)?;
+        if !refused.is_empty() {
+            return Ok(Vec::new());
+        }
     }
     let defer: Vec<iconset::Group> = deferred_icons.map(|d| d.2).unwrap_or_default();
     // A sticker icon set compiles only when --app-icon names it (two
@@ -768,18 +862,11 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     }
     images.facets.extend(symbol_facets);
     images.renditions.extend(glyphs);
-    let (texture_facets, textures) = texture::compile(&scan.texture_sets, platform, o.relax_texture, name_identifier)?;
-    images.facets.extend(texture_facets);
-    images.renditions.extend(textures);
-    let atlases = imageset::compile_atlases(&scan.atlases, phone && pad, platform, name_identifier)?;
-    images.facets.extend(atlases.facets);
-    images.renditions.extend(atlases.renditions);
-    let (color_facets, colors) = colorset::compile(&scan.color_sets, phone && pad, platform, name_identifier)?;
-    images.facets.extend(color_facets);
-    images.renditions.extend(colors);
-    let (data_facets, data) = dataset::compile(&scan.data_sets, name_identifier)?;
-    images.facets.extend(data_facets);
-    images.renditions.extend(data);
+    let atlases = atlases.into_iter().map(|a| (a.facets, a.renditions));
+    for (facets, renditions) in textures.into_iter().chain(atlases).chain(colors).chain(data) {
+        images.facets.extend(facets);
+        images.renditions.extend(renditions);
+    }
 
     // A catalog whose only images are 3x ones, left out: Xcode writes an
     // empty Assets.car of a key format of its own for watchOS, tvOS and
@@ -790,29 +877,15 @@ fn run(o: &Options) -> Result<Vec<PathBuf>, String> {
     if !images.is_empty() && !["ios", "macosx", "watch", "atv", "vision"].contains(&platform) {
         return Err("image, colour and data sets are supported by this actool for iOS only".into());
     }
-    if let Some(name) = stacks(o, platform, &scan, &mut images)? {
+    if let Some(name) = stacks.before(&mut images) {
         return finish(o, &out_dir, platform, Some(&name), false, Vec::new(), images, Kind::Stack, outputs);
-    }
-    // Building for iOS or watchOS without --include-all-app-icons (refused),
-    // Xcode ignores the icon sets --app-icon doesn't name, as if they weren't
-    // there, and all of them without it (three probes, and two for watchOS).
-    for (name, dir) in &scan.icon_sets {
-        if !matches!(platform, "ios" | "watch" | "macosx") && !(platform == "vision" && !scan.solid_stacks.is_empty()) && o.app_icon.as_deref() != Some(name.as_str()) && !icon_images(dir)?.is_empty() {
-            return Err(format!("{}: app icon sets other than --app-icon's are not supported by this actool yet", dir.display()));
-        }
     }
     let icon = match (&o.app_icon, document) {
         (Some(name), Some(doc)) => {
             if scan.icon_sets.iter().any(|(n, _)| n == name) {
                 return Err(format!("{name}: both an Icon Composer document and an app icon set; this actool compiles one"));
             }
-            // Xcode's own flattened images, pre-rendered beside the document
-            // (tools/icon_flattened.py), make the output Xcode's; without
-            // them the rasters are this actool's own renderings.
-            let flat = flattened::read(doc)?;
-            if flat.is_none() && !o.relax_icon_composer {
-                return Err(format!("{}: Icon Composer documents' flattened images are Xcode's only when pre-rendered beside the document (tools/icon_flattened.py, on a Mac with Xcode, writes its Flattened folder); else this actool's own renderings, which --config=relax_actool_icon_composer accepts (docs/clean-room/actool.md)", doc.display()));
-            }
+            let flat = flattened_images(o, doc)?;
             return document_icon(o, &out_dir, platform, name, doc, outputs, images, flat.as_ref());
         }
         (Some(name), None) if scan.sticker_icons.iter().any(|(n, _)| n == name) => None,
@@ -952,11 +1025,12 @@ fn single_icon_renditions(icon_name: &str, filename: &str, src: &image::Rgba, va
 /// images: compiled as `--app-icon`'s icon set of the same images, but for
 /// the bundle's .icns and the partial Info.plist. Xcode ignores them for iOS,
 /// tvOS and watchOS (a probe each).
-fn icon_family(o: &Options, platform: &str, scan: &mut Scan) -> Result<Option<(String, Vec<iconset::Slot>)>, String> {
+fn icon_family(o: &Options, platform: &str, scan: &mut Scan, refused: &mut Vec<String>) -> Result<Option<(String, Vec<iconset::Slot>)>, String> {
     let families = std::mem::take(&mut scan.icon_families);
     let Some((name, dir)) = families.first().filter(|_| !matches!(platform, "ios" | "atv" | "watch")) else { return Ok(None) };
     if platform != "macosx" || o.app_icon.is_some() || families.len() > 1 {
-        return Err(format!("{}: an icon family for {platform}, beside another or an app icon, is not supported by this actool", dir.display()));
+        refused.extend(families.iter().map(|(_, dir)| format!("{}: an icon family for {platform}, beside another or an app icon, is not supported by this actool", dir.display())));
+        return Ok(None);
     }
     let mut slots = Vec::new();
     for size in [16, 32, 128, 256, 512] {
@@ -997,15 +1071,40 @@ fn tv_stack(dir: &Path, size: Option<(usize, usize)>) -> Result<(stack::Stack, V
     Ok((stacks.into_iter().next().expect("a scale"), renditions))
 }
 
-/// tvOS's and visionOS's image stacks, their facets and renditions put
-/// before `images`' own, and the name of --app-icon's. Xcode compiles
+/// Refuses the asset at `dir`, unless it is already.
+fn refuse_once(refused: &mut Vec<String>, dir: &Path, reason: String) {
+    let dir = dir.display().to_string();
+    if !refused.iter().any(|r| r.starts_with(&dir)) {
+        refused.push(reason);
+    }
+}
+
+/// Image stacks' facets and renditions, and the name of --app-icon's.
+#[derive(Default)]
+struct Stacks {
+    icon: Option<String>,
+    facets: Vec<car::Facet>,
+    renditions: Vec<car::Rendition>,
+}
+
+impl Stacks {
+    /// Put before `images`' own; the name of --app-icon's.
+    fn before(mut self, images: &mut imageset::Compiled) -> Option<String> {
+        self.facets.append(&mut images.facets);
+        self.renditions.append(&mut images.renditions);
+        (images.facets, images.renditions) = (self.facets, self.renditions);
+        self.icon
+    }
+}
+
+/// tvOS's and visionOS's image stacks. Xcode compiles
 /// brand assets only as --app-icon's, and every solid image stack whether
 /// or not it is; what stands beside a stack compiles as without it (528
 /// probes). Those for another platform are refused.
-fn stacks(o: &Options, platform: &str, scan: &Scan, images: &mut imageset::Compiled) -> Result<Option<String>, String> {
+fn stacks(o: &Options, platform: &str, scan: &Scan, refused: &mut Vec<String>) -> Result<Stacks, String> {
     let devices = |d: &str| o.target_devices.len() == 1 && o.target_devices[0] == d;
     let named = |name: &str| o.app_icon.as_deref() == Some(name);
-    let mut compiled = Vec::new();
+    let (mut compiled, before) = (Vec::new(), refused.len());
     if let Some((_, dir)) = scan.brand_assets.first() {
         if platform != "atv" || !devices("tv") {
             return Err(format!("{}: brand assets are supported by this actool for tvOS, --target-device tv", dir.display()));
@@ -1023,7 +1122,11 @@ fn stacks(o: &Options, platform: &str, scan: &Scan, images: &mut imageset::Compi
         }
         let size = asset["size"].as_str().unwrap_or("");
         let (w, h) = size.split_once('x').and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?))).ok_or_else(|| format!("{}: size {size:?}", dir.display()))?;
-        compiled.push(tv_stack(&dir.join(file), Some((w, h)))?);
+        let dir = dir.join(file);
+        match tv_stack(&dir, Some((w, h))) {
+            Ok(stack) => compiled.push(stack),
+            Err(e) => refuse_once(refused, &dir, e),
+        }
     }
     let icon = compiled.first().map(|(s, _): &(stack::Stack, _)| s.name.clone());
     // tvOS's image stacks outside brand assets compile whether or not
@@ -1034,20 +1137,26 @@ fn stacks(o: &Options, platform: &str, scan: &Scan, images: &mut imageset::Compi
             continue;
         }
         if platform != "atv" || !devices("tv") {
-            return Err(format!("{}: image stacks are supported by this actool for tvOS, --target-device tv", dir.display()));
+            refuse_once(refused, dir, format!("{}: image stacks are supported by this actool for tvOS, --target-device tv", dir.display()));
+            continue;
         }
-        compiled.push(tv_stack(dir, None)?);
+        match tv_stack(dir, None) {
+            Ok(stack) => compiled.push(stack),
+            Err(e) => refuse_once(refused, dir, e),
+        }
     }
     for (_, dir) in &scan.solid_stacks {
         if platform != "vision" || !devices("vision") {
-            return Err(format!("{}: solid image stacks are supported by this actool for visionOS, --target-device vision", dir.display()));
+            refuse_once(refused, dir, format!("{}: solid image stacks are supported by this actool for visionOS, --target-device vision", dir.display()));
+            continue;
         }
-        let [stack] = stack::read(dir, "solidimagestacklayer", "reality", ["2x"])?;
-        let renditions = stack::vision(&stack)?;
-        compiled.push((stack, renditions));
+        match stack::read(dir, "solidimagestacklayer", "reality", ["2x"]).and_then(|[stack]| Ok((stack::vision(&stack)?, stack))) {
+            Ok((renditions, stack)) => compiled.push((stack, renditions)),
+            Err(e) => refuse_once(refused, dir, e),
+        }
     }
-    if compiled.is_empty() {
-        return Ok(None);
+    if compiled.is_empty() || refused.len() > before {
+        return Ok(Stacks::default());
     }
     if platform == "atv" && !scan.icon_sets.is_empty() {
         return Err("app icon sets alongside an image stack app icon are not supported by this actool".into());
@@ -1071,10 +1180,7 @@ fn stacks(o: &Options, platform: &str, scan: &Scan, images: &mut imageset::Compi
         }
         renditions.extend(own);
     }
-    facets.append(&mut images.facets);
-    renditions.append(&mut images.renditions);
-    (images.facets, images.renditions) = (facets, renditions);
-    Ok(icon)
+    Ok(Stacks { icon, facets, renditions })
 }
 
 /// macOS's appearances by number, as image and colour sets
@@ -1404,7 +1510,7 @@ fn drawn_flat(o: &Options, doc: &Path, images: &str, why: &str) -> Result<(), St
 /// A warning where whatever this actool draws is `accepted`, and `in_doubt`'s say otherwise.
 fn in_doubt_unless(accepted: bool, what: &str) -> Result<(), String> {
     if accepted {
-        eprintln!("warning: {what}");
+        threads::say(format!("warning: {what}"));
         return Ok(());
     }
     in_doubt(what)
@@ -1497,7 +1603,7 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
             None => match document.render_glass(appearance)? {
                 Some(r) => {
                     if document.grazes(appearance) {
-                        in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's where a shape only grazes the icon's edge", doc.display()))?;
+                        in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's where a shape only grazes the icon's edge, in up to 95,619 of its 1,048,576 pixels as far as measured", doc.display()))?;
                     }
                     if r.grey.as_ref().is_some_and(|g| g.stored().is_none()) {
                         in_doubt_unless(o.relax_vector, &format!("{}: Xcode may store the {label} image, grey but for traces of colour, in grey", doc.display()))?;
@@ -1574,9 +1680,14 @@ fn main() -> ExitCode {
     }
     let o = match parse(args.clone()) {
         Ok(o) => o,
-        Err(e) => return refuse(&args, &e),
+        Err(e) => return refuse(&args, &[e]),
     };
-    match run(&o) {
+    let compiled = run(&o);
+    // Of the images xcbuild's actool draws instead there is nothing to say.
+    if compiled.is_ok() || !relaxed("ACTOOL_XCBUILD") {
+        threads::said().iter().for_each(|line| eprintln!("{line}"));
+    }
+    match compiled {
         Ok(outputs) => {
             if o.output_format == "human-readable-text" {
                 let warnings = o.warnings.borrow();
@@ -1598,16 +1709,53 @@ fn main() -> ExitCode {
     }
 }
 
-/// An input this actool can't compile as Xcode would: an error, or
-/// xcbuild's actool when that deviation is accepted.
-fn refuse(args: &[String], reason: &str) -> ExitCode {
-    if !relaxed("ACTOOL_XCBUILD") {
-        eprintln!("error: {reason}");
-        eprintln!("note: strict mode refuses what this actool isn't known to compile as Xcode does; --config=relax_actool_xcbuild hands such input to xcbuild's actool");
+/// Inputs this actool can't compile as Xcode would, a reason for each: errors,
+/// or xcbuild's actool when that deviation is accepted.
+fn refuse(args: &[String], reasons: &[String]) -> ExitCode {
+    let xcbuild = relaxed("ACTOOL_XCBUILD");
+    refusal(reasons, xcbuild).iter().for_each(|line| eprintln!("{line}"));
+    if !xcbuild {
         return ExitCode::FAILURE;
     }
-    eprintln!("note: {reason}; compiling with xcbuild's actool instead");
     ExitCode::from(xcbuild_acdriver::run(args).clamp(0, 255) as u8)
+}
+
+/// What is said of refused inputs: a line for each, and their count if there
+/// are several.
+fn refusal(reasons: &[String], xcbuild: bool) -> Vec<String> {
+    let mut lines: Vec<String> = reasons.iter().map(|r| r.replace(['\n', '\r'], " ")).collect();
+    let instead = "compiling with xcbuild's actool instead";
+    match (xcbuild, &mut lines[..]) {
+        (true, [only]) => *only = format!("note: {only}; {instead}"),
+        (true, all) => {
+            all.iter_mut().for_each(|l| *l = format!("note: {l}"));
+            lines.push(format!("note: {} assets refused; {instead}", reasons.len()));
+        }
+        (false, all) => {
+            all.iter_mut().for_each(|l| *l = format!("error: {l}"));
+            lines.push("note: strict mode refuses what this actool isn't known to compile as Xcode does; --config=relax_actool_xcbuild hands such input to xcbuild's actool".into());
+            if reasons.len() > 1 {
+                lines.push(format!("note: {} assets refused, a line above for each", reasons.len()));
+            }
+        }
+    }
+    lines
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::refusal;
+
+    #[test]
+    fn a_line_each_and_a_count() {
+        let strict = "note: strict mode refuses what this actool isn't known to compile as Xcode does; --config=relax_actool_xcbuild hands such input to xcbuild's actool";
+        let of = |reasons: &[&str], xcbuild| refusal(&reasons.iter().map(|r| r.to_string()).collect::<Vec<_>>(), xcbuild);
+        // One is said as it always was.
+        assert_eq!(of(&["a: no"], false), ["error: a: no", strict]);
+        assert_eq!(of(&["a: no"], true), ["note: a: no; compiling with xcbuild's actool instead"]);
+        assert_eq!(of(&["a: no", "b  c: not\nthis"], false), ["error: a: no", "error: b  c: not this", strict, "note: 2 assets refused, a line above for each"]);
+        assert_eq!(of(&["a: no", "b: no"], true), ["note: a: no", "note: b: no", "note: 2 assets refused; compiling with xcbuild's actool instead"]);
+    }
 }
 
 #[cfg(test)]
