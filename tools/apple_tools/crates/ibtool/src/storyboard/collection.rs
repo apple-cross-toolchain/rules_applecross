@@ -73,7 +73,13 @@ pub(super) fn collection_view_nib(
         objects.push(reference(name));
     }
 
-    let (values, estimated) = collection_values(&mut nib, module, cv, f, &cells, Vec::new(), "layout")?;
+    // Without a mask, 36, as any view's; an empty one left out.
+    let mask = match children(cv, "autoresizingMask").next() {
+        Some(m) => autoresizing_mask(m)?,
+        None => 36,
+    };
+    let mask = (mask != 0).then_some(("UIAutoresizingMask", Value::Int(mask)));
+    let (values, estimated) = collection_values(&mut nib, module, cv, f, &cells, mask, Vec::new(), "layout")?;
     top.push(Value::New(Object::new("UICollectionView", values).named(root_name.clone())));
     objects.push(reference(root_name.clone()));
     objects.push(reference("layout"));
@@ -133,13 +139,13 @@ fn estimated_item_size(nib: &mut Nib, layout: &str) -> Value {
 }
 
 /// A collection view's values, from its geometry to its prefetching:
-/// `mask_default` when it gives no autoresizing mask, `layout_keys` (a
-/// subview's constraint values) after its clipping, its flow layout named
+/// `mask` its autoresizing mask's key, `layout_keys` (a subview's
+/// constraint values) after its clipping, its flow layout named
 /// `layout`; and whether that estimates its items' sizes automatically.
 #[allow(clippy::too_many_arguments)]
 fn collection_values(
     nib: &mut Nib, module: Option<&str>, cv: Node, f: &Frame, cells: &[(&str, Node, Option<String>)],
-    layout_keys: Vec<(&'static str, Value)>, layout: &str,
+    mask: Option<(&'static str, Value)>, layout_keys: Vec<(&'static str, Value)>, layout: &str,
 ) -> Result<(Vec<(&'static str, Value)>, bool), String> {
     let mut values = Vec::new();
     geometry(&mut values, f);
@@ -162,13 +168,7 @@ fn collection_values(
         values.push(("UIMultipleTouchEnabled", Value::Bool(true)));
     }
     values.push(("UIAutoresizeSubviews", Value::Bool(true)));
-    // Without a mask, Interface Builder's default one, as a controller's own
-    // view too (ten probes).
-    let mask = match children(cv, "autoresizingMask").next() {
-        Some(m) => autoresizing_mask(m)?,
-        None => 36,
-    };
-    values.push(("UIAutoresizingMask", Value::Int(mask)));
+    values.extend(mask);
     if cv.attribute("clipsSubviews").is_some() {
         values.push(("UIClipsToBounds", Value::Bool(true)));
     }
@@ -328,7 +328,8 @@ pub(super) fn subview_collection(nib: &mut Nib, scene: &mut Scene, n: Node, name
         layout.push(("UIViewAutolayoutConstraints", own));
     }
     let layout_name = format!("{name} layout");
-    let (mut values, estimated) = collection_values(nib, scene.module, n, f, &cells, layout, &layout_name)?;
+    let mask = mask_key(nib, scene, n)?;
+    let (mut values, estimated) = collection_values(nib, scene.module, n, f, &cells, mask, layout, &layout_name)?;
     // The objects list its layout as its child.
     scene.subviews.push((Some(name.to_string()), layout_name.clone()));
     if estimated {

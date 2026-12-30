@@ -3181,8 +3181,8 @@ fn document_mask(nib: &Nib, scene: &Scene, n: Node) -> Result<i64, String> {
 }
 
 /// `UIAutoresizingMask` for `document_mask`, left out when empty as UIKit
-/// leaves out defaults (fuzzed storyboards: labels, buttons, controls,
-/// image and plain views).
+/// leaves out defaults (1,631 probes, each kind of view and place without a
+/// mask and with six, in xibs and storyboards at iOS 16, xibs at 18 too).
 fn mask_key(nib: &Nib, scene: &Scene, n: Node) -> Result<Option<(&'static str, Value)>, String> {
     let mask = document_mask(nib, scene, n)?;
     Ok((mask != 0).then_some(("UIAutoresizingMask", Value::Int(mask))))
@@ -4886,7 +4886,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 cv.push(("UISubviews", nib.array("NSMutableArray", inner)));
             }
             cv.extend([("UIDeepDrawRect", Value::Bool(true)), ("UIMultipleTouchEnabled", Value::Bool(true)), ("UIAutoresizeSubviews", Value::Bool(true))]);
-            cv.push(("UIAutoresizingMask", Value::Int(18)));
+            cv.push(("UIAutoresizingMask", Value::Int(document_mask(nib, scene, content)?)));
             // Not on tvOS, nor its effect view's (19 probes).
             if nib.platform != Platform::Tvos {
                 cv.push(("UIShouldNotAdaptToMaterials", Value::Bool(true)));
@@ -5343,14 +5343,11 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             values.push(("UIDeepDrawRect", Value::Bool(true)));
             values.push(("UIAutoresizeSubviews", Value::Bool(true)));
-            // The document's mask, 36 without one; an empty one is
-            // UIToolbar's own, flexible width and top margin (three probes).
-            let mask = match children(n, "autoresizingMask").next() {
-                Some(m) => match autoresizing_mask(m)? {
-                    0 => 10,
-                    m => m,
-                },
-                None => 36,
+            // Its mask as any view's; an empty one is UIToolbar's own,
+            // flexible width and top margin (three probes).
+            let mask = match document_mask(nib, scene, n)? {
+                0 => 10,
+                m => m,
             };
             values.push(("UIAutoresizingMask", Value::Int(mask)));
             if n.attribute("clearsContextBeforeDrawing").is_some() {
@@ -5430,15 +5427,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIUserInteractionDisabled", Value::Bool(true)));
             }
             values.push(("UIAutoresizeSubviews", Value::Bool(true)));
-            // The document's mask, 36 without one, as a UIWebView's (one
-            // probe).
-            let mask = match children(n, "autoresizingMask").next() {
-                Some(m) => autoresizing_mask(m)?,
-                None => 36,
-            };
-            if mask != 0 {
-                values.push(("UIAutoresizingMask", Value::Int(mask)));
-            }
+            values.extend(mask_key(nib, scene, n)?);
             if n.attribute("clipsSubviews").is_some() {
                 values.push(("UIClipsToBounds", Value::Bool(true)));
             }
