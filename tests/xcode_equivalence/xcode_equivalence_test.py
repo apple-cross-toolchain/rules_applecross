@@ -1,11 +1,13 @@
 """Xcode's own run-to-run variations are equivalent; any other change isn't."""
 
+import os
 import re
 import struct
+import tempfile
 import unittest
 
 from python.runfiles import runfiles
-from xcode_equivalence import _appearance_blocks, _bom, equivalent
+from xcode_equivalence import _appearance_blocks, _bom, differences, equivalent
 
 RUNFILES = runfiles.Create()
 
@@ -145,6 +147,57 @@ class NibTest(unittest.TestCase):
     def test_outside_a_storyboard_uuids_count(self):
         first, second = read("Window.1.plist"), read("Window.2.plist")
         self.assertFalse(equivalent("Info.plist", first, second))
+
+
+class LinksTest(unittest.TestCase):
+    """A framework's versions are links to folders, and its binary beside them one to a file."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = scratch.name
+
+    def framework(self, name, links):
+        for version in "AB":
+            os.makedirs(os.path.join(self.root, name, "Versions", version))
+            with open(os.path.join(self.root, name, "Versions", version, "F"), "wb") as f:
+                f.write(b"binary")
+        for path, to in links.items():
+            os.symlink(to, os.path.join(self.root, name, path))
+        return os.path.join(self.root, name)
+
+    def test_the_same_links_are_equivalent(self):
+        links = {"Versions/Current": "A", "F": "Versions/Current/F"}
+        self.assertEqual(differences(self.framework("xcode", links), self.framework("ours", links)), [])
+
+    def test_a_missing_link_is_not(self):
+        xcode, ours = self.framework("xcode", {"Versions/Current": "A"}), self.framework("ours", {})
+        self.assertEqual(differences(xcode, ours), ["only in %s: Versions/Current" % xcode])
+        self.assertEqual(differences(ours, xcode), ["only in %s: Versions/Current" % xcode])
+
+    def test_a_link_that_leads_elsewhere_is_not(self):
+        xcode = self.framework("xcode", {"Versions/Current": "A", "F": "Versions/Current/F"})
+        ours = self.framework("ours", {"Versions/Current": "B", "F": "Versions/A/F"})
+        self.assertEqual(differences(xcode, ours), ["different: F", "different: Versions/Current"])
+
+    def test_a_link_to_nothing_is_compared_as_one(self):
+        xcode = self.framework("xcode", {"F": "gone"})
+        self.assertEqual(differences(xcode, self.framework("ours", {"F": "gone"})), [])
+        self.assertEqual(differences(xcode, self.framework("other", {"F": "lost"})), ["different: F"])
+
+    def test_a_copy_is_not_a_link(self):
+        xcode, ours = self.framework("xcode", {"F": "Versions/A/F"}), self.framework("ours", {})
+        with open(os.path.join(ours, "F"), "wb") as f:
+            f.write(b"binary")
+        self.assertEqual(differences(xcode, ours), ["different: F"])
+
+    def test_a_link_out_of_the_directory_stands_for_its_file(self):
+        # as Bazel lays out an action's inputs
+        xcode, stored = self.framework("xcode", {}), self.framework("stored", {})
+        os.makedirs(os.path.join(self.root, "ours", "Versions", "B"))
+        os.symlink(os.path.join(stored, "Versions", "A"), os.path.join(self.root, "ours", "Versions", "A"))
+        os.symlink(os.path.join(stored, "Versions", "B", "F"), os.path.join(self.root, "ours", "Versions", "B", "F"))
+        self.assertEqual(differences(xcode, os.path.join(self.root, "ours")), [])
 
 
 if __name__ == "__main__":
