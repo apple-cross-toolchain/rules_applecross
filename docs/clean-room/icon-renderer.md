@@ -2707,3 +2707,54 @@ This is a fit to opened sets. Lines of several slanted segments are drawn as bef
 layer's canvas cuts, rectangles next to whole pixels, whole-pixel lines in scaled layers and in groups of two), come from `icon-strokes/more.py`: seeds 5309 and 5310 to learn from, 88171 and 90417 kept.
 Icons whose layers have a plain fill of their own come from `icon-strokes/filled.py`: seed 5309 to learn from, 88171 and 90417 kept.
 [icon-strokes/more.tsv](icon-strokes/more.tsv) has the hash of each, pushed before Xcode draws them.
+
+## The rest of the shapes (2026-12-30)
+
+Read from Xcode's images of the 18 learning icons above, of six more with shapes that pass whole pixels by a hair (`icon-strokes/hairs.py`, seed 6411), and of the 78 documents of the survey.
+Pixels of all their images more than 3 levels off: 46,968 before, 88 now, and no icon has more pixels off than before. In the order they were found:
+
+**Where a layer's image starts.** A gradient's noise is read from the image's corner, so an image that starts a pixel off has another noise in every pixel. The bounds of a path with curves are the
+curves' own extremes, worked out in double precision and rounded to single; then they go out to whole pixels. A curve 1.39e-5 past x = 236 starts the image at 235; one 2.97e-5 past 570 ends it
+at 570, as single precision has no such number there. All 24 layers of `hairs.py` agree. A path of straight lines keeps the corners it had. (Three documents had about 280,000 pixels off by it, and
+have about 1,000.)
+
+**Strokes.**
+
+- An ellipse's stroke is a line along its curve, as a path's is; only a circle's is a distance from the ellipse. The number of chords was right already: 58 of 58.
+- A rounded rectangle's stroke has one curve to a corner. The parser we read SVGs with writes some corners as two.
+- The chords of a curve join round, however far they turn. Only a path's own corners are bevelled or mitred.
+- Each segment covers its own strip, and a flat end cuts its own segment only.
+- A bevel paints the parallelogram that the two sides' normals span, half the pen and half a pixel long (none of about 2,145 pixels against it); a mitre paints a kite to a pixel past its tip (one
+  against it). A mitre's ramp goes a pixel past the shape's bounds.
+
+**Round fills.** An ellipse's or a rounded rectangle's ramp also goes a pixel past its bounds, where the distances of a 2x2 block change by more than a pixel's worth: 13 levels above an ellipse of
+5 by 19. A rounded rectangle alone in a layer with a fill of its own isn't multiplied by its bounds in the layer's image, and is in its shadow's.
+
+**Paths whose rings cross.** Each ring adds its area in a pixel, with the sign of its direction; the sum, without its sign, counts up to the whole pixel (non-zero) or is folded back there (even-odd). We
+went by each ring's first point and left the ring out if that was inside another. The sum isn't the area of the union: where a side covers 0.305 of a pixel and one across it 0.311, Xcode has 161 of 255
+levels over a paint of 10, which is 0.616; the union would give 137.
+
+**Which pixels of a large path are measured.** The rule was known: those whose centre's row or column an edge crosses, the others full or empty. The edge is taken **with its ends on 256ths of a pixel**, as a
+quad's corners are. In four places looked at, the crossing lies 0.00007 to 0.0008 from the pixel's side, and that is what moves it across. Of the 78 documents 21 are better by it and none is worse.
+Counting in every pixel whose diamond an edge clips changes nothing.
+
+**Rectangles next to whole pixels.** One is crisp if none of its sides is more than 0.004 past a whole pixel, and none is short of one, even by 0.001. Of 225 rectangles 201 look different drawn crisp and soft, and
+all 201 follow this. 0.005 is too far; what is between wasn't measured, and is warned of.
+
+**Scaled layers.** Our raster of a scaled layer starts a pixel before its bounds, as its place on the canvas asks for. The 2x2 blocks that edges are smoothed over are counted from the bounds all the same, and
+the extra pixel stays empty. That was the cause of nearly everything off where a scaled layer's canvas cuts its shapes (1,931 pixels more than 3 levels off, now 6), and at the corners of whole-pixel lines in scaled layers (47,
+now none), once two more things were as Xcode has them: a rectangle that the canvas cuts is drawn whole and multiplied by the canvas, and a line's end falls short by its place in the canvas's pixels, not in the
+layer's own.
+
+- Shapes that go past the canvas by less than the rest of its last pixel aren't cut at all. This rests on one document, where 176 pixels of a column have 0.81 of the paint, 0.9 twice, and not the 0.72
+  that a cut at 0.8 gives.
+
+**The distance field and the outlines** are worked out faster: the edges near a block of 16x16 texels are looked for once, and shapes and edges whose bounds are apart aren't compared. Drawn with main and with main and this alone, the 76
+catalogs of the 78 documents that have an image are the same byte for byte, and so are all their messages.
+
+### Left
+
+- An edge's pixels are a level off here and there, about 20 to a round shape. Rounding the distance, its change over the block, or their quotient to halves doesn't settle it: for stroked circles one of these is
+  better (930 pixels instead of 1,084), for the others none is.
+- One ellipse of 80 has a column beside it that Xcode leaves empty (ours up to 12 levels), one mitre's tip of 450 corners is 80 levels off, and a corner in the very middle of a pixel can be full or empty.
+- One corner of a path is 23 levels off. In one of the documents an edge's end lies on a tie between two 256ths, to the last digit of single precision.
