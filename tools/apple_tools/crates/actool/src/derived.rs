@@ -24,9 +24,9 @@
 //! shadow's strength column by column.
 #![allow(dead_code)]
 
-use crate::colour::{half_to_f64, to_half};
+use crate::colour::{binade, half_to_f64, to_half, two_to};
 use crate::glass::{f, from_p3, h, mix, partner, FIELD_SCALE};
-use crate::pathraster::{inside, mask, tile, Polygon};
+use crate::pathraster::{extent_of, inside, mask, tile, Polygon};
 
 fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -36,23 +36,27 @@ fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
 }
 
 type Segment = ((f64, f64), (f64, f64));
+type Box4 = (f64, f64, f64, f64);
 
 /// The outline of the polygons' union: their edges, cut where they cross one another, less every piece with the union on
 /// both of its sides.
 fn outline(polys: &[Polygon]) -> Vec<Segment> {
-    let shapes: Vec<_> = polys.iter().map(|p| (p.lit_rings(), p.even_odd)).collect();
-    let filled = |x: f64, y: f64| shapes.iter().any(|(rings, even_odd)| inside(rings, x, y, *even_odd));
-    let edges: Vec<Segment> = shapes
+    // a hundredth of a pixel about them, more than rounding takes a point off a line
+    let about = |(x0, y0, x1, y1): Box4| (x0 - 0.01, y0 - 0.01, x1 + 0.01, y1 + 0.01);
+    let across = |(a, b): Segment| about((a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)));
+    let apart = |a: Box4, b: Box4| a.0 > b.2 || b.0 > a.2 || a.1 > b.3 || b.1 > a.3;
+    let shapes: Vec<_> = polys.iter().map(|p| (p.lit_rings(), p.even_odd)).map(|(rings, eo)| (about(extent_of(&rings)), rings, eo)).collect();
+    let filled = |x: f64, y: f64| shapes.iter().any(|(b, rings, even_odd)| !apart(*b, (x, y, x, y)) && inside(rings, x, y, *even_odd));
+    let edges: Vec<Vec<Segment>> = shapes
         .iter()
-        .flat_map(|(rings, _)| rings)
-        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-        .filter(|(a, b)| a != b)
+        .map(|(_, rings, _)| rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).filter(|(a, b)| a != b).collect())
         .collect();
     let mut out = Vec::new();
-    for &(a, b) in &edges {
+    for &(a, b) in edges.iter().flatten() {
+        let own = across((a, b));
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let mut cuts = vec![0.0, 1.0];
-        for &(c, d) in &edges {
+        for &(c, d) in shapes.iter().zip(&edges).filter(|(s, _)| !apart(s.0, own)).flat_map(|(_, e)| e).filter(|(c, d)| !apart(across((*c, *d)), own)) {
             let (ex, ey) = (d.0 - c.0, d.1 - c.1);
             let det = dx * ey - dy * ex;
             let (cx, cy) = (c.0 - a.0, c.1 - a.1);
@@ -114,12 +118,12 @@ fn between_bytes(v: f64) -> f64 {
 
 /// What a read between texels of halves gives, from each texel and its weight.
 fn between<const N: usize>(texels: [(f64, f64); N]) -> f64 {
-    let place = |v: f64| if v == 0.0 { i32::MIN / 2 } else { v.abs().log2().floor() as i32 };
+    let place = |v: f64| if v == 0.0 { i32::MIN / 2 } else { binade(v.abs()) };
     let least = texels.iter().map(|(t, w)| place(*t) + place(*w)).max().unwrap();
     if least < -100 {
         return 0.0;
     }
-    let unit = 2f64.powi(least - 17);
+    let unit = two_to(least - 17);
     fetch(texels.iter().map(|(t, w)| (t * w / unit).trunc()).sum::<f64>() * unit)
 }
 
@@ -297,17 +301,46 @@ fn off_the_edge((a, b): Segment, size: f64) -> Option<Segment> {
     (from < to).then(|| (if from == 0.0 { a } else { at(from) }, if to == 1.0 { b } else { at(to) }))
 }
 
+/// The side of the blocks of texels whose nearest edges are looked for together.
+const BLOCK: usize = 16;
+
+/// The edges that can be the nearest to a texel of each block, in their order, for the blocks of a square of `side` of them from (x, y): no further from its middle
+/// than the nearest one is by more than its diagonal. Found for all of the square, then of those for its quarters.
+fn near_blocks(edges: &[Segment], (x, y): (usize, usize), side: usize, out: &mut [Vec<Segment>], blocks: usize) {
+    if x >= blocks || y >= blocks {
+        return;
+    }
+    let wide = (side * BLOCK) as f64;
+    let middle = |i: usize| (i * BLOCK) as f64 + (wide - 1.0) / 2.0 - 0.5;
+    let far: Vec<f64> = edges.iter().map(|e| nearest((middle(x), middle(y)), e.0, e.1).0).collect();
+    // a hair more, for what rounding leaves between a square's distances and its quarters'
+    let most = far.iter().copied().fold(f64::INFINITY, f64::min) + wide * std::f64::consts::SQRT_2 + if side > 1 { 1e-6 } else { 0.0 };
+    let near: Vec<Segment> = edges.iter().zip(&far).filter(|(_, d)| **d <= most).map(|(e, _)| *e).collect();
+    if side == 1 {
+        out[y * blocks + x] = near;
+        return;
+    }
+    let half = side / 2;
+    for (i, j) in [(0, 0), (half, 0), (0, half), (half, half)] {
+        near_blocks(&near, (x + i, y + j), half, out, blocks);
+    }
+}
+
 /// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
 /// raster they are drawn in.
 pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> {
     let w = size + 2;
     let edges: Vec<Segment> = outline(polys).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
+    let blocks = w.div_ceil(BLOCK);
+    let mut about = vec![Vec::new(); blocks * blocks];
+    near_blocks(&edges, (0, 0), blocks.next_power_of_two(), &mut about, blocks);
+    let boxes: Vec<_> = polys.iter().map(|p| extent_of(&p.rings)).collect();
     // the signed distance (+ inside) of a texel to the union's outline, and the vector to the nearest point on it
     let exact = |i: usize| {
         let (u, v) = ((i % w) as f64 - 0.5, (i / w) as f64 - 0.5);
-        let (l, q) = edges.iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
+        let (l, q) = about[i / w / BLOCK * blocks + i % w / BLOCK].iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
         let (iu, iv) = (u.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5), v.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5));
-        (if polys.iter().any(|p| inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }, (q.0 - u, q.1 - v))
+        (if polys.iter().zip(&boxes).any(|(p, b)| iu >= b.0 && iu <= b.2 && iv >= b.1 && iv <= b.3 && inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }, (q.0 - u, q.1 - v))
     };
     // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
     // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner
@@ -485,7 +518,7 @@ mod tests {
     /// Two overlapping squares' outline is their union's, and one inside another leaves nothing.
     #[test]
     fn union_outline() {
-        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None, past: false, even: false };
+        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None };
         let length = |p: &[Polygon]| outline(p).iter().map(|(a, b)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()).sum::<f64>();
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(5.0, 5.0, 10.0)]) - 60.0).abs() < 1e-6);
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(2.0, 2.0, 5.0)]) - 40.0).abs() < 1e-6);
@@ -591,7 +624,7 @@ mod tests {
     /// two layers', where the upper one's reaches less than a pixel past its edge.
     #[test]
     fn square_fields() {
-        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None, past: false, even: false }];
+        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None }];
         let at = |f: &[u8], x: usize, y: usize| {
             let o = ((y + 1) * 98 + x + 1) * 8;
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))

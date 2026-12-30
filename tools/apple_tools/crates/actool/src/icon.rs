@@ -1438,14 +1438,33 @@ fn layered_csi(name: &str, layout: u16, size: u32, entries: &[Entry]) -> Vec<u8>
 /// less the near one, which decides the few that end in a half.
 fn rect(width: f64, height: f64, group: Position, layer: Position) -> Result<(i32, i32, u32, u32), String> {
     let s = group.scale * layer.scale;
-    let c = CANVAS as f64 / 2.0;
     if width * s < 0.0 || height * s < 0.0 {
         return fail("a layer of negative size is not supported by this actool");
     }
-    let corner = |size: f64, group_by: f64, by: f64| (-size / 2.0).mul_add(s, group.scale.mul_add(by, c + group_by));
-    let (x, y) = (corner(width, group.tx, layer.tx), corner(height, group.ty, layer.ty));
+    let (x, y) = corner(width, height, group, layer);
+    let (w, h) = extents(width, height, group, layer);
+    Ok((x.floor() as i32, y.floor() as i32, w.round_ties_even() as u32, h.round_ties_even() as u32))
+}
+
+/// The corner of `rect` before it is rounded.
+fn corner(width: f64, height: f64, group: Position, layer: Position) -> (f64, f64) {
+    let of = |size: f64, group_by: f64, by: f64| (-size / 2.0).mul_add(group.scale * layer.scale, group.scale.mul_add(by, CANVAS as f64 / 2.0 + group_by));
+    (of(width, group.tx, layer.tx), of(height, group.ty, layer.ty))
+}
+
+/// The size of `rect` before it is rounded, its far corner less its near one.
+fn extents(width: f64, height: f64, group: Position, layer: Position) -> (f64, f64) {
     let far = |size: f64, near: f64| (size * group.scale).mul_add(layer.scale, near) - near;
-    Ok((x.floor() as i32, y.floor() as i32, far(width, x).round_ties_even() as u32, far(height, y).round_ties_even() as u32))
+    let (x, y) = corner(width, height, group, layer);
+    (far(width, x), far(height, y))
+}
+
+/// Whether a layer drawn at this size is scaled as much across as down: by its scales' inverses, which can round to the same where the two sizes differ in their last
+/// digit, and Xcode's images then show no difference (48 layers of our own at 18 scales, ten of them with sizes that differ and six of those drawn as uneven).
+fn evenly((w, h): (f64, f64), (width, height): (f64, f64)) -> bool {
+    let (x, y) = (w / width, h / height);
+    let one = 1.0 / (x * y);
+    y * one == x * one
 }
 
 pub struct Layered {
@@ -1871,14 +1890,15 @@ impl Document {
                 Some(layer)
             };
             let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false, false) else { return Ok(None) };
-            // a filled layer is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle; on the canvas only
-            // where the fill is a gradient, where its canvas cuts it, or over several shapes, which a translucent fill paints once
-            let alone = matches!(&layer[..], [p] if p.filled_pixels().is_some());
-            if !alone && own_fill.is_some() && (layer.iter().any(|p| p.gradient.is_some() || p.cut.is_some()) || layer.len() > 1 && layer.iter().any(|p| p.opacity < 1.0)) {
+            // a layer with a fill of its own is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle: in its
+            // shadow's image one with round corners is
+            let plain = matches!(&layer[..], [p] if p.filled_pixels().is_some());
+            let alone = plain || matches!(&layer[..], [p] if p.is_rounded_rectangle());
+            if !alone && own_fill.is_some() {
                 let Some(bounds) = crate::pathraster::extent(layer.iter()).map(crate::pathraster::pixels) else { return Ok(None) };
                 layer.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(bounds)));
             }
-            let Some(mut tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !alone, true) else { return Ok(None) };
+            let Some(mut tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !plain, true) else { return Ok(None) };
             // what lies off the canvas casts no shadow
             if let Some(b) = crate::pathraster::extent(tile.iter()) {
                 let ((x0, y0), (x1, y1)) = (crate::derived::shadow_point((0.0, 0.0)), crate::derived::shadow_point((CANVAS as f64, CANVAS as f64)));
@@ -1895,6 +1915,8 @@ impl Document {
             if ll.glass && layer.iter().any(|p| !p.clips.is_empty()) {
                 return Ok(None);
             }
+            let size = extents(image.width, image.height, look.position, ll.position);
+            crate::pathraster::thin_strokes(&mut layer, evenly(size, (image.width, image.height)), size.0 / image.width == size.1 / image.height);
             layers.push(layer);
             tiles.push(tile);
             shapes.push(within_canvas(crate::pathraster::svg_shapes(&all_filled, &at)?, false));
@@ -1905,7 +1927,7 @@ impl Document {
                 Err(_) => return Ok(None),
             });
         }
-        let polys: Vec<_> = layers.iter().flatten().cloned().collect();
+        let mut polys: Vec<_> = layers.iter().flatten().cloned().collect();
         // a rectangle on whole pixels fills them to its corners in the field's mask, where others have the ramp's
         for shape in shapes.iter_mut().filter(|s| s.len() > 1) {
             shape.iter_mut().filter(|p| p.on_pixels()).for_each(|p| p.primitive = None);
@@ -1973,6 +1995,10 @@ impl Document {
         let size = CANVAS as usize;
         let flat = flat == Some(true);
         let draw = if appearance == Appearance::Tinted { crate::pathraster::grey_raster } else { crate::pathraster::raster };
+        // its extra pixel is empty, and the blocks its shapes' edges are smoothed over are counted from their own bounds, as in another
+        if scaled {
+            crate::pathraster::start_at_bounds(&mut polys, CANVAS as f64);
+        }
         let raster = draw(&polys, (x0, y0, w, h), dither);
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
@@ -1980,8 +2006,10 @@ impl Document {
             width: w,
             height: h,
             raster,
-            // combined lighting lights the layers as one shape
-            field: if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners) } else { crate::derived::field(&shapes.concat(), size, (x0 as usize, y0 as usize)) },
+            // combined lighting lights the layers as one shape; without glass none is lit
+            field: if flat {
+                vec![0; (size + 2) * (size + 2) * 8]
+            } else if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners) } else { crate::derived::field(&shapes.concat(), size, (x0 as usize, y0 as usize)) },
             shadow: crate::derived::shadow(&tiles, size),
             // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
             colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&tiles, size)),
@@ -2053,7 +2081,7 @@ impl Document {
         Some((if x > 0.0 { x } else { -far }, if y > 0.0 { y } else { -far }, if w < icon { w } else { far }, if h < icon { h } else { far }))
     }
 
-    /// What isn't settled yet at the corners and edges of the shown layers' strokes and filled rectangles, for the warnings that say so.
+    /// What isn't settled yet at the corners and edges of the shown layers' shapes, for the warnings that say so.
     pub fn edge_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
         use crate::pathraster::EdgeDoubt::*;
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
@@ -2063,19 +2091,26 @@ impl Document {
             let shapes = self.shapes_of(&g.looks[k], l, k, <[u8]>::to_vec)?;
             // the image's corner, where it is the layer's alone
             let corner = (g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1).then(|| crate::pathraster::bounds(&crate::pathraster::cut_to(shapes.clone(), to))).map(|b| (b.0.max(0), b.1.max(0)));
-            Some(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_some_and(|p| p.pen.is_none())))).collect::<Vec<_>>())
+            let filled = l.looks[k].fill.is_some() && shapes.len() > 1 && g.looks[k].position.scale * l.looks[k].position.scale != 1.0;
+            Some(filled.then_some((Filled, true)).into_iter().chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
         };
         let found: Vec<_> = shown.filter_map(of).flatten().collect();
         let text = [
             (Whole, false, "in the pixel at each corner of a stroked line whose sides all lie on whole pixels, by up to 42 of 255 levels as far as measured"),
             (Soft, false, "in the pixel at each corner of a straight line on whole pixels that Xcode draws with a soft edge, by up to 2 of 255 levels as far as measured"),
             (Middle, false, "in the pixel at a corner of a stroke that lies in the middle of it, by up to all 255 levels"),
-            (Edge, false, "along the edges of a stroke that aren't on whole pixels, by up to 3 of 255 levels as far as measured"),
-            (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, by up to all 255 levels"),
+            (Told, false, "in the pixel at each corner of a straight line on whole pixels, seldom and by up to 40 of 255 levels as far as measured"),
+            (Edge, false, "along the edges of a stroke that aren't on whole pixels, by up to 108 of 255 levels as far as measured"),
+            (Joined, false, "in single pixels of a stroke that is curved or dashed or has corners, mostly at its ends, by up to all 255 levels"),
+            (Just, false, "along the edges of a line exactly 2.5 pixels wide, by up to 111 of 255 levels as far as measured"),
+            (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, and along the edges of all shapes of such a layer, by up to all 255 levels"),
+            (Round, true, "in single pixels along the edges of a filled shape that isn't an upright rectangle, seldom and by up to 58 of 255 levels as far as measured"),
+            (Thin, true, "in single pixels of a filled shape no more than 2.5 pixels wide or high, by up to 134 of 255 levels as far as measured"),
             (Near, true, "in the pixel at each corner of a filled rectangle with a side less than a hundredth of a pixel off a whole one, by up to 42 of 255 levels as far as measured"),
             (Middle, true, "in the pixel at a corner of a filled rectangle that lies in the middle of it, by up to all 255 levels"),
-            (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 2 of 255 levels as far as measured"),
-            (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle, by up to all 255 levels"),
+            (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 4 of 255 levels as far as measured"),
+            (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, and along the edges of all shapes of such a layer, by up to all 255 levels"),
+            (Filled, true, "along the edges of the shapes of a scaled layer with a fill of its own, by up to 106 of 255 levels as far as measured"),
         ];
         text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()
     }
