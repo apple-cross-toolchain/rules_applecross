@@ -2560,9 +2560,15 @@ all with their warning, and one has none (below). With the filled squares below 
 A fill's colour goes through two tables: its components in Display P3 through the first, those times the matrix through the second. The
 warning for "a colour beside a step" looked at the first alone. The background `srgb:0.66178,0.87974,0.21238` of an untouched icon (seed 38839) showed
 the second needs it too: its blue comes to 0.037582394 after the matrix, a place of single precision below 0.037582397, where the table's next
-entry begins. Xcode's image has that next entry, a level higher in 182,210 pixels. The exact product is lower still, and none of the 18 orders of the three terms, fused
-or not, comes out above it.
+entry begins. Xcode's image has that next entry, a level higher in 182,210 pixels.
 
-So a product that near to a step is named as well: within half a place of single precision of each of its three terms, added up ("a part"; this one is 0.59 of it
-away). By calculation that is 40 more of 100,000 random colours in a fill, 100 in all, and none in the greys Tintable draws, 30 as before. None of the 932 values of seed 90533 and the 471 fills
-of seed 71503 is that near, which is why they didn't show it.
+How far from a step that can happen was measured with 72 flat colours of our own (`icon-colours/product.py`, seed 38113; Xcode 27.2, macOS 27.0.1
+26A434), 54 of them with one product within 4 parts of a step, a part being half a place of single precision of each of the product's three terms
+together. 70 are Xcode's in every pixel. Two aren't, in green, by a level in 10,423 and 7,000 of their 17,956 pixels: `0.729,0.303,0.492`, 2.0
+parts below a step, and `0.623,0.381,0.325`, 2.6 below. Drawn with the green a step higher both are Xcode's in every pixel. The background above is 0.6 below one.
+
+The rule isn't known. Ruled out, against those 72, the background and the colours of the older seeds within 60 parts: the three terms in any
+order, fused or not; any change of the green's three numbers up to 1e-7, added up exactly; two matrices in a row, by way of XYZ, from either the
+textbook's primaries or the ones profiles hold. So every product within 4 parts of a step is named, with "by one or two levels", as the other
+colours beside a step are. By calculation that is 176 more of 100,000 random colours in a fill, and none in the greys Tintable draws.
+Beyond 4 parts nothing was drawn for this question; the colours of seeds 71503 and 90533 there are Xcode's.

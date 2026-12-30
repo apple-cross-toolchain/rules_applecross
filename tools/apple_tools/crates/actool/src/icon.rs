@@ -2401,8 +2401,10 @@ mod tests {
         for c in ["0.72000,0.44000,0.03500", "0.57500,0.00700,0.54500", "0.68900,0.49000,0.62000", "0.00400,0.48000,0.19200"] {
             assert!(near("solid", c, false), "{c}");
         }
-        // a background whose product with the matrix is the thing beside a step: a place below it, where Xcode's isn't
-        assert!(near("solid", "0.66178,0.87974,0.21238", false));
+        // three whose product with the matrix is the thing beside a step: up to three places below it, where Xcode's isn't
+        for c in ["0.66178,0.87974,0.21238", "0.72900,0.30300,0.49200", "0.62300,0.38100,0.32500"] {
+            assert!(near("solid", c, false), "{c}");
+        }
         assert!(!near("solid", "0.66178,0.87974,0.22238", false));
         let greys = ["0.08700,0.29200,0.28700", "0.22900,0.05700,0.20100", "0.51400,0.81900,0.03300", "0.51400,0.81900,0.00100"];
         for c in greys.into_iter().chain(["0.00400,0.48000,0.19200", "0.00100,0.93100,0.16200", "0.51400,0.81900,0.00900", "0.80600,0.98700,0.15000"]) {

@@ -269,6 +269,10 @@ fn converted(matrix: &[[f32; 3]; 3], colour: [f64; 3]) -> [f64; 3] {
 /// weren't Xcode's (seed 90533, docs/clean-room/icon-renderer.md) all lie within a quarter of it of a step of the filter's tables.
 const LAST_PLACES: f64 = 1.0 / 2097152.0;
 
+/// How far from a step the product with the matrix can be and Xcode's still be on its other side, in parts (`p3_stop_off`): the three
+/// colours known to be are 0.6, 2.0 and 2.6 parts off, of 54 drawn within 4 (seed 38113) and one background.
+const PARTS: f64 = 4.0;
+
 /// Whether what `draw` makes of a document's colour hangs on the last places of its components, or of the matrix's product (`p3_stop_off`,
 /// how far `draw` is told): which side of a step they are on. A colour in Display P3 has its components as they are.
 pub fn beside_a_step<T: PartialEq>(rgb: [&str; 3], in_p3: bool, draw: impl Fn([f64; 3], f64) -> T) -> bool {
@@ -278,7 +282,7 @@ pub fn beside_a_step<T: PartialEq>(rgb: [&str; 3], in_p3: bool, draw: impl Fn([f
     }
     let c = document_colour(rgb, in_p3);
     let drawn = draw(c, 0.0);
-    [1.0, -1.0].iter().any(|off| draw(c, *off) != drawn) || !in_p3 && near_a_step(c, |c| draw(c, 0.0))
+    [PARTS, -PARTS].iter().any(|off| draw(c, *off) != drawn) || !in_p3 && near_a_step(c, |c| draw(c, 0.0))
 }
 
 /// The same of an SVG's Display P3 colour drawn flat; `grey_image` is for Tintable, and whether its group's image is in halves there
@@ -312,9 +316,8 @@ pub fn p3_stop(p3: [f64; 3]) -> [f64; 3] {
     p3_stop_off(p3, 0.0)
 }
 
-/// `p3_stop` with the product off by `off` times as much as rounding its three terms can come to: half a place of single precision of each. One
-/// background of our own (0.66178, 0.87974, 0.21238 in sRGB) is a place below a step where Xcode's is above it, in whatever order the terms are
-/// added.
+/// `p3_stop` with the product off by `off` times as much as rounding its three terms can come to: half a place of single precision of each. Three
+/// colours of our own are up to three places below a step where Xcode's are above it, in whatever order the terms are added.
 pub fn p3_stop_off(p3: [f64; 3], off: f64) -> [f64; 3] {
     let l = p3.map(|v| look(&d::FILTER_B, v));
     [0, 1, 2].map(|k| {
