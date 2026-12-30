@@ -377,6 +377,17 @@ impl HalfImage<'_> {
     }
 }
 
+/// What a rim adds `t` pixels into its band, for its strength there: both ends are anti-aliased on how far `t` steps to the pixel's neighbours
+/// in its 2x2 block (factor 1.2, as the glow's), and between them it falls off.
+fn rim_light(t: f64, step: f64, ang: f64, amp: f64, p: RimParams) -> f64 {
+    let slope = h(h(1.2) / if step > 0.0 { step } else { 1.0 });
+    let inner = h(clamp01(0.5 + h(t * slope)));
+    let outer = h(clamp01(0.5 + h(h(p.width - t) * slope)));
+    let left = h(1.0 - clamp01(h(t * f(1.0 / p.width))));
+    let fall = h(h(1.0 - h(p.decay)) + h(p.decay) * left);
+    h(h(h(inner * outer) * h(fall * ang)) * h(amp))
+}
+
 /// The other texel of a field texel's quad on one axis: the quads are the canvas's, and the field starts a texel before it.
 pub fn partner(i: usize) -> usize {
     if i % 2 == 1 { i + 1 } else { i.saturating_sub(1) }
@@ -424,6 +435,16 @@ impl Field<'_> {
                 (r(partner(x), y) - r(x, y)).abs() + (r(x, partner(y)) - r(x, y)).abs()
             }
         }
+    }
+
+    /// How far `of` R steps to the same two texels, each step and their sum a half; none for a lower layer's texel beside an upper one's,
+    /// whose own layer's steps (A) the texels here don't give any more.
+    fn steps(&self, x: usize, y: usize, of: impl Fn(f64) -> f64) -> Option<f64> {
+        let last = self.width() - 1;
+        let r = |x: usize, y: usize| self.rgb(x.min(last), y.min(last))[0];
+        let (here, right, below) = (r(x, y), r(partner(x), y), r(x, partner(y)));
+        let own = h((right - here).abs() + (below - here).abs()) == h(self.across(x, y));
+        own.then(|| h(h((of(right) - of(here)).abs()) + h((of(below) - of(here)).abs())))
     }
 }
 
@@ -994,27 +1015,21 @@ impl Glass<'_> {
             out[0] = glow;
         }
         if rf > 0.5 && rf < 0.95 {
-            let dist = f(f(rf - 0.5) * FIELD_SCALE);
             let (nx, ny) = (1.0 - 2.0 * gf, 1.0 - 2.0 * bf);
             // the light's direction, its x first, each step in halves
             let k = -h(0.7071);
             let ndl = h(h(nx * k) + ny * k);
             let p = self.rim;
-            let dpx = dist / scale;
-            // the band's edges are anti-aliased on the pixel's fwidth of the distance, as the glow is (factor 1.2): the
-            // disc's and Visor's rim-light replays go from 73225 to 74908 of 84276 pixels exact (the ramps' feet remain)
-            let wr = f(across * FIELD_SCALE) / scale;
-            let wr = if wr > 0.0 { wr } else { 1.0 };
+            // how far into the band, a half, which all that follows is worked out from
+            let into = |r: f64| h(f(f(r - 0.5) * FIELD_SCALE) / scale - p.start);
+            let t = into(rf);
+            let wr = field.steps((x + 1).min(fw - 1), (y + 1).min(fw - 1), into).unwrap_or_else(|| h(f(across * FIELD_SCALE) / scale));
             for (i, (amp, cut)) in [(0.3 * p.light, 0.309_017), (0.08 * p.rim, 1000.0)].into_iter().enumerate().filter(|_| self.specular) {
-                let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
-                let ro = clamp01(0.5 + 1.2 * (p.start + p.width - dpx) / wr);
                 // From the normals' own pixels in the four closest of our own icons: those with one normal share an angle, and the
                 // ranges their pixels allow meet in this one, not rounded again. The first rim faces the light to 108 degrees
                 // from it (0.309017 is the cosine of 72).
-                let left = h(1.0 - clamp01(h(h(dpx - p.start) * f(1.0 / p.width))));
-                let dec = h(h(1.0 - h(p.decay)) + h(p.decay) * left);
                 let ang = clamp01((ndl + cut) / h(1.0 + cut));
-                out[1 + i] = h(h(h(h(ri * ro) * dec) * ang) * h(amp));
+                out[1 + i] = rim_light(t, wr, ang, amp, p);
             }
         }
         out
@@ -1157,6 +1172,32 @@ mod tests {
     #[test]
     fn body_weights() {
         assert_eq!(body_weight(0.35, 0.994140625, 0.50341796875), 0.666015625);
+    }
+
+    /// What the rims add at pixels of six icons of our own, between the least and the most that gives Xcode's three channels there: for how
+    /// far into the band, that way's step to the neighbours, and the rim's strength in its direction.
+    #[test]
+    fn rims_as_xcode_draws_them() {
+        let p = RimParams::standard(1024);
+        for (t, step, ang, amp, least, most) in [
+            // the ends, where depths and steps that aren't rounded give another half
+            (0.199951171875, 1.19921875, 0.947338342666626, 0.3, 0.1964111328125, 0.196533203125),
+            (11.796875, 1.6015625, 0.9648756980895996, 0.3, 0.040313720703125, 0.040374755859375),
+            (0.199951171875, 1.0, 0.998315155506134, 0.08, 0.058349609375, 0.058441162109375),
+            (11.6015625, 1.3984375, 0.9980542063713074, 0.08, 0.0152130126953125, 0.01525115966796875),
+            // and between them
+            (1.2001953125, 1.19921875, 0.947338342666626, 0.3, 0.261474609375, 0.261962890625),
+            (2.0, 1.400390625, 0.31641486287117004, 0.3, 0.082275390625, 0.08233642578125),
+            (2.400390625, 1.798828125, 0.9868906140327454, 0.3, 0.24853515625, 0.2486572265625),
+            (3.400390625, 1.0, 0.77644282579422, 0.3, 0.18017578125, 0.18017578125),
+            (2.400390625, 1.0, 0.9982946515083313, 0.08, 0.06683349609375, 0.06707763671875),
+            (4.3984375, 1.0, 0.9982946515083313, 0.08, 0.056396484375, 0.056488037109375),
+            (7.19921875, 1.00390625, 0.9982858896255493, 0.08, 0.041534423828125, 0.04156494140625),
+            (6.6015625, 1.40234375, 0.9980571269989014, 0.08, 0.044677734375, 0.0447998046875),
+        ] {
+            let got = rim_light(t, step, ang, amp, p);
+            assert!((least..=most).contains(&got), "{t} in: {got}, not {least} to {most}");
+        }
     }
 
     /// A white layer's shadow is only what the 1024ths round off, either way, and a red one's leaves the red.
