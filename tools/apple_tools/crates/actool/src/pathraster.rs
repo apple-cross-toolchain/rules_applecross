@@ -142,19 +142,28 @@ impl Primitive {
     /// It drawn through a quad about its bounds, a pixel further on each side, whose corners go to the nearest 256th of a pixel: what lies between
     /// them moves with them (763 sides of filled rectangles, 692 of which come out without it, 760 with). A turned one is as it was.
     fn snapped(&self, b: Box4) -> Primitive {
-        use crate::glass::f;
         let m = self.inverse;
         if m[1] != 0.0 || m[2] != 0.0 {
             return self.clone();
         }
-        let axis = |lo: f64, hi: f64| {
-            let (lo, hi) = (f(lo - 1.0), f(hi + 1.0));
-            let to = |v: f64| (v * 256.0 + 0.5).floor() / 256.0;
-            let by = (hi - lo) / (to(hi) - to(lo));
-            (lo - to(lo) * by, by)
-        };
-        let ((x, sx), (y, sy)) = (axis(b.0, b.2), axis(b.1, b.3));
+        let ((x, sx), (y, sy)) = (on_256ths(b.0, b.2), on_256ths(b.1, b.3));
         Primitive { inverse: [m[0] * sx, 0.0, 0.0, m[3] * sy, m[4] + m[0] * x, m[5] + m[3] * y], ..self.clone() }
+    }
+
+    /// A point of the canvas in the shape's space, as the quad of a line's upright segment from `a` to `b` has it: each segment has one of its own,
+    /// half the pen and a pixel further than the segment on every side.
+    fn on_quad(&self, at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+        let m = self.inverse;
+        if m[1] != 0.0 || m[2] != 0.0 || a.0 != b.0 && a.1 != b.1 {
+            return (m[0] * at.0 + m[2] * at.1 + m[4], m[1] * at.0 + m[3] * at.1 + m[5]);
+        }
+        let pen = self.pen.unwrap_or(0.0) / 2.0;
+        let on = |v: f64, a: f64, b: f64, m: f64, o: f64| {
+            let (p, q) = ((a.min(b) - pen - o) / m, (a.max(b) + pen - o) / m);
+            let (from, by) = on_256ths(p.min(q), p.max(q));
+            m * (from + v * by) + o
+        };
+        (on(at.0, a.0, b.0, m[0], m[4]), on(at.1, a.1, b.1, m[3], m[5]))
     }
 
     /// The corners of a stroke's square ends, in its own space: on a curve they lie along its last chord, off its outline's.
@@ -172,6 +181,7 @@ impl Primitive {
     /// The signed distance inside the outline of a point of the canvas, in the shape's own units.
     fn distance(&self, x: f64, y: f64) -> f64 {
         let m = &self.inverse;
+        let at = (x, y);
         let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         let (centre, half, corner) = match &self.shape {
             Shape::Box { centre, half, corner } => (centre, half, corner),
@@ -189,6 +199,7 @@ impl Primitive {
                 // the distance to one segment, and the room to a flat end: a line's end segments go on past it, so that the nearest
                 // segment tells which
                 let to = |a: (f64, f64), b: (f64, f64), first: bool, last: bool, cut: &Option<[(f64, f64); 2]>| {
+                    let (x, y) = self.on_quad(at, a, b);
                     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                     // a line of no length is a dot
                     let l = dx.hypot(dy);
@@ -207,11 +218,14 @@ impl Primitive {
                 // the room to the edge about a joint past both of its segments' ends
                 let corner = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
                     let (u, v) = (unit(a, b)?, unit(b, c)?);
-                    let (px, py) = (x - b.0, y - b.1);
                     let dot = u.0 * v.0 + u.1 * v.1;
-                    if *joint == Joint::Round || turn(a, b, c)? < TURN || px * u.0 + py * u.1 <= 0.0 || px * v.0 + py * v.1 >= 0.0 {
+                    let here = (x - b.0, y - b.1);
+                    if *joint == Joint::Round || turn(a, b, c)? < TURN || !beyond(here, u) || !beyond(here, (-v.0, -v.1)) {
                         return None;
                     }
+                    // it goes on from the segments' sides, each where that segment's quad has it
+                    let (p, q) = (self.on_quad(at, a, b), self.on_quad(at, b, c));
+                    let (px, py) = (if a.0 == b.0 { p.0 } else { q.0 } - b.0, if a.1 == b.1 { p.1 } else { q.1 } - b.1);
                     let miter = pen - (px * u.1 - py * u.0).abs().max((px * v.1 - py * v.0).abs());
                     // half the angle turned by: the point is 1 / cos of it pens long, the bevel's middle cos of it out
                     let half = ((1.0 + dot) / 2.0).sqrt();
@@ -232,7 +246,7 @@ impl Primitive {
                             (closed || (k > 0 && k < n)) && turn(a, l[k], c).is_some_and(|t| t >= TURN)
                         };
                         *joint != Joint::Round && unit(l[i - 1], l[i]).is_some_and(|u| {
-                            ((x - l[i - 1].0) * u.0 + (y - l[i - 1].1) * u.1 < 0.0 && sharp(i - 1)) || ((x - l[i].0) * u.0 + (y - l[i].1) * u.1 > 0.0 && sharp(i))
+                            (beyond((x - l[i - 1].0, y - l[i - 1].1), (-u.0, -u.1)) && sharp(i - 1)) || (beyond((x - l[i].0, y - l[i].1), u) && sharp(i))
                         })
                     };
                     let near = (1..=n).filter(|i| !past(*i)).map(|i| to(l[i - 1], l[i], flat && i == 1, flat && i == n, cut)).fold((f64::INFINITY, f64::INFINITY), |a, b| if b.0 < a.0 { b } else { a });
@@ -365,7 +379,7 @@ impl Polygon {
     /// Where it, a stroke or a filled upright rectangle, may be off Xcode's image: at the corners of a line whose sides all lie on whole
     /// pixels, which Xcode sometimes gives a line's soft edge all the same; at those of a filled rectangle with a side next to a whole pixel,
     /// which Xcode sometimes takes for one on it (0.004 off did, 0.006 didn't); at a corner in the very middle of a pixel, where that edge has
-    /// no width and the last place of a distance decides; along an edge at any other fraction of a pixel, for a filled rectangle's at any at all; and at the corners where its
+    /// no width and the last place of a distance decides; along an edge that isn't on a whole pixel; and at the corners where its
     /// layer's canvas, `to`, cuts it, which wasn't measured.
     pub fn edge_doubts(&self, to: Box4) -> Vec<EdgeDoubt> {
         let Some(Primitive { inverse, shape, pen }) = &self.primitive else { return Vec::new() };
@@ -373,8 +387,8 @@ impl Polygon {
             return Vec::new();
         }
         let off = |v: f64| (v - v.round()).abs();
-        // a filled one's soft edge has pixels a level off now and then wherever it lies
-        let part = |v: f64| if pen.is_none() { off(v) > 0.0 } else { off(2.0 * v) > 1e-4 };
+        // a soft edge has pixels a level off now and then wherever it lies
+        let part = |v: f64| off(v) > 1e-4 || pen.is_none() && off(v) > 0.0;
         let middle = |v: f64| (v - v.floor() - 0.5).abs() < 1e-4;
         let (x0, y0, x1, y1) = self.reach.unwrap_or_else(|| extent_of(&self.rings));
         let inside = pen.filter(|_| matches!(shape, Shape::Box { .. })).map_or(0.0, |pen| pen * scale(inverse));
@@ -407,6 +421,23 @@ impl Polygon {
             Some(g) => g.at(x, y, self.opacity),
         }
     }
+}
+
+/// Where a quad's sides at `lo` and `hi`, a pixel further out, go when its corners go to the nearest 256th of a pixel: a place v of the canvas then
+/// has what lies at from + v by.
+fn on_256ths(lo: f64, hi: f64) -> (f64, f64) {
+    use crate::glass::f;
+    let (lo, hi) = (f(lo - 1.0), f(hi + 1.0));
+    let to = |v: f64| (v * 256.0 + 0.5).floor() / 256.0;
+    let by = (hi - lo) / (to(hi) - to(lo));
+    (lo - to(lo) * by, by)
+}
+
+/// Whether a pixel's centre, seen from a line's end, is past it in the direction `to`. One right on the seam goes to the piece to its right or, where the
+/// seam is level, below: the one whose left or top edge it is (29 of 29 at bevelled corners).
+fn beyond(p: (f64, f64), to: (f64, f64)) -> bool {
+    let s = p.0 * to.0 + p.1 * to.1;
+    s > 0.0 || s == 0.0 && (to.0 > 0.0 || to.0 == 0.0 && to.1 > 0.0)
 }
 
 /// The direction from one point to another.
@@ -758,13 +789,14 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         let bytes = p.primitive.is_some() || small(p.points.unwrap_or_else(|| extent_of(&p.rings)));
         let c = p.colour.map(h);
         let cut = p.cut.map(Primitive::upright);
-        let filled = p.plain_rectangle() && (p.even || p.past);
+        // an upright rectangle, filled or stroked; a line's segments each have a quad of their own (`on_quad`)
+        let quad = (p.even || p.past) && matches!(p.primitive, Some(Primitive { shape: Shape::Box { .. }, .. }));
         let own = p.primitive.as_ref().filter(|_| merged.is_none()).map(|s| match p.reach {
-            Some(b) if filled => s.snapped(b),
+            Some(b) if quad => s.snapped(b),
             _ => s.clone(),
         });
         let within = p.within.as_ref().map(|s| match &s.shape {
-            Shape::Box { centre: c, half: h, .. } if filled => s.snapped((c.0 - h.0, c.1 - h.1, c.0 + h.0, c.1 + h.1)),
+            Shape::Box { centre: c, half: h, .. } if p.even || p.past => s.snapped((c.0 - h.0, c.1 - h.1, c.0 + h.0, c.1 + h.1)),
             _ => s.clone(),
         });
         let (bx, by, bw, bh) = bounds(shapes);
@@ -2471,6 +2503,24 @@ mod tests {
         near(r#"<line x1="709.25" y1="399.25" x2="709.25" y2="470.375" stroke-width="24.357" stroke-linecap="square"/>"#, (69, 73), &[(697, 387, 255), (721, 387, 102), (697, 482, 183), (721, 482, 101), (722, 482, 1)]);
     }
 
+    /// The pixel at a bevelled corner whose centre is right on the seam between a segment and the corner: the corner's where its left or top side is there
+    /// (the first three), else the segment's. Xcode's levels (sheet RB0 of docs/clean-room/icon-strokes/rows.py).
+    #[test]
+    fn seams() {
+        let near = |d: &str, pen: &str, want: &[(usize, usize, i32)]| {
+            let image = draw(&drawn(&format!(r##"<path d="{d}" fill="none" stroke="#fff" stroke-width="{pen}" stroke-linejoin="bevel"/>"##)).unwrap(), (0, 0, 1024, 1024), (0, 0), Store::Mask);
+            for &(x, y, level) in want {
+                let a = image[(y * 1024 + x) * 4 + 3] * 255.0;
+                assert!((a.round() as i32 - level).abs() <= 2, "{d} at {x},{y}: {a} for {level}");
+            }
+        };
+        near("M550.25 157.5H517V139.25", "7.995", &[(513, 157, 241)]);
+        near("M76.688 545.5H106.5V517.5", "12.179", &[(112, 545, 152), (106, 551, 152)]);
+        near("M706 202.5H724.25V222", "6.867", &[(727, 202, 195)]);
+        near("M580.213 265.5H605.5V288.128", "6.623", &[(605, 262, 207), (608, 265, 229)]);
+        near("M612 351.699H580.5V328.25", "4.5", &[(580, 353, 253)]);
+    }
+
     /// A filled rectangle is crisp on whole pixels; one with a side elsewhere shows in the pixel outside a corner too. Xcode's levels (sheet
     /// RF0 of docs/clean-room/icon-strokes/rows.py).
     #[test]
@@ -2506,11 +2556,11 @@ mod tests {
         let doubts = |body: &str| drawn(&body.replace("/>", " fill=\"none\" stroke=\"#fff\"/>")).unwrap()[0].edge_doubts(OPEN);
         assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16"/>"#), [Whole]);
         assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="20"/>"#), []);
-        assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="19"/>"#), []);
+        assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="19"/>"#), [Edge]);
         assert_eq!(doubts(r#"<path d="M815 670H875V710H815Z" stroke-width="20"/>"#), []);
-        assert_eq!(doubts(r#"<path d="M815 670H875V710H815Z" stroke-width="19"/>"#), [Middle]);
-        assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29" stroke-linecap="square"/>"#), [Middle]);
-        assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29"/>"#), []);
+        assert_eq!(doubts(r#"<path d="M815 670H875V710H815Z" stroke-width="19"/>"#), [Middle, Edge]);
+        assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29" stroke-linecap="square"/>"#), [Middle, Edge]);
+        assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29"/>"#), [Edge]);
         assert_eq!(doubts(r#"<rect x="815.2" y="670" width="60" height="40" stroke-width="20"/>"#), [Edge]);
         assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="29"/>"#), [Edge]);
         let fill = |body: &str, to: Box4| drawn(body).unwrap()[0].edge_doubts(to);

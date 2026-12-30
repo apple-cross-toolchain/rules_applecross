@@ -2067,7 +2067,7 @@ impl Document {
         let text = [
             (Whole, false, "in the pixel at each corner of a stroked line whose sides all lie on whole pixels, by up to 42 of 255 levels as far as measured"),
             (Middle, false, "in the pixel at a corner of a stroke that lies in the middle of it, by up to all 255 levels"),
-            (Edge, false, "along the edges of a stroke that isn't on whole or half pixels, by up to 3 of 255 levels as far as measured"),
+            (Edge, false, "along the edges of a stroke that aren't on whole pixels, by up to 3 of 255 levels as far as measured"),
             (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, by up to all 255 levels"),
             (Near, true, "in the pixel at each corner of a filled rectangle with a side less than a hundredth of a pixel off a whole one, by up to 42 of 255 levels as far as measured"),
             (Middle, true, "in the pixel at a corner of a filled rectangle that lies in the middle of it, by up to all 255 levels"),

@@ -2611,3 +2611,27 @@ The five are named by the warnings: three corners in the middle of a pixel and t
 7,961 were; all lie on a rectangle's soft edge, and but for the same five they are a level off, one 4. They showed that the frozen warning was too narrow: it left out sides on
 256ths, 67 of whose 498 images over all four sheets have a pixel a level off. It names every side that isn't on a whole pixel now; none of the 1,140 images
 of rectangles on whole pixels has a pixel off.
+
+## Strokes on 256ths, and the seams of a corner (2026-12-30)
+
+A sheet of 225 lines of two upright pieces, bevelled or mitred (`icon-strokes/rows.py`, RB0), showed three things. The first was measured as for filled
+rectangles above, with the sheet drawn at 21 distances 0.0005 apart, for 1,050 sides and ends at fractions:
+
+- **Each piece of a line is drawn through a quad of its own, whose corners go to the nearest 256th of a pixel.** It reaches half the pen and a pixel further than
+  the piece on every side, past its ends too. That gives 1,049 of the 1,050; one quad about the whole line 1,017 at best (its inner sides then come out
+  wrong), quads that end with the piece 1,031, none at all 943.
+- **The corner between two pieces goes on from their sides**, each where its piece's quad has it.
+- **A pixel whose centre is right on the seam between a piece and the corner is one or the other's, not both's.** It is the corner's where the seam is the corner's
+  left or top side, else the piece's: 29 of 29, as graphics processors share out such pixels. Ours gave all of them to the piece; that was the pixel
+  of the untouched icon above, 13 levels off without a warning.
+
+An upright rectangle's stroke is drawn through one quad about its outside.
+
+| | the same in every pixel | pixels off, Tintable | by more than 3 levels |
+|---|---|---|---|
+| RB0, 225 lines: before | 136 | 2,202 | 18 |
+| now | 209 | 234 | 0 |
+
+In 40 older icons with strokes, 120 images, none is worse: 230,393 pixels off before, 203,413 now, 182,210 of them one icon's background.
+What is left is most of all slanted lines, whose quads aren't snapped here: how their corners' places spread over them wasn't measured. Along the soft edges of the others
+a few pixels are off by up to 3 levels, more of them in Any and Dark, on half pixels too; the warning names every side that isn't on whole pixels now.
