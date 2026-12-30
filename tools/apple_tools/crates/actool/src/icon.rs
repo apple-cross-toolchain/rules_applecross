@@ -1851,9 +1851,6 @@ impl Document {
             // the layer's polygons laid out by a map from the SVG's units
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool, shadow: bool| -> Option<Vec<crate::pathraster::Polygon>> {
                 let mut layer = within_canvas(crate::pathraster::svg_polygons(svg, at).ok()?, shadow);
-                if by != 1.0 {
-                    layer = crate::pathraster::scaled(layer);
-                }
                 if let Some(fill) = own_fill.map(|f| f.glass_stops(ink)) {
                     let (top, gradient, alphas) = fill;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
@@ -1909,7 +1906,7 @@ impl Document {
                 Err(_) => return Ok(None),
             });
         }
-        let polys: Vec<_> = layers.iter().flatten().cloned().collect();
+        let mut polys: Vec<_> = layers.iter().flatten().cloned().collect();
         // a rectangle on whole pixels fills them to its corners in the field's mask, where others have the ramp's
         for shape in shapes.iter_mut().filter(|s| s.len() > 1) {
             shape.iter_mut().filter(|p| p.on_pixels()).for_each(|p| p.primitive = None);
@@ -1977,6 +1974,10 @@ impl Document {
         let size = CANVAS as usize;
         let flat = flat == Some(true);
         let draw = if appearance == Appearance::Tinted { crate::pathraster::grey_raster } else { crate::pathraster::raster };
+        // its extra pixel is empty, and the blocks its shapes' edges are smoothed over are counted from their own bounds, as in another
+        if scaled {
+            crate::pathraster::start_at_bounds(&mut polys, CANVAS as f64);
+        }
         let raster = draw(&polys, (x0, y0, w, h), dither);
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),

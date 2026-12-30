@@ -78,7 +78,7 @@ pub struct Polygon {
     pub within: Option<Primitive>,
     /// The rectangle its layer's canvas cuts it at: its coverage is multiplied by the rectangle's.
     pub cut: Option<(f64, f64, f64, f64)>,
-    /// The corner of a scaled layer's bounds: the 2x2 blocks of its texels are counted from there, those of another from a pixel outside.
+    /// The corner its image's 2x2 blocks of texels are counted from, where that isn't the image's own; nothing is painted before it.
     pub from: Option<(i32, i32)>,
     /// Its plain colour in Display P3, where the SVG gives it so and it isn't replaced by its layer's fill.
     pub wide: Option<[f64; 3]>,
@@ -470,7 +470,7 @@ impl Polygon {
         [
             (EdgeDoubt::Whole, line && !measured),
             (EdgeDoubt::Soft, line && measured && soft),
-            (EdgeDoubt::Near, pen.is_none() && [x0, y0, x1, y1].into_iter().any(|v| (0.004..0.005).contains(&(v - v.floor() - 1e-6)))),
+            (EdgeDoubt::Near, pen.is_none() && [x0, y0, x1, y1].into_iter().any(|v| (0.00405..0.00495).contains(&(v - v.floor())))),
             (EdgeDoubt::Middle, self.past && [0.0, inside].iter().any(corner)),
             (EdgeDoubt::Edge, !self.even && !self.past || [x0, y0, x1, y1, x0 + inside, y0 + inside].into_iter().any(part)),
             (EdgeDoubt::Cut, x0 < to.0 || y0 < to.1 || x1 > to.2 || y1 > to.3),
@@ -899,16 +899,16 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
             _ => s.clone(),
         });
         let (bx, by, bw, bh) = bounds(shapes);
-        let even = p.even && !p.softens((ox, oy));
+        let even = p.even && !p.softens(p.from.unwrap_or((ox, oy)));
         // a mitre's ramp goes past the bounds of its point
         let mitred = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Lines { joint: Joint::Miter(_), ramp: true, .. }, .. }));
         // and so does the edge of a round shape, where its 2x2 block's distances change by more than a pixel's worth
         let round = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Box { .. }, pen: None, .. })) && !p.plain_rectangle();
         let far = i32::from(shapes.iter().any(|p| p.past || p.even && !even || mitred(p) || round(p)));
         let (bx, by, bw, bh) = (bx - far, by - far, bw + 2 * far as usize, bh + 2 * far as usize);
-        let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
+        let (fx, fy) = p.from.map_or((0, 0), |c| (c.0 - ox, c.1 - oy));
+        let (x0, y0) = ((bx - ox).max(fx).max(0) as usize, (by - oy).max(fy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
-        // the blocks of a scaled layer are counted from its bounds' corner
         let (l, t) = p.from.map_or((0, 0), |c| ((c.0 - ox).rem_euclid(2), (c.1 - oy).rem_euclid(2)));
         for y in y0..y1 {
             for x in x0..x1 {
@@ -1075,10 +1075,11 @@ pub fn cut_to(shapes: Vec<Polygon>, to: Box4) -> Vec<Polygon> {
     shapes.into_iter().filter_map(cut).collect()
 }
 
-/// A scaled layer's shapes, their blocks of texels counted from their own bounds' corner (`Polygon::from`).
-pub fn scaled(shapes: Vec<Polygon>) -> Vec<Polygon> {
-    let from = extent(shapes.iter()).map(|b| (b.0.floor() as i32, b.1.floor() as i32));
-    shapes.into_iter().map(|p| Polygon { from, ..p }).collect()
+/// Has the shapes of an image that starts before their bounds on a canvas of `size` pixels drawn as if it started there (`Polygon::from`).
+pub fn start_at_bounds(shapes: &mut [Polygon], size: f64) {
+    let corner = |v: f64| v.clamp(0.0, size).floor() as i32;
+    let from = extent(shapes.iter()).map(pixels).map(|b| (corner(b.0), corner(b.1)));
+    shapes.iter_mut().for_each(|p| p.from = from);
 }
 
 /// The rings of a clip path of one plain path, and whether its rule is even-odd.
@@ -2868,7 +2869,8 @@ mod tests {
         assert_eq!(fill(r#"<rect x="815.25" y="670.0625" width="60" height="40"/>"#, OPEN), [Edge]);
         assert_eq!(fill(r#"<rect x="815.5" y="670" width="60" height="40"/>"#, OPEN), [Edge]);
         assert_eq!(fill(r#"<path d="M815.5 670H875V710.5H815.5Z"/>"#, OPEN), [Middle, Edge]);
-        assert_eq!(fill(r#"<rect x="696" y="68" width="26.004" height="26.004"/>"#, OPEN), [Near, Edge]);
+        assert_eq!(fill(r#"<rect x="696" y="68" width="26.004" height="26.004"/>"#, OPEN), [Edge]);
+        assert_eq!(fill(r#"<rect x="696" y="68" width="26.0045" height="26.004"/>"#, OPEN), [Near, Edge]);
         assert_eq!(fill(r#"<rect x="815" y="670" width="60" height="40"/>"#, (0.0, 0.0, 850.5, 4096.0)), [Cut]);
         assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40" rx="4"/>"#, (0.0, 0.0, 850.5, 4096.0)), []);
     }
@@ -2930,5 +2932,43 @@ mod tests {
         assert!(grazes(r##"<circle cx="200" cy="500" r="200"/>"##) && grazes(r##"<rect x="1" y="1" width="1022" height="1022"/>"##));
         assert!(!grazes(r##"<circle cx="100" cy="500" r="200"/>"##) && !grazes(r##"<rect width="1024" height="1024"/>"##) && !grazes(r##"<rect x="1" y="300" width="500" height="400"/>"##));
         assert!(grazes(r##"<rect x="2" y="300" width="500" height="400"/>"##) && !grazes(r##"<rect x="3" y="300" width="500" height="400"/>"##));
+    }
+
+    /// The level, of 255, that white shapes on black have at a pixel, in an image with this corner.
+    fn level_at(polys: &[Polygon], (left, top): (i32, i32), x: i32, y: i32) -> i32 {
+        let (w, h) = ((x - left) as usize + 3, (y - top) as usize + 3);
+        let out = raster(polys, (left, top, w, h), (0, 0));
+        let at = ((y - top) as usize * w + (x - left) as usize) * 8 + 6;
+        (crate::colour::half_to_f64(u16::from_le_bytes([out[at], out[at + 1]])) * 255.0).round() as i32
+    }
+
+    /// A round shape's ramp goes a pixel past its bounds, where its block's distances change by more than a pixel's worth (Xcode: 13 above this
+    /// ellipse, 12 beside the other).
+    #[test]
+    fn round_shapes_past_their_bounds() {
+        let ellipse = |x, y, rx, ry| drawn(&format!(r##"<ellipse cx="{x}" cy="{y}" rx="{rx}" ry="{ry}" fill="#fff"/>"##)).unwrap();
+        assert_eq!([343, 344].map(|x| level_at(&ellipse(344.0, 155.03, 5.0, 19.0), (68, 72), x, 135)), [13, 13]);
+        assert!((level_at(&ellipse(407.0, 722.25, 19.0, 6.0), (68, 72), 387, 722) - 12).abs() <= 1);
+    }
+
+    /// A filled rectangle is crisp with sides up to 0.004 past whole pixels, and soft with one 0.001 short of one.
+    #[test]
+    fn a_hair_past_a_pixel() {
+        let crisp = |x: f64, y: f64, w: f64, h: f64| drawn(&format!(r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#fff"/>"##)).unwrap()[0].even;
+        assert!([(890.0, 71.0, 21.0, 32.0), (702.0, 387.0, 37.001, 40.0), (196.0, 72.003, 32.0, 17.0), (766.0, 575.004, 9.0, 38.0), (826.0, 640.0, 8.0, 34.004)].iter().all(|r| crisp(r.0, r.1, r.2, r.3)));
+        assert!(![(766.0, 511.0, 25.0, 21.999), (829.005, 513.0, 40.0, 16.0), (700.0, 449.998, 26.004, 22.001), (133.002, 73.0, 25.005, 35.001)].iter().any(|r| crisp(r.0, r.1, r.2, r.3)));
+    }
+
+    /// The blocks of a scaled layer start at its bounds, not at its image's corner a pixel before: these lines on whole pixels, of a layer at half its
+    /// size, have soft corners where Xcode's do.
+    #[test]
+    fn a_scaled_layer_s_blocks() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><path d="M6 11H20M70 271H738M72 301H726" stroke="#fff" stroke-width="6"/></svg>"##;
+        let line = |d: &str| String::from_utf8_lossy(svg).replace("M6 11H20M70 271H738M72 301H726", d);
+        let halved = |d: &str| svg_polygons(line(d).as_bytes(), &|x, y| (256.0 + x / 2.0, 256.0 + y / 2.0)).unwrap();
+        // the layer's bounds start at (259, 260)
+        let mut layer: Vec<_> = ["M6 11H20", "M70 271H738", "M72 301H726"].iter().flat_map(|d| halved(d)).collect();
+        start_at_bounds(&mut layer, 1024.0);
+        assert_eq!([(290, 389), (625, 389), (290, 393), (625, 393), (291, 404), (619, 408)].map(|(x, y)| level_at(&layer, (258, 259), x, y)), [40, 40, 0, 0, 0, 40]);
     }
 }
