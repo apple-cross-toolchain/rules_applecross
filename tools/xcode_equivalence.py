@@ -751,13 +751,28 @@ def actool_diagnostics(output):
     return lines
 
 
+class Link(str):
+    """Where a symbolic link leads, as it is written."""
+
+
 def tree(root):
-    out = {}
-    for directory, _, files in os.walk(root):
-        for name in files:
+    """The files under a directory by their paths, each its bytes, and its symbolic links, to files or to folders. A link is taken
+    as one if it leads to a place in the directory or to nothing; another, as Bazel's to an output, stands for the file it leads to."""
+    out, top = {}, os.path.realpath(root)
+    for directory, folders, files in os.walk(root):
+        for name in folders + files:
             path = os.path.join(directory, name)
-            with open(path, "rb") as f:
-                out[os.path.relpath(path, root)] = f.read()
+            if os.path.islink(path):
+                to, there = os.readlink(path), os.path.realpath(path)
+                if not os.path.exists(path) or not os.path.isabs(to) and os.path.commonpath([top, there]) == top:
+                    out[os.path.relpath(path, root)] = Link(to)
+                    continue
+                if os.path.isdir(path):
+                    out.update((os.path.join(os.path.relpath(path, root), p), data) for p, data in tree(path).items())
+                    continue
+            if name in files:
+                with open(path, "rb") as f:
+                    out[os.path.relpath(path, root)] = f.read()
     return out
 
 
@@ -769,11 +784,14 @@ def differences(xcode_root, ours_root, approximate_icon_rasters=False, document=
     `compile_time_dates` are for nibs (`equivalent`)."""
     xcode, ours = tree(xcode_root), tree(ours_root)
     icon_dirs = {os.path.dirname(p) for p, data in xcode.items()
-                 if approximate_icon_rasters and os.path.basename(p) == "Assets.car" and is_icon_document_catalog(data)}
+                 if approximate_icon_rasters and os.path.basename(p) == "Assets.car" and not isinstance(data, Link) and is_icon_document_catalog(data)}
     out = []
     for path in sorted(set(xcode) | set(ours)):
         if path not in xcode or path not in ours:
             out.append("only in %s: %s" % (xcode_root if path in xcode else ours_root, path))
+        elif isinstance(xcode[path], Link) or isinstance(ours[path], Link):
+            if type(xcode[path]) is not type(ours[path]) or xcode[path] != ours[path]:
+                out.append("different: %s" % path)
         elif not equivalent(os.path.join(os.path.abspath(xcode_root), path), xcode[path], ours[path],
                             os.path.dirname(path) in icon_dirs, document, compile_time_dates):
             out.append("different: %s" % path)
