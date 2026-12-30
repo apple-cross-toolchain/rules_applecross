@@ -3764,7 +3764,9 @@ showed about it:
   controller's view without one had 0, and a visual effect view's content view
   always had 18. Measured without a mask and with six masks on each of 158
   kinds of view and place in xibs, at iOS 16 and 18, and in 525 of them made
-  storyboards.
+  storyboards. The content view of a visual effect view is the exception in
+  what is compiled: with any mask but 18 (width and height), an empty one
+  included, it is refused.
 - **Hugging.** Priorities of 250 both ways, written out, are the default and
   left out, as on labels, buttons, image, text, stack, scroll, table,
   collection, container and effect views and plain ones. A control leaves out
