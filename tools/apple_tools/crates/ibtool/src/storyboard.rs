@@ -2461,14 +2461,14 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
     if let Some(own) = own_constraints(nib, scene, n, name)? {
         values.push(("UIViewAutolayoutConstraints", own));
     }
-    // Hugging (each 250 unless given) is written, but for a switch, stepper
-    // or activity indicator not when it is 750 both ways, nor for a
-    // progress view when it is 250 across and 750 down (three probes). Then
-    // compression resistance, each 750 unless given, if either is.
+    // Hugging (each 250 unless given) is written unless it is the control's
+    // own: 250 across and 750 down for a slider or progress view, 750 both
+    // ways for the others (sixteen combinations of each). Then compression
+    // resistance, each 750 unless given, if either is.
     let priority = |k: &str| n.attribute(k).unwrap_or("250");
     let (h, v) = (priority("horizontalHuggingPriority"), priority("verticalHuggingPriority"));
-    let default = if tag == "progressView" { ("250", "750") } else { ("750", "750") };
-    if tag == "slider" || tag == "pageControl" || (h, v) != default {
+    let default = if matches!(tag, "slider" | "progressView") { ("250", "750") } else { ("750", "750") };
+    if (h, v) != default {
         values.push(("UIViewContentHuggingPriority", nib.string(&format!("{{{h}, {v}}}"))));
     }
     compression_resistance(nib, &mut values, n);
