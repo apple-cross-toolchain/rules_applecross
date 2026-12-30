@@ -2857,6 +2857,28 @@ fn view_name(id: &str) -> String {
     format!("view {id}")
 }
 
+/// The names of the views inside `view` in the order Xcode visits them: in a
+/// storyboard its subviews in document order and then, from the last
+/// visited, each one's own the same way; in a xib in document order, each
+/// view before its subviews.
+fn visited_views(view: Node, xib: bool) -> Result<Vec<String>, String> {
+    let mut visit = Vec::new();
+    if xib {
+        for d in view.descendants().filter(|d| d.is_element() && d != &view && d.parent().is_some_and(|p| p.has_tag_name("subviews"))) {
+            visit.push(view_name(attr(d, "id")?));
+        }
+        return Ok(visit);
+    }
+    let mut stack = vec![view];
+    while let Some(v) = stack.pop() {
+        for s in children(v, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())) {
+            visit.push(view_name(attr(s, "id")?));
+            stack.push(s);
+        }
+    }
+    Ok(visit)
+}
+
 /// Whether `name` is a view's, as `view_name` makes them.
 fn is_view_name(name: &str) -> bool {
     name.starts_with("view ")
@@ -10747,20 +10769,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             // from the last visited, each one's own the same way (a stack);
             // a xib's in document order, each view before its subviews
             // (three probes, containers nested and not).
-            let mut visit: Vec<String> = Vec::new();
-            if xib {
-                for d in view.descendants().filter(|d| d.is_element() && d != &view && d.parent().is_some_and(|p| p.has_tag_name("subviews"))) {
-                    visit.push(view_name(attr(d, "id")?));
-                }
-            } else {
-                let mut stack = vec![view];
-                while let Some(v) = stack.pop() {
-                    for s in children(v, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())) {
-                        visit.push(view_name(attr(s, "id")?));
-                        stack.push(s);
-                    }
-                }
-            }
+            let visit = visited_views(view, xib)?;
             // Accessibility configurations go in that order too, the root
             // view's first (twelve probes and corpus storyboards, and nine
             // of views constraints pull up the objects list, whose order
