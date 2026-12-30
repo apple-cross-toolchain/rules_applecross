@@ -4231,11 +4231,11 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
         // the root view's (two probes).
         let own_safe_area = |item: &str| scene.safe_areas.iter().any(|g| g.0 == item && g.1 == name);
         for item in [first, second] {
-            if item != id && !direct.iter().any(|v| v.attribute("id") == Some(item)) && !(item == second && own_guide(item)) && !own_safe_area(item) && !(item == second && nested_second) && !with_deeper {
+            if item != id && !direct.iter().any(|v| v.attribute("id") == Some(item)) && !own_guide(item) && !own_safe_area(item) && !(item == second && nested_second) && !with_deeper {
                 return fail(format!("a subview's constraints on {item} are not supported by this ibtool"));
             }
         }
-        let f = if own_safe_area(key.0) {
+        let f = if own_safe_area(key.0) || own_guide(key.0) {
             Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
         } else if with_deeper {
             nested_origin(container, key.0)?
@@ -4286,7 +4286,7 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
         candidates.push((c, constraint_name(c)?, vec![name.to_string()]));
     }
     for (_, _, c, first, second) in others {
-        if !excluded.is_empty() && scene.scroll_guides.iter().any(|g| g.0 == second && g.2 == name) {
+        if !excluded.is_empty() && scene.scroll_guides.iter().any(|g| (g.0 == first || g.0 == second) && g.2 == name) {
             return fail("a variation of a scroll view's constraints on its own guides is not supported by this ibtool");
         }
         candidates.push((c, constraint_name(c)?, vec![item_name(first), item_name(second)]));
@@ -4302,20 +4302,16 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
             scene.layout_guides.push((name.to_string(), reference(guide_name.clone())));
             Some(named_safe_area_guide(nib, name, &guide_name))
         };
-        let first_value = match safe_area_item(nib, scene, first) {
-            Some(v) => v,
-            None => item(first),
-        };
-        let guide_second = safe_area_item(nib, scene, second);
-        let second = match scene.scroll_guides.iter().find(|g| g.0 == second && g.2 == name).cloned() {
-            _ if guide_second.is_some() => guide_second.expect("checked"),
-            Some((guide, _, _)) if scene.defined_guides.contains(&guide) => reference(format!("scroll guide {guide}")),
-            Some((guide, identifier, owner)) => {
+        let mut value = |i: &str| match (safe_area_item(nib, scene, i), scene.scroll_guides.iter().find(|g| g.0 == i && g.2 == name).cloned()) {
+            (Some(v), _) => v,
+            (None, Some((guide, _, _))) if scene.defined_guides.contains(&guide) => reference(format!("scroll guide {guide}")),
+            (None, Some((guide, identifier, owner))) => {
                 scene.defined_guides.push(guide.clone());
                 scroll_guide(nib, &guide, identifier, &owner)
             }
-            None => item(second),
+            (None, None) => item(i),
         };
+        let (first_value, second) = (value(first), value(second));
         made.push((c, document_constraint(nib, c, first_value, Some(second))?));
     }
     for (c, m) in made {
