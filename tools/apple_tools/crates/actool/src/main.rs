@@ -1609,6 +1609,9 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                     if !near.is_empty() {
                         in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's by one or two levels in all of what is drawn in {}: another rounding of the last binary place gives the next colour", doc.display(), near.join(" and ")))?;
                     }
+                    for what in document.stroke_doubts(appearance) {
+                        in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's {what}", doc.display()))?;
+                    }
                     if document.grazes(appearance) {
                         in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's where a shape only grazes the icon's edge, in up to 95,619 of its 1,048,576 pixels as far as measured", doc.display()))?;
                     }

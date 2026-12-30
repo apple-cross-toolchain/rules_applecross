@@ -63,6 +63,12 @@ pub struct Polygon {
     pub clips: Vec<(Vec<Vec<(f64, f64)>>, bool)>,
     /// The bounds of its curves, which its rings' chords fall short of.
     pub reach: Option<(f64, f64, f64, f64)>,
+    /// Whether it is drawn a pixel further than its bounds: a stroked line's or rectangle's corner then shows in the pixel diagonally
+    /// outside it.
+    pub past: bool,
+    /// Whether its edge's ramp is a pixel wide, whatever its 2x2 block of texels: a stroked `<rect>`'s, but a square's, and a line's
+    /// whose sides all lie on pixels' edges.
+    pub even: bool,
     /// The bounds of its path's points, those off its curves among them.
     pub points: Option<(f64, f64, f64, f64)>,
     /// The shape its coverage is computed from instead of its rings.
@@ -74,6 +80,14 @@ pub struct Polygon {
     pub cut: Option<(f64, f64, f64, f64)>,
     /// Its plain colour in Display P3, where the SVG gives it so and it isn't replaced by its layer's fill.
     pub wide: Option<[f64; 3]>,
+}
+
+/// Where a stroke may differ from Xcode's (`Polygon::stroke_doubts`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StrokeDoubt {
+    Whole,
+    Middle,
+    Edge,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
@@ -235,11 +249,12 @@ impl Primitive {
     }
 
     /// The coverage of texel (x, y) of a texture whose corner is at `origin` on the canvas.
-    fn coverage(&self, x: usize, y: usize, origin: (i32, i32)) -> f64 {
+    fn coverage(&self, x: usize, y: usize, origin: (i32, i32), even: bool) -> f64 {
         let at = |x: usize, y: usize| self.distance(origin.0 as f64 + x as f64 + 0.5, origin.1 as f64 + y as f64 + 0.5);
         let d = at(x, y);
         let width = match &self.shape {
             Shape::Lines { ramp: true, .. } => 1.0 / scale(&self.inverse),
+            _ if even => 1.0 / scale(&self.inverse),
             _ => (at(x | 1, y) - at(x & !1, y)).abs() + (at(x, y | 1) - at(x, y & !1)).abs(),
         };
         let t = if width > 0.0 { (d / width + 0.5).clamp(0.0, 1.0) } else { (d > 0.0) as u8 as f64 };
@@ -315,6 +330,23 @@ impl Polygon {
             let along = |near: bool, on: f64, off: f64| near && off > 1e-3 && off < 0.36 * on;
             along(near(p.0) && near(q.0), dy, dx) || along(near(p.1) && near(q.1), dx, dy)
         })
+    }
+
+    /// Where it, a stroke, may be off Xcode's image: at the corners of a line whose sides all lie on whole pixels, which Xcode sometimes gives a
+    /// line's soft edge all the same; at a corner in the very middle of a pixel, where that edge has no width and the last place of a
+    /// distance decides; along an edge at any other fraction of a pixel.
+    pub fn stroke_doubts(&self) -> Vec<StrokeDoubt> {
+        let Some(Primitive { inverse, shape, pen: Some(pen) }) = &self.primitive else { return Vec::new() };
+        let part = |v: f64| (2.0 * v - (2.0 * v).round()).abs() > 1e-4;
+        let middle = |v: f64| (v - v.floor() - 0.5).abs() < 1e-4;
+        let (x0, y0, x1, y1) = self.reach.unwrap_or_else(|| extent_of(&self.rings));
+        let inside = if matches!(shape, Shape::Box { .. }) { pen * scale(inverse) } else { 0.0 };
+        let corner = |i: &f64| (middle(x0 + i) || middle(x1 - i)) && (middle(y0 + i) || middle(y1 - i));
+        [
+            (StrokeDoubt::Whole, self.even && matches!(shape, Shape::Lines { .. })),
+            (StrokeDoubt::Middle, self.past && [0.0, inside].iter().any(corner)),
+            (StrokeDoubt::Edge, !self.even && !self.past || [x0, y0, x1, y1, x0 + inside, y0 + inside].into_iter().any(part)),
+        ].into_iter().filter(|d| d.1).map(|d| d.0).collect()
     }
 
     /// The rings its light is taken from: they run along the cut its layer's canvas makes.
@@ -642,7 +674,7 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
 pub fn mask(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<f64> {
     let solid: Vec<Polygon> = polys.iter().map(|p| Polygon { opacity: 1.0, gradient: None, ..p.clone() }).collect();
     let sides = extent(polys.iter()).map(Primitive::upright);
-    let side = |i: usize| sides.as_ref().map_or(0.0, |s| h(s.coverage(i % rect.2, i / rect.2, (rect.0, rect.1))));
+    let side = |i: usize| sides.as_ref().map_or(0.0, |s| h(s.coverage(i % rect.2, i / rect.2, (rect.0, rect.1), false)));
     draw(&solid, rect, (0, 0), Store::Mask).chunks_exact(4).enumerate().map(|(i, t)| if t[3] > 0.0 { h(t[3] * side(i)) } else { 0.0 }).collect()
 }
 
@@ -688,13 +720,15 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         let c = p.colour.map(h);
         let cut = p.cut.map(Primitive::upright);
         let (bx, by, bw, bh) = bounds(shapes);
+        let far = i32::from(shapes.iter().any(|p| p.past));
+        let (bx, by, bw, bh) = (bx - far, by - far, bw + 2 * far as usize, bh + 2 * far as usize);
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
         for y in y0..y1 {
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
-                let mut a: f64 = p.primitive.iter().filter(|_| merged.is_none()).chain(&p.within).chain(cut.iter().filter(|_| merged.is_none())).map(|s| s.coverage(x, y, (ox, oy))).product();
+                let mut a: f64 = p.primitive.iter().filter(|_| merged.is_none()).chain(&p.within).chain(cut.iter().filter(|_| merged.is_none())).map(|s| s.coverage(x, y, (ox, oy), p.even)).product();
                 if let Some((m, wide, l, t)) = &merged {
                     a *= m[((y + t) * wide + x + l) * 4 + 3];
                 }
@@ -1252,6 +1286,11 @@ fn primitive(path: &usvg::tiny_skia_path::Path, rect: bool, map: &Map) -> Option
 /// The drawn pixels a rectangle's thinner side needs for it to be an analytic shape (between 2.34 and 2.58).
 const THIN: f64 = 2.5;
 
+/// Whether a path is one closed line.
+fn closed(path: &usvg::tiny_skia_path::Path) -> bool {
+    path.segments().last() == Some(usvg::tiny_skia_path::PathSegment::Close)
+}
+
 /// Whether a path is one rectangle with its sides along the axes: Xcode draws one as it does a `<rect>`.
 fn rectangle(path: &usvg::tiny_skia_path::Path) -> bool {
     use usvg::tiny_skia_path::PathSegment::*;
@@ -1425,7 +1464,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     let reach = extent_of(&fine);
                     let points = extent_of(&[path.points().iter().map(|p| map(*p)).collect()]);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
-                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, wide: None }
+                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, wide: None, past: false, even: false }
                 };
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
@@ -1435,7 +1474,11 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     let soft = |p: &Primitive| matches!(p.shape, Shape::Box { corner: Some((x, y)), .. } if x > 0.0 && y > 0.0);
                     let own = shape.clone().filter(|p| s.dasharray().is_none() && !soft(p)).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
                     let round = shape.as_ref().filter(|p| matches!(p.shape, Shape::Box { corner: None, .. })).and_then(|_| oval(p.data().bounds()));
-                    let ring = own.or_else(|| line(round.as_ref().unwrap_or(p.data()), s, &map));
+                    // a path that is an upright rectangle, as filled ones are
+                    let whole_path = || (shape.is_none() && s.dasharray().is_none() && s.linejoin() == usvg::LineJoin::Miter && closed(p.data()) && rectangle(p.data())).then(|| primitive(p.data(), true, &map)).flatten();
+                    let drawn_path = whole_path().map(|r| Primitive { pen: Some(s.width().get() as f64), ..r });
+                    let path = drawn_path.is_some();
+                    let ring = own.or(drawn_path).or_else(|| line(round.as_ref().unwrap_or(p.data()), s, &map));
                     let outline = stroke_outline(p, s)?;
                     let corners = ring.iter().flat_map(Primitive::square_corners).map(|(x, y)| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32))).collect::<Vec<_>>();
                     let mut drawn = polygon(&outline, false, ring);
@@ -1452,6 +1495,16 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                         let c = extent_of(&[corners]);
                         *r = (r.0.min(c.0), r.1.min(c.1), r.2.max(c.2), r.3.max(c.3));
                     }
+                    let bounds = drawn.reach.map(pixels);
+                    let whole = bounds.is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0));
+                    let upright = |l: &Line| l.0.windows(2).all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1);
+                    let even = match drawn.primitive.as_ref().map(|p| &p.shape) {
+                        Some(Shape::Box { corner: Some(_), half, .. }) => Some(!path && half.0 != half.1),
+                        Some(Shape::Lines { ramp: false, lines, .. }) => Some(whole && lines.iter().all(upright)),
+                        _ => None,
+                    };
+                    drawn.even = even == Some(true);
+                    drawn.past = even == Some(false);
                     // dashes have too many points to measure a field from their fine outlines
                     Ok(if s.dasharray().is_some() { Polygon { rings: rings(&outline, &map, false), ..drawn } } else { drawn })
                 };
@@ -1812,7 +1865,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None, past: false, even: false };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -1833,7 +1886,7 @@ mod tests {
     #[test]
     fn a_clipped_shape_s_blend() {
         let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]];
-        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
+        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None, wide: None, past: false, even: false };
         let red = |clips, store| draw(&[shape(0.7, 1.0, vec![]), shape(0.1, 0.3, clips)], (0, 0, 4, 4), (0, 0), store)[(4 + 1) * 4];
         let clip = vec![(square.clone(), false)];
         assert_eq!((red(vec![], Store::Halves), red(clip.clone(), Store::Halves)), (0.5205078125, 0.52001953125));
@@ -2015,7 +2068,7 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None, past: false, even: false };
         assert_eq!(ring_signs(&p(true, false).rings, false), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, true).rings, true), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, false).rings, false), [1.0, 0.0]);
@@ -2073,7 +2126,7 @@ mod tests {
         assert_eq!(analytic(r#"<path d="M0 0H9V9H0Z"/><path d="M0 0H2V9H0Z"/><path d="M0 0H9V9H1Z"/><rect width="2" height="9"/>"#), [true, false, false, false]);
         let cap = read(line)[0].primitive.clone().unwrap();
         // the group's raster starts on an odd row
-        let at = |x: usize, y: usize| cap.coverage(x - 220, y - 339, (220, 339));
+        let at = |x: usize, y: usize| cap.coverage(x - 220, y - 339, (220, 339), false);
         for (x, y, want) in [(313, 339, 0.09), (315, 339, 0.74), (311, 340, 0.06), (312, 340, 0.53), (310, 341, 0.16), (308, 344, 0.52), (307, 347, 0.75), (307, 350, 1.0)] {
             assert!((at(x, y) - want).abs() < 0.012, "{x},{y}: {}", at(x, y));
         }
@@ -2133,16 +2186,16 @@ mod tests {
         let inverse = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
         let dot = Primitive { inverse, shape: Shape::Lines { lines: vec![(vec![(8.0, 8.0), (8.0, 8.0)], (8.0, 8.0, 8.0, 8.0), None)], end: End::Round, joint: Joint::Round, ramp: false }, pen: Some(6.0) };
         assert_eq!((dot.distance(8.0, 8.0), dot.distance(8.0, 12.0)), (3.0, -1.0));
-        assert_eq!((dot.coverage(8, 8, (0, 0)), dot.coverage(14, 8, (0, 0))), (1.0, 0.0));
+        assert_eq!((dot.coverage(8, 8, (0, 0), false), dot.coverage(14, 8, (0, 0), false)), (1.0, 0.0));
         let flat = Primitive { inverse, shape: Shape::Box { centre: (8.0, 8.0), half: (4.0, 0.0), corner: None }, pen: None };
-        assert_eq!((flat.distance(8.0, 9.0), flat.coverage(8, 9, (0, 0))), (-1.0, 0.0));
+        assert_eq!((flat.distance(8.0, 9.0), flat.coverage(8, 9, (0, 0), false)), (-1.0, 0.0));
     }
 
     /// A layer's own fill is a rectangle over the layer's bounds that its shapes mask: a side on the bounds is anti-aliased twice.
     #[test]
     fn a_layer_fill_s_rectangle() {
         let square = vec![vec![(1.25, 1.0), (7.0, 1.0), (7.0, 9.0), (1.25, 9.0)]];
-        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
+        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None, past: false, even: false };
         let filled = Polygon { within: Some(Primitive::upright(plain.extent())), ..plain.clone() };
         let alpha = |p: &Polygon, x: usize| {
             let t = &raster(std::slice::from_ref(p), (0, 0, 10, 10), (0, 0))[(5 * 10 + x) * 8..];
@@ -2223,7 +2276,7 @@ mod tests {
     fn a_ramp_in_halves() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect x="4" y="4" width="16.3" height="20"/></svg>"#;
         let primitive = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap()[0].primitive.clone().unwrap();
-        assert_eq!(primitive.coverage(20, 10, (0, 0)), 0.216064453125);
+        assert_eq!(primitive.coverage(20, 10, (0, 0), false), 0.216064453125);
         assert_eq!(h(0.3 * 0.3 * (3.0 - 0.6)), 0.2159423828125);
     }
 
@@ -2272,7 +2325,7 @@ mod tests {
     fn small_paths() {
         let corner = |w: f64, h: f64| {
             let ring = vec![(0.0, 0.0), (w - 2.5, 0.0), (w, 2.5), (w, h), (0.0, h)];
-            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
+            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None, past: false, even: false };
             let w = w as usize;
             // the edge crosses the row's pixels half way: a corner of one, then a corner of the next left
             let out = draw(&[p], (0, 0, w, 4), (0, 0), Store::Halves);
@@ -2343,6 +2396,45 @@ mod tests {
     fn drawn(body: &str) -> Result<Vec<Polygon>, String> {
         let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><defs><linearGradient id="g"><stop stop-color="#fff"/><stop offset="1"/></linearGradient></defs>{body}</svg>"##);
         svg_polygons(svg.as_bytes(), &|x, y| (x, y))
+    }
+
+    /// The levels at the corners of white strokes in Xcode's images of our own icons (docs/clean-room/icon-strokes, seed 5151), each with its layer's corner: a
+    /// `<rect>`'s ramp is a pixel wide; a square's and a path's is as wide as the distance changes over 2x2 texels, which shows diagonally outside; a line on
+    /// whole pixels has neither.
+    #[test]
+    fn stroke_corners() {
+        let near = |body: &str, layer: (i32, i32), want: &[(i32, i32, i32)]| {
+            let p = drawn(&body.replace("/>", " fill=\"none\" stroke=\"#fff\"/>")).unwrap();
+            let (w, h) = (1024 - layer.0 as usize, 1024 - layer.1 as usize);
+            let image = draw(&p, (layer.0, layer.1, w, h), (0, 0), Store::Mask);
+            for &(x, y, level) in want {
+                let a = image[((y - layer.1) as usize * w + (x - layer.0) as usize) * 4 + 3];
+                assert!(((a * 255.0).round() as i32 - level).abs() <= 3, "{body} at {x},{y}: {} for {level}", a * 255.0);
+            }
+        };
+        near(r#"<rect x="527.125" y="96.065" width="54.544" height="42.855" stroke-width="28.838"/>"#, (69, 66), &[(512, 81, 53), (513, 81, 75), (512, 153, 53), (596, 81, 5), (541, 110, 143), (542, 110, 122), (567, 124, 214), (567, 110, 214), (596, 153, 6)]);
+        near(r#"<rect x="678" y="391" width="42" height="69" stroke-width="19"/>"#, (63, 72), &[(668, 381, 128), (729, 469, 128), (687, 400, 129), (710, 400, 128), (688, 401, 0), (730, 470, 0)]);
+        near(r#"<rect x="825" y="680" width="49" height="49" stroke-width="20"/>"#, (61, 68), &[(814, 669, 40), (883, 738, 214), (834, 689, 214), (863, 718, 39), (815, 669, 0), (884, 739, 0)]);
+        near(r#"<path d="M373 825H425V868H373Z" stroke-width="22"/>"#, (61, 68), &[(361, 813, 0), (362, 814, 255), (362, 878, 213), (435, 878, 214), (384, 856, 41), (413, 856, 40)]);
+        near(r#"<path d="M420 402V443" stroke-width="8"/>"#, (63, 75), &[(415, 401, 0), (424, 443, 0), (416, 402, 255), (423, 442, 255), (423, 402, 255), (416, 442, 255)]);
+        near(r#"<line x1="709.25" y1="399.25" x2="709.25" y2="470.375" stroke-width="24.357" stroke-linecap="square"/>"#, (69, 73), &[(697, 387, 255), (721, 387, 102), (697, 482, 183), (721, 482, 101), (722, 482, 1)]);
+    }
+
+    /// What of a stroke a warning names.
+    #[test]
+    fn strokes_in_doubt() {
+        use StrokeDoubt::*;
+        let doubts = |body: &str| drawn(&body.replace("/>", " fill=\"none\" stroke=\"#fff\"/>")).unwrap()[0].stroke_doubts();
+        assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16"/>"#), [Whole]);
+        assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="20"/>"#), []);
+        assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="19"/>"#), []);
+        assert_eq!(doubts(r#"<path d="M815 670H875V710H815Z" stroke-width="20"/>"#), []);
+        assert_eq!(doubts(r#"<path d="M815 670H875V710H815Z" stroke-width="19"/>"#), [Middle]);
+        assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29" stroke-linecap="square"/>"#), [Middle]);
+        assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29"/>"#), []);
+        assert_eq!(doubts(r#"<rect x="815.2" y="670" width="60" height="40" stroke-width="20"/>"#), [Edge]);
+        assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="29"/>"#), [Edge]);
+        assert_eq!(drawn(r#"<rect x="815.2" y="670" width="60" height="40"/>"#).unwrap()[0].stroke_doubts(), []);
     }
 
     /// A rounded rectangle's stroke is a line along its curves, and a stroke painted with a gradient is its outline, filled.

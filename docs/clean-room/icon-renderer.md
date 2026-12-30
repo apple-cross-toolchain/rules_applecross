@@ -2478,3 +2478,50 @@ the alpha at all: nearly every place is wrong then.
 frozen at 23484c8b and the hashes of our 90 images pushed ([icon-colours/edges-72170-drawn.tsv](icon-colours/edges-72170-drawn.tsv)) before
 Xcode's were opened, once: every image is the same in every pixel, Any, Dark and Tintable. These icons are one background colour and one grey
 square without glass, at 1024 on iOS; they say nothing about glass, gradients or colours beside a step.
+
+## A stroke's corners (2026-12-30)
+
+Until now every upright stroke had one kind of edge, and beside many of them a pixel or more at each corner was wrong, by up to 237 levels, without a
+warning.
+
+*The rule.* `d` is a pixel's distance inside the stroke's edge, and its cover `smoothstep(d / width + 0.5)`. Xcode has two widths:
+
+- **A pixel, always:** a `<rect>`'s stroke, whatever its place, unless it is a square.
+- **What `d` changes by over the pixel's 2x2 block**, counted from the layer's corner: a square `<rect>`, a rectangle written as a `<path>` or
+  `<polygon>`, a line. At a corner whose block lies outside, that is two pixels, so the pixel diagonally outside has 40 of 255, and one just inside
+  214. The stroke is therefore drawn a pixel further than its bounds.
+- A line whose sides all lie on whole pixels has the first width too: no soft pixel at all. Four of our lines didn't (below).
+
+*How it was measured.* Only from Xcode's images of our own icons: 24 of the 48 in [icon-strokes](icon-strokes) (`pens.py` with seed 5151,
+and `steady.py`), white on black, 842 strokes. Each stroke's corner pixels were compared with the levels the two widths give there. Where the two differ, 37 of 40
+`<rect>`s agree with the first in every such pixel, and the other three in all but one or two, 3 levels off at most; the two squares that can show it, and the paths and lines off
+whole pixels, agree with the second. That squares are apart is seen from those two and from 77 in older icons, all of one size (104, with a pen of 40).
+All of this is a fit to opened sets.
+
+*What isn't settled*, each with a warning that says how large it is:
+
+- **A line on whole pixels with the soft edge all the same**: from 72 to 206 (134 wide), from 90 to 157 (16 wide), from 79 to 176 (32 wide)
+  and in older icons from 80 to 228 (124 wide), along either axis, wherever it lies across. 201 others have none, among them ones as long, further on. A rounding in single precision would do that. Ruled out, against
+  the 215 lines whose block can show it: the ends, or the middle and half the length, taken to the layer's or the canvas's units and back in six orders;
+  a direction made by dividing by the length, in four. Each corner is one pixel, off by up to 42 levels.
+- **A corner in the very middle of a pixel**, of a line, a path or a square: `d` is 0 and so is the width, and the last place of a distance decides.
+  Xcode's pixel is nothing in most, and full, half or between in others. Off by up to all 255 levels, one pixel a corner.
+- **Edges at other fractions of a pixel**: an eighth of the soft pixels are one to three levels off. Rounding the ramp in halves in seven
+  orders doesn't help, so it is the distance that is rounded.
+
+| strokes of the 24 icons | | same before | off by more than 3 levels before | same now | off by more than 3 now |
+|---|---|---|---|---|---|
+| `<rect>`, whole or half pixels | 70 | 11 | 59 | 70 | 0 |
+| `<rect>`, other fractions | 15 | 0 | 15 | 2 | 0 |
+| `<rect>`, square | 3 | 1 | 1 | 2 | 0 |
+| path or polygon, whole pixels | 38 | 7 | 31 | 34 | 0 |
+| path or polygon, half pixels | 40 | 4 | 36 | 18 | 22 |
+| path or polygon, other fractions | 23 | 0 | 23 | 4 | 0 |
+| line, whole pixels | 341 | 295 | 46 | 327 | 14 |
+| line, half pixels | 133 | 112 | 21 | 125 | 8 |
+| line, other fractions | 64 | 11 | 16 | 12 | 1 |
+| line, turned | 39 | 0 | 8 | 0 | 0 |
+| two lines | 76 | 60 | 0 | 60 | 0 |
+
+Every pixel still off by more than 3 levels is one of the first two kinds. In 24 older icons with strokes, 72 images, nothing is worse, and
+the ones with upright strokes go from 38 to 57 wrong pixels in Tintable to 3 to 9.

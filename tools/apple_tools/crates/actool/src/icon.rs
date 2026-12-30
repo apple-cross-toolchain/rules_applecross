@@ -2026,20 +2026,34 @@ impl Document {
     pub fn grazes(&self, appearance: Appearance) -> bool {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         self.groups.iter().filter(|g| g.shown(appearance)).any(|g| {
-            let look = &g.looks[k];
-            g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].glass).any(|l| {
-                let of = || {
-                    let image = self.images.iter().find(|i| i.file == l.image && i.svg)?;
-                    let position = l.looks[k].position;
-                    let r = rect(image.width, image.height, look.position, position).ok()?;
-                    let size = usvg::Tree::from_data(&image.data, &usvg::Options::default()).ok()?.size();
-                    let by = look.position.scale * position.scale;
-                    let at = |x: f64, y: f64| (r.0 as f64 + x * by * image.width / size.width() as f64, r.1 as f64 + y * by * image.height / size.height() as f64);
-                    crate::pathraster::svg_shapes(&crate::pathraster::all_filled(&image.data), &at).ok()
-                };
-                of().is_some_and(|shapes| shapes.iter().any(|s| s.grazes(CANVAS as f64)))
-            })
+            let lit = g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].glass);
+            lit.into_iter().any(|l| self.shapes_of(&g.looks[k], l, k, crate::pathraster::all_filled).is_some_and(|shapes| shapes.iter().any(|s| s.grazes(CANVAS as f64))))
         })
+    }
+
+    /// The shapes of an SVG layer where they lie on the canvas, its text first changed by `read`. None for a PNG, or one that can't be read.
+    fn shapes_of(&self, look: &GroupLook, l: &Layer, k: usize, read: impl Fn(&[u8]) -> Vec<u8>) -> Option<Vec<crate::pathraster::Polygon>> {
+        let image = self.images.iter().find(|i| i.file == l.image && i.svg)?;
+        let position = l.looks[k].position;
+        let r = rect(image.width, image.height, look.position, position).ok()?;
+        let size = usvg::Tree::from_data(&image.data, &usvg::Options::default()).ok()?.size();
+        let by = look.position.scale * position.scale;
+        let at = |x: f64, y: f64| (r.0 as f64 + x * by * image.width / size.width() as f64, r.1 as f64 + y * by * image.height / size.height() as f64);
+        crate::pathraster::svg_shapes(&read(&image.data), &at).ok()
+    }
+
+    /// What isn't settled yet at the corners and edges of the shown layers' strokes, for the warnings that say so.
+    pub fn stroke_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
+        use crate::pathraster::StrokeDoubt;
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        let shown = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| g.layers.iter().filter(|l| !l.looks[k].hidden).map(move |l| (g, l)));
+        let found: Vec<_> = shown.filter_map(|(g, l)| self.shapes_of(&g.looks[k], l, k, <[u8]>::to_vec)).flatten().flat_map(|p| p.stroke_doubts()).collect();
+        let text = [
+            (StrokeDoubt::Whole, "in the pixel at each corner of a stroked line whose sides all lie on whole pixels, by up to 42 of 255 levels as far as measured"),
+            (StrokeDoubt::Middle, "in the pixel at a corner of a stroke that lies in the middle of it, by up to all 255 levels"),
+            (StrokeDoubt::Edge, "along the edges of a stroke that isn't on whole or half pixels, by up to 3 of 255 levels as far as measured"),
+        ];
+        text.into_iter().filter(|(d, _)| found.contains(d)).map(|(_, t)| t).collect()
     }
 
     /// What isn't exact yet where layers are shown in their SVG's own Display P3 colours, each with the most pixels of an image
