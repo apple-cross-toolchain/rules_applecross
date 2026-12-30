@@ -177,6 +177,7 @@ fn collection_values(
         }
     }
     values.extend(layout_keys);
+    margins(&mut values, cv)?;
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut values);
     values.push(("UIScrollViewIndicatorInsetAdjustmentBehavior", Value::Int(1)));
@@ -286,6 +287,7 @@ pub(super) fn subview_collection(nib: &mut Nib, scene: &mut Scene, n: Node, name
         ("opaque", Some("NO")), ("pagingEnabled", Some("YES")), ("minimumZoomScale", None), ("maximumZoomScale", None),
         ("customClass", None), ("customModule", None), ("customModuleProvider", None), ("alwaysBounceVertical", Some("YES")), ("showsHorizontalScrollIndicator", Some("NO")),
         ("showsVerticalScrollIndicator", Some("NO")), ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("id", None),
+        ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")),
     ])?;
     only_children(n, &["rect", "autoresizingMask", "color", "collectionViewFlowLayout", "collectionViewLayout", "cells", "collectionReusableView", "connections", "constraints"])?;
     for c in children(n, "color") {

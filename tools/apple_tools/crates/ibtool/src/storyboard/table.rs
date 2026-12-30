@@ -62,7 +62,8 @@ fn check_table(table: Node) -> Result<(), String> {
         ("sectionFooterHeight", None), ("estimatedSectionFooterHeight", None), ("restorationIdentifier", None), ("id", None),
         ("customClass", None), ("customModule", None), ("customModuleProvider", None),
         // `fixedFrame` changes nothing (one probe).
-        ("fixedFrame", Some("YES")), ("bounces", Some("NO")),
+        ("fixedFrame", Some("YES")), ("bounces", Some("NO")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+        ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")), ("contentViewInsetsToSafeArea", Some("NO")),
     ])?;
     only_children(table, &["rect", "autoresizingMask", "color", "inset", "view", "searchBar", "pickerView", "stackView", "prototypes", "sections", "connections", "constraints"])?;
     // A picker as a header or footer view too (a corpus storyboard).
@@ -233,6 +234,7 @@ fn table_values(
         }
     }
     values.extend(layout);
+    margins(&mut values, table)?;
     restoration_identifier(nib, &mut values, table);
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut values);
@@ -322,7 +324,11 @@ fn table_values(
     if table.attribute("allowsMultipleSelectionDuringEditing").is_some() {
         values.push(("UIAllowsMultipleSelectionDuringEditing", Value::Bool(true)));
     }
-    values.push(("UIInsetsContentViewsToSafeArea", Value::Bool(true)));
+    // Its cells' margins follow the readable width as its own do.
+    if table.attribute("layoutMarginsFollowReadableWidth").is_some() {
+        values.push(("UICellLayoutMarginsFollowReadableWidth", Value::Bool(true)));
+    }
+    values.push(("UIInsetsContentViewsToSafeArea", Value::Bool(table.attribute("contentViewInsetsToSafeArea").is_none())));
     for (key, value) in [("tableHeaderView", "UITableHeaderView"), ("tableFooterView", "UITableFooterView")] {
         if let Some(v) = header_or_footer(table, key) {
             values.push((value, reference(view_name(attr(v, "id")?))));
@@ -453,6 +459,7 @@ pub(super) fn table_view_nib(
         only_attributes(r, &[
             ("key", Some("refreshControl")), ("opaque", Some("NO")), ("multipleTouchEnabled", Some("YES")), ("contentMode", Some("center")),
             ("enabled", Some("NO")), ("contentHorizontalAlignment", Some("center")), ("contentVerticalAlignment", Some("center")), ("id", None),
+            ("insetsLayoutMarginsFromSafeArea", Some("NO")),
         ])?;
         only_children(r, &["rect", "autoresizingMask", "connections", "attributedString"])?;
         for m in children(r, "autoresizingMask") {
@@ -564,6 +571,7 @@ pub(super) fn table_view_nib(
             geometry(&mut values, &f);
             values.extend([("UIDeepDrawRect", Value::Bool(true)), ("UIMultipleTouchEnabled", Value::Bool(true)), ("UIAutoresizeSubviews", Value::Bool(true))]);
             values.push(("UIContentMode", Value::Int(4)));
+            margins(&mut values, r)?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             values.push(("UIDisabled", Value::Bool(true)));
@@ -892,15 +900,15 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
         ("selectionStyle", None), ("hidesAccessoryWhenEditing", Some("NO")), ("indentationLevel", None), ("indentationWidth", None),
         ("accessoryType", None), ("reuseIdentifier", None), ("rowHeight", None), ("customClass", None), ("customModule", None),
         ("customModuleProvider", None), ("userLabel", None), ("textLabel", None), ("detailTextLabel", None), ("style", None), ("restorationIdentifier", None),
-        ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("userInteractionEnabled", Some("NO")), ("id", None),
+        ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("layoutMarginsFollowReadableWidth", Some("YES")), ("userInteractionEnabled", Some("NO")), ("id", None),
     ])?;
     // An Xcode 4 document's content view is a `<view key="contentView">`
     // without an id (a corpus storyboard).
     let xcode4 = cell.document().root_element().attribute("version") == Some("2.0");
     let allowed: &[&str] = if xcode4 {
-        &["rect", "autoresizingMask", "tableViewCellContentView", "view", "color", "connections", "accessibility", "inset", "userDefinedRuntimeAttributes"]
+        &["rect", "autoresizingMask", "tableViewCellContentView", "view", "color", "connections", "accessibility", "inset", "edgeInsets", "directionalEdgeInsets", "userDefinedRuntimeAttributes"]
     } else {
-        &["rect", "autoresizingMask", "tableViewCellContentView", "color", "connections", "accessibility", "inset", "userDefinedRuntimeAttributes"]
+        &["rect", "autoresizingMask", "tableViewCellContentView", "color", "connections", "accessibility", "inset", "edgeInsets", "directionalEdgeInsets", "userDefinedRuntimeAttributes"]
     };
     only_children(cell, allowed)?;
     for i in children(cell, "inset") {
@@ -939,6 +947,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     only_attributes(content, &[
         ("key", Some("contentView")), ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("multipleTouchEnabled", Some("YES")),
         ("contentMode", Some("center")), ("preservesSuperviewLayoutMargins", Some("YES")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+        ("layoutMarginsFollowReadableWidth", Some("YES")),
         ("tableViewCell", None), ("id", None),
     ])?;
     for required in ["opaque", "multipleTouchEnabled", "contentMode"] {
@@ -946,7 +955,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
             return fail(format!("a cell's content view without {required} is not supported by this ibtool"));
         }
     }
-    only_children(content, &["rect", "autoresizingMask", "subviews", "constraints", "color", "edgeInsets"])?;
+    only_children(content, &["rect", "autoresizingMask", "subviews", "constraints", "color", "edgeInsets", "directionalEdgeInsets"])?;
     if children(content, "color").any(|c| c.attribute("key") != Some("backgroundColor")) {
         return fail("a cell's content view colours other than its background are not supported by this ibtool");
     }
@@ -1057,19 +1066,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
             cv.push(("UIViewAutolayoutConstraints", own));
         }
     }
-    if let Some((m, directional)) = layout_margins(content)? {
-        cv.push(("UIViewLayoutMargins", doubles(&m)));
-        if directional {
-            cv.push(("UIViewLayoutMarginsAreDirectional", Value::Bool(true)));
-        }
-    }
-    if content.attribute("preservesSuperviewLayoutMargins").is_some() {
-        cv.push(("UIViewPreservesSuperviewMargins", Value::Bool(true)));
-        cv.push(("UIViewPreservesSpecificSuperviewMargins", Value::Int(15)));
-    }
-    if content.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-        cv.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-    }
+    margins(&mut cv, content)?;
     cv.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut cv);
     let content_view = Value::New(Object::new("UITableViewCellContentView", cv).with_fallback("UIView").named(content_name.clone()));
@@ -1144,14 +1141,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if let Some(t) = child(cell, "color", "tintColor") {
         values.push(("UITintColor", color(nib, t)?));
     }
-    if cell.attribute("preservesSuperviewLayoutMargins").is_some() {
-        values.push(("UIViewPreservesSuperviewMargins", Value::Bool(true)));
-        values.push(("UIViewPreservesSpecificSuperviewMargins", Value::Int(15)));
-    }
-    // One probe.
-    if cell.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-        values.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-    }
+    margins(&mut values, cell)?;
     restoration_identifier(nib, &mut values, cell);
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut values);

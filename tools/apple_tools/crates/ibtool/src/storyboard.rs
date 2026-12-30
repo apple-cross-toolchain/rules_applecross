@@ -2559,34 +2559,43 @@ fn layout_margins(n: Node) -> Result<Option<([f64; 4], bool)>, String> {
     })
 }
 
-/// A view's layout margins (top, left, bottom, right, or leading and
+/// The attributes `margins` reads.
+const MARGINS: [&str; 3] = ["insetsLayoutMarginsFromSafeArea", "layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins"];
+
+/// What a view's document says of its layout margins, in the one place and
+/// order they have in any view: after its constraints, guides and
+/// priorities, before its restoration identifier and
+/// `UIViewSemanticContentAttribute` (docs/clean-room/ibtool.md, "Layout
+/// margins"). Its margins (top, left, bottom, right, or leading and
 /// trailing), whether they follow the readable width, whether it preserves
-/// its superview's and whether it insets them from the safe area, after its
-/// constraints (and a root view's layout guides).
+/// its superview's, whether they are directional, and whether it insets
+/// them from the safe area.
 fn margins(values: &mut Vec<(&'static str, Value)>, n: Node) -> Result<(), String> {
-    // The margins, whether they follow the readable width, whether they
-    // preserve the superview's, then whether they are directional (two
-    // probes and two corpus storyboards).
-    let margins = layout_margins(n)?;
+    margins_or(values, n, None)
+}
+
+/// `margins`, with the ones a view has when its document gives none.
+fn margins_or(values: &mut Vec<(&'static str, Value)>, n: Node, default: Option<([f64; 4], bool)>) -> Result<(), String> {
+    let margins = layout_margins(n)?.or(default);
     if let Some((m, _)) = margins {
         values.push(("UIViewLayoutMargins", doubles(&m)));
     }
     if children(n, "edgeInsets").chain(children(n, "directionalEdgeInsets")).count() > 1 {
         return fail("a view's other edge insets are not supported by this ibtool");
     }
-    if n.attribute("layoutMarginsFollowReadableWidth").is_some() {
+    let [inset, follow, preserve] = MARGINS.map(|a| n.attribute(a));
+    if follow.is_some() {
         values.push(("UIViewLayoutMarginsFollowReadableWidth", Value::Bool(true)));
     }
-    if n.attribute("preservesSuperviewLayoutMargins").is_some() {
+    if preserve.is_some() {
         values.push(("UIViewPreservesSuperviewMargins", Value::Bool(true)));
         values.push(("UIViewPreservesSpecificSuperviewMargins", Value::Int(15)));
     }
-    // Directional after preserving the superview's (a corpus storyboard).
     if margins.is_some_and(|(_, directional)| directional) {
         values.push(("UIViewLayoutMarginsAreDirectional", Value::Bool(true)));
     }
     // Turned on, the default, it changes nothing (one probe).
-    match n.attribute("insetsLayoutMarginsFromSafeArea") {
+    match inset {
         None | Some("YES") => {}
         Some("NO") => values.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0))),
         Some(other) => return fail(format!("insetsLayoutMarginsFromSafeArea=\"{other}\" is not supported by this ibtool")),
@@ -4031,8 +4040,8 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
     for (_, c) in &sizes {
         priority(*c)?;
     }
-    sizes.sort_by(|a, b| a.0.cmp(&b.0).then(priority(a.1).unwrap().total_cmp(&priority(b.1).unwrap())).then(relation(a.1).cmp(&relation(b.1))).then(a.1.attribute("id").cmp(&b.1.attribute("id"))));
-    others.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)).then(a.1.cmp(&b.1)));
+    sizes.sort_by(|a, b| a.0.cmp(&b.0).then(priority(a.1).unwrap().total_cmp(&priority(b.1).unwrap())).then(relation(a.1).cmp(&relation(b.1))).then(a.1.attribute("id").map(id_order).cmp(&b.1.attribute("id").map(id_order))));
+    others.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)).then(constraint_order(&a.1, &b.1)));
     // The view's own safe-area guide measures as an empty rectangle at its
     // origin, as the root view's does (a corpus storyboard).
     let own_guides: Vec<(&str, Frame)> = scene.safe_areas.iter().filter(|g| g.1 == name)
@@ -4185,7 +4194,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
         "label" => {
             only_attributes(n, &[
                 ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("userInteractionEnabled", Some("NO")), ("multipleTouchEnabled", Some("YES")),
-                ("contentMode", None), ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("alpha", None), ("hidden", Some("YES")), ("tag", None),
+                ("contentMode", None), ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")), ("alpha", None), ("hidden", Some("YES")), ("tag", None),
                 ("restorationIdentifier", None), ("horizontalCompressionResistancePriority", None), ("verticalCompressionResistancePriority", None),
                 ("adjustsFontForContentSizeCategory", Some("YES")), ("preferredMaxLayoutWidth", None),
                 ("fixedFrame", Some("YES")), ("horizontalHuggingPriority", None), ("verticalHuggingPriority", None), ("text", None), ("textAlignment", None),
@@ -4274,9 +4283,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 let (h, v) = (resistance.0.unwrap_or("750"), resistance.1.unwrap_or("750"));
                 values.push(("UIViewContentCompressionResistancePriority", nib.string(&format!("{{{h}, {v}}}"))));
             }
-            if n.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-                values.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-            }
+            margins(&mut values, n)?;
             restoration_identifier(nib, &mut values, n);
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
@@ -4396,7 +4403,8 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 ("verticalCompressionResistancePriority", None), ("usesAttributedText", Some("YES")),
                 // `fixedFrame` changes nothing beside a frame (one probe).
                 ("fixedFrame", Some("YES")),
-                ("userInteractionEnabled", Some("NO")), ("adjustsFontSizeToFit", Some("NO")),
+                ("userInteractionEnabled", Some("NO")), ("adjustsFontSizeToFit", Some("NO")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+                ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")),
             ])?;
             // Empty attributed text: no font or text colour, the empty
             // attributed string and text after the alignment, and the text
@@ -4509,6 +4517,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 return fail("a text field's compression resistance beside a restoration identifier is not supported by this ibtool");
             }
             compression_resistance(nib, &mut values, n);
+            margins(&mut values, n)?;
             restoration_identifier(nib, &mut values, n);
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
@@ -4707,7 +4716,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             // Also a table's header or footer view (a corpus storyboard).
             only_attributes(n, &[
                 ("contentMode", Some("scaleToFill")), ("hidden", Some("YES")), ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("id", None), ("key", None),
-            ("preservesSuperviewLayoutMargins", Some("YES")), ])?;
+                ("preservesSuperviewLayoutMargins", Some("YES")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+                ("layoutMarginsFollowReadableWidth", Some("YES")),
+            ])?;
             if !matches!(n.attribute("key"), None | Some("tableHeaderView" | "tableFooterView")) {
                 return fail(format!("key=\"{}\" on <pickerView> is not supported by this ibtool", n.attribute("key").unwrap_or("")));
             }
@@ -4733,10 +4744,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             values.push(("UIViewContentHuggingPriority", nib.string("{250, 250}")));
             // Preserving its superview's margins after its hugging, as a
             // view's (one probe).
-            if n.attribute("preservesSuperviewLayoutMargins").is_some() {
-                values.push(("UIViewPreservesSuperviewMargins", Value::Bool(true)));
-                values.push(("UIViewPreservesSpecificSuperviewMargins", Value::Int(15)));
-            }
+            margins(&mut values, n)?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             values.push(("UIAllowSelectingCells", Value::Bool(true)));
@@ -5428,11 +5436,12 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 // placeholder intrinsic size (one probe each).
                 ("fixedFrame", Some("YES")), ("placeholderIntrinsicWidth", None), ("placeholderIntrinsicHeight", None), ("keyboardDismissMode", None),
                 ("horizontalHuggingPriority", None), ("verticalHuggingPriority", None), ("horizontalCompressionResistancePriority", None),
-                ("verticalCompressionResistancePriority", None), ("usesAttributedText", Some("YES")),
+                ("verticalCompressionResistancePriority", None), ("usesAttributedText", Some("YES")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+                ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")),
             ])?;
             only_children(n, &[
                 "rect", "autoresizingMask", "color", "nil", "string", "fontDescription", "textInputTraits", "constraints", "connections", "accessibility",
-                "userDefinedRuntimeAttributes", "dataDetectorType", "attributedString",
+                "userDefinedRuntimeAttributes", "dataDetectorType", "attributedString", "edgeInsets", "directionalEdgeInsets",
             ])?;
             let attributed = n.attribute("usesAttributedText").is_some();
             if attributed != child(n, "attributedString", "attributedText").is_some() {
@@ -5520,6 +5529,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
             }
             compression_resistance(nib, &mut values, n);
+            margins(&mut values, n)?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             values.push(("UIScrollViewIndicatorInsetAdjustmentBehavior", Value::Int(1)));
@@ -5691,7 +5701,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 ("clipsSubviews", Some("YES")), ("hidden", Some("YES")), ("tag", None), ("alpha", None), ("customClass", None), ("customModule", None),
                 ("customModuleProvider", None), ("horizontalHuggingPriority", None), ("verticalHuggingPriority", None),
                 ("horizontalCompressionResistancePriority", None), ("verticalCompressionResistancePriority", None),
-                ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("id", None),
+                ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")), ("id", None),
                 ("showsTouchWhenHighlighted", Some("YES")), ("userInteractionEnabled", Some("NO")),
                 ("adjustsImageSizeForAccessibilityContentSizeCategory", Some("YES")), ("adjustsImageWhenHighlighted", Some("NO")),
             ])?;
@@ -5730,7 +5740,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             };
             only_children(n, &[
                 "rect", "autoresizingMask", "state", "connections", "fontDescription", "color", "constraints", "userDefinedRuntimeAttributes", "accessibility",
-                "inset", "buttonConfiguration",
+                "inset", "buttonConfiguration", "edgeInsets", "directionalEdgeInsets",
             ])?;
             // A configuration replaces the states and font, which Xcode then
             // leaves out (four probes).
@@ -5851,10 +5861,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 let value = format!("{{{}, {}}}", p("horizontalCompressionResistancePriority"), p("verticalCompressionResistancePriority"));
                 values.push(("UIViewContentCompressionResistancePriority", nib.string(&value)));
             }
-            // Turned off, before the semantic content attribute (one probe).
-            if n.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-                values.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-            }
+            margins(&mut values, n)?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             // Selected, then disabled (two probes).
@@ -6092,10 +6099,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             // within, whatever its arrangement setting says; without them the
             // setting changes nothing.
             // Plain or directional (one probe), as other views' are.
-            let (margins, directional) = match layout_margins(n)? {
-                Some((m, d)) => (Some(m), d),
-                None => (None, false),
-            };
+            let own_margins = layout_margins(n)?;
             let mut arranged = Vec::new();
             for s in children(n, "subviews") {
                 for c in s.children().filter(|c| c.is_element()) {
@@ -6150,26 +6154,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
             }
             compression_resistance(nib, &mut values, n);
-            values.push(("UIViewLayoutMargins", doubles(&margins.unwrap_or([0.0; 4]))));
-            if n.attribute("layoutMarginsFollowReadableWidth").is_some() {
-                values.push(("UIViewLayoutMarginsFollowReadableWidth", Value::Bool(true)));
-            }
-            // Preserving its superview's margins as a plain view does, but
-            // before its directional flag (one probe and one of the corpus's);
-            // beside a readable width it isn't established.
-            if n.attribute("preservesSuperviewLayoutMargins").is_some() {
-                if n.attribute("layoutMarginsFollowReadableWidth").is_some() {
-                    return fail("a stack view preserving its superview's margins beside a readable width is not supported by this ibtool");
-                }
-                values.push(("UIViewPreservesSuperviewMargins", Value::Bool(true)));
-                values.push(("UIViewPreservesSpecificSuperviewMargins", Value::Int(15)));
-            }
-            if directional {
-                values.push(("UIViewLayoutMarginsAreDirectional", Value::Bool(true)));
-            }
-            if n.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-                values.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-            }
+            margins_or(&mut values, n, Some(([0.0; 4], false)))?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             if !empty {
@@ -6188,7 +6173,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             };
             values.push(("UIStackViewSpacing", Value::Double(spacing)));
             values.push(("UIStackViewBaselineRelative", Value::Bool(n.attribute("baselineRelativeArrangement").is_some())));
-            values.push(("UIStackViewLayoutMarginsRelative", Value::Bool(margins.is_some())));
+            values.push(("UIStackViewLayoutMarginsRelative", Value::Bool(own_margins.is_some())));
             // A custom class is swapped in, last (one probe).
             if n.attribute("customClass").is_some() {
                 let class = runtime_class_name(n, scene.module, "UIStackView")?;
@@ -6423,7 +6408,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("customClass", None), ("customModule", None), ("customModuleProvider", None),
                 ("hidden", Some("YES")), ("tag", None), ("alpha", None), ("horizontalCompressionResistancePriority", None),
                 ("verticalCompressionResistancePriority", None), ("adjustsImageSizeForAccessibilityContentSizeCategory", Some("YES")),
-                ("fixedFrame", Some("YES")), ("catalog", Some("system")), ("id", None), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+                ("fixedFrame", Some("YES")), ("catalog", Some("system")), ("id", None), ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")),
                 ("opaque", Some("NO")), ("multipleTouchEnabled", Some("YES")), ("autoresizesSubviews", Some("NO")),
                 // Its placeholder's intrinsic size is Interface Builder's
                 // alone (a corpus storyboard, with and without it).
@@ -6506,11 +6491,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 let (h, v) = (resistance.0.unwrap_or("750"), resistance.1.unwrap_or("750"));
                 values.push(("UIViewContentCompressionResistancePriority", nib.string(&format!("{{{h}, {v}}}"))));
             }
-            // Not insetting margins from the safe area, after its
-            // priorities (one probe).
-            if n.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-                values.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-            }
+            margins(&mut values, n)?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             if let Some(image) = image {
@@ -6612,6 +6593,22 @@ fn nested_origin(container: Node, id: &str) -> Result<Frame, String> {
     }
     let f = frame(leaf)?;
     Ok(Frame { x, y, w: f.w, h: f.h })
+}
+
+/// Where an id comes among others: whole numbers first (Interface Builder's
+/// old ids), by value, then the rest, byte by byte (36 probes, of views and
+/// of constraints, in a root view and in another).
+fn id_order(id: &str) -> (bool, u64, &str) {
+    match id.parse::<u64>() {
+        Ok(n) if id.bytes().all(|b| b.is_ascii_digit()) => (false, n, id),
+        _ => (true, 0, id),
+    }
+}
+
+/// `constraint_key`s' order: their groups by id, then the kind and the
+/// attributes.
+fn constraint_order(a: &(&str, u8, [usize; 4]), b: &(&str, u8, [usize; 4])) -> std::cmp::Ordering {
+    id_order(a.0).cmp(&id_order(b.0)).then((a.1, a.2).cmp(&(b.1, b.2)))
 }
 
 /// Where Xcode puts a root view's constraint (docs/clean-room/ibtool.md):
@@ -6835,9 +6832,9 @@ fn order_ties<'a, 'i, T>(v: &mut [T], of: impl Fn(&T) -> ((&'a str, u8, [usize; 
                 let (a, b) = (&run[i], &run[j]);
                 let base = a.priority.total_cmp(&b.priority).then(a.relation.cmp(&b.relation)).then(b.length.total_cmp(&a.length));
                 match (a.line, b.line) {
-                    (Some(la), Some(lb)) => base.then(lb.total_cmp(&la)).then(a.id.cmp(b.id)),
-                    _ if centres => base.then(b.frame.y.total_cmp(&a.frame.y)).then(b.frame.x.total_cmp(&a.frame.x)).then(a.id.cmp(b.id)),
-                    _ => base.then(a.id.cmp(b.id)),
+                    (Some(la), Some(lb)) => base.then(lb.total_cmp(&la)).then(id_order(a.id).cmp(&id_order(b.id))),
+                    _ if centres => base.then(b.frame.y.total_cmp(&a.frame.y)).then(b.frame.x.total_cmp(&a.frame.x)).then(id_order(a.id).cmp(&id_order(b.id))),
+                    _ => base.then(id_order(a.id).cmp(&id_order(b.id))),
                 }
             });
             let rank: Vec<&str> = order.iter().map(|&i| run[i].id).collect();
@@ -6906,23 +6903,25 @@ fn with_root_key(a1: &str, a2: &str, root_first: bool) -> Result<[usize; 4], Str
 /// How far a constraint's legacy constant moves for an item's margin
 /// attribute (`direction` from `attribute_codes`): the item's own layout
 /// margin on that edge when its document gives it margins (leading as left
-/// and trailing as right), otherwise 8. A centre within margins that aren't
-/// even is refused: Xcode's offset for it isn't half their difference.
+/// and trailing as right), otherwise 8. A centre within margins moves by
+/// half their difference, rounded, a half away from zero (58 probes).
 fn margin_offset(c: Node, item: Option<&str>, attribute: &str, direction: i64) -> Result<f64, String> {
     // The item: given, or the view holding the constraint.
     let view = match item {
         Some(id) => c.document().descendants().find(|d| d.is_element() && d.attribute("id") == Some(id)),
         None => c.parent().and_then(|cs| cs.parent()),
     };
-    let Some((m, _)) = view.map(layout_margins).transpose()?.flatten() else { return Ok(8.0 * direction as f64) };
+    // A stack view has none of its own unless given (a corpus xib), nor has
+    // a map view.
+    let none = view.filter(|v| matches!(v.tag_name().name(), "stackView" | "mapView")).map(|_| ([0.0; 4], false));
+    let Some((m, _)) = view.map(layout_margins).transpose()?.flatten().or(none) else { return Ok(8.0 * direction as f64) };
     Ok(match attribute {
         "topMargin" => m[0],
         "leftMargin" | "leadingMargin" => m[1],
         "bottomMargin" => -m[2],
         "rightMargin" | "trailingMargin" => -m[3],
-        "centerXWithinMargins" if m[1] == m[3] => 0.0,
-        "centerYWithinMargins" if m[0] == m[2] => 0.0,
-        "centerXWithinMargins" | "centerYWithinMargins" => return fail("a centre within uneven layout margins is not supported by this ibtool"),
+        "centerXWithinMargins" => ((m[1] - m[3]) / 2.0).round(),
+        "centerYWithinMargins" => ((m[0] - m[2]) / 2.0).round(),
         _ => 0.0,
     })
 }
@@ -7644,6 +7643,7 @@ fn navigation_bar(nib: &mut Nib, nav: Node, name: &str, item: Option<&str>, dele
         bar,
         &[
             ("key", Some("navigationBar")), ("contentMode", Some("scaleToFill")), ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("largeTitles", Some("YES")),
+            ("preservesSuperviewLayoutMargins", Some("YES")),
             ("barStyle", Some("black")), ("translucent", Some("NO")), ("id", None), ("clipsSubviews", Some("YES")), ("multipleTouchEnabled", Some("YES")),
             ("opaque", Some("NO")),
         ],
@@ -7704,12 +7704,7 @@ fn navigation_bar(nib: &mut Nib, nav: Node, name: &str, item: Option<&str>, dele
     let hugging = nib.string("{250, 250}");
     values.push(("UIViewContentHuggingPriority", hugging));
     // No layout margins on tvOS (two probes and a corpus storyboard).
-    if nib.platform != Platform::Tvos {
-        values.extend([("UIViewLayoutMargins", doubles(&[0.0, 0.0, 0.0, 0.0])), ("UIViewLayoutMarginsAreDirectional", Value::Bool(true))]);
-    }
-    if bar.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-        values.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-    }
+    margins_or(&mut values, bar, (nib.platform != Platform::Tvos).then_some(([0.0; 4], true)))?;
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut values);
     if bar.attribute("barStyle").is_some() {
@@ -8464,6 +8459,10 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     let doc = Document::parse(xml).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "collectionViewCell")).next().ok_or("a xib without a cell")?;
+    check_places(root)?;
+    if xib_platform(root) == Platform::Tvos {
+        check_tvos(root)?;
+    }
     let target = target_major(minimum_deployment_target)?;
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target };
     let xib = collection::XibCell { safe_area, before_17: target.map(|t| t < 17) };
@@ -8474,8 +8473,113 @@ pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, modu
     let doc = Document::parse(xml).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;
+    check_places(root)?;
+    if xib_platform(root) == Platform::Tvos {
+        check_tvos(root)?;
+    }
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target: target_major(minimum_deployment_target)? };
     table::cell_nib(settings, module, cell, false, Some(safe_area))
+}
+
+/// What of a view Xcode has shown for iOS alone, by element: attributes and
+/// children (`name`, or `name=value` for an attribute any value of which but
+/// that one is meant).
+const IOS_ONLY: &[(&str, &[&str])] = &[
+    ("label", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins"]),
+    ("textField", &MARGINS),
+    ("pickerView", &["insetsLayoutMarginsFromSafeArea", "layoutMarginsFollowReadableWidth"]),
+    ("textView", &MARGINS),
+    ("textView", &["edgeInsets", "directionalEdgeInsets"]),
+    ("button", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins", "edgeInsets", "directionalEdgeInsets"]),
+    ("imageView", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins"]),
+    ("navigationBar", &["preservesSuperviewLayoutMargins"]),
+    ("tableView", &MARGINS),
+    ("tableView", &["contentViewInsetsToSafeArea"]),
+    ("refreshControl", &["insetsLayoutMarginsFromSafeArea"]),
+    ("tableViewCell", &["layoutMarginsFollowReadableWidth", "edgeInsets", "directionalEdgeInsets"]),
+    ("tableViewCellContentView", &["layoutMarginsFollowReadableWidth", "directionalEdgeInsets"]),
+];
+
+/// Refuses a tvOS document with what only iOS documents have shown
+/// (`IOS_ONLY`, and a few that need more than a name).
+fn check_tvos(root: Node) -> Result<(), String> {
+    for n in root.descendants().filter(|n| n.is_element()) {
+        let tag = n.tag_name().name();
+        let has = |what: &str| has_part(n, what);
+        let listed = IOS_ONLY.iter().filter(|(t, _)| *t == tag).flat_map(|(_, names)| names.iter()).find(|name| has(name));
+        let more = match tag {
+            "collectionView" if n.parent().is_some_and(|p| p.has_tag_name("subviews")) => MARGINS.iter().copied().find(|a| has(a)),
+            "stackView" if has("layoutMarginsFollowReadableWidth") && has("preservesSuperviewLayoutMargins") => Some("layoutMarginsFollowReadableWidth"),
+            // Margins of a stack or map view that has none, and centres
+            // within uneven ones.
+            "constraint" => [("firstItem", "firstAttribute"), ("secondItem", "secondAttribute")].into_iter().find_map(|(item, attribute)| {
+                let to = n.attribute(attribute).filter(|a| a.contains("Margin"))?;
+                let view = match n.attribute(item) {
+                    Some(id) => root.descendants().find(|d| d.is_element() && d.attribute("id") == Some(id))?,
+                    None => n.parent()?.parent()?,
+                };
+                let margins = layout_margins(view).ok().flatten().map(|m| m.0);
+                let uneven = margins.is_some_and(|m| m[0] != m[2] || m[1] != m[3]);
+                (margins.is_none() && matches!(view.tag_name().name(), "stackView" | "mapView") || (uneven && to.contains("Within"))).then_some(to)
+            }),
+            _ => None,
+        };
+        if let Some(what) = listed.map(|name| name.split('=').next().unwrap_or(name)).or(more) {
+            return fail(format!("{what} on <{tag}> for tvOS is not supported by this ibtool"));
+        }
+    }
+    Ok(())
+}
+
+/// What of a table view cell and its content view Xcode has shown in some
+/// places alone (`cell_place`): the element, the attribute or child
+/// (`name=value` for an attribute any value of which but that one is meant)
+/// and the places.
+const CELL_PLACES: &[(&str, &str, &[&str])] = &[
+    ("tableViewCell", "insetsLayoutMarginsFromSafeArea", &["xib"]),
+    ("tableViewCell", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
+    ("tableViewCell", "edgeInsets", &["xib", "prototype"]),
+    ("tableViewCell", "directionalEdgeInsets", &["xib"]),
+    ("tableViewCellContentView", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
+    ("tableViewCellContentView", "edgeInsets", &["xib", "prototype"]),
+    ("tableViewCellContentView", "directionalEdgeInsets", &["xib"]),
+];
+
+/// Where a table view cell is: a xib's own (`xib`), beside a xib's other
+/// top-level objects (`beside`), a table's prototype or a static table's.
+fn cell_place(cell: Node) -> &'static str {
+    match cell.parent() {
+        Some(p) if p.has_tag_name("objects") => {
+            let top = p.children().filter(|c| c.is_element() && !c.has_tag_name("placeholder") && !c.has_tag_name("customObject")).count();
+            if top > 1 { "beside" } else { "xib" }
+        }
+        Some(p) if p.has_tag_name("prototypes") => "prototype",
+        _ => "static",
+    }
+}
+
+/// Whether a node has an attribute (of another value than the one given as
+/// `name=value`) or a child of that name.
+fn has_part(n: Node, what: &str) -> bool {
+    match what.split_once('=') {
+        Some((name, value)) => n.attribute(name).is_some_and(|v| v != value),
+        None => n.attribute(what).is_some() || children(n, what).next().is_some(),
+    }
+}
+
+/// Refuses what Xcode has shown, but not in this place (`CELL_PLACES`).
+fn check_places(root: Node) -> Result<(), String> {
+    for n in root.descendants().filter(|n| n.is_element()) {
+        let tag = n.tag_name().name();
+        if let Some(cell) = n.ancestors().find(|a| a.has_tag_name("tableViewCell")) {
+            let place = cell_place(cell);
+            if let Some((_, what, _)) = CELL_PLACES.iter().find(|(t, what, places)| *t == tag && !places.contains(&place) && has_part(n, what)) {
+                let what = what.split('=').next().unwrap_or(what);
+                return fail(format!("{what} on <{tag}> of a {place} cell is not supported by this ibtool"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A xib's platform, by its document type: tvOS's or iOS's.
@@ -8535,6 +8639,10 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         Some("com.apple.InterfaceBuilder.AppleTV.Storyboard") => Platform::Tvos,
         _ => return fail("not an iOS or tvOS storyboard"),
     };
+    check_places(root)?;
+    if platform == Platform::Tvos {
+        check_tvos(root)?;
+    }
     // Without a <device>, Interface Builder lays an iOS scene out on its
     // generic canvas below iOS 17, and at the view's frame from iOS 17 on;
     // a tvOS one on the Apple TV, landscape, as if the document named it
@@ -9634,7 +9742,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                     xml_constraints.push((place(key.0)?, key, c, first, Some(second)));
                 }
             }
-            xml_constraints.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)).then(a.1.cmp(&b.1)));
+            xml_constraints.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)).then(constraint_order(&a.1, &b.1)));
             // Xcode compares two views nested in one of the root's subviews
             // by their places in the nearest view holding both, others by
             // their places in the root view, which needn't be an order (13
@@ -10874,7 +10982,6 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             shared_entry = Some(entry.0.clone());
         }
     }
-    info.push(("UIStoryboardVersion", cf::Value::Integer(1)));
     // The identifiers' table is filled in document order (31 identifiers,
     // and a corpus storyboard's with a reference). Storyboard references are
     // added in the order their placeholders load, as the Info.plist lists
@@ -10897,6 +11004,9 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
     if !references.is_empty() {
         info.push(("UIViewControllerIdentifiersToExternalStoryboardReferences", cf::Value::dict(references)));
     }
+    // The version after the tables: without an entry point it comes before
+    // the references where they would share a bucket (a corpus storyboard).
+    info.push(("UIStoryboardVersion", cf::Value::Integer(1)));
     let info = cf::Value::dict(info);
     // In the external references, equal keys and values are one string
     // each (two probes).
@@ -10932,6 +11042,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cells_only_where_shown() {
+        let check = |xml: &str| check_places(Document::parse(xml).unwrap().root_element()).is_ok();
+        let cell = r#"<tableViewCell><edgeInsets key="layoutMargins"/></tableViewCell>"#;
+        assert!(check(&format!("<objects><placeholder/>{cell}</objects>")));
+        assert!(!check(&format!("<objects><view/>{cell}</objects>")));
+        assert!(check(&format!("<tableView><prototypes>{cell}</prototypes></tableView>")));
+        assert!(!check(&format!("<tableViewSection><cells>{cell}</cells></tableViewSection>")));
+        assert!(!check(r#"<prototypes><tableViewCell insetsLayoutMarginsFromSafeArea="NO"/></prototypes>"#));
+    }
+
+    #[test]
+    fn tvos_only_as_shown() {
+        let check = |xml: &str| check_tvos(Document::parse(xml).unwrap().root_element()).is_ok();
+        assert!(!check(r#"<view><label preservesSuperviewLayoutMargins="YES"/></view>"#));
+        assert!(!check(r#"<view><button><edgeInsets key="layoutMargins"/></button></view>"#));
+        assert!(check(r#"<view preservesSuperviewLayoutMargins="YES"><label insetsLayoutMarginsFromSafeArea="NO"/></view>"#));
+        let margin = |view: &str, to: &str| check(&format!(r#"<view id="v"><subviews>{view}</subviews><constraints><constraint firstItem="w" firstAttribute="{to}"/></constraints></view>"#));
+        assert!(!margin(r#"<stackView id="w"/>"#, "leadingMargin"));
+        assert!(margin(r#"<stackView id="w"/>"#, "leading"));
+        assert!(margin(r#"<view id="w"/>"#, "leadingMargin"));
+        let uneven = r#"<view id="w"><edgeInsets key="layoutMargins" top="8" left="2" bottom="8" right="5"/></view>"#;
+        assert!(margin(uneven, "leadingMargin"));
+        assert!(!margin(uneven, "centerXWithinMargins"));
+    }
+
+    #[test]
     fn settings_only_where_measured() {
         let check = |tag: &str, inside: &str, platform: Platform, place: SettingsPlace| {
             let xml = format!("<{tag} {inside}/>");
@@ -10961,5 +11097,23 @@ mod tests {
         }
         assert!(!check("viewController", bar, Platform::Tvos, own));
         assert!(check("viewController", style, Platform::Tvos, own));
+    }
+
+    #[test]
+    fn numbers_come_before_other_ids() {
+        let mut ids = ["9ab", "1xa-8J-nxM", "112", "B2", "a", "30", "4"];
+        ids.sort_by_key(|i| id_order(i));
+        assert_eq!(ids, ["4", "30", "112", "1xa-8J-nxM", "9ab", "B2", "a"]);
+    }
+
+    #[test]
+    fn centres_within_uneven_margins() {
+        // Xcode's legacy constants for a constant of 16 are 18, 19, 13 and 16.
+        for (left, right, moved) in [("5", "9", -2.0), ("2", "7", -3.0), ("7", "2", 3.0), ("2", "2.5", 0.0)] {
+            let xml = format!(r#"<view id="v"><edgeInsets key="layoutMargins" top="8" left="{left}" bottom="8" right="{right}"/><constraints><constraint firstItem="v"/></constraints></view>"#);
+            let doc = Document::parse(&xml).unwrap();
+            let c = doc.descendants().find(|d| d.has_tag_name("constraint")).unwrap();
+            assert_eq!(margin_offset(c, Some("v"), "centerXWithinMargins", 0), Ok(moved));
+        }
     }
 }
