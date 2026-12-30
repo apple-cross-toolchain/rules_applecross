@@ -1,0 +1,3 @@
+navigation-bar-margin-settings-ios16.storyboardc/Info.plist 5d05a66a1732dcca54dfd3036fb3c67ce555c6eb8111d2a5234d7e53b2818cea
+navigation-bar-margin-settings-ios16.storyboardc/UINavigationController-ctl-n0-vc0.nib 3ab14e4cdcf61eb96bd4b107dc1a3812d79e4cd5cc222e42d64dcd5575d50345
+navigation-bar-margin-settings-ios16.storyboardc/ctl-a0-vc0-view-roo-t0-vw0.nib 6c9b0a8703d2d80b34e663138e9958e3801d0399883c5dba773bd9b65f6b8562

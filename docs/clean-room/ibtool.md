@@ -500,8 +500,8 @@ other values of the attributes these use, is refused. Observed:
   document. They are grouped by item: a constraint with the root view by
   its other item, one between siblings (subviews, the safe-area guide) by
   its first item. Groups go by where their item is: its frame's origin by
-  distance from the root view's origin, then by x, then by id (byte
-  order), the safe-area guide counting as at the origin on every iPhone
+  distance from the root view's origin, then by x, then by id, the
+  safe-area guide counting as at the origin on every iPhone
   (seven devices, by bisection), so a subview at (0, 0) whose id sorts
   before the guide's comes first (two image views at different heights,
   labels at one frame told apart by id, and probes that tell the distance
@@ -594,6 +594,13 @@ other values of the attributes these use, is refused. Observed:
     holds two to four constraints between, on one edge, with random
     constants and ids).
 
+  - **Ids.** Wherever an id decides, a view's or a constraint's, whole
+    numbers (Interface Builder's old ids) come first, by value: 4, 30,
+    112. The others follow in byte order: `1xa-8J-nxM`, `9ab`, `B2`, `a`.
+    Read from 56 xibs of ours whose constraints tie, in the root view and
+    in another view, by the views' ids and by their own; 90 more, drawn at
+    random once the code was fixed, are Xcode's byte for byte. Measured
+    for iOS documents alone.
   - Before the length come the priority, lowest first (required ones
     last), and the relation: less than or equal, greater than or equal,
     then equal (100 probe scenes). The same items and attributes twice or
@@ -625,11 +632,13 @@ other values of the attributes these use, is refused. Observed:
   margins its document gives it (leading as left and trailing as right,
   plain or directional) or else 8: plus for a leading, left or top margin
   as the second item, minus as the first, the other way for trailing,
-  right and bottom, nothing for centres; a stack or map view without
+  right and bottom; a stack or map view without
   margins of its own has 0, not 8 (ten probes: root and nested
   views, either kind of margins, either attribute naming, margins on the
-  subview). A centre within uneven margins is refused: Xcode moved one
-  by 2 where half the difference was 1.5. `relation` is
+  subview). A centre moves by half the difference of its two margins,
+  the near one less the far one, rounded to a whole number, a half away
+  from zero: margins of 2 and 5 move it by -2, 7 and 2 by 3 (56 of
+  our own xibs, and 40 random ones after the code was fixed). `relation` is
   `NSRelation` (greaterThanOrEqual 1, lessThanOrEqual -1) after the first
   attribute, before `NSMultiplier` (an old document's `type`, `user` or
   `default`, changes nothing: one of the corpus's); a `symbolic` constant is
@@ -1287,7 +1296,14 @@ width has its cells do so too: `UICellLayoutMarginsFollowReadableWidth` true
 before `UIInsetsContentViewsToSafeArea`, which is false with
 `contentViewInsetsToSafeArea="NO"`.
 
-@PROBES@
+Measured with 240 documents of our own compiled by Xcode 27.2: each
+setting and their combinations on ten kinds of view, on a cell and its
+content view, on a navigation bar, on a controller's table view and on
+its refresh control, constraints to the margins of plain, stack and map
+views, and references to other storyboards. Then 300 more, drawn at
+random by a seed and compiled by Xcode but not looked at until the code
+was fixed and pushed, were compared once: all 300 are Xcode's byte for
+byte.
 
 ## Stack views, content modes, named colours and gesture recognizers
 
