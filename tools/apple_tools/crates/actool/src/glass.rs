@@ -246,8 +246,8 @@ fn p3_encode(y: f64) -> f64 {
 }
 
 /// A colour from sRGB to Display P3 or back (`matrix`), as a document's colours go: sRGB's textbook formulas, which are Display P3's too, with
-/// 1/2.4 cut to five digits, in single precision. The 1,413 components of 471 colours, most of them picked beside the steps of the filter's
-/// tables, all come out right; 1/2.4 misses 59 of them, and the profile's decode 61. Decoding in double precision has 9 of 180
+/// 1/2.4 cut to five digits, in single precision. All of 471 colours, most of them picked beside the steps of the filter's
+/// tables, come out right as fills; 1/2.4 misses 59 of them, and the profile's decode 60. Decoding in double precision has 9 of 180
 /// other colours a level off, picked where the two disagree.
 fn converted(matrix: &[[f32; 3]; 3], colour: [f64; 3]) -> [f64; 3] {
     // 1 / 1.055 and 0.055 / 1.055, as single precision has them
@@ -948,7 +948,7 @@ impl Glass<'_> {
             for (i, (amp, cut)) in [(0.3 * p.light, 0.309_017), (0.08 * p.rim, 1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
                 let ro = clamp01(0.5 + 1.2 * (p.start + p.width - dpx) / wr);
-                // From the normals' own pixels in the four closest of Logan's icons: those with one normal share an angle, and the
+                // From the normals' own pixels in the four closest of our own icons: those with one normal share an angle, and the
                 // ranges their pixels allow meet in this one, not rounded again. The first rim faces the light to 108 degrees
                 // from it (0.309017 is the cosine of 72).
                 let left = h(1.0 - clamp01(h(h(dpx - p.start) * f(1.0 / p.width))));
