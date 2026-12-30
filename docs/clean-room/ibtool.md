@@ -3692,6 +3692,31 @@ Refused: other elements and attributes (primary boxes, collection
 views and other controls, scroll views Xcode tiles, bindings, other segues
 and controllers, other colours).
 
+## What Interface Builder always writes
+
+From 498 documents this ibtool compiles as Xcode does, one attribute or
+element at a time was taken out, 1,862 changes, and each compiled by both.
+Where only Xcode's output changed, a missing thing meant something this
+ibtool didn't notice. None of these is missing in any of 1,900 documents of
+ours or in the apps' storyboards and xibs, so all are refused:
+
+- a label's or search bar's `contentMode`; a text field's `opaque` or
+  `contentHorizontalAlignment`; a switch's or activity indicator's
+  `opaque`; a table view cell's `selectionStyle`;
+- the autoresizing mask of a table or collection view cell, its content
+  view or a refresh control, and of a table view that translates it into
+  constraints;
+- a scene's controller's `sceneMemberID`, a relationship segue's
+  `relationship`, a tvOS document's plug-in;
+- a button state without anything in it, for which Xcode archives nothing;
+- an old-format collection view cell with a safe-area guide and subviews
+  but no constraints of its own, whose content view's guide Xcode archives.
+
+This check, taking out one thing at a time, belongs to the steps for a new
+Xcode, and so does a count, before a rule is called done, of what each new
+combination was seen in: element, attribute, place and platform, in
+documents that came out byte-identical.
+
 ## Views named from further up, and other silent differences
 
 A survey of 30 open-source apps found 14 storyboards and xibs this ibtool

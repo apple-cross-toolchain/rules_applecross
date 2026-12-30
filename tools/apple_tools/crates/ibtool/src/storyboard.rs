@@ -8734,6 +8734,7 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "collectionViewCell")).next().ok_or("a xib without a cell")?;
     check_places(root)?;
+    check_written(root, false, xib_platform(root))?;
     if xib_platform(root) == Platform::Tvos {
         check_tvos(root)?;
     }
@@ -8748,11 +8749,58 @@ pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, modu
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;
     check_places(root)?;
+    check_written(root, false, xib_platform(root))?;
     if xib_platform(root) == Platform::Tvos {
         check_tvos(root)?;
     }
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target: target_major(minimum_deployment_target)? };
     table::cell_nib(settings, module, cell, false, Some(safe_area))
+}
+
+/// Refuses a document that leaves out what Interface Builder always writes,
+/// where Xcode then compiles something else than with it and this ibtool
+/// didn't notice: found by taking one thing at a time out of documents
+/// compiled correctly (docs/clean-room/ibtool.md, "What Interface Builder
+/// always writes").
+fn check_written(root: Node, storyboard: bool, platform: Platform) -> Result<(), String> {
+    for n in root.descendants().filter(|n| n.is_element()) {
+        let tag = n.tag_name().name();
+        let without = |names: &[&'static str]| names.iter().copied().find(|a| n.attribute(*a).is_none());
+        let no_mask = || children(n, "autoresizingMask").next().is_none();
+        let has_plug_in = || children(n, "dependencies").flat_map(|d| children(d, "plugIn")).next().is_some();
+        let missing = match tag {
+            "label" | "searchBar" => without(&["contentMode"]),
+            "textField" => without(&["opaque", "contentHorizontalAlignment"]),
+            "switch" | "activityIndicatorView" => without(&["opaque"]),
+            "segue" if n.attribute("kind") == Some("relationship") => without(&["relationship"]),
+            "viewController" | "tableViewController" | "collectionViewController" | "navigationController" | "tabBarController" | "splitViewController"
+            | "pageViewController" | "viewControllerPlaceholder"
+                if storyboard =>
+            {
+                without(&["sceneMemberID"])
+            }
+            "tableViewCell" if no_mask() => Some("autoresizingMask"),
+            "tableViewCell" => without(&["selectionStyle"]),
+            "tableViewCellContentView" | "collectionViewCell" | "collectionViewCellContentView" | "refreshControl" if no_mask() => Some("autoresizingMask"),
+            "tableView" if no_mask() && n.attribute("translatesAutoresizingMaskIntoConstraints") != Some("NO") => Some("autoresizingMask"),
+            "document" if platform == Platform::Tvos && !has_plug_in() => Some("plugIn"),
+            _ => None,
+        };
+        if let Some(what) = missing {
+            return fail(format!("<{tag}> without its {what}, which Interface Builder always writes, is not supported by this ibtool"));
+        }
+        // Xcode archives nothing for it, beside other states too.
+        if tag == "state" && n.attributes().all(|a| a.name() == "key") && !n.children().any(|c| c.is_element()) {
+            return fail("a button state without anything in it is not supported by this ibtool");
+        }
+        // Xcode archives the content view's guide all the same.
+        if tag == "collectionViewCell" && children(n, "viewLayoutGuide").next().is_some() && !children(n, "constraints").any(|c| c.has_children()) {
+            if children(n, "view").any(|v| v.attribute("key") == Some("contentView") && children(v, "subviews").any(|s| s.children().any(|c| c.is_element()))) {
+                return fail("an old-format collection view cell with a safe-area guide and subviews but no constraints of its own is not supported by this ibtool");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What of a view Xcode has shown for iOS alone, by element: attributes and
@@ -8980,6 +9028,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         _ => return fail("not an iOS or tvOS storyboard"),
     };
     check_places(root)?;
+    check_written(root, !xib, platform)?;
     if platform == Platform::Tvos {
         check_tvos(root)?;
     }
@@ -11402,6 +11451,23 @@ mod tests {
         let guide = r#"<tableViewCell><view><viewLayoutGuide key="safeArea"/></view></tableViewCell>"#;
         assert!(check(&format!("<objects>{guide}</objects>")) && !check(&format!("<prototypes>{guide}</prototypes>")));
         assert!(!check(r#"<prototypes><tableViewCell insetsLayoutMarginsFromSafeArea="NO"/></prototypes>"#));
+    }
+
+    #[test]
+    fn nothing_left_out() {
+        let check = |xml: &str, storyboard| check_written(Document::parse(xml).unwrap().root_element(), storyboard, Platform::Ios).is_ok();
+        assert!(check(r#"<label contentMode="left"/>"#, true));
+        assert!(!check("<label/>", true));
+        assert!(!check(r#"<textField opaque="NO"/>"#, true));
+        assert!(!check("<viewController/>", true));
+        assert!(check("<viewController/>", false));
+        assert!(check(r#"<button><state key="normal" title=""/></button>"#, true));
+        assert!(!check(r#"<button><state key="normal" title="A"/><state key="selected"/></button>"#, true));
+        assert!(check(r#"<tableView translatesAutoresizingMaskIntoConstraints="NO"/>"#, true));
+        assert!(!check("<tableView/>", true));
+        let cell = |rest: &str| check(&format!(r#"<collectionViewCell><autoresizingMask key="autoresizingMask"/><view key="contentView"><subviews><view/></subviews></view><viewLayoutGuide key="safeArea" id="g"/>{rest}</collectionViewCell>"#), false);
+        assert!(!cell(""));
+        assert!(cell(r#"<constraints><constraint id="c"/></constraints>"#));
     }
 
     #[test]
