@@ -2397,18 +2397,31 @@ warning too, which these shapes hadn't had.
 
 ## The edge's line (2026-12-30)
 
-The thin white line along the icon's outer edge, in Dark and over a dark background in Any, was a level off in 27 pixels of every flat icon
-in Dark, and in up to 42 in Any. Its alpha is known as halves; Xcode's has more places. That shows only where one minus the alpha lies
-halfway between two halves: there the places we don't have decide which it becomes.
+Xcode draws a thin line along the icon's outer edge: white in Dark and over a dark background in Any, black over a white one. In Dark, 27
+of its pixels were a level off in every flat icon; over a dark background 18 to 42 were a level or two off, over a white one 18 to 32.
 
-*How it was measured.* 103 icons of our own (seeds 71503, 61757 and 90533) with 15 dark backgrounds, and Dark's own, have 179 differing
-pixels outside their squares, in 27 groups of up to eight mirrored places. For each we asked which change of one number gives Xcode's
-pixel in all icons at once. In 25 groups it is one minus the alpha, rounded the other way, and nothing else; the captured alpha is one place
-too small in one more (24 and 125 pixels from the edges) and two too large in the last (44 and 96), and both are such ties then too. No
-other of the seven more ways we tried to write the blend, with an alpha of any value, fits more than two groups. `HAIRLINE_TIES` in `src/glass.rs` has the 27. The cause is one, but
-the side each tie falls on is a measured value, and the alpha of those last two is set by hand to what the pixels show, not by a rule.
-Other ties exist, 267 pixels in groups never seen wrong: they go the usual way in these icons.
+*The rule.* The line's alpha is a number with more places than the half we had captured. What is under it is kept by one minus the whole
+alpha, rounded to a half once: `h(1 - a) * c + h(a)` in white, and in black `h(1 - a * h(0.8)) * c`, where the product isn't rounded on
+its own. The missing part of `a` shows only where it changes what that rounds to. `HAIRLINE_REST` in `src/glass.rs` has it for 40 groups of
+up to eight mirrored places, in 32nds of the half's last place; everywhere else the captured half does.
+
+*How it was measured.* Only from Xcode's images of our own icons: ten white backgrounds (seed 23733) and 39 with one of 15 dark ones
+(seeds 71503 and 90533) in Any, and the system's in Dark. For each place we asked which alphas within the rounding of its half (32nds from -15 to 15)
+give Xcode's pixel in all 50 images. All 255 places that were wrong somewhere have such alphas, a range without gaps for each group
+of places with the same half, and the table has the middle of it. White and dark backgrounds ask for the same alpha: at (35, 105) both
+need one and the ranges overlap. The values are measured, not calculated from the line's shape; nothing in the table lies outside the half
+that was captured before.
+
+| wrong pixels of the line's 10,516 | ten white images | 39 dark | the system's dark |
+|---|---|---|---|
+| the captured half | 212 | 891 | 27 |
+| with the missing part | 0 | 0 | 0 |
+
+(The first row has the product by `h(0.8)` too. As it was, with 0.8 rounded after the product, the white ones had 242.)
+
+*Ruled out.* That mirrored places have the same alpha: in 93 groups the captured halves differ by a place or more, and for 35 of those no
+single alpha fits. That the last places could be left out over white: `h(1 - h(0.8 * a))` leaves 12 groups wrong. Not rounding one minus
+the alpha at all: nearly every place is wrong then.
 
 **This is fitted, not tested yet.** The test is seed 72170: 20 dark, six white and four other backgrounds, picked by
-[icon-colours/edges.py](icon-colours/edges.py) before Xcode drew them ([icon-colours/edges-72170.tsv](icon-colours/edges-72170.tsv)). Over a white
-background the line is black and has 0.8 of that alpha, which may have ties of its own; seed 23733 is ten white ones to look at.
+[icon-colours/edges.py](icon-colours/edges.py) before Xcode drew them ([icon-colours/edges-72170.tsv](icon-colours/edges-72170.tsv)).

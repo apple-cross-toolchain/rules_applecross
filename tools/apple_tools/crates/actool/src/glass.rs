@@ -586,29 +586,31 @@ impl RimParams {
     }
 }
 
-/// Where one minus the hairline's alpha lies halfway between two halves, so that a last place the captured alpha doesn't have decides: a
-/// pixel's distances from the nearest two edges, the smaller first, its alpha and one minus it, as halves. Which side each falls on
-/// is measured, not calculated. For 25 the alpha is the captured one; at (24, 125) it is a place more and at (44, 96) two less, two values
-/// set by hand to what the pixels show. Every other pixel of the line has its captured alpha. From Xcode's pixels over 15 dark backgrounds and the system's (docs/clean-room/icon-renderer.md, "The edge's line").
-const HAIRLINE_TIES: [(usize, usize, u16, u16); 27] = [
-    (1, 274, 0x2FFC, 0x3B01), (1, 275, 0x2F9C, 0x3B0D), (1, 282, 0x2CD4, 0x3B65), (1, 284, 0x2C24, 0x3B7B),
-    (3, 202, 0x2CFC, 0x3B61), (3, 228, 0x3076, 0x3AE3), (4, 197, 0x30AE, 0x3AD5), (4, 213, 0x30C2, 0x3ACF),
-    (4, 216, 0x2F9C, 0x3B0D), (7, 176, 0x2C1C, 0x3B7D), (7, 179, 0x30C2, 0x3ACF), (8, 173, 0x301E, 0x3AF9),
-    (12, 155, 0x28A8, 0x3BB5), (13, 161, 0x2FAC, 0x3B0B), (15, 154, 0x2FAC, 0x3B0B), (24, 125, 0x304E, 0x3AED),
-    (24, 129, 0x30BE, 0x3AD1), (33, 108, 0x3012, 0x3AFB), (35, 105, 0x3086, 0x3ADF), (36, 107, 0x2F74, 0x3B11),
-    (41, 96, 0x308E, 0x3ADD), (41, 99, 0x3062, 0x3AE7), (44, 96, 0x2808, 0x3BBF), (47, 88, 0x30A2, 0x3AD7),
-    (54, 82, 0x308A, 0x3ADD), (55, 82, 0x28A8, 0x3BB5), (59, 74, 0x30AE, 0x3AD5),
+/// The part of the hairline's alpha that the captured half doesn't have, where a pixel shows it: the pixel's distances from the nearest two
+/// edges, the smaller first, its captured alpha, and what is missing, in 32nds of that half's last place. One minus the alpha is rounded to a
+/// half from the whole alpha, so at these places the missing part decides. A place whose captured alpha is another has none. The values are
+/// measured, not calculated: each is the middle of the range that gives Xcode's pixels in 39 icons over 15 dark backgrounds, over ten
+/// white ones and over the system's dark (docs/clean-room/icon-renderer.md, "The edge's line").
+const HAIRLINE_REST: [(usize, usize, u16, i8); 40] = [
+    (0, 242, 0x2DF5, 13), (1, 274, 0x2FFC, -8), (1, 275, 0x2F9C, -8), (1, 282, 0x2CD4, 8), (1, 284, 0x2C24, 8),
+    (2, 211, 0x2C51, 12), (3, 202, 0x2CFC, -8), (3, 228, 0x3076, -8), (4, 197, 0x30AE, -4), (4, 213, 0x30C2, 8),
+    (4, 215, 0x303B, -12), (4, 216, 0x2F9C, -8), (7, 176, 0x2C1C, -8), (7, 179, 0x30C2, 8), (8, 173, 0x301E, -8),
+    (11, 170, 0x2D23, 13), (12, 155, 0x28A8, 8), (13, 161, 0x2FAC, -8), (15, 154, 0x2FAC, -8), (24, 125, 0x304E, -8),
+    (24, 129, 0x30BE, -8), (32, 114, 0x2E8B, 14), (33, 108, 0x3012, 8), (35, 105, 0x3086, -11), (36, 107, 0x2F74, 8),
+    (41, 96, 0x308E, -8), (41, 99, 0x3062, 8), (44, 96, 0x2808, 8), (47, 88, 0x30A2, 8), (48, 90, 0x2DD7, 13),
+    (49, 89, 0x2C15, 12), (54, 79, 0x2EC7, 14), (54, 82, 0x308A, 8), (55, 82, 0x28A8, 8), (59, 74, 0x30AE, -4),
+    (63, 72, 0x30A6, -8), (64, 68, 0x2D41, 13), (65, 70, 0x308A, 8), (66, 66, 0x2D64, 8), (67, 68, 0x307E, -8),
 ];
 
-/// The hairline's source and one minus its alpha at a pixel of the 1024 canvas, None where it draws nothing.
-fn hairline_source(line: &RimField, x: usize, y: usize) -> Option<([f64; 4], f64)> {
-    let src = line.at(x, y)?;
+/// The hairline's alpha at a pixel of the 1024 canvas, None where it draws nothing. Its colour is white, times the alpha.
+fn hairline_strength(line: &RimField, x: usize, y: usize) -> Option<f64> {
+    let alpha = line.at(x, y)?[3];
     let (u, v) = (x.min(1023 - x), y.min(1023 - y));
-    let tie = HAIRLINE_TIES.iter().find(|t| (t.0, t.1) == (u.min(v), u.max(v)));
-    Some(tie.map_or((src, h(1.0 - src[3])), |t| ([half_to_f64(t.2); 4], half_to_f64(t.3))))
+    let rest = HAIRLINE_REST.iter().find(|t| (t.0, t.1) == (u.min(v), u.max(v)) && half_to_f64(t.2) == alpha);
+    Some(rest.map_or(alpha, |t| alpha + t.3 as f64 / 32.0 * (half_to_f64(t.2 + 1) - alpha)))
 }
 
-/// How much of its alpha the hairline has in black, over a white fill (0.12 of 0.15 on the edge's row).
+/// How much of its alpha the hairline has in black, over a white fill (0.12 of 0.15 on the edge's row), as a half.
 const WHITE_HAIRLINE: f64 = 0.8;
 
 /// How the canvas rims are drawn.
@@ -849,15 +851,15 @@ impl Glass<'_> {
         // the hairline comes before the filter in Dark too: Xcode's images are exact with it there, and off by one on half of the
         // hairline's pixels with it after
         if let (true, CanvasRims::Fields(IosFields { hairline: Some(line), .. })) = (self.white_fill, &self.canvas_rims) {
-            if let Some(src) = line.at(x, y) {
-                c = c.map(|v| h(h(1.0 - h(src[3] * WHITE_HAIRLINE)) * v));
+            if let Some(alpha) = hairline_strength(line, x, y) {
+                c = c.map(|v| h(h(1.0 - alpha * h(WHITE_HAIRLINE)) * v));
             }
         }
         if self.dark_fill {
             match &self.canvas_rims {
                 CanvasRims::Fields(f) if f.hairline.is_some() => {
-                    if let Some((src, one)) = hairline_source(f.hairline.as_ref().unwrap(), x, y) {
-                        c = [0, 1, 2].map(|j| h(one * c[j] + src[j]));
+                    if let Some(alpha) = hairline_strength(f.hairline.as_ref().unwrap(), x, y) {
+                        c = c.map(|v| h(h(1.0 - alpha) * v + h(alpha)));
                     }
                 }
                 _ => {
@@ -1216,21 +1218,28 @@ mod tests {
         }
     }
 
-    /// The places the table names are halfway between two halves, and the line's others go the usual way.
+    /// What the table adds stays within the captured half, and changes what one minus the alpha rounds to; the line's colour is its alpha.
     #[test]
-    fn hairline_ties_are_ties() {
+    fn hairline_rests_are_within_the_half() {
         let fields = IosFields::load();
         let line = fields.hairline.as_ref().unwrap();
-        for (a, b, alpha, one) in HAIRLINE_TIES {
-            let (alpha, one) = (half_to_f64(alpha), half_to_f64(one));
-            assert_eq!((1.0 - alpha - one).abs(), (1.0 - alpha - h(1.0 - alpha)).abs(), "{a} {b}");
-            assert_ne!(one, h(1.0 - alpha), "{a} {b}");
-            for (x, y) in [(a, b), (b, a), (1023 - a, b), (a, 1023 - b), (1023 - b, 1023 - a)] {
-                assert_eq!(hairline_source(line, x, y), Some(([alpha; 4], one)));
+        for (a, b, half, _) in HAIRLINE_REST {
+            let half = half_to_f64(half);
+            let mut places = 0;
+            for (x, y) in [(a, b), (1023 - a, b), (a, 1023 - b), (1023 - a, 1023 - b)].into_iter().flat_map(|(x, y)| [(x, y), (y, x)]) {
+                let (src, alpha) = (line.at(x, y).unwrap(), hairline_strength(line, x, y).unwrap());
+                if src[3] != half {
+                    assert_eq!(alpha, src[3], "{x} {y}");
+                    continue;
+                }
+                places += 1;
+                assert_eq!(src, [half; 4]);
+                assert_eq!(h(alpha), half, "{x} {y}");
+                assert!([1.0, h(WHITE_HAIRLINE)].iter().any(|k| h(1.0 - alpha * k) != h(1.0 - half * k)), "{x} {y}");
             }
+            assert!(places > 0, "{a} {b}");
         }
-        let src = line.at(500, 0).unwrap();
-        assert_eq!(hairline_source(line, 500, 0), Some((src, h(1.0 - src[3]))));
+        assert_eq!(hairline_strength(line, 500, 0), Some(line.at(500, 0).unwrap()[3]));
     }
 
     #[test]
