@@ -1201,6 +1201,37 @@ other values of the attributes these use, is refused. Observed:
   bounce, hides its horizontal indicator or has etched separators is
   refused, as is a tvOS main window xib.
 
+## Controllers' settings
+
+A controller's settings have one order in the archive, whatever its kind
+(view, table view, collection view, navigation or tab bar controller) and
+wherever it is held (in its own nib, as a navigation controller's root or
+a tab bar controller's child). They follow its children, its segue
+templates and the objects it keeps alive, and only what the document sets
+is written:
+
+| Document | Key | Value |
+|---|---|---|
+| `definesPresentationContext="YES"` | `UIDefinesPresentationContext` | true |
+| `providesPresentationContextTransitionStyle="YES"` | `UIProvidesPresentationContextTransitionStyle` | true |
+| `modalTransitionStyle` | `UIModalTransitionStyle` | flip horizontal 1, cross dissolve 2, partial curl 3; none for cover vertical |
+| `modalPresentationStyle` | `UIModalPresentationStyle` | as under "Navigation controllers" |
+| `hidesBottomBarWhenPushed="YES"` | `UIHidesBottomBarWhenPushed` | true |
+| `<extendedEdge key="edgesForExtendedLayout">` | `UIKeyEdgesForExtendedLayout` | a UIRectEdge, none for all four |
+| `extendedLayoutIncludesOpaqueBars="YES"` | `UIKeyExtendedLayoutIncludesOpaqueBars` | 1, an integer |
+| `automaticallyAdjustsScrollViewInsets="NO"` | `UIKeyAutomaticallyAdjustsScrollViewInsets` | 0, an integer |
+
+Then what its class adds: a navigation controller's controllers and bar, a
+tab bar controller's bar and controllers, a table view controller's
+`UIClearsSelectionOnViewWillAppear` false; then its size in a popover
+(`<value key="contentSizeForViewInPopover" type="size">`),
+`UIPreferredContentSize`, and the class names.
+
+A view, table view or collection view controller's `restorationIdentifier`
+is `UIRestorationIdentifier` after its storyboard identifier.
+
+@PROBES@
+
 ## Stack views, content modes, named colours and gesture recognizers
 
 - The document's tint colour (a `<color key="tintColor">` after its
