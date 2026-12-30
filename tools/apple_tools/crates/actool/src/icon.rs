@@ -2042,18 +2042,39 @@ impl Document {
         crate::pathraster::svg_shapes(&read(&image.data), &at).ok()
     }
 
-    /// What isn't settled yet at the corners and edges of the shown layers' strokes, for the warnings that say so.
-    pub fn stroke_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
-        use crate::pathraster::StrokeDoubt;
+    /// Where a layer's canvas ends inside the icon's, which cuts its shapes there: far outside where it doesn't.
+    fn canvas_of(&self, look: &GroupLook, l: &Layer, k: usize) -> Option<(f64, f64, f64, f64)> {
+        let image = self.images.iter().find(|i| i.file == l.image && i.svg)?;
+        let r = rect(image.width, image.height, look.position, l.looks[k].position).ok()?;
+        let by = look.position.scale * l.looks[k].position.scale;
+        let (x, y, icon) = (r.0 as f64, r.1 as f64, CANVAS as f64);
+        let (w, h) = (x + by * image.width, y + by * image.height);
+        let far = 4.0 * icon;
+        Some((if x > 0.0 { x } else { -far }, if y > 0.0 { y } else { -far }, if w < icon { w } else { far }, if h < icon { h } else { far }))
+    }
+
+    /// What isn't settled yet at the corners and edges of the shown layers' strokes and filled rectangles, for the warnings that say so.
+    pub fn edge_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
+        use crate::pathraster::EdgeDoubt::*;
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let shown = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| g.layers.iter().filter(|l| !l.looks[k].hidden).map(move |l| (g, l)));
-        let found: Vec<_> = shown.filter_map(|(g, l)| self.shapes_of(&g.looks[k], l, k, <[u8]>::to_vec)).flatten().flat_map(|p| p.stroke_doubts()).collect();
+        let of = |(g, l): (&Group, &Layer)| {
+            let to = self.canvas_of(&g.looks[k], l, k)?;
+            let shapes = self.shapes_of(&g.looks[k], l, k, <[u8]>::to_vec)?;
+            Some(shapes.iter().flat_map(|p| p.edge_doubts(to).into_iter().map(|d| (d, p.primitive.as_ref().is_some_and(|p| p.pen.is_none())))).collect::<Vec<_>>())
+        };
+        let found: Vec<_> = shown.filter_map(of).flatten().collect();
         let text = [
-            (StrokeDoubt::Whole, "in the pixel at each corner of a stroked line whose sides all lie on whole pixels, by up to 42 of 255 levels as far as measured"),
-            (StrokeDoubt::Middle, "in the pixel at a corner of a stroke that lies in the middle of it, by up to all 255 levels"),
-            (StrokeDoubt::Edge, "along the edges of a stroke that isn't on whole or half pixels, by up to 3 of 255 levels as far as measured"),
+            (Whole, false, "in the pixel at each corner of a stroked line whose sides all lie on whole pixels, by up to 42 of 255 levels as far as measured"),
+            (Middle, false, "in the pixel at a corner of a stroke that lies in the middle of it, by up to all 255 levels"),
+            (Edge, false, "along the edges of a stroke that isn't on whole or half pixels, by up to 3 of 255 levels as far as measured"),
+            (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, by up to all 255 levels"),
+            (Near, true, "in the pixel at each corner of a filled rectangle with a side less than a hundredth of a pixel off a whole one, by up to 42 of 255 levels as far as measured"),
+            (Middle, true, "in the pixel at a corner of a filled rectangle that lies in the middle of it, by up to all 255 levels"),
+            (Edge, true, "along the edges of a filled rectangle that isn't on whole or half pixels, by up to 3 of 255 levels as far as measured"),
+            (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle, by up to all 255 levels"),
         ];
-        text.into_iter().filter(|(d, _)| found.contains(d)).map(|(_, t)| t).collect()
+        text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()
     }
 
     /// What isn't exact yet where layers are shown in their SVG's own Display P3 colours, each with the most pixels of an image
