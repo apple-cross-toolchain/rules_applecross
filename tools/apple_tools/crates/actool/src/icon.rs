@@ -237,15 +237,35 @@ enum Ink {
     P3,
 }
 
+/// A document colour's components as they are drawn from: its own in Display P3, and sRGB's for any other.
+fn written(c: &Color) -> [String; 3] {
+    // a grey is drawn as sRGB's of the same number, though its rendition says gamma 2.2 (0.6 is 153)
+    if c.space == 2 { [c.components[0]; 3] } else if c.space == 3 { c.rgb().0 } else { c.rgb().1 }.map(|v| format!("{v:.5}"))
+}
+
 impl Fill {
+    /// Its colours that lie so near a step of the filter's that another rounding would draw them a level or two off, as the
+    /// document's components.
+    fn beside_a_step(&self, grey: bool) -> Vec<String> {
+        use crate::glass::{automatic, beside_a_step, p3_grey, p3_stop};
+        let drawn = |p: [f64; 3]| if grey { p3_grey(p) } else { p3_stop(p) };
+        let near = |c: &Color| {
+            let s = written(c);
+            let s = [s[0].as_str(), s[1].as_str(), s[2].as_str()];
+            c.space != 3 && if matches!(self, Fill::Automatic(..)) { beside_a_step(s, |p| automatic(p, drawn)) } else { beside_a_step(s, drawn) }
+        };
+        if matches!(self, Fill::SystemLight | Fill::SystemDark) {
+            return Vec::new();
+        }
+        self.stops().iter().filter(|c| near(c)).map(|c| written(c).join(",")).collect()
+    }
+
     /// What a fill is drawn with.
     fn glass_stops(&self, ink: Ink) -> GlassStops {
         use crate::glass::{automatic, document_colour, p3_grey, p3_stop, Ramp};
         let document = |c: &Color| {
-            let own = c.space == 3;
-            // a grey is drawn as sRGB's of the same number, though its rendition says gamma 2.2 (0.6 is 153)
-            let s = if c.space == 2 { [c.components[0]; 3] } else if own { c.rgb().0 } else { c.rgb().1 }.map(|v| format!("{v:.5}"));
-            document_colour([s[0].as_str(), s[1].as_str(), s[2].as_str()], own)
+            let s = written(c);
+            document_colour([s[0].as_str(), s[1].as_str(), s[2].as_str()], c.space == 3)
         };
         let drawn = |p: [f64; 3]| match ink {
             Ink::Srgb => p3_stop(p),
@@ -2051,6 +2071,24 @@ impl Document {
         doubts
     }
 
+    /// The document's colours whose place beside a step isn't certain in an appearance (`Fill::beside_a_step`): its background's
+    /// and its layers' own fills', for the warning that says so.
+    pub fn colours_beside_a_step(&self, appearance: Appearance) -> Vec<String> {
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        let tinted = appearance == Appearance::Tinted;
+        let ground: &[&Fill] = match appearance {
+            Appearance::Light => &[&self.fill],
+            // the light fill may be a light layer's body there
+            Appearance::Dark => &[&self.fill, &self.dark_fill],
+            Appearance::Tinted => &[],
+        };
+        let shown = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| &g.layers).filter(|l| !l.looks[k].hidden);
+        let mut colours: Vec<String> = ground.iter().copied().chain(shown.filter_map(|l| l.looks[k].fill.as_ref())).flat_map(|f| f.beside_a_step(tinted)).collect();
+        colours.sort_unstable();
+        colours.dedup();
+        colours
+    }
+
     /// This actool's glass rendering of an appearance (relaxed): the
     /// document's groups of SVG layers as `glass` models Xcode's composite,
     /// one over another, their inputs derived from the layers' polygons
@@ -2331,6 +2369,22 @@ mod tests {
         }
         for a in [Appearance::Dark, Appearance::Tinted] {
             assert!(document.render_glass(a).unwrap().is_some());
+        }
+    }
+
+    /// Which colours the warning names: those of an untouched set that weren't Xcode's, and not white, black or a plain blue.
+    #[test]
+    fn colours_beside_steps() {
+        let near = |kind: &str, c: &str, grey: bool| !fill(&serde_json::json!({kind: format!("srgb:{c},1.00000")})).unwrap().unwrap().beside_a_step(grey).is_empty();
+        for c in ["0.72000,0.44000,0.03500", "0.57500,0.00700,0.54500", "0.68900,0.49000,0.62000", "0.00400,0.48000,0.19200"] {
+            assert!(near("solid", c, false), "{c}");
+        }
+        let greys = ["0.08700,0.29200,0.28700", "0.22900,0.05700,0.20100", "0.51400,0.81900,0.03300", "0.51400,0.81900,0.00100"];
+        for c in greys.into_iter().chain(["0.00400,0.48000,0.19200", "0.00100,0.93100,0.16200", "0.51400,0.81900,0.00900", "0.80600,0.98700,0.15000"]) {
+            assert!(near("solid", c, true), "{c}");
+        }
+        for c in ["0.00000,0.00000,0.00000", "1.00000,1.00000,1.00000", "1.00000,0.00000,0.00000", "0.20000,0.40000,0.60000"] {
+            assert!(!near("solid", c, false) && !near("solid", c, true) && !near("automatic-gradient", c, false), "{c}");
         }
     }
 

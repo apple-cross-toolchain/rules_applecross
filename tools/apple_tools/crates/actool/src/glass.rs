@@ -266,6 +266,23 @@ fn converted(matrix: &[[f32; 3]; 3], colour: [f64; 3]) -> [f64; 3] {
     })
 }
 
+/// How far off a colour's components in Display P3 are taken to be at most, as part of them: 2^-21. The 12 of 968 untouched values that
+/// weren't Xcode's (seed 90533, docs/clean-room/icon-renderer.md) all lie within a quarter of it of a step of the filter's tables.
+const LAST_PLACES: f64 = 1.0 / 2097152.0;
+
+/// Whether what `draw` makes of a document's colour hangs on the last places of its components: which side of a step they are on.
+pub fn beside_a_step<T: PartialEq>(rgb: [&str; 3], draw: impl Fn([f64; 3]) -> T) -> bool {
+    // the colours with nothing between 0 and 1 are measured
+    if rgb.iter().all(|s| [0.0, 1.0].contains(&q3(s).min(1.0))) {
+        return false;
+    }
+    let p = doc_p3(rgb);
+    // the curve's 0.055 is taken off a rounded number, so what is left of it is as far off as that was
+    let off = p.map(|v| LAST_PLACES * if v > 0.04045 { v + 0.055 } else { v });
+    let drawn = draw(p);
+    (1..27).any(|i| draw([0, 1, 2].map(|k| p[k] + [0.0, 1.0, -1.0][i / [1, 3, 9][k] % 3] * off[k])) != drawn)
+}
+
 /// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
 fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
     // a component over 1 counts as 1 (1.05 thrice is drawn as white is)

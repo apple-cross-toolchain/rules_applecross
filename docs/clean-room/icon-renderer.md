@@ -2317,6 +2317,40 @@ picked before Xcode compiled any, when the rule had its decode in double precisi
 written again when that changed, for 18 of the colours, with Xcode's images still unopened. (Seed 71503's file was written by the script as it
 was at 43195487.)
 
+*The test*, opened once, at 6b361a19. A colour is right if no pixel of its square differs:
+
+| Picked | Fills right | Greys right |
+|---|---|---|
+| at random | 144 of 144 | 144 of 144 |
+| beside the straight part's end | 26 of 26 | 26 of 26 |
+| 0 and 1 | 8 of 8 | 8 of 8 |
+| where the rule and a rival disagree on the fill | 105 of 108 | 108 of 108 |
+| where they disagree on the grey | 179 of 180 | 172 of 180 |
+| known cases and a document's own Display P3, not untouched | 7 of 7 | 7 of 7 |
+
+Of 36 backgrounds 28 are right in every pixel, all 18 random ones among them; 8 have one to five pixels one or two levels off.
+**So the rule isn't exact yet: 12 of 932 values are wrong,** by a level or two over the whole shape. Eleven of them were picked where
+single and double precision disagree, and one where `inverse` does. All 12 lie within 2^-23 of a step, as part
+of the component: the last binary place of single precision. The numbers in the formula aren't in doubt, only how each operation is rounded. What the rivals get wrong of the same
+932 values, a wrong one of ours counted as right for a rival only if it moves the way Xcode's pixels do:
+
+| Rule | Fills, of 466 | Greys, of 466 |
+|---|---|---|
+| the rule | 4 | 8 |
+| each operation rounded by itself | 5 | 11 |
+| the decode in double precision, the matrix green first | 10 | 13 |
+| 0.03928 | 29 | 34 |
+| the exponent 0.416667 | 49 | 71 |
+| 1/2.4 | 51 | 75 |
+| 0.4167 | 54 | 52 |
+| `inverse` | 57 | 74 |
+| the profile's decode | 67 | 106 |
+| `whole` | 69 | 95 |
+| 0.41666 | 79 | 113 |
+
+Until the rounding is found, a colour within four times that of a step gives a warning, which names it (`beside_a_step` in
+`src/glass.rs`): all 12 do, 40 values of the set that are right, and by calculation 85 of 100,000 random colours. Seed 90533 is used up; another order of rounding needs a set of its own.
+
 In the renderer the way back is unchanged here, by the profile's curve; that is a change of its own.
 
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
