@@ -2081,9 +2081,8 @@ impl Document {
         Some((if x > 0.0 { x } else { -far }, if y > 0.0 { y } else { -far }, if w < icon { w } else { far }, if h < icon { h } else { far }))
     }
 
-    /// What isn't settled yet at the corners and edges of the shown layers' shapes, for the warnings that say so, and whether that is seldom so
-    /// (filled curved shapes, and 2 of 414 lines on whole pixels), which is no reason to refuse the image.
-    pub fn edge_doubts(&self, appearance: Appearance) -> Vec<(&'static str, bool)> {
+    /// What isn't settled yet at the corners and edges of the shown layers' shapes, for the warnings that say so.
+    pub fn edge_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
         use crate::pathraster::EdgeDoubt::*;
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let shown = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| g.layers.iter().filter(|l| !l.looks[k].hidden).map(move |l| (g, l)));
@@ -2113,7 +2112,7 @@ impl Document {
             (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, and along the edges of all shapes of such a layer, by up to all 255 levels"),
             (Filled, true, "along the edges of the shapes of a scaled layer with a fill of its own, by up to 106 of 255 levels as far as measured"),
         ];
-        text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(d, _, t)| (t, matches!(d, Round | Told))).collect()
+        text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()
     }
 
     /// What isn't exact yet where layers are shown in their SVG's own Display P3 colours, each with the most pixels of an image
