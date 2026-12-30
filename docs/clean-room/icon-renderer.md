@@ -2525,3 +2525,32 @@ All of this is a fit to opened sets.
 
 Every pixel still off by more than 3 levels is one of the first two kinds. In 24 older icons with strokes, 72 images, nothing is worse, and
 the ones with upright strokes go from 38 to 57 wrong pixels in Tintable to 3 to 9.
+
+**On untouched icons the rule holds.** The other 24 icons are seeds 28828 (white on black) and 38839 (random colours), 832 strokes. The code was frozen at c556a748 and
+the hashes of our 72 images pushed ([icon-strokes/check-drawn.tsv](icon-strokes/check-drawn.tsv)) before Xcode's were opened, once. Same means every pixel about the
+stroke in Any, Dark and Tintable:
+
+| strokes of the 24 untouched icons | | same before | off by more than 3 levels before | same now | off by more than 3 now |
+|---|---|---|---|---|---|
+| `<rect>`, whole or half pixels | 93 | 10 | 83 | 93 | 0 |
+| `<rect>`, other fractions | 33 | 0 | 33 | 7 | 0 |
+| `<rect>`, square | 4 | 1 | 2 | 1 | 2 |
+| path or polygon, whole pixels | 47 | 10 | 37 | 43 | 0 |
+| path or polygon, half pixels | 44 | 9 | 35 | 20 | 22 |
+| path or polygon, other fractions | 26 | 0 | 26 | 2 | 0 |
+| line, whole pixels | 146 | 96 | 50 | 143 | 3 |
+| line, half pixels | 150 | 98 | 52 | 132 | 16 |
+| line, other fractions | 100 | 14 | 23 | 25 | 0 |
+| line, turned | 64 | 0 | 13 | 0 | 0 |
+| two lines | 125 | 102 | 1 | 102 | 1 |
+
+Beside these strokes 89 pixels are still off by more than 3 levels: 80 are corners in the middle of a pixel, 8 are corners of three lines on whole pixels (from 88 to 168, 10 wide; from 84 to 129, 22 wide; from 95 to 138, 26 wide),
+all with their warning, and one has none (below). With the filled squares below that is 105, where it was 1,215;
+44 are further off than they were, corners in the middle of a pixel. No image is exact as a whole: each has a soft edge a level off somewhere.
+
+*What no warning named*, all three as they were before this change and still to do:
+
+- one pixel at a bevelled corner of a two-piece line, 13 levels;
+- the four corners inside a **filled** `<rect>` on whole pixels, 42 levels. Xcode's are full. Five of the 48 icons can show it, four of them here, and ours are wrong in all five;
+- a background, `srgb:0.66178,0.87974,0.21238`, whose blue is a level off in a sixth of the pixels: not a colour beside a step of the first table, but one whose
+  product with the matrix comes out one place of single precision below a step of the second. No order of that product gives a number above it.
