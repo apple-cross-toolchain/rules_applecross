@@ -50,7 +50,7 @@ fn height(n: Node, name: &str, default: Option<f32>) -> Result<f32, String> {
 
 /// Checks a table's attributes and children, as the root view (`key`
 /// view) or a subview.
-fn check_table(table: Node) -> Result<(), String> {
+pub(super) fn check_table(table: Node) -> Result<(), String> {
     only_attributes(table, &[
         ("key", Some("view")), ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("clearsContextBeforeDrawing", Some("NO")),
         ("userInteractionEnabled", Some("NO")),
@@ -62,7 +62,10 @@ fn check_table(table: Node) -> Result<(), String> {
         ("sectionFooterHeight", None), ("estimatedSectionFooterHeight", None), ("restorationIdentifier", None), ("id", None),
         ("customClass", None), ("customModule", None), ("customModuleProvider", None),
         // `fixedFrame` changes nothing (one probe).
-        ("fixedFrame", Some("YES")), ("bounces", Some("NO")),
+        ("fixedFrame", Some("YES")), ("bounces", Some("NO")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+        ("scrollEnabled", Some("NO")), ("delaysContentTouches", Some("NO")), ("canCancelContentTouches", Some("NO")), ("indicatorStyle", None),
+        ("contentInsetAdjustmentBehavior", None),
+        ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")), ("contentViewInsetsToSafeArea", Some("NO")),
     ])?;
     only_children(table, &["rect", "autoresizingMask", "color", "inset", "view", "searchBar", "pickerView", "stackView", "prototypes", "sections", "connections", "constraints"])?;
     // A picker as a header or footer view too (a corpus storyboard).
@@ -90,6 +93,19 @@ fn check_table(table: Node) -> Result<(), String> {
     // corpus xibs).
     if !matches!(table.attribute("dataMode"), None | Some("prototypes" | "static")) {
         return fail("a table's dataMode other than prototypes or static is not supported by this ibtool");
+    }
+    // Sections are a static table's, which has them, each with its cells; one
+    // of prototypes may have an empty list (four corpus storyboards). What
+    // Xcode makes of others was seen (over 40 probes) and isn't established.
+    let lists = children(table, "sections").count();
+    let sections: Vec<Node> = children(table, "sections").flat_map(|s| children(s, "tableViewSection")).collect();
+    let as_saved = match table.attribute("dataMode") {
+        Some("static") => lists == 1 && !sections.is_empty() && sections.iter().all(|s| children(*s, "cells").next().is_some()),
+        Some(_) => lists <= 1 && sections.is_empty(),
+        None => lists == 0,
+    };
+    if !as_saved {
+        return fail("sections in a table that isn't static, or a static table or section without its own, are not supported by this ibtool");
     }
     for c in children(table, "color") {
         if !matches!(c.attribute("key"), Some("backgroundColor" | "sectionIndexBackgroundColor" | "separatorColor")) {
@@ -135,12 +151,12 @@ fn prototypes<'a, 'i>(table: Node<'a, 'i>) -> Result<(Vec<(&'a str, Node<'a, 'i>
 }
 
 /// A table's values, from its geometry to its separator inset reference:
-/// `mask_default` when it gives no autoresizing mask, `layout` (a subview's
+/// `layout` (a subview's
 /// constraint values) after its clipping. Its header and footer views,
 /// named `name`'s subviews, join `scene`.
 #[allow(clippy::too_many_arguments)]
 fn table_values(
-    nib: &mut Nib, scene: &mut Scene, name: &str, table: Node, f: &Frame, cells: &[(&str, Node, Option<String>)], mask_default: i64,
+    nib: &mut Nib, scene: &mut Scene, name: &str, table: Node, f: &Frame, cells: &[(&str, Node, Option<String>)],
     layout: Vec<(&'static str, Value)>, refresh: Option<Value>,
 ) -> Result<Vec<(&'static str, Value)>, String> {
     // tvOS's table views: a clear background without one of their own, no
@@ -149,6 +165,9 @@ fn table_values(
     let tv = nib.platform == Platform::Tvos;
     if tv && (table.attribute("bounces").is_some() || table.attribute("showsHorizontalScrollIndicator").is_some()) {
         return fail("a tvOS table view that doesn't bounce or hides its horizontal indicator is not supported by this ibtool");
+    }
+    if tv && ["scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "indicatorStyle", "contentInsetAdjustmentBehavior"].iter().any(|a| table.attribute(*a).is_some()) {
+        return fail("how a tvOS table view scrolls is not supported by this ibtool");
     }
     let (style, ui_style) = match attr(table, "style")? {
         "plain" => (0, 0),
@@ -215,11 +234,7 @@ fn table_values(
         values.push(("UIUserInteractionDisabled", Value::Bool(true)));
     }
     values.push(("UIAutoresizeSubviews", Value::Bool(true)));
-    let mask = match children(table, "autoresizingMask").next() {
-        Some(m) => autoresizing_mask(m)?,
-        None => mask_default,
-    };
-    values.push(("UIAutoresizingMask", Value::Int(mask)));
+    values.extend(mask_key(nib, scene, table)?);
     if table.attribute("clearsContextBeforeDrawing").is_some() {
         values.push(("UIClearsContextBeforeDrawing", Value::Bool(false)));
     }
@@ -233,6 +248,7 @@ fn table_values(
         }
     }
     values.extend(layout);
+    margins(&mut values, table)?;
     restoration_identifier(nib, &mut values, table);
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut values);
@@ -240,6 +256,7 @@ fn table_values(
     if tv {
         values.push(("UIShowsVerticalScrollIndicator", Value::Bool(false)));
     }
+    super::indicator_style(&mut values, table)?;
     // Not bouncing, before its indicators as a text view's (one probe).
     if table.attribute("bounces").is_some() {
         values.push(("UIBounceEnabled", Value::Bool(false)));
@@ -247,6 +264,7 @@ fn table_values(
     if table.attribute("showsHorizontalScrollIndicator").is_some() {
         values.push(("UIShowsHorizontalScrollIndicator", Value::Bool(false)));
     }
+    super::scrolling_touches(&mut values, table);
     // Left out when it doesn't, as a text view's (ten corpus storyboards).
     if table.attribute("bouncesZoom").is_none() {
         values.push(("UIBouncesZoom", Value::Bool(true)));
@@ -259,13 +277,8 @@ fn table_values(
     if let Some(r) = refresh {
         values.push(("UIRefreshControl", r));
     }
-    match table.attribute("keyboardDismissMode") {
-        None => {}
-        Some("onDrag") => values.push(("UIKeyboardDismissMode", Value::Int(1))),
-        Some("interactive") => values.push(("UIKeyboardDismissMode", Value::Int(2))),
-        Some(other) => return fail(format!("keyboardDismissMode=\"{other}\" is not supported by this ibtool")),
-    }
-    values.push(("UIScrollViewContentInsetAdjustmentBehavior", Value::Int(0)));
+    super::keyboard_dismissal(&mut values, table)?;
+    values.push(("UIScrollViewContentInsetAdjustmentBehavior", super::inset_adjustment(table)?));
     values.push(("UITableViewStyle", Value::Int(style)));
     values.push(("UIStyle", Value::Int(ui_style)));
     // The legacy keys are left out for none (0), the iOS 9 one for the
@@ -322,7 +335,11 @@ fn table_values(
     if table.attribute("allowsMultipleSelectionDuringEditing").is_some() {
         values.push(("UIAllowsMultipleSelectionDuringEditing", Value::Bool(true)));
     }
-    values.push(("UIInsetsContentViewsToSafeArea", Value::Bool(true)));
+    // Its cells' margins follow the readable width as its own do.
+    if table.attribute("layoutMarginsFollowReadableWidth").is_some() {
+        values.push(("UICellLayoutMarginsFollowReadableWidth", Value::Bool(true)));
+    }
+    values.push(("UIInsetsContentViewsToSafeArea", Value::Bool(table.attribute("contentViewInsetsToSafeArea").is_none())));
     for (key, value) in [("tableHeaderView", "UITableHeaderView"), ("tableFooterView", "UITableFooterView")] {
         if let Some(v) = header_or_footer(table, key) {
             values.push((value, reference(view_name(attr(v, "id")?))));
@@ -401,7 +418,7 @@ pub(super) fn subview_table(nib: &mut Nib, scene: &mut Scene, n: Node, name: &st
     if let Some(own) = own_constraints(nib, scene, n, name)? {
         layout.push(("UIViewAutolayoutConstraints", own));
     }
-    let values = table_values(nib, scene, name, n, f, &cells, 36, layout, None)?;
+    let values = table_values(nib, scene, name, n, f, &cells, layout, None)?;
     swapped_table(nib, n, scene.module, values)
 }
 
@@ -453,6 +470,7 @@ pub(super) fn table_view_nib(
         only_attributes(r, &[
             ("key", Some("refreshControl")), ("opaque", Some("NO")), ("multipleTouchEnabled", Some("YES")), ("contentMode", Some("center")),
             ("enabled", Some("NO")), ("contentHorizontalAlignment", Some("center")), ("contentVerticalAlignment", Some("center")), ("id", None),
+            ("insetsLayoutMarginsFromSafeArea", Some("NO")),
         ])?;
         only_children(r, &["rect", "autoresizingMask", "connections", "attributedString"])?;
         for m in children(r, "autoresizingMask") {
@@ -564,6 +582,7 @@ pub(super) fn table_view_nib(
             geometry(&mut values, &f);
             values.extend([("UIDeepDrawRect", Value::Bool(true)), ("UIMultipleTouchEnabled", Value::Bool(true)), ("UIAutoresizeSubviews", Value::Bool(true))]);
             values.push(("UIContentMode", Value::Int(4)));
+            margins(&mut values, r)?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             values.push(("UIDisabled", Value::Bool(true)));
@@ -578,7 +597,7 @@ pub(super) fn table_view_nib(
     // Its header's and footer's views' size class variations, as a plain
     // controller's view's (a corpus storyboard's headers, two probes).
     nib.variations = Some(Vec::new());
-    let values = table_values(&mut nib, &mut scene, &root_name, table, f, &cells, 0, Vec::new(), refresh_value)?;
+    let values = table_values(&mut nib, &mut scene, &root_name, table, f, &cells, Vec::new(), refresh_value)?;
     let in_header_or_footer = |id: &String| {
         table.descendants().find(|d| d.attribute("id") == Some(id.as_str())).is_some_and(|d| {
             d.ancestors().any(|a| a.parent() == Some(table) && matches!(a.attribute("key"), Some("tableHeaderView" | "tableFooterView")))
@@ -666,7 +685,10 @@ pub(super) fn table_view_nib(
                 for cs in children(sec, "cells") {
                     only_children(cs, &["tableViewCell"])?;
                     for cell in children(cs, "tableViewCell") {
-                        let (cell_value, mut cell_parts) = cell_object(&mut nib, module, cell, vc_id, true)?;
+                        let (cell_value, mut cell_parts) = cell_object(&mut nib, module, cell, vc_id, true, None)?;
+                        if !cell_parts.scene.unused_guides.is_empty() {
+                            return fail("a safe-area or scroll view guide in a static cell, or a cell beside a xib's view, is not supported by this ibtool");
+                        }
                         // Its views' outlets to the controller (a collection
                         // view's data source and delegate), before the
                         // header's and footer's and the table's own of one
@@ -885,22 +907,23 @@ struct CellParts<'a> {
 /// Its controls' actions may target `target`: the cell itself in a
 /// prototype's nib, the controller in a static table's.
 /// `outlets`: whether its controls may have outlets to `target` (a xib's
-/// cell beside its view).
-fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, target: &'a str, outlets: bool) -> Result<(Value, CellParts<'a>), String> {
+/// cell beside its view). `guide`: a xib's cell's safe-area guide.
+fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, target: &'a str, outlets: bool, guide: Option<&str>) -> Result<(Value, CellParts<'a>), String> {
     only_attributes(cell, &[
-        ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("contentMode", Some("scaleToFill")), ("preservesSuperviewLayoutMargins", Some("YES")),
+        ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("contentMode", None), ("preservesSuperviewLayoutMargins", Some("YES")),
+        ("tag", None), ("showsReorderControl", Some("YES")), ("focusStyle", Some("custom")),
         ("selectionStyle", None), ("hidesAccessoryWhenEditing", Some("NO")), ("indentationLevel", None), ("indentationWidth", None),
         ("accessoryType", None), ("reuseIdentifier", None), ("rowHeight", None), ("customClass", None), ("customModule", None),
         ("customModuleProvider", None), ("userLabel", None), ("textLabel", None), ("detailTextLabel", None), ("style", None), ("restorationIdentifier", None),
-        ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("userInteractionEnabled", Some("NO")), ("id", None),
+        ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("layoutMarginsFollowReadableWidth", Some("YES")), ("userInteractionEnabled", Some("NO")), ("id", None),
     ])?;
     // An Xcode 4 document's content view is a `<view key="contentView">`
     // without an id (a corpus storyboard).
     let xcode4 = cell.document().root_element().attribute("version") == Some("2.0");
     let allowed: &[&str] = if xcode4 {
-        &["rect", "autoresizingMask", "tableViewCellContentView", "view", "color", "connections", "accessibility", "inset", "userDefinedRuntimeAttributes"]
+        &["rect", "autoresizingMask", "tableViewCellContentView", "view", "color", "connections", "accessibility", "inset", "edgeInsets", "directionalEdgeInsets", "userDefinedRuntimeAttributes"]
     } else {
-        &["rect", "autoresizingMask", "tableViewCellContentView", "color", "connections", "accessibility", "inset", "userDefinedRuntimeAttributes"]
+        &["rect", "autoresizingMask", "tableViewCellContentView", "constraints", "color", "connections", "accessibility", "inset", "edgeInsets", "directionalEdgeInsets", "userDefinedRuntimeAttributes"]
     };
     only_children(cell, allowed)?;
     for i in children(cell, "inset") {
@@ -939,6 +962,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     only_attributes(content, &[
         ("key", Some("contentView")), ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("multipleTouchEnabled", Some("YES")),
         ("contentMode", Some("center")), ("preservesSuperviewLayoutMargins", Some("YES")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+        ("layoutMarginsFollowReadableWidth", Some("YES")),
         ("tableViewCell", None), ("id", None),
     ])?;
     for required in ["opaque", "multipleTouchEnabled", "contentMode"] {
@@ -946,7 +970,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
             return fail(format!("a cell's content view without {required} is not supported by this ibtool"));
         }
     }
-    only_children(content, &["rect", "autoresizingMask", "subviews", "constraints", "color", "edgeInsets"])?;
+    only_children(content, &["rect", "autoresizingMask", "subviews", "constraints", "color", "edgeInsets", "directionalEdgeInsets"])?;
     if children(content, "color").any(|c| c.attribute("key") != Some("backgroundColor")) {
         return fail("a cell's content view colours other than its background are not supported by this ibtool");
     }
@@ -968,6 +992,8 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
 
     // The content view and its subviews, compiled as a container's are.
     let mut scene = Scene::new(target, module, content, Some(content_name.clone()));
+    // The cell's own constraints are on them too (a corpus xib).
+    scene.constrained = super::constrained_views(cell);
     // The cell's runtime attributes are pairs of its own, listed before its
     // views' (two probes).
     let own = runtime_attributes(nib, cell, &cell_name)?;
@@ -984,6 +1010,10 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     // root view's isn't: encoded where something first refers to it (a
     // corpus storyboard's prototype).
     let left_out = default_excluded_subviews(content)?;
+    // A xib's cell lists them with its traits, which this doesn't write.
+    if !left_out.is_empty() && nib.xib {
+        return fail("a xib's cell whose content view leaves a subview out is not supported by this ibtool");
+    }
     let mut deferred = Vec::new();
     for s in children(content, "subviews") {
         for c in s.children().filter(|c| c.is_element()) {
@@ -1002,11 +1032,6 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
             }
             subviews.push(v);
         }
-    }
-    // These nibs don't list placeholder guides: a subview's own safe-area
-    // guide or a scroll view's guides are refused here.
-    if !scene.unused_guides.is_empty() {
-        return fail("a safe-area or scroll view guide in a cell, header or table is not supported by this ibtool");
     }
     for l in text_label.iter().chain(&detail_label) {
         if !scene.subviews.iter().any(|s| s.0.as_ref() == Some(&content_name) && s.1 == *l) {
@@ -1057,19 +1082,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
             cv.push(("UIViewAutolayoutConstraints", own));
         }
     }
-    if let Some((m, directional)) = layout_margins(content)? {
-        cv.push(("UIViewLayoutMargins", doubles(&m)));
-        if directional {
-            cv.push(("UIViewLayoutMarginsAreDirectional", Value::Bool(true)));
-        }
-    }
-    if content.attribute("preservesSuperviewLayoutMargins").is_some() {
-        cv.push(("UIViewPreservesSuperviewMargins", Value::Bool(true)));
-        cv.push(("UIViewPreservesSpecificSuperviewMargins", Value::Int(15)));
-    }
-    if content.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-        cv.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-    }
+    margins(&mut cv, content)?;
     cv.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut cv);
     let content_view = Value::New(Object::new("UITableViewCellContentView", cv).with_fallback("UIView").named(content_name.clone()));
@@ -1121,13 +1134,16 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if let Some(c) = background {
         values.push(("UIBackgroundColor", color(nib, c)?));
     } else if system_background {
-        values.push(("UIBackgroundColor", nib.system_color("tableCellPlainBackgroundColor", &SystemColor::Gray([1.0, 1.0]))?));
+        values.push(("UIBackgroundColor", plain_background(nib)?));
         values.push(("UIDidEncodeCompatibilityBackgroundColor", Value::Bool(true)));
     }
     values.push(("UIDeepDrawRect", Value::Bool(true)));
     // Left out for a transparent cell (one probe).
     if cell.attribute("opaque").is_none() {
         values.push(("UIOpaque", Value::Bool(true)));
+    }
+    if let Some(tag) = cell.attribute("tag") {
+        values.push(("UITag", Value::Int(tag.parse().map_err(|_| format!("not a number: {tag}"))?)));
     }
     // Not interactive, after its opacity (one probe).
     if cell.attribute("userInteractionEnabled").is_some() {
@@ -1137,6 +1153,10 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if mask != 0 {
         values.push(("UIAutoresizingMask", Value::Int(mask)));
     }
+    let mode = super::content_mode(cell.attribute("contentMode").unwrap_or("scaleToFill"))?;
+    if mode != 0 {
+        values.push(("UIContentMode", Value::Int(mode)));
+    }
     if cell.attribute("clipsSubviews").is_some() {
         values.push(("UIClipsToBounds", Value::Bool(true)));
     }
@@ -1144,14 +1164,8 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if let Some(t) = child(cell, "color", "tintColor") {
         values.push(("UITintColor", color(nib, t)?));
     }
-    if cell.attribute("preservesSuperviewLayoutMargins").is_some() {
-        values.push(("UIViewPreservesSuperviewMargins", Value::Bool(true)));
-        values.push(("UIViewPreservesSpecificSuperviewMargins", Value::Int(15)));
-    }
-    // One probe.
-    if cell.attribute("insetsLayoutMarginsFromSafeArea").is_some() {
-        values.push(("UIViewInsetsLayoutMarginsFromSafeArea", Value::Int(0)));
-    }
+    cell_constraints(nib, &mut scene, &mut values, cell, content, &cell_name, guide)?;
+    margins(&mut values, cell)?;
     restoration_identifier(nib, &mut values, cell);
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut values);
@@ -1161,6 +1175,9 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     }
     if style != 0 {
         values.push(("UITableViewCellStyle", Value::Int(style)));
+    }
+    if cell.attribute("showsReorderControl").is_some() {
+        values.push(("UIShowsReorderControl", Value::Bool(true)));
     }
     if let Some(level) = cell.attribute("indentationLevel") {
         let level: i64 = level.parse().map_err(|_| format!("not a number: {level}"))?;
@@ -1186,6 +1203,9 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
         let [top, left, bottom, right] = ["minY", "minX", "maxY", "maxX"].map(|e| attr(i, e).and_then(number));
         values.push(("UISeparatorInset", doubles(&[top?, left?, bottom?, right?])));
     }
+    if cell.attribute("focusStyle").is_some() {
+        values.push(("UIFocusStyle", Value::Int(1)));
+    }
     if system_background {
         values.push(("UISystemBackgroundView", system_background_view(nib, &f)?));
     } else {
@@ -1207,29 +1227,90 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     Ok((Value::New(object.named(cell_name.clone())), CellParts { name: cell_name, content: content_name, scene }))
 }
 
+/// Whether a cell's constraint is its content view's to hold: both items are
+/// that view or views inside it.
+pub(super) fn content_holds(c: Node, content: Node) -> bool {
+    ["firstItem", "secondItem"].iter().all(|a| c.attribute(*a).is_some_and(|item| content.descendants().any(|d| d.is_element() && d.attribute("id") == Some(item))))
+}
+
+/// The constraints a cell itself holds, between it, its content view, that
+/// one's own subviews and the cell's safe-area guide, which is archived
+/// where one first uses it and then listed: after its mask, before its
+/// margins (six documents).
+fn cell_constraints(nib: &mut Nib, scene: &mut Scene, values: &mut Vec<(&'static str, Value)>, cell: Node, content: Node, name: &str, guide: Option<&str>) -> Result<(), String> {
+    if children(cell, "variation").next().is_some() {
+        return fail("a variation of a cell is not supported by this ibtool");
+    }
+    let held: Vec<Node> = children(cell, "constraints").flat_map(|cs| children(cs, "constraint")).collect();
+    if held.is_empty() {
+        return Ok(());
+    }
+    if !nib.cell {
+        return fail("the constraints of a static table's cell, or of one beside a xib's view, are not supported by this ibtool");
+    }
+    let id = attr(cell, "id")?;
+    let known = |item: &str| {
+        item == id
+            || Some(item) == guide
+            || content.attribute("id") == Some(item)
+            || children(content, "subviews").flat_map(|s| s.children()).any(|v| v.is_element() && v.attribute("id") == Some(item))
+    };
+    let mut uses_guide = false;
+    for c in &held {
+        for item in ["firstItem", "secondItem"].into_iter().filter_map(|a| c.attribute(a)) {
+            if !known(item) {
+                return fail(format!("a cell's constraints on {item} are not supported by this ibtool"));
+            }
+            uses_guide |= Some(item) == guide;
+        }
+        // Only those with the content view itself were seen.
+        if content_holds(*c, content) && ![c.attribute("firstItem"), c.attribute("secondItem")].contains(&content.attribute("id")) {
+            return fail("a cell's constraint between two of its content's views is not supported by this ibtool");
+        }
+        if c.attribute("secondItem").is_none() {
+            return fail("a cell's constraint on its own size is not supported by this ibtool");
+        }
+    }
+    if let Some(g) = guide.filter(|_| uses_guide) {
+        scene.safe_areas.push((g.to_string(), name.to_string()));
+    }
+    if let Some(own) = own_constraints(nib, scene, cell, name)? {
+        values.push(("UIViewAutolayoutConstraints", own));
+    }
+    if uses_guide {
+        let Some(at) = scene.layout_guides.iter().position(|g| g.0 == name) else {
+            return fail("a cell's safe-area guide in constraints that aren't compiled is not supported by this ibtool");
+        };
+        let (_, g) = scene.layout_guides.remove(at);
+        values.push(("UIViewLayoutGuides", nib.array("NSMutableArray", vec![g])));
+    }
+    Ok(())
+}
+
 /// A prototype cell's nib: the cell, its content view and the separator
 /// Xcode lays out at its foot, and the content view's subviews. A xib's
 /// cell (`xib`: whether it has a safe-area guide) lists its guide after
 /// its content view, and keeps its colours exact.
-pub(super) fn cell_nib(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<bool>) -> Result<Vec<u8>, String> {
+pub(super) fn cell_nib(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<Option<&str>>) -> Result<Vec<u8>, String> {
     Ok(cell_nib_varied(settings, module, cell, has_segue, xib)?.0)
 }
 
 /// `cell_nib`, with the ids of the views whose variations it compiled.
-fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<bool>) -> Result<(Vec<u8>, Vec<String>), String> {
+fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<Option<&str>>) -> Result<(Vec<u8>, Vec<String>), String> {
     let mut nib = Nib::new(settings);
     nib.xib = xib.is_some();
     nib.cell = true;
     // Its views' size class variations, as a view nib's (three corpus xibs
     // and a storyboard, 30 random prototypes).
     nib.variations = Some(Vec::new());
-    let safe_area = xib == Some(true);
+    let guide = xib.flatten();
+    let safe_area = guide.is_some();
     let owner = proxy(&mut nib, "IBFilesOwner", "owner");
     let responder = proxy(&mut nib, "IBFirstResponder", "responder");
     // A cell's segue is its placeholder's.
     let upstream = if has_segue { Some(proxy(&mut nib, "UpstreamPlaceholder-1", "upstream")) } else { None };
 
-    let (cell_value, parts) = cell_object(&mut nib, module, cell, attr(cell, "id")?, false)?;
+    let (cell_value, parts) = cell_object(&mut nib, module, cell, attr(cell, "id")?, false, guide)?;
     let CellParts { name: cell_name, content: content_name, mut scene } = parts;
     let mut top = vec![owner, responder];
     top.extend(upstream);
@@ -1266,6 +1347,8 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         listed.insert(at, cell_safe_area(&mut nib));
     }
     objects.extend(listed);
+    // The cell's own constraints before its content view's (six documents).
+    objects.extend(scene.own_constraints.iter().filter(|c| c.0 == cell_name).map(|c| reference(c.1.clone())));
     let mut lifted: Vec<&super::Pulled> = Vec::new();
     let is_listed = |objects: &[Value], s: &String| objects.iter().any(|o| matches!(o, Value::Ref(r) if r == s));
     let mut queue: std::collections::VecDeque<(&String, bool)> = [(&content_name, false)].into();
@@ -1288,6 +1371,10 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         for (_, s) in &layouts {
             objects.push(reference(s.clone()));
             queue.push_back((s, false));
+        }
+        // Its own guides first in its turn, as in a view's nib.
+        for _ in scene.unused_guides.iter().filter(|g| *g == v) {
+            objects.push(cell_safe_area(&mut nib));
         }
         // Its excluded constraints among them in their places (a probe).
         objects.extend(scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| reference(c.1.clone())));
@@ -1430,7 +1517,10 @@ pub(super) fn xib_cell(nib: &mut Nib, module: Option<&str>, cell: Node, safe_are
     if segue.is_some() {
         return fail("a segue from a cell beside a xib's view is not supported by this ibtool");
     }
-    let (value, parts) = cell_object(nib, module, cell, vc_id, true)?;
+    let (value, parts) = cell_object(nib, module, cell, vc_id, true, None)?;
+    if !parts.scene.unused_guides.is_empty() {
+        return fail("a safe-area or scroll view guide in a static cell, or a cell beside a xib's view, is not supported by this ibtool");
+    }
     let CellParts { name, content, mut scene } = parts;
     // Its outlets to its views, sorted by name with the nib's others (a
     // corpus xib's two cells).
@@ -1501,6 +1591,14 @@ fn cell_connections<'a>(cell: Node<'a, '_>) -> Result<(Option<&'a str>, Vec<(&'a
     Ok((segue, outlets))
 }
 
+/// The plain cell background: clear on tvOS (four probes).
+fn plain_background(nib: &mut Nib) -> Result<Value, String> {
+    if nib.platform == Platform::Tvos {
+        return nib.system_color("clearColor", &SystemColor::Gray([0.0, 0.0]));
+    }
+    nib.system_color("tableCellPlainBackgroundColor", &SystemColor::Gray([1.0, 1.0]))
+}
+
 /// The background view of a cell that selects other than by default: its
 /// size rounded up, holding a background configuration of the plain cell
 /// background.
@@ -1510,13 +1608,13 @@ fn system_background_view(nib: &mut Nib, f: &Frame) -> Result<Value, String> {
     values.extend([("UIDeepDrawRect", Value::Bool(true)), ("UIOpaque", Value::Bool(true)), ("UIAutoresizeSubviews", Value::Bool(true))]);
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut values);
-    let background = nib.system_color("tableCellPlainBackgroundColor", &SystemColor::Gray([1.0, 1.0]))?;
+    let background = plain_background(nib)?;
     let insets = nib.string("{0, 0, 0, 0}");
     let clear = nib.system_color("clearColor", &SystemColor::Gray([0.0, 0.0]))?;
     let configuration = Object::new("UIBackgroundConfiguration", vec![
         ("customView", Value::Nil),
         ("hasCustomized-customView", Value::Bool(false)),
-        ("cornerRadius", Value::Double(0.0)),
+        ("cornerRadius", Value::Double(if nib.platform == Platform::Tvos { 33.0 } else { 0.0 })),
         ("hasCustomized-cornerRadius", Value::Bool(false)),
         ("maskedCorners", Value::Int(15)),
         ("hasCustomized-maskedCorners", Value::Bool(false)),

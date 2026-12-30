@@ -29,4 +29,7 @@
             <color key="backgroundColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
         </view>
     </objects>
+    <resources>
+        <image name="star" catalog="system" width="128" height="117"/>
+    </resources>
 </document>

@@ -1,0 +1,3 @@
+table-controller-settings-ios16.storyboardc/Info.plist ecc7880568379a14307a15e7a6a003cb1e326e9e9bad8b038eda9f3122a3c979
+table-controller-settings-ios16.storyboardc/UITableViewController-ctl-a-vc0.nib 3f0133c1d2f85c5c244295bc7bc1e8dfe08364750245ed4b4ad29baaca682238
+table-controller-settings-ios16.storyboardc/ctl-a-vc0-view-tbl-a-vw0.nib 1cada3f1a6853efe0997e7733e2457bc5b0cf476b24eaf1e9047183a3ba6ce64

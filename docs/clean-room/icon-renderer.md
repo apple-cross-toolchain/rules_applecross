@@ -2687,3 +2687,22 @@ Our images of two kept sheets of 185 more lines each (seeds 61207 and 74453), 64
 | of those by more than 3 levels | 370 | 0 |
 
 The seven are a level off, in corners the warning names. The 40 older icons with strokes, 120 images, have 36 pixels fewer that are more than 3 levels off, and none is worse.
+
+## Slanted lines on 256ths (2026-12-30)
+
+"Strokes on 256ths" left slanted lines out. In the older icons, all opened before, 103 slanted lines of one segment had 129,162 pixels along their edges, 3,151 of them off in Tintable by up to
+3 levels. The same rule takes most of that away:
+
+- **The line's quad is turned with it, and each of its four corners goes to the nearest 256th of a pixel.** It reaches half the pen and a pixel across, and a pixel past the end as drawn: a flat
+  end's, or a square one's. In between a point is moved as the corners of its triangle are.
+- An upright box about the line does nothing for it. A quad half a pixel, one and a half or two past the line, one that goes past a flat end by half the pen, and steps of 1/16, 1/128 or 1/512 are all worse than
+  this one, and on none of the 60 white lines looked at is this one worse than none.
+- Which way the quad is halved makes no difference to any pixel of the six icons drawn both ways.
+
+The 40 older icons with strokes, 120 images: 203,377 pixels off before, 188,828 now, none worse; 182,210 are one icon's background. Of the 103 lines nine are the same in all three images, the others mostly
+have a few single pixels a level off. A handful have about a hundred: three have a corner within 0.007 of the middle between two 256ths, and one (from 380, 388 to 424, 454, 32 wide with square ends) is
+too low by a step on all four sides, for no reason found.
+
+This is a fit to opened sets. Lines of several slanted segments are drawn as before. Sheets of both, and of what else is open (circles, ellipses and rounded rectangles at fractions, shapes a scaled
+layer's canvas cuts, rectangles next to whole pixels, whole-pixel lines in scaled layers and in groups of two), come from `icon-strokes/more.py`: seeds 5309 and 5310 to learn from, 88171 and 90417 kept.
+[icon-strokes/more.tsv](icon-strokes/more.tsv) has the hash of each, pushed before Xcode draws them.

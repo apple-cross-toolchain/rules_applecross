@@ -80,12 +80,8 @@ pub(super) fn parent_controller_nib(
         ("sceneMemberID", Some("viewController")),
     ];
     if kind == Kind::Tab {
-        allowed.extend([
-            ("title", None),
-            ("automaticallyAdjustsScrollViewInsets", Some("NO")),
-            ("definesPresentationContext", Some("YES")),
-            ("providesPresentationContextTransitionStyle", Some("YES")),
-        ]);
+        allowed.push(("title", None));
+        allowed.extend(CONTROLLER_SETTINGS);
     }
     only_attributes(node, &allowed)?;
     let id = attr(node, "id")?;
@@ -267,6 +263,9 @@ pub(super) fn parent_controller_nib(
                     }
                     Kind::Split => (None, false),
                 };
+                if kind == Kind::Split {
+                    check_settings_place(r.vc, nib.platform, SettingsPlace { embedded: true, deeper: true, ..SettingsPlace::default() })?;
+                }
                 let mut embedded = embedded_controller(&mut nib, r, &child_name, "controller", None, item, nib_names)?;
                 if !embedded.item_pairs.is_empty() || !embedded.gesture_delegates.is_empty() {
                     return fail("runtime attributes of a child's bar button items, or its gesture recognizers' delegates, are not supported by this ibtool");
@@ -304,6 +303,12 @@ pub(super) fn parent_controller_nib(
             }
             Child::Navigation(nav, r) => {
                 check_navigation_controller(*nav)?;
+                if kind == Kind::Split {
+                    let named = nav.attribute("storyboardIdentifier").is_some();
+                    if named && (nav.attributes().any(|a| CONTROLLER_SETTINGS.iter().any(|s| s.0 == a.name())) || children(*nav, "extendedEdge").next().is_some()) {
+                        return fail("the settings of a split view controller's navigation controller with an identifier are not supported by this ibtool");
+                    }
+                }
                 let root_name = format!("child {i} root");
                 let title = navigation_title(&mut nib, *nav)?;
                 // An identified child is swapped in for its class, its
@@ -395,10 +400,10 @@ pub(super) fn parent_controller_nib(
         let alive = custom_names.iter().map(|n| reference(n.clone())).collect();
         values.push(("UITopLevelObjectsToKeepAliveFromStoryboard", nib.array("NSArray", alive)));
     }
-    presentation_context(node, &mut values);
-    if node.attribute("automaticallyAdjustsScrollViewInsets").is_some() {
-        values.push(("UIKeyAutomaticallyAdjustsScrollViewInsets", Value::Int(0)));
+    if kind == Kind::Tab {
+        check_tab_settings(node, in_navigation.is_none() && custom_names.is_empty())?;
     }
+    values.extend(controller_settings(node, None)?);
     match kind {
         Kind::Tab => {
             values.push(("UITabBar", tab::tab_bar(&mut nib, node, items, "controller")?));
@@ -474,10 +479,22 @@ pub(super) fn parent_controller_nib(
         }
     }
     // The controller's storyboard outlet, then the others in preorder,
-    // stably by their controllers' original classes.
+    // stably by their controllers' original classes. A collection view
+    // controller doesn't sort so: as the root of a tab bar controller's one
+    // navigation controller it follows it (twelve probes). It is accepted
+    // there, before a split view controller's plain view controller (twelve
+    // more) and among its own kind; elsewhere its place isn't established.
     let mut connections = vec![outlet(&mut nib, "storyboard", loaded, "storyboard")];
     let mut by_class = held.clone();
-    by_class.sort_by(|a, b| a.1.cmp(b.1));
+    let classes: Vec<&str> = held.iter().map(|h| h.1).collect();
+    match (class, &classes[..]) {
+        ("UITabBarController", ["UINavigationController", "UICollectionViewController"]) => {}
+        ("UISplitViewController", ["UICollectionViewController", "UIViewController"]) => {}
+        (_, all) if all.contains(&"UICollectionViewController") && all.iter().any(|c| *c != "UICollectionViewController") => {
+            return fail("a collection view controller among other controllers of a container is not supported by this ibtool");
+        }
+        _ => by_class.sort_by(|a, b| a.1.cmp(b.1)),
+    }
     for (held_name, _) in &by_class {
         connections.push(outlet(&mut nib, "storyboard", held_name, &format!("{held_name} storyboard")));
     }

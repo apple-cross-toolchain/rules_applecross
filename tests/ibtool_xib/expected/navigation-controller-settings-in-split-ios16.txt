@@ -1,0 +1,4 @@
+navigation-controller-settings-in-split-ios16.storyboardc/Info.plist 798b87198bdb0936a5f35acd36b40b3f2cc108789521041056e0d4ff36a3b62a
+navigation-controller-settings-in-split-ios16.storyboardc/UISplitViewController-ctl-p-vc0.nib 314f7eb68fc3f241df9536438989e33779393f88b8888d80de4242c068d76a9d
+navigation-controller-settings-in-split-ios16.storyboardc/ctl-b-vc0-view-vew-b-vw0.nib 6c9b0a8703d2d80b34e663138e9958e3801d0399883c5dba773bd9b65f6b8562
+navigation-controller-settings-in-split-ios16.storyboardc/ctl-y-vc0-view-vew-y-vw0.nib 6c9b0a8703d2d80b34e663138e9958e3801d0399883c5dba773bd9b65f6b8562
