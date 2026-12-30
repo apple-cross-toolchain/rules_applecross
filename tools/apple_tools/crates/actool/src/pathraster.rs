@@ -673,6 +673,7 @@ fn clip(poly: &[(f64, f64)], axis: usize, lo: f64, keep_ge: bool) -> Vec<(f64, f
     out
 }
 
+/// The area a ring goes round, negative when it runs the other way.
 fn area(poly: &[(f64, f64)]) -> f64 {
     let n = poly.len();
     let s: f64 = (0..n)
@@ -681,7 +682,7 @@ fn area(poly: &[(f64, f64)]) -> f64 {
             x0 * y1 - x1 * y0
         })
         .sum();
-    s.abs() / 2.0
+    s / 2.0
 }
 
 /// The area of `ring` inside the unit pixel whose corner is (x, y).
@@ -725,25 +726,17 @@ pub(crate) fn inside(rings: &[Vec<(f64, f64)>], px: f64, py: f64, even_odd: bool
     }
 }
 
-/// What each ring's area adds to the polygon's: 1 for an outline, -1 for a hole, 0 for a ring inside another that the fill
-/// rule fills on both sides. Rings that cross one another are taken by their first point.
-fn ring_signs(rings: &[Vec<(f64, f64)>], even_odd: bool) -> Vec<f64> {
-    (0..rings.len())
-        .map(|i| {
-            let ring = &rings[i];
-            let (x, y) = ring[0];
-            let others: Vec<Vec<(f64, f64)>> = rings.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, r)| r.clone()).collect();
-            let around = winding(&others, x, y);
-            let signed: f64 = (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()])).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum();
-            let own = if signed > 0.0 { 1 } else { -1 };
-            let filled = |w: i32| if even_odd { w % 2 != 0 } else { w != 0 };
-            match (filled(around), filled(around + own)) {
-                (false, true) => 1.0,
-                (true, false) => -1.0,
-                _ => 0.0,
-            }
-        })
-        .collect()
+/// How much of the unit pixel whose corner is (x, y) the rings cover: the sum of their areas in it, signed by the way each runs, and none
+/// of it taken for the whole pixel's once over (non-zero) or folded back at each whole (even-odd). Where rings cross in a pixel that is
+/// not the area of their union.
+fn covered(rings: &[Vec<(f64, f64)>], even_odd: bool, x: f64, y: f64) -> f64 {
+    let sum = rings.iter().map(|r| pixel_area(r, x, y)).sum::<f64>().abs();
+    if even_odd {
+        let part = sum % 2.0;
+        part.min(2.0 - part)
+    } else {
+        sum.min(1.0)
+    }
 }
 
 /// The pixels the edges of a large path select for exact coverage (texture coordinates): the others are full or empty by their
@@ -760,6 +753,7 @@ fn selected(rings: &[Vec<(f64, f64)>], ox: i32, oy: i32, w: usize, h: usize) -> 
         let n = ring.len();
         for i in 0..n {
             let ((x0, y0), (x1, y1)) = (ring[i], ring[(i + 1) % n]);
+            let [x0, y0, x1, y1] = [x0, y0, x1, y1].map(on_256th);
             let (dx, dy) = (x1 - x0, y1 - y0);
             // the pixel it starts in, where that is in the diamond about its centre: of two edges, one steep and one shallow, neither
             // may pass the centre's row or column (the middles of round corners, Printer's and Shireworks')
@@ -874,7 +868,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
             .map(|(rings, eo)| {
                 let points = p.points.filter(|_| std::ptr::eq(rings, &p.rings)).unwrap_or_else(|| extent_of(rings));
                 let edge = if small(points) { touched(rings, ox, oy, w, hh) } else { selected(rings, ox, oy, w, hh) };
-                (rings, eo, edge, ring_signs(rings, eo))
+                (rings, eo, edge)
             })
             .collect();
         // the mask keeps analytic shapes and small paths in 8 bits
@@ -909,9 +903,9 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
                 if let Some((m, wide, l, t)) = &merged {
                     a *= m[((y + t) * wide + x + l) * 4 + 3];
                 }
-                for (rings, eo, sel, signs) in &areas {
+                for (rings, eo, sel) in &areas {
                     a *= if sel.contains(&(x, y)) {
-                        rings.iter().zip(signs).filter(|(_, s)| **s != 0.0).map(|(r, s)| s * pixel_area(r, px, py)).sum::<f64>().clamp(0.0, 1.0)
+                        covered(rings, *eo, px, py)
                     } else if inside(rings, px + 0.5, py + 0.5, *eo) {
                         1.0
                     } else {
@@ -2407,9 +2401,8 @@ mod tests {
             r
         };
         let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None, past: false, even: false };
-        assert_eq!(ring_signs(&p(true, false).rings, false), [1.0, -1.0]);
-        assert_eq!(ring_signs(&p(false, true).rings, true), [1.0, -1.0]);
-        assert_eq!(ring_signs(&p(false, false).rings, false), [1.0, 0.0]);
+        let part = |back, even_odd| covered(&p(back, even_odd).rings, even_odd, 3.0, 5.0);
+        assert_eq!([part(true, false), part(false, true), part(true, true), part(false, false)], [0.25, 0.25, 0.25, 1.0]);
         let out = raster(&[p(true, false)], (0, 0, 10, 10), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 10 + x) * 8 + 6], out[(y * 10 + x) * 8 + 7]]));
         assert_eq!((at(3, 5), at(5, 5), at(2, 5)), (0.25, 0.0, 1.0));
