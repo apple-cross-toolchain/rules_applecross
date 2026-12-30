@@ -1871,13 +1871,15 @@ impl Document {
                 Some(layer)
             };
             let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false, false) else { return Ok(None) };
-            // a layer with a fill of its own is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle
-            let alone = matches!(&layer[..], [p] if p.filled_pixels().is_some());
+            // a layer with a fill of its own is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle: in its
+            // shadow's image one with round corners is
+            let plain = matches!(&layer[..], [p] if p.filled_pixels().is_some());
+            let alone = plain || matches!(&layer[..], [p] if p.is_rounded_rectangle());
             if !alone && own_fill.is_some() {
                 let Some(bounds) = crate::pathraster::extent(layer.iter()).map(crate::pathraster::pixels) else { return Ok(None) };
                 layer.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(bounds)));
             }
-            let Some(mut tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !alone, true) else { return Ok(None) };
+            let Some(mut tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !plain, true) else { return Ok(None) };
             // what lies off the canvas casts no shadow
             if let Some(b) = crate::pathraster::extent(tile.iter()) {
                 let ((x0, y0), (x1, y1)) = (crate::derived::shadow_point((0.0, 0.0)), crate::derived::shadow_point((CANVAS as f64, CANVAS as f64)));

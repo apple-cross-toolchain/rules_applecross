@@ -26,7 +26,7 @@
 
 use crate::colour::{half_to_f64, to_half};
 use crate::glass::{f, from_p3, h, mix, partner, FIELD_SCALE};
-use crate::pathraster::{inside, mask, tile, Polygon};
+use crate::pathraster::{extent_of, inside, mask, tile, Polygon};
 
 fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -36,23 +36,27 @@ fn nearest(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
 }
 
 type Segment = ((f64, f64), (f64, f64));
+type Box4 = (f64, f64, f64, f64);
 
 /// The outline of the polygons' union: their edges, cut where they cross one another, less every piece with the union on
 /// both of its sides.
 fn outline(polys: &[Polygon]) -> Vec<Segment> {
-    let shapes: Vec<_> = polys.iter().map(|p| (p.lit_rings(), p.even_odd)).collect();
-    let filled = |x: f64, y: f64| shapes.iter().any(|(rings, even_odd)| inside(rings, x, y, *even_odd));
-    let edges: Vec<Segment> = shapes
+    // a hundredth of a pixel about them, more than rounding takes a point off a line
+    let about = |(x0, y0, x1, y1): Box4| (x0 - 0.01, y0 - 0.01, x1 + 0.01, y1 + 0.01);
+    let across = |(a, b): Segment| about((a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)));
+    let apart = |a: Box4, b: Box4| a.0 > b.2 || b.0 > a.2 || a.1 > b.3 || b.1 > a.3;
+    let shapes: Vec<_> = polys.iter().map(|p| (p.lit_rings(), p.even_odd)).map(|(rings, eo)| (about(extent_of(&rings)), rings, eo)).collect();
+    let filled = |x: f64, y: f64| shapes.iter().any(|(b, rings, even_odd)| !apart(*b, (x, y, x, y)) && inside(rings, x, y, *even_odd));
+    let edges: Vec<Vec<Segment>> = shapes
         .iter()
-        .flat_map(|(rings, _)| rings)
-        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-        .filter(|(a, b)| a != b)
+        .map(|(_, rings, _)| rings.iter().flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))).filter(|(a, b)| a != b).collect())
         .collect();
     let mut out = Vec::new();
-    for &(a, b) in &edges {
+    for &(a, b) in edges.iter().flatten() {
+        let own = across((a, b));
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let mut cuts = vec![0.0, 1.0];
-        for &(c, d) in &edges {
+        for &(c, d) in shapes.iter().zip(&edges).filter(|(s, _)| !apart(s.0, own)).flat_map(|(_, e)| e).filter(|(c, d)| !apart(across((*c, *d)), own)) {
             let (ex, ey) = (d.0 - c.0, d.1 - c.1);
             let det = dx * ey - dy * ex;
             let (cx, cy) = (c.0 - a.0, c.1 - a.1);
@@ -297,17 +301,31 @@ fn off_the_edge((a, b): Segment, size: f64) -> Option<Segment> {
     (from < to).then(|| (if from == 0.0 { a } else { at(from) }, if to == 1.0 { b } else { at(to) }))
 }
 
+/// The side of the blocks of texels whose nearest edges are looked for together.
+const BLOCK: usize = 16;
+
 /// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
 /// raster they are drawn in.
 pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> {
     let w = size + 2;
     let edges: Vec<Segment> = outline(polys).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
+    // the edges that can be the nearest to a texel of a block: no further from its middle than the nearest one is by more than its diagonal
+    let blocks = w.div_ceil(BLOCK);
+    let about: Vec<Vec<Segment>> = (0..blocks * blocks)
+        .map(|b| {
+            let middle = |i: usize| (i * BLOCK) as f64 + (BLOCK as f64 - 1.0) / 2.0 - 0.5;
+            let far: Vec<f64> = edges.iter().map(|e| nearest((middle(b % blocks), middle(b / blocks)), e.0, e.1).0).collect();
+            let most = far.iter().copied().fold(f64::INFINITY, f64::min) + (BLOCK as f64) * std::f64::consts::SQRT_2;
+            edges.iter().zip(&far).filter(|(_, d)| **d <= most).map(|(e, _)| *e).collect()
+        })
+        .collect();
+    let boxes: Vec<_> = polys.iter().map(|p| extent_of(&p.rings)).collect();
     // the signed distance (+ inside) of a texel to the union's outline, and the vector to the nearest point on it
     let exact = |i: usize| {
         let (u, v) = ((i % w) as f64 - 0.5, (i / w) as f64 - 0.5);
-        let (l, q) = edges.iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
+        let (l, q) = about[i / w / BLOCK * blocks + i % w / BLOCK].iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
         let (iu, iv) = (u.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5), v.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5));
-        (if polys.iter().any(|p| inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }, (q.0 - u, q.1 - v))
+        (if polys.iter().zip(&boxes).any(|(p, b)| iu >= b.0 && iu <= b.2 && iv >= b.1 && iv <= b.3 && inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }, (q.0 - u, q.1 - v))
     };
     // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
     // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner

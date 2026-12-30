@@ -107,8 +107,8 @@ pub struct Primitive {
 }
 
 /// A line through points, its bounds (x0, y0, x1, y1), and the directions its ends are cut square to where they aren't its first and
-/// last segments'.
-type Line = (Vec<(f64, f64)>, (f64, f64, f64, f64), Option<[(f64, f64); 2]>);
+/// last segments'. Then which of the points are the path's own corners: the chords of a curve join round whatever they turn.
+type Line = (Vec<(f64, f64)>, (f64, f64, f64, f64), Option<[(f64, f64); 2]>, Vec<bool>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
@@ -229,7 +229,7 @@ impl Primitive {
                     End::Round => (false, 0.0),
                     End::Flat(p) => (true, p * 2.0 * pen),
                 };
-                let near = |(_, b, _): &&Line| x > b.0 - reach && y > b.1 - reach && x < b.2 + reach && y < b.3 + reach;
+                let near = |(_, b, ..): &&Line| x > b.0 - reach && y > b.1 - reach && x < b.2 + reach && y < b.3 + reach;
                 // the distance to one segment, and the room to a flat end: a line's end segments go on past it, so that the nearest
                 // segment tells which
                 let to = |a: (f64, f64), b: (f64, f64), first: bool, last: bool, cut: &Option<[(f64, f64); 2]>| {
@@ -264,32 +264,43 @@ impl Primitive {
                     // half the angle turned by: the point is 1 / cos of it pens long, the bevel's middle cos of it out
                     let half = ((1.0 + dot) / 2.0).sqrt();
                     let away = ((u.0 - v.0) * px + (u.1 - v.1) * py) / (u.0 - v.0).hypot(u.1 - v.1);
-                    Some(match joint {
-                        Joint::Miter(limit) if half * limit >= 1.0 => miter,
-                        _ => miter.min(pen * half - away),
-                    })
+                    let pointed = matches!(joint, Joint::Miter(limit) if half * limit >= 1.0);
+                    // it is painted through a shape of its own, half a pixel wider than the pen, which a turn near all the way round makes
+                    // narrow: to a pixel past a point's, and as far as the two sides' normals go together for a bevel's (none of 2,145 pixels
+                    // at the edges of 340 joints otherwise, but one)
+                    let (wide, across) = (pen + 0.5 * pixel, ((u.0 + v.0) * px + (u.1 + v.1) * py).abs() / (u.0 + v.0).hypot(u.1 + v.1));
+                    let (side, up) = (wide * (1.0 - half * half).max(0.0).sqrt(), wide * half);
+                    let tip = if pointed { pen / half + pixel } else { 2.0 * up };
+                    if side * (away - up) + (tip - up) * (across - side) > 1e-9 {
+                        return None;
+                    }
+                    Some(if pointed { miter } else { miter.min(pen * half - away) })
                 };
-                let depth = |(l, _, cut): &Line| {
+                let depth = |(l, _, cut, own): &Line| {
                     let closed = l.len() > 2 && l.first() == l.last();
                     let flat = flat && !closed;
                     let n = l.len() - 1;
-                    // the points past a segment's end at a sharp joint are the next segment's or the corner's
+                    // past a segment's end at a joint is the next segment's part, or the joint's own: a sharp one's corner, else round about it,
+                    // where neither segment reaches. So a flat end cuts its own segment only, not another it lies on
                     let past = |i: usize| {
-                        let sharp = |k: usize| {
+                        let at = |k: usize, u: (f64, f64), next: usize| {
+                            if !(closed || (k > 0 && k < n)) || !beyond((x - l[k].0, y - l[k].1), u) {
+                                return false;
+                            }
                             let (a, c) = if k == 0 || k == n { (l[n - 1], l[1]) } else { (l[k - 1], l[k + 1]) };
-                            (closed || (k > 0 && k < n)) && turn(a, l[k], c).is_some_and(|t| t >= TURN)
+                            let sharp = *joint != Joint::Round && own[k] && turn(a, l[k], c).is_some_and(|t| t >= TURN);
+                            sharp || unit(l[k], l[next]).is_some_and(|v| (x - l[k].0) * v.0 + (y - l[k].1) * v.1 > 0.0)
                         };
-                        *joint != Joint::Round && unit(l[i - 1], l[i]).is_some_and(|u| {
-                            (beyond((x - l[i - 1].0, y - l[i - 1].1), (-u.0, -u.1)) && sharp(i - 1)) || (beyond((x - l[i].0, y - l[i].1), u) && sharp(i))
-                        })
+                        let before = if i > 1 { i - 2 } else { n - 1 };
+                        let after = if i < n { i + 1 } else { 1 };
+                        unit(l[i - 1], l[i]).is_some_and(|u| at(i - 1, (-u.0, -u.1), before) || at(i, u, after))
                     };
-                    let near = (1..=n).filter(|i| !past(*i)).map(|i| to(l[i - 1], l[i], flat && i == 1, flat && i == n, cut)).fold((f64::INFINITY, f64::INFINITY), |a, b| if b.0 < a.0 { b } else { a });
-                    let d = (pen - near.0).min(near.1);
+                    let d = (1..=n).filter(|i| !past(*i)).map(|i| to(l[i - 1], l[i], flat && i == 1, flat && i == n, cut)).map(|(d, room)| (pen - d).min(room)).fold(f64::NEG_INFINITY, f64::max);
                     if *joint == Joint::Round {
                         return d;
                     }
-                    let seam = closed.then(|| (l[l.len() - 2], l[0], l[1]));
-                    l.windows(3).map(|w| (w[0], w[1], w[2])).chain(seam).filter_map(|(a, b, c)| corner(a, b, c)).fold(d, f64::max)
+                    let seam = (closed && own[0]).then(|| (l[l.len() - 2], l[0], l[1]));
+                    l.windows(3).zip(&own[1..]).filter(|(_, own)| **own).map(|(w, _)| (w[0], w[1], w[2])).chain(seam).filter_map(|(a, b, c)| corner(a, b, c)).fold(d, f64::max)
                 };
                 return lines.iter().filter(near).map(depth).fold(f64::NEG_INFINITY, f64::max);
             }
@@ -340,6 +351,11 @@ impl Polygon {
     /// Whether it is an upright rectangle with square corners, filled.
     pub fn plain_rectangle(&self) -> bool {
         matches!(&self.primitive, Some(Primitive { shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None, .. }) if *rx == 0.0 && *ry == 0.0)
+    }
+
+    /// Whether it is an upright rectangle with round corners, filled.
+    pub fn is_rounded_rectangle(&self) -> bool {
+        matches!(&self.primitive, Some(Primitive { shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None, inverse }) if *rx > 0.0 && *ry > 0.0 && inverse[1] == 0.0 && inverse[2] == 0.0) && self.clips.is_empty()
     }
 
     /// Whether it is a line on whole pixels that has a soft edge all the same in an image with this corner (`falls_short`).
@@ -529,9 +545,9 @@ fn turn(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> Option<f64> {
 }
 
 /// The turn, in radians, that a joint of any kind is round below.
-const TURN: f64 = 0.5;
+const TURN: f64 = 0.01;
 
-fn extent_of(rings: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
+pub fn extent_of(rings: &[Vec<(f64, f64)>]) -> (f64, f64, f64, f64) {
     rings.iter().flatten().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)))
 }
 
@@ -877,7 +893,9 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         });
         let (bx, by, bw, bh) = bounds(shapes);
         let even = p.even && !p.softens((ox, oy));
-        let far = i32::from(shapes.iter().any(|p| p.past || p.even && !even));
+        // a mitre's ramp goes past the bounds of its point
+        let mitred = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Lines { joint: Joint::Miter(_), ramp: true, .. }, .. }));
+        let far = i32::from(shapes.iter().any(|p| p.past || p.even && !even || mitred(p)));
         let (bx, by, bw, bh) = (bx - far, by - far, bw + 2 * far as usize, bh + 2 * far as usize);
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
@@ -1073,6 +1091,8 @@ const FINE: usize = 64;
 /// of; and of its gradients in user space.
 struct Marks {
     shapes: HashMap<String, (bool, Option<Box4>)>,
+    /// The boxes of its `<path>`s' curves, likewise.
+    outlines: HashMap<String, Box4>,
     placed: HashSet<String>,
     /// The colours that stand for a Display P3 one, which usvg doesn't read and paints black, and that one.
     wide: HashMap<[u8; 3], [f64; 3]>,
@@ -1199,7 +1219,7 @@ type Clips = [(Vec<Vec<(f64, f64)>>, bool)];
 /// usvg places a gradient's box itself, and leaves a gradient in user space its id.
 fn parse(data: &[u8]) -> Result<(usvg::Tree, Marks), String> {
     let read = |data: &[u8]| usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string());
-    let mut marks = Marks { shapes: HashMap::new(), placed: HashSet::new(), wide: HashMap::new() };
+    let mut marks = Marks { shapes: HashMap::new(), outlines: HashMap::new(), placed: HashSet::new(), wide: HashMap::new() };
     let Ok(text) = std::str::from_utf8(data) else { return Ok((read(data)?, marks)) };
     // a Display P3 colour goes through usvg as an sRGB one that the SVG doesn't have
     let mut own = None;
@@ -1231,46 +1251,56 @@ fn parse(data: &[u8]) -> Result<(usvg::Tree, Marks), String> {
     }
     let (mut marked, mut end) = (String::with_capacity(text.len()), 0);
     for n in doc.descendants().filter(|n| matches!(n.tag_name().name(), "rect" | "circle" | "ellipse" | "path")) {
-        if n.tag_name().name() == "path" {
-            if let Some((d, curves)) = n.attribute_node("d").and_then(|d| Some((d, without_arcs(d.value())?))) {
-                let range = d.range_value();
-                marked.push_str(&text[end..range.start]);
-                marked.push_str(&curves);
-                end = range.end;
-            }
-            continue;
-        }
-        let rect = n.tag_name().name() == "rect";
-        if let Some(id) = n.attribute("id") {
-            marks.shapes.insert(id.to_string(), (rect, exact_box(n)));
-            continue;
-        }
         // after the tag's name, prefix and all
         let start = n.range().start;
         let name = start + text[start..].find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(0);
-        if name == start {
+        let id = match n.attribute("id") {
+            Some(id) => id.to_string(),
+            None if name == start => continue,
+            None => {
+                let id = format!("actool-primitive-{start}");
+                marked.push_str(&text[end..name]);
+                marked.push_str(&format!(" id=\"{id}\""));
+                end = name;
+                id
+            }
+        };
+        if n.tag_name().name() != "path" {
+            marks.shapes.insert(id, (n.tag_name().name() == "rect", exact_box(n)));
             continue;
         }
-        let id = format!("actool-primitive-{}", marks.shapes.len());
-        marked.push_str(&text[end..name]);
-        marked.push_str(&format!(" id=\"{id}\""));
-        end = name;
-        marks.shapes.insert(id, (rect, exact_box(n)));
+        let Some((d, (pieces, arcs))) = n.attribute_node("d").and_then(|d| Some((d, pieces(d.value())?))) else { continue };
+        // one of straight lines alone is as its corners in single precision have it (`lone_rectangles`)
+        if pieces.iter().any(|p| matches!(p, Piece::Cubic(_) | Piece::Quadratic(_))) {
+            marks.outlines.extend(exact_outline(&pieces).map(|b| (id, b)));
+        }
+        if arcs {
+            let range = d.range_value();
+            marked.push_str(&text[end..range.start]);
+            marked.push_str(&written(&pieces));
+            end = range.end;
+        }
     }
     marked.push_str(&text[end..]);
     Ok((read(marked.as_bytes())?, marks))
 }
 
-/// A path's data with its arcs made curves as Xcode makes them, where it has any: one for each quarter turn from where the arc
-/// starts, then one for the rest.
-fn without_arcs(data: &str) -> Option<String> {
-    use std::fmt::Write;
+/// A piece of a path in its own units, whole coordinates.
+enum Piece {
+    Move((f64, f64)),
+    Line((f64, f64)),
+    Cubic([(f64, f64); 3]),
+    Quadratic([(f64, f64); 2]),
+    Close,
+}
+
+/// A path's data read in double precision, its arcs made curves as Xcode makes them: one for each quarter turn from where the arc
+/// starts, then one for the rest. And whether it has any.
+fn pieces(data: &str) -> Option<(Vec<Piece>, bool)> {
     use svgtypes::PathSegment::*;
     let segments = svgtypes::PathParser::from(data).collect::<Result<Vec<_>, _>>().ok()?;
-    if !segments.iter().any(|s| matches!(s, EllipticalArc { .. })) {
-        return None;
-    }
-    let mut out = String::new();
+    let arcs = segments.iter().any(|s| matches!(s, EllipticalArc { .. }));
+    let mut out = Vec::with_capacity(segments.len());
     let (mut at, mut start) = ((0.0, 0.0), (0.0, 0.0));
     // the last segment's control point, for a smooth one to reflect: a curve's, then a quadratic's
     let (mut cubic, mut quadratic) = (None, None);
@@ -1280,66 +1310,109 @@ fn without_arcs(data: &str) -> Option<String> {
         let (mut c, mut q) = (None, None);
         let to = match s {
             MoveTo { abs, x, y } => {
-                let p = from(abs, x, y);
-                start = p;
-                write!(out, "M{} {}", p.0, p.1).ok()?;
-                p
+                start = from(abs, x, y);
+                out.push(Piece::Move(start));
+                start
             }
-            LineTo { abs, x, y } => {
-                let p = from(abs, x, y);
-                write!(out, "L{} {}", p.0, p.1).ok()?;
-                p
-            }
-            HorizontalLineTo { abs, x } => {
-                let p = (from(abs, x, 0.0).0, at.1);
-                write!(out, "L{} {}", p.0, p.1).ok()?;
-                p
-            }
-            VerticalLineTo { abs, y } => {
-                let p = (at.0, from(abs, 0.0, y).1);
-                write!(out, "L{} {}", p.0, p.1).ok()?;
-                p
-            }
+            LineTo { abs, x, y } => from(abs, x, y),
+            HorizontalLineTo { abs, x } => (from(abs, x, 0.0).0, at.1),
+            VerticalLineTo { abs, y } => (at.0, from(abs, 0.0, y).1),
             CurveTo { abs, x1, y1, x2, y2, x, y } => {
-                let (a, b, p) = (from(abs, x1, y1), from(abs, x2, y2), from(abs, x, y));
-                write!(out, "C{} {} {} {} {} {}", a.0, a.1, b.0, b.1, p.0, p.1).ok()?;
-                c = Some(b);
-                p
+                c = Some(from(abs, x2, y2));
+                out.push(Piece::Cubic([from(abs, x1, y1), from(abs, x2, y2), from(abs, x, y)]));
+                from(abs, x, y)
             }
             SmoothCurveTo { abs, x2, y2, x, y } => {
-                let (a, b, p) = (mirror(cubic), from(abs, x2, y2), from(abs, x, y));
-                write!(out, "C{} {} {} {} {} {}", a.0, a.1, b.0, b.1, p.0, p.1).ok()?;
-                c = Some(b);
-                p
+                c = Some(from(abs, x2, y2));
+                out.push(Piece::Cubic([mirror(cubic), from(abs, x2, y2), from(abs, x, y)]));
+                from(abs, x, y)
             }
             Quadratic { abs, x1, y1, x, y } => {
-                let (a, p) = (from(abs, x1, y1), from(abs, x, y));
-                write!(out, "Q{} {} {} {}", a.0, a.1, p.0, p.1).ok()?;
-                q = Some(a);
-                p
+                q = Some(from(abs, x1, y1));
+                out.push(Piece::Quadratic([from(abs, x1, y1), from(abs, x, y)]));
+                from(abs, x, y)
             }
             SmoothQuadratic { abs, x, y } => {
-                let (a, p) = (mirror(quadratic), from(abs, x, y));
-                write!(out, "Q{} {} {} {}", a.0, a.1, p.0, p.1).ok()?;
-                q = Some(a);
-                p
+                q = Some(mirror(quadratic));
+                out.push(Piece::Quadratic([mirror(quadratic), from(abs, x, y)]));
+                from(abs, x, y)
             }
             EllipticalArc { abs, rx, ry, x_axis_rotation, large_arc, sweep, x, y } => {
                 let p = from(abs, x, y);
                 match arc(at, p, (rx.abs(), ry.abs()), x_axis_rotation.to_radians(), large_arc, sweep) {
-                    Some(curves) => curves.iter().try_for_each(|c| write!(out, "C{} {} {} {} {} {}", c[0].0, c[0].1, c[1].0, c[1].1, c[2].0, c[2].1)).ok()?,
-                    None => write!(out, "L{} {}", p.0, p.1).ok()?,
+                    Some(curves) => out.extend(curves.into_iter().map(Piece::Cubic)),
+                    None => out.push(Piece::Line(p)),
                 }
                 p
             }
             ClosePath { .. } => {
-                out.push('Z');
+                out.push(Piece::Close);
                 start
             }
         };
+        if matches!(s, LineTo { .. } | HorizontalLineTo { .. } | VerticalLineTo { .. }) {
+            out.push(Piece::Line(to));
+        }
         (at, cubic, quadratic) = (to, c, q);
     }
-    Some(out)
+    Some((out, arcs))
+}
+
+/// A path's data written out again.
+fn written(pieces: &[Piece]) -> String {
+    let points = |letter: &str, p: &[(f64, f64)]| format!("{letter}{}", p.iter().map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>().join(" "));
+    pieces.iter().map(|p| match p {
+        Piece::Move(p) => points("M", &[*p]),
+        Piece::Line(p) => points("L", &[*p]),
+        Piece::Cubic(p) => points("C", p),
+        Piece::Quadratic(p) => points("Q", p),
+        Piece::Close => "Z".into(),
+    }).collect()
+}
+
+/// The bounds of a path's curves themselves: those of its points and of where its curves turn back. An arc that ends at 128 can pass
+/// it by a few millionths of a pixel, which starts the layer's image a pixel sooner, and the noise in its gradient with it.
+fn exact_outline(pieces: &[Piece]) -> Option<Box4> {
+    let (mut on, mut last, mut start) = (Vec::new(), (0.0, 0.0), (0.0, 0.0));
+    for p in pieces {
+        match p {
+            Piece::Move(a) => {
+                start = *a;
+                last = *a;
+                continue;
+            }
+            Piece::Line(a) => on.extend([last, *a]),
+            Piece::Cubic([b, c, a]) => extremes([last, *b, *c, *a], &mut on),
+            Piece::Quadratic([b, a]) => extremes(raised(last, *b, *a), &mut on),
+            Piece::Close => {}
+        }
+        last = on.last().copied().filter(|_| !matches!(p, Piece::Close)).unwrap_or(start);
+    }
+    (!on.is_empty()).then(|| extent_of(&[on]))
+}
+
+/// A quadratic as a cubic.
+fn raised(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> [(f64, f64); 4] {
+    let third = |p: (f64, f64)| (p.0 + 2.0 / 3.0 * (b.0 - p.0), p.1 + 2.0 / 3.0 * (b.1 - p.1));
+    [a, third(a), third(c), c]
+}
+
+/// A cubic's ends and the points where it turns back in x or in y, its own end last.
+fn extremes(curve: [(f64, f64); 4], on: &mut Vec<(f64, f64)>) {
+    on.push(curve[0]);
+    for [p, q, r, s] in [curve.map(|p| p.0), curve.map(|p| p.1)] {
+        // its slope over three: a t t + 2 b t + c
+        let (a, b, c) = (s - p + 3.0 * (q - r), p - 2.0 * q + r, q - p);
+        let far = -(b + (b * b - a * c).max(0.0).sqrt().copysign(b));
+        for t in [far / a, c / far] {
+            if t > 0.0 && t < 1.0 {
+                let m = 1.0 - t;
+                let at = |v: [f64; 4]| m * m * m * v[0] + 3.0 * m * m * t * v[1] + 3.0 * m * t * t * v[2] + t * t * t * v[3];
+                on.push((at(curve.map(|p| p.0)), at(curve.map(|p| p.1))));
+            }
+        }
+    }
+    on.push(curve[3]);
 }
 
 /// The curves of an SVG arc, each by its two control points and its end; None where it is a line.
@@ -1389,6 +1462,29 @@ fn oval(b: usvg::tiny_skia_path::Rect) -> Option<usvg::tiny_skia_path::Path> {
         // from (x, y) a quarter on, to (-y, x)
         let (a, c, p) = (at(x - K * y, y + K * x), at(-y + K * x, x + K * y), at(-y, x));
         path.cubic_to(a.0, a.1, c.0, c.1, p.0, p.1);
+    }
+    path.close();
+    path.finish()
+}
+
+/// A rectangle with round corners as Xcode draws its stroke: one curve a corner. usvg makes two of some, for a rounding error past the
+/// quarter turn, and chords in other places (four of 71).
+fn rounded(p: &Primitive) -> Option<usvg::tiny_skia_path::Path> {
+    let Shape::Box { centre: c, half: h, corner: Some((rx, ry)) } = p.shape else { return None };
+    let mut path = usvg::tiny_skia_path::PathBuilder::new();
+    const K: f64 = 0.552_284_749_830_793_4;
+    // a corner by the way into it and the way out, from the top side clockwise
+    let at = |x: f64, y: f64| ((c.0 + x) as f32, (c.1 + y) as f32);
+    let (a, b) = at(rx - h.0, -h.1);
+    path.move_to(a, b);
+    for (i, (sx, sy)) in [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0f64)].into_iter().enumerate() {
+        let on = |u: f64, v: f64| at(sx * (h.0 - rx * u), sy * (h.1 - ry * v));
+        // where the corner's curve is u of its radii from the sides
+        let (from, p, q, to) = if i % 2 == 0 { (on(1.0, 0.0), on(1.0 - K, 0.0), on(0.0, 1.0 - K), on(0.0, 1.0)) } else { (on(0.0, 1.0), on(0.0, 1.0 - K), on(1.0 - K, 0.0), on(1.0, 0.0)) };
+        if path.last_point().is_none_or(|l| (l.x - from.0).abs().max((l.y - from.1).abs()) > 1e-4) {
+            path.line_to(from.0, from.1);
+        }
+        path.cubic_to(p.0, p.1, q.0, q.1, to.0, to.1);
     }
     path.close();
     path.finish()
@@ -1508,6 +1604,7 @@ fn line(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke, map: &Map) -> 
     let ramp = dashes.is_some() || centre.len() != 1 || centre[0].len() != 2 || inverse[1].hypot(inverse[2]) > 1e-6;
     // the curve's own ends, and the directions there
     let ends: Vec<_> = if end == End::Flat(0.0) { centre.iter().map(|l| [l[0], l[l.len() - 1]]).zip(tangents(path)).collect() } else { Vec::new() };
+    let turns = corners(path);
     let lines = dashes.as_ref().map_or(centre, of).into_iter().map(|l| {
         let bounds = extent_of(std::slice::from_ref(&l));
         let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-3;
@@ -1521,7 +1618,8 @@ fn line(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke, map: &Map) -> 
                 s.zip(e).map(|(s, e)| [s, e])
             }
         };
-        (l, bounds, cut)
+        let own = l.iter().map(|p| turns.iter().any(|c| near(*c, *p))).collect();
+        (l, bounds, cut, own)
     }).collect();
     let shape = Shape::Lines { lines, end, joint, ramp };
     Some(Primitive { inverse, shape, pen: Some(stroke.width().get() as f64) })
@@ -1554,6 +1652,50 @@ fn tangents(path: &usvg::tiny_skia_path::Path) -> Vec<[(f64, f64); 2]> {
         [first, last]
     };
     lines.into_iter().filter(|l| l.len() >= 2).map(of).collect()
+}
+
+/// A path's own points where the way it goes turns by `TURN` or more, its curves taken by the ways they start and end in.
+fn corners(path: &usvg::tiny_skia_path::Path) -> Vec<(f64, f64)> {
+    use usvg::tiny_skia_path::PathSegment::*;
+    let p = |q: usvg::tiny_skia_path::Point| (q.x as f64, q.y as f64);
+    let (mut out, mut lines, mut cur) = (Vec::new(), Vec::new(), Vec::<Vec<(f64, f64)>>::new());
+    let mut last = (0.0, 0.0);
+    for s in path.segments() {
+        let piece = match s {
+            MoveTo(a) => {
+                lines.push((std::mem::take(&mut cur), false));
+                last = p(a);
+                cur.push(vec![last]);
+                continue;
+            }
+            LineTo(a) => vec![last, p(a)],
+            QuadTo(b, a) => vec![last, p(b), p(a)],
+            CubicTo(b, c, a) => vec![last, p(b), p(c), p(a)],
+            Close => {
+                let Some(first) = cur.first().map(|f| f[0]) else { continue };
+                cur.push(vec![last, first]);
+                lines.push((std::mem::take(&mut cur), true));
+                last = first;
+                cur.push(vec![last]);
+                continue;
+            }
+        };
+        last = piece[piece.len() - 1];
+        cur.push(piece);
+    }
+    lines.push((cur, false));
+    for (line, closed) in lines {
+        // the way each piece starts and ends in, those without a length left out
+        let ways: Vec<_> = line.iter().filter_map(|c| Some((c[0], c[1..].iter().find_map(|q| unit(c[0], *q))?, c.iter().rev().find_map(|q| unit(*q, c[c.len() - 1]))?))).collect();
+        let n = ways.len();
+        for i in (if closed { 0 } else { 1 })..n {
+            let ((_, _, u), (at, v, _)) = (ways[(i + n - 1) % n], ways[i]);
+            if (u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1).abs() >= TURN {
+                out.push(at);
+            }
+        }
+    }
+    out
 }
 
 /// What Xcode takes a stroke's map to scale by, given its inverse: its x term, so that turned 17 degrees it is cos 17 of the scale (not
@@ -1611,16 +1753,15 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                 let mark = reading.marks.shapes.get(p.id());
                 let shape = mark.and_then(|m| primitive(p.data(), m.0, &map));
                 // its box, where it is upright: the outline's, taken in single precision, may be a rounding error off
-                let upright = |pen: f64| {
-                    mark.and_then(|m| m.1).filter(|b| t.kx == 0.0 && t.ky == 0.0 && b.0 < b.2 && b.1 < b.3).map(|b| {
-                        let place = |x: f64, y: f64| at(t.sx as f64 * x + t.tx as f64, t.sy as f64 * y + t.ty as f64);
-                        extent_of(&[vec![place(b.0 - pen, b.1 - pen), place(b.2 + pen, b.3 + pen)]])
-                    })
+                let place = |b: Box4, pen: f64| {
+                    let on = |x: f64, y: f64| at(t.sx as f64 * x + t.tx as f64, t.sy as f64 * y + t.ty as f64);
+                    Some(b).filter(|b| t.kx == 0.0 && t.ky == 0.0 && b.0 < b.2 && b.1 < b.3).map(|b| extent_of(&[vec![on(b.0 - pen, b.1 - pen), on(b.2 + pen, b.3 + pen)]]))
                 };
+                let upright = |pen: f64| mark.and_then(|m| m.1).and_then(|b| place(b, pen));
                 // a polygon of a path, its paint aside: a primitive's rings are its shape for all but coverage
                 let polygon = |path: &usvg::tiny_skia_path::Path, even_odd, primitive: Option<Primitive>| {
                     let fine = rings(path, &map, true);
-                    let reach = extent_of(&fine);
+                    let reach = curved(path, &map);
                     let points = extent_of(&[path.points().iter().map(|p| map(*p)).collect()]);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
                     Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, wide: None, past: false, even: false }
@@ -1631,8 +1772,14 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     // a rounded rectangle's stroke is drawn along its curves, not from its corners' centres (one of 40 px about corners of
                     // 96: 867 pixels against 5,531)
                     let soft = |p: &Primitive| matches!(p.shape, Shape::Box { corner: Some((x, y)), .. } if x > 0.0 && y > 0.0);
-                    let own = shape.clone().filter(|p| s.dasharray().is_none() && !soft(p)).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
-                    let round = shape.as_ref().filter(|p| matches!(p.shape, Shape::Box { corner: None, .. })).and_then(|_| oval(p.data().bounds()));
+                    // nor is an ellipse's with two radii (58 of 58: 11,900 pixels up to 255 levels off as a shape of its own)
+                    let oblong = |p: &Primitive| matches!(p.shape, Shape::Box { corner: None, half: (a, b), .. } if (a - b).abs() > 1e-3);
+                    let own = shape.clone().filter(|p| s.dasharray().is_none() && !soft(p) && !oblong(p)).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
+                    let round = shape.as_ref().and_then(|s| match s.shape {
+                        Shape::Box { corner: None, .. } => oval(p.data().bounds()),
+                        _ if soft(s) => rounded(s),
+                        _ => None,
+                    });
                     // a path that is an upright rectangle, as filled ones are
                     let whole_path = || (shape.is_none() && s.dasharray().is_none() && s.linejoin() == usvg::LineJoin::Miter && closed(p.data()) && rectangle(p.data())).then(|| primitive(p.data(), true, &map)).flatten();
                     let drawn_path = whole_path().map(|r| Primitive { pen: Some(s.width().get() as f64), ..r });
@@ -1687,7 +1834,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     }
                 };
                 if let Some(fill) = p.fill() {
-                    let own = |f: Polygon| Polygon { reach: upright(0.0).or(f.reach), ..f };
+                    let own = |f: Polygon| Polygon { reach: upright(0.0).or_else(|| reading.marks.outlines.get(p.id()).and_then(|b| place(*b, 0.0))).or(f.reach), ..f };
                     let (colour, gradient) = paint(fill.paint(), &reading.marks.wide, &about(p.data(), mark.is_some()))?;
                     out.push(Polygon { colour, gradient, wide: reading.marks.wide_of(fill.paint()), opacity: opacity * fill.opacity().get() as f64, ..cornered(own(polygon(p.data(), even_odd(fill), filled()))) });
                 }
@@ -1851,6 +1998,22 @@ fn segments(p: &[(f64, f64)], tolerance: f64) -> usize {
     let bend = |of: fn(&(f64, f64)) -> f64| p.windows(3).map(|w| (of(&w[0]) - 2.0 * of(&w[1]) + of(&w[2])).abs()).fold(0.0, f64::max);
     let k = if p.len() == 4 { 0.75 } else { 0.5 } / tolerance;
     ((k * bend(|q| q.0).hypot(bend(|q| q.1))).sqrt().ceil() as usize).max(1)
+}
+
+/// The bounds of a path's curves on the canvas (`exact_outline`), from its points in single precision.
+fn curved(path: &usvg::tiny_skia_path::Path, map: &Map) -> Box4 {
+    use usvg::tiny_skia_path::PathSegment::*;
+    let (mut on, mut last) = (Vec::new(), (0.0, 0.0));
+    for s in path.segments() {
+        match s {
+            MoveTo(a) | LineTo(a) => on.push(map(a)),
+            QuadTo(b, a) => extremes(raised(last, map(b), map(a)), &mut on),
+            CubicTo(b, c, a) => extremes([last, map(b), map(c), map(a)], &mut on),
+            Close => continue,
+        }
+        last = on[on.len() - 1];
+    }
+    extent_of(&[on])
 }
 
 /// A path's rings on the canvas, curves flattened as Xcode does, or (`fine`) into chords that keep to them.
@@ -2133,6 +2296,21 @@ mod tests {
         assert_eq!(bounds(&svg_polygons(circle.as_bytes(), &|x, y| (x, y)).unwrap()).1, 191);
     }
 
+    /// Curves are measured where they are, not at their ends: Xcode starts these images a pixel sooner where the curve passes a whole
+    /// pixel by more than rounding to single precision takes back, by 0.0000139 at 236 and by 0.0000297 at 250 but not at 570.
+    #[test]
+    fn curves_past_whole_pixels() {
+        let corner = |d: &str| {
+            let b = bounds(&svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><path d="{d}Z"/></svg>"##).as_bytes(), &|x, y| (x, y)).unwrap());
+            (b.0, b.1)
+        };
+        let blob = |r: &str, s: [&str; 5]| corner(&format!("M{}A{r} {r} 0 0 1 {}A{r} {r} 0 0 1 {}A{r} {r} 0 0 1 {}A{r} {r} 0 0 1 {}", s[0], s[1], s[2], s[3], s[4]));
+        assert_eq!(blob("122.9416328", ["359 187", "482 310", "359 433", "236 310", "359 187"]), (235, 186));
+        assert_eq!(blob("109.9192551", ["360 570", "470 680", "360 790", "250 680", "360 570"]), (249, 570));
+        assert_eq!(blob("147.9379571", ["726 545", "874 693", "726 841", "578 693", "726 545"]), (578, 545));
+        assert_eq!(corner("M692 573c75.6630039 -0.0573058 137.0573058 61.3369961 137 137c0.0573058 75.6630039 -61.3369961 137.0573058 -137 137c-75.6630039 0.0573058 -137.0573058 -61.3369961 -137 -137c-0.0573058 -75.6630039 61.3369961 -137.0573058 137 -137"), (554, 572));
+    }
+
     /// Which rectangles fill the pixels they touch when alone in a group: of the first six `<rect>`s the last three, whose near side and
     /// size come past the far side, don't; a path of the fourth's sides does, and a rounded one doesn't.
     #[test]
@@ -2344,7 +2522,7 @@ mod tests {
     #[test]
     fn degenerate_shapes() {
         let inverse = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        let dot = Primitive { inverse, shape: Shape::Lines { lines: vec![(vec![(8.0, 8.0), (8.0, 8.0)], (8.0, 8.0, 8.0, 8.0), None)], end: End::Round, joint: Joint::Round, ramp: false }, pen: Some(6.0) };
+        let dot = Primitive { inverse, shape: Shape::Lines { lines: vec![(vec![(8.0, 8.0), (8.0, 8.0)], (8.0, 8.0, 8.0, 8.0), None, vec![false; 2])], end: End::Round, joint: Joint::Round, ramp: false }, pen: Some(6.0) };
         assert_eq!((dot.distance(8.0, 8.0), dot.distance(8.0, 12.0)), (3.0, -1.0));
         assert_eq!((dot.coverage(8, 8, (0, 0), false), dot.coverage(14, 8, (0, 0), false)), (1.0, 0.0));
         let flat = Primitive { inverse, shape: Shape::Box { centre: (8.0, 8.0), half: (4.0, 0.0), corner: None }, pen: None };
@@ -2499,8 +2677,8 @@ mod tests {
     /// An arc is a curve for each quarter turn from its start and one for the rest, and the commands about it stay as they were.
     #[test]
     fn arcs() {
-        assert_eq!(without_arcs("M1 2L3 4"), None);
-        let path = without_arcs("M20 10a10 10 0 0 1 -20 0h5s1 1 2 2z").unwrap();
+        assert!(!pieces("M1 2L3 4").unwrap().1);
+        let path = written(&pieces("M20 10a10 10 0 0 1 -20 0h5s1 1 2 2z").unwrap().0);
         let numbers: Vec<f64> = path.split(|c: char| c.is_ascii_uppercase() || c == ' ').filter(|n| !n.is_empty()).map(|n| n.parse().unwrap()).collect();
         assert_eq!(path.chars().filter(|c| c.is_ascii_uppercase()).collect::<String>(), "MCCLCZ");
         // from (20, 10) about (10, 10) by way of the bottom
