@@ -2423,5 +2423,8 @@ that was captured before.
 single alpha fits. That the last places could be left out over white: `h(1 - h(0.8 * a))` leaves 12 groups wrong. Not rounding one minus
 the alpha at all: nearly every place is wrong then.
 
-**This is fitted, not tested yet.** The test is seed 72170: 20 dark, six white and four other backgrounds, picked by
-[icon-colours/edges.py](icon-colours/edges.py) before Xcode drew them ([icon-colours/edges-72170.tsv](icon-colours/edges-72170.tsv)).
+**On untouched icons all of it is right.** Seed 72170 is 30 icons with 20 dark, six white and four other backgrounds, picked by
+[icon-colours/edges.py](icon-colours/edges.py) before Xcode drew them ([icon-colours/edges-72170.tsv](icon-colours/edges-72170.tsv)). The rule was
+frozen at 23484c8b and the hashes of our 90 images pushed ([icon-colours/edges-72170-drawn.tsv](icon-colours/edges-72170-drawn.tsv)) before
+Xcode's were opened, once: every image is the same in every pixel, Any, Dark and Tintable. These icons are one background colour and one grey
+square without glass, at 1024 on iOS; they say nothing about glass, gradients or colours beside a step.
