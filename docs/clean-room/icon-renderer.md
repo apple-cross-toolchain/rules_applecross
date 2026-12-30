@@ -2405,7 +2405,8 @@ halfway between two halves: there the places we don't have decide which it becom
 pixels outside their squares, in 27 groups of up to eight mirrored places. For each we asked which change of one number gives Xcode's
 pixel in all icons at once. In 25 groups it is one minus the alpha, rounded the other way, and nothing else; the captured alpha is one place
 too small in one more (24 and 125 pixels from the edges) and two too large in the last (44 and 96), and both are such ties then too. No
-other of the six ways we tried to write the blend, with an alpha of any value, fits more than two groups. `HAIRLINE_TIES` in `src/glass.rs` has the 27.
+other of the seven more ways we tried to write the blend, with an alpha of any value, fits more than two groups. `HAIRLINE_TIES` in `src/glass.rs` has the 27. The cause is one, but
+the side each tie falls on is a measured value, and the alpha of those last two is set by hand to what the pixels show, not by a rule.
 Other ties exist, 267 pixels in groups never seen wrong: they go the usual way in these icons.
 
 **This is fitted, not tested yet.** The test is seed 72170: 20 dark, six white and four other backgrounds, picked by

@@ -587,8 +587,9 @@ impl RimParams {
 }
 
 /// Where one minus the hairline's alpha lies halfway between two halves, so that a last place the captured alpha doesn't have decides: a
-/// pixel's distances from the nearest two edges, the smaller first, its alpha and one minus it, as halves. The alpha is the captured one but
-/// at (24, 125), a place more, and (44, 96), two less; every other pixel of the line has its captured alpha. From Xcode's pixels over 15 dark backgrounds and the system's (docs/clean-room/icon-renderer.md, "The edge's line").
+/// pixel's distances from the nearest two edges, the smaller first, its alpha and one minus it, as halves. Which side each falls on
+/// is measured, not calculated. For 25 the alpha is the captured one; at (24, 125) it is a place more and at (44, 96) two less, two values
+/// set by hand to what the pixels show. Every other pixel of the line has its captured alpha. From Xcode's pixels over 15 dark backgrounds and the system's (docs/clean-room/icon-renderer.md, "The edge's line").
 const HAIRLINE_TIES: [(usize, usize, u16, u16); 27] = [
     (1, 274, 0x2FFC, 0x3B01), (1, 275, 0x2F9C, 0x3B0D), (1, 282, 0x2CD4, 0x3B65), (1, 284, 0x2C24, 0x3B7B),
     (3, 202, 0x2CFC, 0x3B61), (3, 228, 0x3076, 0x3AE3), (4, 197, 0x30AE, 0x3AD5), (4, 213, 0x30C2, 0x3ACF),
