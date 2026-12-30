@@ -675,6 +675,9 @@ pub(super) fn table_view_nib(
                     only_children(cs, &["tableViewCell"])?;
                     for cell in children(cs, "tableViewCell") {
                         let (cell_value, mut cell_parts) = cell_object(&mut nib, module, cell, vc_id, true)?;
+                        if !cell_parts.scene.unused_guides.is_empty() {
+                            return fail("a safe-area or scroll view guide in a static cell, or a cell beside a xib's view, is not supported by this ibtool");
+                        }
                         // Its views' outlets to the controller (a collection
                         // view's data source and delegate), before the
                         // header's and footer's and the table's own of one
@@ -1012,11 +1015,6 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
             subviews.push(v);
         }
     }
-    // These nibs don't list placeholder guides: a subview's own safe-area
-    // guide or a scroll view's guides are refused here.
-    if !scene.unused_guides.is_empty() {
-        return fail("a safe-area or scroll view guide in a cell, header or table is not supported by this ibtool");
-    }
     for l in text_label.iter().chain(&detail_label) {
         if !scene.subviews.iter().any(|s| s.0.as_ref() == Some(&content_name) && s.1 == *l) {
             return fail("a cell's text label outside its content view is not supported by this ibtool");
@@ -1279,6 +1277,10 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
             objects.push(reference(s.clone()));
             queue.push_back((s, false));
         }
+        // Its own guides first in its turn, as in a view's nib.
+        for _ in scene.unused_guides.iter().filter(|g| *g == v) {
+            objects.push(cell_safe_area(&mut nib));
+        }
         // Its excluded constraints among them in their places (a probe).
         objects.extend(scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| reference(c.1.clone())));
         // The content view's after its subviews' turns, which are listed
@@ -1421,6 +1423,9 @@ pub(super) fn xib_cell(nib: &mut Nib, module: Option<&str>, cell: Node, safe_are
         return fail("a segue from a cell beside a xib's view is not supported by this ibtool");
     }
     let (value, parts) = cell_object(nib, module, cell, vc_id, true)?;
+    if !parts.scene.unused_guides.is_empty() {
+        return fail("a safe-area or scroll view guide in a static cell, or a cell beside a xib's view, is not supported by this ibtool");
+    }
     let CellParts { name, content, mut scene } = parts;
     // Its outlets to its views, sorted by name with the nib's others (a
     // corpus xib's two cells).

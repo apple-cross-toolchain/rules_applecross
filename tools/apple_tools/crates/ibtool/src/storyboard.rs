@@ -6047,7 +6047,10 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if !matches!(n.attribute("key"), None | Some("tableHeaderView" | "tableFooterView")) {
                 return fail(format!("a stack view as {} is not supported by this ibtool", n.attribute("key").unwrap_or("")));
             }
-            only_children(n, &["rect", "autoresizingMask", "subviews", "edgeInsets", "directionalEdgeInsets", "color", "constraints", "userDefinedRuntimeAttributes"])?;
+            only_children(n, &["rect", "autoresizingMask", "subviews", "edgeInsets", "directionalEdgeInsets", "color", "constraints", "userDefinedRuntimeAttributes", "viewLayoutGuide"])?;
+            for g in children(n, "viewLayoutGuide") {
+                subview_guide(scene, n, g, &name)?;
+            }
             // An explicit horizontal axis is the default (fuzzed storyboards).
             if !matches!(n.attribute("axis"), None | Some("vertical" | "horizontal")) {
                 return fail(format!("axis=\"{}\" on <stackView> is not supported by this ibtool", n.attribute("axis").unwrap_or("")));
@@ -6270,21 +6273,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                     scene.scroll_guides.push((attr(g, "id")?.to_string(), identifier, name.clone()));
                     scene.unused_guides.push(name.clone());
                 }
-                for g in children(n, "viewLayoutGuide").filter(|g| !(scroll && matches!(g.attribute("key"), Some("contentLayoutGuide" | "frameLayoutGuide")))) {
-                    only_attributes(g, &[("key", Some("safeArea")), ("id", None)])?;
-                    let id = attr(g, "id")?;
-                    // One in use is archived as the root view's, its
-                    // placeholder listed all the same (two probes); only its
-                    // own constraints may use it.
-                    let users: Vec<Node> = n.document().descendants().filter(|d| d != &g && d.attributes().any(|a| a.value() == id)).collect();
-                    if !users.is_empty() {
-                        let own = |c: &Node| c.has_tag_name("constraint") && c.parent().and_then(|cs| cs.parent()) == Some(n);
-                        if !users.iter().all(own) {
-                            return fail("a subview's safe-area guide used beyond its own constraints is not supported by this ibtool");
-                        }
-                        scene.safe_areas.push((id.to_string(), name.clone()));
-                    }
-                    scene.unused_guides.push(name.clone());
+                let own = |g: &Node| scroll && matches!(g.attribute("key"), Some("contentLayoutGuide" | "frameLayoutGuide"));
+                for g in children(n, "viewLayoutGuide").filter(|g| !own(g)) {
+                    subview_guide(scene, n, g, &name)?;
                 }
                 view_connections(scene, n, &name)?;
                 let pairs = runtime_attributes(nib, n, &name)?;
@@ -7019,6 +7010,24 @@ fn constraint(first: Value, first_attr: i64, second: Option<(Value, i64)>, const
 /// its edges to the view's.
 fn safe_area_guide(nib: &mut Nib, root: &str) -> Value {
     named_safe_area_guide(nib, root, "safe area guide")
+}
+
+/// A subview's (or stack view's) own safe-area guide: a placeholder among
+/// the objects in its view's turn whether or not constraints use it; one in
+/// use is archived as the root view's too (two probes), by the view's own
+/// constraints alone.
+fn subview_guide(scene: &mut Scene, n: Node, guide: Node, name: &str) -> Result<(), String> {
+    only_attributes(guide, &[("key", Some("safeArea")), ("id", None)])?;
+    let id = attr(guide, "id")?;
+    let mut users = n.document().descendants().filter(|d| *d != guide && d.attributes().any(|a| a.value() == id)).peekable();
+    if users.peek().is_some() {
+        if !users.all(|c| c.has_tag_name("constraint") && c.parent().and_then(|cs| cs.parent()) == Some(n)) {
+            return fail("a subview's safe-area guide used beyond its own constraints is not supported by this ibtool");
+        }
+        scene.safe_areas.push((id.to_string(), name.to_string()));
+    }
+    scene.unused_guides.push(name.to_string());
+    Ok(())
 }
 
 /// The safe-area guide of the view `owner`, named `guide`: a subview's is
