@@ -1311,6 +1311,13 @@ of a stack or map view that has none of its own, and a centre within
 uneven margins. The order of ids is the same code on tvOS, where it wasn't
 measured.
 
+A table view cell takes them only where Xcode has shown them: margins of
+the cell or its content view in a xib's own cell and a prototype,
+directional ones in a xib's own cell alone, the readable width in both
+and a static table's cell, the cell's own
+`insetsLayoutMarginsFromSafeArea` in a xib's own cell. Elsewhere, and in a
+cell beside a xib's other objects, they are refused.
+
 ## Stack views, content modes, named colours and gesture recognizers
 
 - The document's tint colour (a `<color key="tintColor">` after its

@@ -8459,6 +8459,7 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     let doc = Document::parse(xml).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "collectionViewCell")).next().ok_or("a xib without a cell")?;
+    check_places(root)?;
     if xib_platform(root) == Platform::Tvos {
         check_tvos(root)?;
     }
@@ -8472,6 +8473,7 @@ pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, modu
     let doc = Document::parse(xml).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;
+    check_places(root)?;
     if xib_platform(root) == Platform::Tvos {
         check_tvos(root)?;
     }
@@ -8503,10 +8505,7 @@ const IOS_ONLY: &[(&str, &[&str])] = &[
 fn check_tvos(root: Node) -> Result<(), String> {
     for n in root.descendants().filter(|n| n.is_element()) {
         let tag = n.tag_name().name();
-        let has = |what: &str| match what.split_once('=') {
-            Some((name, value)) => n.attribute(name).is_some_and(|v| v != value),
-            None => n.attribute(what).is_some() || children(n, what).next().is_some(),
-        };
+        let has = |what: &str| has_part(n, what);
         let listed = IOS_ONLY.iter().filter(|(t, _)| *t == tag).flat_map(|(_, names)| names.iter()).find(|name| has(name));
         let more = match tag {
             "collectionView" if n.parent().is_some_and(|p| p.has_tag_name("subviews")) => MARGINS.iter().copied().find(|a| has(a)),
@@ -8527,6 +8526,57 @@ fn check_tvos(root: Node) -> Result<(), String> {
         };
         if let Some(what) = listed.map(|name| name.split('=').next().unwrap_or(name)).or(more) {
             return fail(format!("{what} on <{tag}> for tvOS is not supported by this ibtool"));
+        }
+    }
+    Ok(())
+}
+
+/// What of a table view cell and its content view Xcode has shown in some
+/// places alone (`cell_place`): the element, the attribute or child
+/// (`name=value` for an attribute any value of which but that one is meant)
+/// and the places.
+const CELL_PLACES: &[(&str, &str, &[&str])] = &[
+    ("tableViewCell", "insetsLayoutMarginsFromSafeArea", &["xib"]),
+    ("tableViewCell", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
+    ("tableViewCell", "edgeInsets", &["xib", "prototype"]),
+    ("tableViewCell", "directionalEdgeInsets", &["xib"]),
+    ("tableViewCellContentView", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
+    ("tableViewCellContentView", "edgeInsets", &["xib", "prototype"]),
+    ("tableViewCellContentView", "directionalEdgeInsets", &["xib"]),
+];
+
+/// Where a table view cell is: a xib's own (`xib`), beside a xib's other
+/// top-level objects (`beside`), a table's prototype or a static table's.
+fn cell_place(cell: Node) -> &'static str {
+    match cell.parent() {
+        Some(p) if p.has_tag_name("objects") => {
+            let top = p.children().filter(|c| c.is_element() && !c.has_tag_name("placeholder") && !c.has_tag_name("customObject")).count();
+            if top > 1 { "beside" } else { "xib" }
+        }
+        Some(p) if p.has_tag_name("prototypes") => "prototype",
+        _ => "static",
+    }
+}
+
+/// Whether a node has an attribute (of another value than the one given as
+/// `name=value`) or a child of that name.
+fn has_part(n: Node, what: &str) -> bool {
+    match what.split_once('=') {
+        Some((name, value)) => n.attribute(name).is_some_and(|v| v != value),
+        None => n.attribute(what).is_some() || children(n, what).next().is_some(),
+    }
+}
+
+/// Refuses what Xcode has shown, but not in this place (`CELL_PLACES`).
+fn check_places(root: Node) -> Result<(), String> {
+    for n in root.descendants().filter(|n| n.is_element()) {
+        let tag = n.tag_name().name();
+        if let Some(cell) = n.ancestors().find(|a| a.has_tag_name("tableViewCell")) {
+            let place = cell_place(cell);
+            if let Some((_, what, _)) = CELL_PLACES.iter().find(|(t, what, places)| *t == tag && !places.contains(&place) && has_part(n, what)) {
+                let what = what.split('=').next().unwrap_or(what);
+                return fail(format!("{what} on <{tag}> of a {place} cell is not supported by this ibtool"));
+            }
         }
     }
     Ok(())
@@ -8589,6 +8639,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         Some("com.apple.InterfaceBuilder.AppleTV.Storyboard") => Platform::Tvos,
         _ => return fail("not an iOS or tvOS storyboard"),
     };
+    check_places(root)?;
     if platform == Platform::Tvos {
         check_tvos(root)?;
     }
@@ -10989,6 +11040,17 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cells_only_where_shown() {
+        let check = |xml: &str| check_places(Document::parse(xml).unwrap().root_element()).is_ok();
+        let cell = r#"<tableViewCell><edgeInsets key="layoutMargins"/></tableViewCell>"#;
+        assert!(check(&format!("<objects><placeholder/>{cell}</objects>")));
+        assert!(!check(&format!("<objects><view/>{cell}</objects>")));
+        assert!(check(&format!("<tableView><prototypes>{cell}</prototypes></tableView>")));
+        assert!(!check(&format!("<tableViewSection><cells>{cell}</cells></tableViewSection>")));
+        assert!(!check(r#"<prototypes><tableViewCell insetsLayoutMarginsFromSafeArea="NO"/></prototypes>"#));
+    }
 
     #[test]
     fn tvos_only_as_shown() {
