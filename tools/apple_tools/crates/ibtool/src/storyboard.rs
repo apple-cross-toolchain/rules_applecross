@@ -7156,8 +7156,10 @@ fn margin_offset(c: Node, item: Option<&str>, attribute: &str, direction: i64) -
         None => c.parent().and_then(|cs| cs.parent()),
     };
     // A stack view has none of its own unless given (a corpus xib), nor has
-    // a map view.
-    let none = view.filter(|v| matches!(v.tag_name().name(), "stackView" | "mapView")).map(|_| ([0.0; 4], false));
+    // a map view, or a navigation bar on iOS; every other kind of view and
+    // a cell itself has 8 (260 probes, on tvOS too).
+    let tvos = c.document().root_element().attribute("type").is_some_and(|t| t.contains("AppleTV"));
+    let none = view.filter(|v| matches!(v.tag_name().name(), "stackView" | "mapView") || (v.has_tag_name("navigationBar") && !tvos)).map(|_| ([0.0; 4], false));
     let Some((m, _)) = view.map(layout_margins).transpose()?.flatten().or(none) else { return Ok(8.0 * direction as f64) };
     Ok(match attribute {
         "topMargin" => m[0],
