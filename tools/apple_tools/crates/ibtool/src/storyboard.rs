@@ -8757,6 +8757,21 @@ pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, modu
 /// that one is meant).
 const IOS_ONLY: &[(&str, &[&str])] = &[
     ("label", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins"]),
+    ("label", &["enabled", "baselineAdjustment=alignBaselines", "placeholderIntrinsicWidth", "placeholderIntrinsicHeight"]),
+    ("textField", &["adjustsFontForContentSizeCategory", "clearsOnBeginEditing"]),
+    ("visualEffectView", &["contentMode=scaleToFill"]),
+    ("datePicker", &["countDownDuration", "fixedFrame", "useCurrentDate", "autoresizingMask", "connections"]),
+    ("button", &["adjustsImageWhenDisabled", "pointerInteraction"]),
+    ("state", &["imageReference"]),
+    ("stackView", &["autoresizesSubviews", "clipsSubviews", "placeholderIntrinsicWidth", "placeholderIntrinsicHeight"]),
+    ("scrollView", &["bounces", "scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "keyboardDismissMode", "indicatorStyle", "contentInsetAdjustmentBehavior"]),
+    ("imageView", &["preferredSymbolConfiguration"]),
+    ("imageReference", &["symbolScale", "renderingMode", "variableValue", "hierarchicalColors"]),
+    ("buttonConfiguration", &["imageReference", "preferredSymbolConfiguration"]),
+    ("barButtonItem", &["enabled"]),
+    ("switch", &["customClass"]),
+    ("activityIndicatorView", &["customClass", "userInteractionEnabled"]),
+    ("tableViewCell", &["contentMode=scaleToFill", "tag", "showsReorderControl", "focusStyle"]),
     ("textField", &MARGINS),
     ("pickerView", &["insetsLayoutMarginsFromSafeArea", "layoutMarginsFollowReadableWidth"]),
     ("textView", &MARGINS),
@@ -8782,6 +8797,9 @@ fn check_tvos(root: Node) -> Result<(), String> {
             "collectionView" if n.parent().is_some_and(|p| p.has_tag_name("subviews")) => MARGINS.iter().copied().find(|a| has(a)),
             "stackView" if has("layoutMarginsFollowReadableWidth") && has("preservesSuperviewLayoutMargins") => Some("layoutMarginsFollowReadableWidth"),
             "stackView" if has("viewLayoutGuide") => Some("viewLayoutGuide"),
+            "scrollView" if has("alwaysBounceVertical") && has("alwaysBounceHorizontal") => Some("alwaysBounceHorizontal"),
+            "tableView" if n.attribute("keyboardDismissMode").is_some_and(|m| m.ends_with("WithAccessory")) => Some("keyboardDismissMode"),
+            "preferredSymbolConfiguration" if !has("configurationType") => Some("scale"),
             // A guide of a view in a table view cell.
             "viewLayoutGuide" if n.ancestors().any(|a| a.has_tag_name("tableViewCell")) && !n.parent().is_some_and(|p| p.has_tag_name("tableViewCell")) => Some("key"),
             // Margins of a stack or map view that has none, and centres
@@ -11340,6 +11358,8 @@ mod tests {
         let margin = |view: &str, to: &str| check(&format!(r#"<view id="v"><subviews>{view}</subviews><constraints><constraint firstItem="w" firstAttribute="{to}"/></constraints></view>"#));
         assert!(!margin(r#"<stackView id="w"/>"#, "leadingMargin"));
         assert!(margin(r#"<stackView id="w"/>"#, "leading"));
+        assert!(!check(r#"<label baselineAdjustment="none"/>"#));
+        assert!(check(r#"<label baselineAdjustment="alignBaselines"/>"#));
         assert!(!check(r#"<stackView><viewLayoutGuide key="safeArea" id="g"/></stackView>"#));
         assert!(!check(r#"<tableViewCell><tableViewCellContentView><subviews><view><viewLayoutGuide key="safeArea" id="g"/></view></subviews></tableViewCellContentView></tableViewCell>"#));
         assert!(margin(r#"<view id="w"/>"#, "leadingMargin"));
