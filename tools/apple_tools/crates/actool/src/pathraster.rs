@@ -154,11 +154,15 @@ impl Primitive {
         Primitive { inverse: [m[0] * sx, 0.0, 0.0, m[3] * sy, m[4] + m[0] * x, m[5] + m[3] * y], ..self.clone() }
     }
 
-    /// A point of the canvas in the shape's space, as the quad of a line's upright segment from `a` to `b` has it: each segment has one of its own,
-    /// half the pen and a pixel further than the segment on every side.
+    /// A point of the canvas in the shape's space, as the quad of a line's segment from `a` to `b` has it: each segment has one of its own, half the
+    /// pen and a pixel further than the segment on every side. That of a slanted line with flat ends reaches a pixel past them.
     fn on_quad(&self, at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
         let m = self.inverse;
-        if m[1] != 0.0 || m[2] != 0.0 || a.0 != b.0 && a.1 != b.1 {
+        let upright = m[1] == 0.0 && m[2] == 0.0;
+        if upright && a.0 != b.0 && a.1 != b.1 && self.is_one_flat_line() {
+            return self.on_slanted_quad(at, a, b);
+        }
+        if !upright || a.0 != b.0 && a.1 != b.1 {
             return (m[0] * at.0 + m[2] * at.1 + m[4], m[1] * at.0 + m[3] * at.1 + m[5]);
         }
         let pen = self.pen.unwrap_or(0.0) / 2.0;
@@ -168,6 +172,32 @@ impl Primitive {
             m * (from + v * by) + o
         };
         (on(at.0, a.0, b.0, m[0], m[4]), on(at.1, a.1, b.1, m[3], m[5]))
+    }
+
+    /// Whether it is lines of one segment each, with flat ends.
+    fn is_one_flat_line(&self) -> bool {
+        matches!(&self.shape, Shape::Lines { lines, end: End::Flat(_), .. } if lines.iter().all(|l| l.0.len() == 2))
+    }
+
+    /// `on_quad` for a slanted segment with flat ends: the quad's corners go to the nearest 256th of a pixel each, and in between a point has what its
+    /// triangle of three of them gives it (which way the quad is halved made no difference on 60 lines).
+    fn on_slanted_quad(&self, at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+        let m = self.inverse;
+        let canvas = |p: (f64, f64)| ((p.0 - m[4]) / m[0], (p.1 - m[5]) / m[3]);
+        let (p, q, half) = (canvas(a), canvas(b), self.pen.unwrap_or(0.0) / 2.0 / m[0].abs());
+        let l = (q.0 - p.0).hypot(q.1 - p.1);
+        let u = ((q.0 - p.0) / l, (q.1 - p.1) / l);
+        let past = if let Shape::Lines { end: End::Flat(p), .. } = &self.shape { p * 2.0 * half } else { half } + 1.0;
+        let to = |along: f64, across: f64| (p.0 + u.0 * along - u.1 * across, p.1 + u.1 * along + u.0 * across);
+        let own = [to(-past, -half - 1.0), to(l + past, -half - 1.0), to(l + past, half + 1.0), to(-past, half + 1.0)];
+        let drawn = own.map(|c| (on_256th(c.0), on_256th(c.1)));
+        let cross = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+        // the triangle on the point's side of the diagonal
+        let k = if (cross(drawn[0], drawn[2], at) >= 0.0) == (cross(drawn[0], drawn[2], drawn[1]) >= 0.0) { 1 } else { 3 };
+        let all = cross(drawn[0], drawn[2], drawn[k]);
+        let share = [cross(drawn[2], drawn[k], at) / all, cross(drawn[k], drawn[0], at) / all, cross(drawn[0], drawn[2], at) / all];
+        let mix = |f: fn((f64, f64)) -> f64| share[0] * f(own[0]) + share[1] * f(own[2]) + share[2] * f(own[k]);
+        (m[0] * mix(|c| c.0) + m[4], m[3] * mix(|c| c.1) + m[5])
     }
 
     /// The corners of a stroke's square ends, in its own space: on a curve they lie along its last chord, off its outline's.
@@ -444,9 +474,13 @@ impl Polygon {
 fn on_256ths(lo: f64, hi: f64) -> (f64, f64) {
     use crate::glass::f;
     let (lo, hi) = (f(lo - 1.0), f(hi + 1.0));
-    let to = |v: f64| (v * 256.0 + 0.5).floor() / 256.0;
-    let by = (hi - lo) / (to(hi) - to(lo));
-    (lo - to(lo) * by, by)
+    let by = (hi - lo) / (on_256th(hi) - on_256th(lo));
+    (lo - on_256th(lo) * by, by)
+}
+
+/// The nearest 256th of a pixel, from a place in single precision.
+fn on_256th(v: f64) -> f64 {
+    (crate::glass::f(v) * 256.0 + 0.5).floor() / 256.0
 }
 
 /// Whether an upright line on whole pixels, drawn from `a` to `b` along one axis and `past` further at each end, has an end worked out short of
@@ -2583,6 +2617,20 @@ mod tests {
     }
 
     /// A filled rectangle's sides go to the nearest 256th of a pixel: 0.341 to 87 of them, 0.342 to 88.
+    /// The corners of a slanted line's quad go to 256ths of a pixel, and a point in it is moved as they are.
+    #[test]
+    fn slanted_lines_on_256ths() {
+        let line = |body: &str| drawn(body).unwrap()[0].primitive.clone().unwrap();
+        let p = line(r##"<path d="M380 394L443 457" fill="none" stroke="#fff" stroke-width="28"/>"##);
+        // across an exact diagonal all four corners move alike: 15 / 2^0.5 is 10.6066, which goes to 10.60547
+        let (x, y) = p.on_quad((400.5, 434.5), (380.0, 394.0), (443.0, 457.0));
+        let across = |x: f64, y: f64| ((y - 394.0) - (x - 380.0)) / 2f64.sqrt();
+        assert!((across(x, y) / across(400.5, 434.5) - 10.606601717798213 / 10.60546875).abs() < 1e-6, "{x} {y}");
+        // a line of several segments isn't moved
+        let p = line(r##"<path d="M380 394L443 457L500 420" fill="none" stroke="#fff" stroke-width="28"/>"##);
+        assert_eq!(p.on_quad((400.5, 434.5), (380.0, 394.0), (443.0, 457.0)), (400.5, 434.5));
+    }
+
     /// Which whole-pixel lines have a soft edge in Xcode's images: by where they start and end.
     #[test]
     fn lines_that_fall_short() {
