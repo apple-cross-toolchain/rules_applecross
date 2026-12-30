@@ -674,7 +674,10 @@ pub(super) fn table_view_nib(
                 for cs in children(sec, "cells") {
                     only_children(cs, &["tableViewCell"])?;
                     for cell in children(cs, "tableViewCell") {
-                        let (cell_value, mut cell_parts) = cell_object(&mut nib, module, cell, vc_id, true)?;
+                        let (cell_value, mut cell_parts) = cell_object(&mut nib, module, cell, vc_id, true, None)?;
+                        if !cell_parts.scene.unused_guides.is_empty() {
+                            return fail("a safe-area or scroll view guide in a static cell, or a cell beside a xib's view, is not supported by this ibtool");
+                        }
                         // Its views' outlets to the controller (a collection
                         // view's data source and delegate), before the
                         // header's and footer's and the table's own of one
@@ -893,8 +896,8 @@ struct CellParts<'a> {
 /// Its controls' actions may target `target`: the cell itself in a
 /// prototype's nib, the controller in a static table's.
 /// `outlets`: whether its controls may have outlets to `target` (a xib's
-/// cell beside its view).
-fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, target: &'a str, outlets: bool) -> Result<(Value, CellParts<'a>), String> {
+/// cell beside its view). `guide`: a xib's cell's safe-area guide.
+fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, target: &'a str, outlets: bool, guide: Option<&str>) -> Result<(Value, CellParts<'a>), String> {
     only_attributes(cell, &[
         ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("contentMode", Some("scaleToFill")), ("preservesSuperviewLayoutMargins", Some("YES")),
         ("selectionStyle", None), ("hidesAccessoryWhenEditing", Some("NO")), ("indentationLevel", None), ("indentationWidth", None),
@@ -908,7 +911,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     let allowed: &[&str] = if xcode4 {
         &["rect", "autoresizingMask", "tableViewCellContentView", "view", "color", "connections", "accessibility", "inset", "edgeInsets", "directionalEdgeInsets", "userDefinedRuntimeAttributes"]
     } else {
-        &["rect", "autoresizingMask", "tableViewCellContentView", "color", "connections", "accessibility", "inset", "edgeInsets", "directionalEdgeInsets", "userDefinedRuntimeAttributes"]
+        &["rect", "autoresizingMask", "tableViewCellContentView", "constraints", "color", "connections", "accessibility", "inset", "edgeInsets", "directionalEdgeInsets", "userDefinedRuntimeAttributes"]
     };
     only_children(cell, allowed)?;
     for i in children(cell, "inset") {
@@ -977,6 +980,8 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
 
     // The content view and its subviews, compiled as a container's are.
     let mut scene = Scene::new(target, module, content, Some(content_name.clone()));
+    // The cell's own constraints are on them too (a corpus xib).
+    scene.constrained = super::constrained_views(cell);
     // The cell's runtime attributes are pairs of its own, listed before its
     // views' (two probes).
     let own = runtime_attributes(nib, cell, &cell_name)?;
@@ -1011,11 +1016,6 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
             }
             subviews.push(v);
         }
-    }
-    // These nibs don't list placeholder guides: a subview's own safe-area
-    // guide or a scroll view's guides are refused here.
-    if !scene.unused_guides.is_empty() {
-        return fail("a safe-area or scroll view guide in a cell, header or table is not supported by this ibtool");
     }
     for l in text_label.iter().chain(&detail_label) {
         if !scene.subviews.iter().any(|s| s.0.as_ref() == Some(&content_name) && s.1 == *l) {
@@ -1141,6 +1141,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if let Some(t) = child(cell, "color", "tintColor") {
         values.push(("UITintColor", color(nib, t)?));
     }
+    cell_constraints(nib, &mut scene, &mut values, cell, content, &cell_name, guide)?;
     margins(&mut values, cell)?;
     restoration_identifier(nib, &mut values, cell);
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
@@ -1197,29 +1198,90 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     Ok((Value::New(object.named(cell_name.clone())), CellParts { name: cell_name, content: content_name, scene }))
 }
 
+/// Whether a cell's constraint is its content view's to hold: both items are
+/// that view or views inside it.
+pub(super) fn content_holds(c: Node, content: Node) -> bool {
+    ["firstItem", "secondItem"].iter().all(|a| c.attribute(*a).is_some_and(|item| content.descendants().any(|d| d.is_element() && d.attribute("id") == Some(item))))
+}
+
+/// The constraints a cell itself holds, between it, its content view, that
+/// one's own subviews and the cell's safe-area guide, which is archived
+/// where one first uses it and then listed: after its mask, before its
+/// margins (six documents).
+fn cell_constraints(nib: &mut Nib, scene: &mut Scene, values: &mut Vec<(&'static str, Value)>, cell: Node, content: Node, name: &str, guide: Option<&str>) -> Result<(), String> {
+    if children(cell, "variation").next().is_some() {
+        return fail("a variation of a cell is not supported by this ibtool");
+    }
+    let held: Vec<Node> = children(cell, "constraints").flat_map(|cs| children(cs, "constraint")).collect();
+    if held.is_empty() {
+        return Ok(());
+    }
+    if !nib.cell {
+        return fail("the constraints of a static table's cell, or of one beside a xib's view, are not supported by this ibtool");
+    }
+    let id = attr(cell, "id")?;
+    let known = |item: &str| {
+        item == id
+            || Some(item) == guide
+            || content.attribute("id") == Some(item)
+            || children(content, "subviews").flat_map(|s| s.children()).any(|v| v.is_element() && v.attribute("id") == Some(item))
+    };
+    let mut uses_guide = false;
+    for c in &held {
+        for item in ["firstItem", "secondItem"].into_iter().filter_map(|a| c.attribute(a)) {
+            if !known(item) {
+                return fail(format!("a cell's constraints on {item} are not supported by this ibtool"));
+            }
+            uses_guide |= Some(item) == guide;
+        }
+        // Only those with the content view itself were seen.
+        if content_holds(*c, content) && ![c.attribute("firstItem"), c.attribute("secondItem")].contains(&content.attribute("id")) {
+            return fail("a cell's constraint between two of its content's views is not supported by this ibtool");
+        }
+        if c.attribute("secondItem").is_none() {
+            return fail("a cell's constraint on its own size is not supported by this ibtool");
+        }
+    }
+    if let Some(g) = guide.filter(|_| uses_guide) {
+        scene.safe_areas.push((g.to_string(), name.to_string()));
+    }
+    if let Some(own) = own_constraints(nib, scene, cell, name)? {
+        values.push(("UIViewAutolayoutConstraints", own));
+    }
+    if uses_guide {
+        let Some(at) = scene.layout_guides.iter().position(|g| g.0 == name) else {
+            return fail("a cell's safe-area guide in constraints that aren't compiled is not supported by this ibtool");
+        };
+        let (_, g) = scene.layout_guides.remove(at);
+        values.push(("UIViewLayoutGuides", nib.array("NSMutableArray", vec![g])));
+    }
+    Ok(())
+}
+
 /// A prototype cell's nib: the cell, its content view and the separator
 /// Xcode lays out at its foot, and the content view's subviews. A xib's
 /// cell (`xib`: whether it has a safe-area guide) lists its guide after
 /// its content view, and keeps its colours exact.
-pub(super) fn cell_nib(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<bool>) -> Result<Vec<u8>, String> {
+pub(super) fn cell_nib(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<Option<&str>>) -> Result<Vec<u8>, String> {
     Ok(cell_nib_varied(settings, module, cell, has_segue, xib)?.0)
 }
 
 /// `cell_nib`, with the ids of the views whose variations it compiled.
-fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<bool>) -> Result<(Vec<u8>, Vec<String>), String> {
+fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_segue: bool, xib: Option<Option<&str>>) -> Result<(Vec<u8>, Vec<String>), String> {
     let mut nib = Nib::new(settings);
     nib.xib = xib.is_some();
     nib.cell = true;
     // Its views' size class variations, as a view nib's (three corpus xibs
     // and a storyboard, 30 random prototypes).
     nib.variations = Some(Vec::new());
-    let safe_area = xib == Some(true);
+    let guide = xib.flatten();
+    let safe_area = guide.is_some();
     let owner = proxy(&mut nib, "IBFilesOwner", "owner");
     let responder = proxy(&mut nib, "IBFirstResponder", "responder");
     // A cell's segue is its placeholder's.
     let upstream = if has_segue { Some(proxy(&mut nib, "UpstreamPlaceholder-1", "upstream")) } else { None };
 
-    let (cell_value, parts) = cell_object(&mut nib, module, cell, attr(cell, "id")?, false)?;
+    let (cell_value, parts) = cell_object(&mut nib, module, cell, attr(cell, "id")?, false, guide)?;
     let CellParts { name: cell_name, content: content_name, mut scene } = parts;
     let mut top = vec![owner, responder];
     top.extend(upstream);
@@ -1256,6 +1318,8 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         listed.insert(at, cell_safe_area(&mut nib));
     }
     objects.extend(listed);
+    // The cell's own constraints before its content view's (six documents).
+    objects.extend(scene.own_constraints.iter().filter(|c| c.0 == cell_name).map(|c| reference(c.1.clone())));
     let mut lifted: Vec<&super::Pulled> = Vec::new();
     let is_listed = |objects: &[Value], s: &String| objects.iter().any(|o| matches!(o, Value::Ref(r) if r == s));
     let mut queue: std::collections::VecDeque<(&String, bool)> = [(&content_name, false)].into();
@@ -1278,6 +1342,10 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         for (_, s) in &layouts {
             objects.push(reference(s.clone()));
             queue.push_back((s, false));
+        }
+        // Its own guides first in its turn, as in a view's nib.
+        for _ in scene.unused_guides.iter().filter(|g| *g == v) {
+            objects.push(cell_safe_area(&mut nib));
         }
         // Its excluded constraints among them in their places (a probe).
         objects.extend(scene.own_constraints.iter().filter(|c| &c.0 == v).map(|c| reference(c.1.clone())));
@@ -1420,7 +1488,10 @@ pub(super) fn xib_cell(nib: &mut Nib, module: Option<&str>, cell: Node, safe_are
     if segue.is_some() {
         return fail("a segue from a cell beside a xib's view is not supported by this ibtool");
     }
-    let (value, parts) = cell_object(nib, module, cell, vc_id, true)?;
+    let (value, parts) = cell_object(nib, module, cell, vc_id, true, None)?;
+    if !parts.scene.unused_guides.is_empty() {
+        return fail("a safe-area or scroll view guide in a static cell, or a cell beside a xib's view, is not supported by this ibtool");
+    }
     let CellParts { name, content, mut scene } = parts;
     // Its outlets to its views, sorted by name with the nib's others (a
     // corpus xib's two cells).

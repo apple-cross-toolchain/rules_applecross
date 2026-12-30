@@ -3939,7 +3939,15 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
         .flat_map(|cs| children(cs, "constraint"))
         .filter(|c| c.attribute("firstItem") == Some(id) && c.attribute("secondItem") == Some(id))
         .collect();
-    let own: Vec<Node> = children(n, "constraints").flat_map(|cs| children(cs, "constraint")).collect();
+    // A table view cell's between its content view and that one's subviews
+    // are the content view's (a corpus xib).
+    let held: Vec<Node> = if n.has_tag_name("tableViewCellContentView") {
+        n.parent().into_iter().flat_map(|cell| children(cell, "constraints")).flat_map(|cs| children(cs, "constraint")).filter(|c| table::content_holds(*c, n)).collect()
+    } else {
+        held
+    };
+    let content = child(n, "tableViewCellContentView", "contentView").filter(|_| n.has_tag_name("tableViewCell"));
+    let own: Vec<Node> = children(n, "constraints").flat_map(|cs| children(cs, "constraint")).filter(|c| !content.is_some_and(|v| table::content_holds(*c, v))).collect();
     let excluded = excluded_constraints(n)?;
     let withheld_ids = device_withheld(nib, n, &excluded)?;
     if own.is_empty() && held.is_empty() {
@@ -3949,7 +3957,14 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
     for cs in children(n, "constraints") {
         only_children(cs, &["constraint"])?;
     }
-    let direct: Vec<Node> = children(container, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())).collect();
+    // A table view cell's one subview is its content view, and the views its
+    // constraints name are that one's (`table::cell_constraints`).
+    let table_cell = container.has_tag_name("tableViewCell");
+    let direct: Vec<Node> = if table_cell {
+        children(container, "tableViewCellContentView").collect()
+    } else {
+        children(container, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())).collect()
+    };
     let mut sizes = Vec::new();
     let mut others: Vec<((f64, f64), (&str, u8, [usize; 4]), Node, &str, &str)> = Vec::new();
     for c in own.into_iter().chain(held) {
@@ -3999,18 +4014,18 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
             !direct.iter().any(|v| v.attribute("id") == Some(item))
                 && container.descendants().find(|d| d.is_element() && d.attribute("id") == Some(item)).is_some_and(|leaf| {
                     leaf.parent().is_some_and(|p| p.has_tag_name("subviews"))
-                        && leaf.ancestors().skip(1).take_while(|a| *a != container).filter(|a| !a.has_tag_name("subviews")).all(|a| matches!(a.tag_name().name(), "view" | "stackView" | "scrollView"))
+                        && leaf.ancestors().skip(1).take_while(|a| *a != container).filter(|a| !a.has_tag_name("subviews")).all(|a| matches!(a.tag_name().name(), "view" | "stackView" | "scrollView") || (table_cell && a.has_tag_name("tableViewCellContentView")))
                 })
         };
-        // An old-format xib cell's own safe-area guide as the second item
-        // is ranked so too (five probes and a corpus xib); as the first, as
-        // a sibling.
-        let cell_guide = n != container && scene.safe_areas.iter().any(|g| g.0 == second && g.1 == name);
+        // A cell's own safe-area guide as the second item is ranked so too
+        // (an old-format collection view's: five probes and a corpus xib; a
+        // table's: 12 probes); as the first, as a sibling.
+        let cell_guide = (n != container || table_cell) && scene.safe_areas.iter().any(|g| g.0 == second && g.1 == name);
         let nested = (second != id && ((deeper(second) && nib.variations.is_some()) || cell_guide)).then(|| view_depth(container, second));
         // An item deeper than its subviews with the view itself, as the root
         // view's: grouped by its place in the view (a corpus storyboard and
         // eight probes).
-        let with_deeper = nib.variations.is_some() && ((second == id && deeper(first)) || (first == id && deeper(second)));
+        let with_deeper = nib.variations.is_some() && ((second == id && deeper(first)) || (first == id && deeper(second)) || (table_cell && (deeper(first) || deeper(second))));
         let nested_second = nested.is_some();
         let key = constraint_key(id, first, a, second, attr(c, "secondAttribute")?, nested)?;
         // Its own safe-area guide, either item, counts as at the origin, as
@@ -4051,7 +4066,7 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
     // objects' turn of its constraints.
     let deep = |item: &str| item != id && !direct.iter().any(|v| v.attribute("id") == Some(item)) && container.descendants().any(|d| d.is_element() && d.attribute("id") == Some(item) && d.parent().is_some_and(|p| p.has_tag_name("subviews")));
     for (_, _, c, first, second) in &others {
-        for item in [*first, *second].into_iter().filter(|i| deep(i)) {
+        for item in [*first, *second].into_iter().filter(|i| !table_cell && deep(i)) {
             let view = view_name(item);
             let excluded = if c.attribute("id").is_some_and(|c| withheld_ids.contains(&c)) { Some(constraint_name(*c)?) } else { None };
             match scene.held_pulled.iter_mut().find(|p| p.holder == name && p.view == view) {
@@ -6047,7 +6062,10 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if !matches!(n.attribute("key"), None | Some("tableHeaderView" | "tableFooterView")) {
                 return fail(format!("a stack view as {} is not supported by this ibtool", n.attribute("key").unwrap_or("")));
             }
-            only_children(n, &["rect", "autoresizingMask", "subviews", "edgeInsets", "directionalEdgeInsets", "color", "constraints", "userDefinedRuntimeAttributes"])?;
+            only_children(n, &["rect", "autoresizingMask", "subviews", "edgeInsets", "directionalEdgeInsets", "color", "constraints", "userDefinedRuntimeAttributes", "viewLayoutGuide"])?;
+            for g in children(n, "viewLayoutGuide") {
+                subview_guide(scene, n, g, &name)?;
+            }
             // An explicit horizontal axis is the default (fuzzed storyboards).
             if !matches!(n.attribute("axis"), None | Some("vertical" | "horizontal")) {
                 return fail(format!("axis=\"{}\" on <stackView> is not supported by this ibtool", n.attribute("axis").unwrap_or("")));
@@ -6270,21 +6288,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                     scene.scroll_guides.push((attr(g, "id")?.to_string(), identifier, name.clone()));
                     scene.unused_guides.push(name.clone());
                 }
-                for g in children(n, "viewLayoutGuide").filter(|g| !(scroll && matches!(g.attribute("key"), Some("contentLayoutGuide" | "frameLayoutGuide")))) {
-                    only_attributes(g, &[("key", Some("safeArea")), ("id", None)])?;
-                    let id = attr(g, "id")?;
-                    // One in use is archived as the root view's, its
-                    // placeholder listed all the same (two probes); only its
-                    // own constraints may use it.
-                    let users: Vec<Node> = n.document().descendants().filter(|d| d != &g && d.attributes().any(|a| a.value() == id)).collect();
-                    if !users.is_empty() {
-                        let own = |c: &Node| c.has_tag_name("constraint") && c.parent().and_then(|cs| cs.parent()) == Some(n);
-                        if !users.iter().all(own) {
-                            return fail("a subview's safe-area guide used beyond its own constraints is not supported by this ibtool");
-                        }
-                        scene.safe_areas.push((id.to_string(), name.clone()));
-                    }
-                    scene.unused_guides.push(name.clone());
+                let own = |g: &Node| scroll && matches!(g.attribute("key"), Some("contentLayoutGuide" | "frameLayoutGuide"));
+                for g in children(n, "viewLayoutGuide").filter(|g| !own(g)) {
+                    subview_guide(scene, n, g, &name)?;
                 }
                 view_connections(scene, n, &name)?;
                 let pairs = runtime_attributes(nib, n, &name)?;
@@ -6578,7 +6584,7 @@ fn nested_origin(container: Node, id: &str) -> Result<Frame, String> {
     let leaf = container.descendants().find(|d| d.is_element() && d.attribute("id") == Some(id)).ok_or_else(nested)?;
     let (mut x, mut y, mut v) = (0.0, 0.0, leaf);
     while v != container {
-        let parent = v.parent().filter(|p| p.has_tag_name("subviews")).and_then(|p| p.parent()).ok_or_else(nested)?;
+        let parent = if v.has_tag_name("tableViewCellContentView") { v.parent() } else { v.parent().filter(|p| p.has_tag_name("subviews")).and_then(|p| p.parent()) }.ok_or_else(nested)?;
         let f = if parent == container {
             let (laid, document) = (subview_frame(v)?, frame(v)?);
             if (laid.w, laid.h) != (document.w, document.h) {
@@ -7019,6 +7025,24 @@ fn constraint(first: Value, first_attr: i64, second: Option<(Value, i64)>, const
 /// its edges to the view's.
 fn safe_area_guide(nib: &mut Nib, root: &str) -> Value {
     named_safe_area_guide(nib, root, "safe area guide")
+}
+
+/// A subview's (or stack view's) own safe-area guide: a placeholder among
+/// the objects in its view's turn whether or not constraints use it; one in
+/// use is archived as the root view's too (two probes), by the view's own
+/// constraints alone.
+fn subview_guide(scene: &mut Scene, n: Node, guide: Node, name: &str) -> Result<(), String> {
+    only_attributes(guide, &[("key", Some("safeArea")), ("id", None)])?;
+    let id = attr(guide, "id")?;
+    let mut users = n.document().descendants().filter(|d| *d != guide && d.attributes().any(|a| a.value() == id)).peekable();
+    if users.peek().is_some() {
+        if !users.all(|c| c.has_tag_name("constraint") && c.parent().and_then(|cs| cs.parent()) == Some(n)) {
+            return fail("a subview's safe-area guide used beyond its own constraints is not supported by this ibtool");
+        }
+        scene.safe_areas.push((id.to_string(), name.to_string()));
+    }
+    scene.unused_guides.push(name.to_string());
+    Ok(())
 }
 
 /// The safe-area guide of the view `owner`, named `guide`: a subview's is
@@ -8469,7 +8493,7 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     collection::cell_nib(settings, module, cell, false, Some(xib))
 }
 
-pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, module: Option<&str>, localizable: bool, safe_area: bool) -> Result<Vec<u8>, String> {
+pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, module: Option<&str>, localizable: bool, safe_area: Option<&str>) -> Result<Vec<u8>, String> {
     let doc = Document::parse(xml).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;
@@ -8496,7 +8520,7 @@ const IOS_ONLY: &[(&str, &[&str])] = &[
     ("tableView", &MARGINS),
     ("tableView", &["contentViewInsetsToSafeArea"]),
     ("refreshControl", &["insetsLayoutMarginsFromSafeArea"]),
-    ("tableViewCell", &["layoutMarginsFollowReadableWidth", "edgeInsets", "directionalEdgeInsets"]),
+    ("tableViewCell", &["layoutMarginsFollowReadableWidth", "edgeInsets", "directionalEdgeInsets", "constraints"]),
     ("tableViewCellContentView", &["layoutMarginsFollowReadableWidth", "directionalEdgeInsets"]),
 ];
 
@@ -8510,6 +8534,9 @@ fn check_tvos(root: Node) -> Result<(), String> {
         let more = match tag {
             "collectionView" if n.parent().is_some_and(|p| p.has_tag_name("subviews")) => MARGINS.iter().copied().find(|a| has(a)),
             "stackView" if has("layoutMarginsFollowReadableWidth") && has("preservesSuperviewLayoutMargins") => Some("layoutMarginsFollowReadableWidth"),
+            "stackView" if has("viewLayoutGuide") => Some("viewLayoutGuide"),
+            // A guide of a view in a table view cell.
+            "viewLayoutGuide" if n.ancestors().any(|a| a.has_tag_name("tableViewCell")) && !n.parent().is_some_and(|p| p.has_tag_name("tableViewCell")) => Some("key"),
             // Margins of a stack or map view that has none, and centres
             // within uneven ones.
             "constraint" => [("firstItem", "firstAttribute"), ("secondItem", "secondAttribute")].into_iter().find_map(|(item, attribute)| {
@@ -8540,6 +8567,7 @@ const CELL_PLACES: &[(&str, &str, &[&str])] = &[
     ("tableViewCell", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
     ("tableViewCell", "edgeInsets", &["xib", "prototype"]),
     ("tableViewCell", "directionalEdgeInsets", &["xib"]),
+    ("tableViewCell", "constraints", &["xib", "prototype"]),
     ("tableViewCellContentView", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
     ("tableViewCellContentView", "edgeInsets", &["xib", "prototype"]),
     ("tableViewCellContentView", "directionalEdgeInsets", &["xib"]),
@@ -8576,6 +8604,10 @@ fn check_places(root: Node) -> Result<(), String> {
             if let Some((_, what, _)) = CELL_PLACES.iter().find(|(t, what, places)| *t == tag && !places.contains(&place) && has_part(n, what)) {
                 let what = what.split('=').next().unwrap_or(what);
                 return fail(format!("{what} on <{tag}> of a {place} cell is not supported by this ibtool"));
+            }
+            // A layout guide of a view in it (three corpus xibs).
+            if tag == "viewLayoutGuide" && n.parent() != Some(cell) && place != "xib" {
+                return fail(format!("a layout guide in a {place} cell's views is not supported by this ibtool"));
             }
         }
     }
@@ -11049,6 +11081,8 @@ mod tests {
         assert!(!check(&format!("<objects><view/>{cell}</objects>")));
         assert!(check(&format!("<tableView><prototypes>{cell}</prototypes></tableView>")));
         assert!(!check(&format!("<tableViewSection><cells>{cell}</cells></tableViewSection>")));
+        let guide = r#"<tableViewCell><view><viewLayoutGuide key="safeArea"/></view></tableViewCell>"#;
+        assert!(check(&format!("<objects>{guide}</objects>")) && !check(&format!("<prototypes>{guide}</prototypes>")));
         assert!(!check(r#"<prototypes><tableViewCell insetsLayoutMarginsFromSafeArea="NO"/></prototypes>"#));
     }
 
@@ -11061,6 +11095,8 @@ mod tests {
         let margin = |view: &str, to: &str| check(&format!(r#"<view id="v"><subviews>{view}</subviews><constraints><constraint firstItem="w" firstAttribute="{to}"/></constraints></view>"#));
         assert!(!margin(r#"<stackView id="w"/>"#, "leadingMargin"));
         assert!(margin(r#"<stackView id="w"/>"#, "leading"));
+        assert!(!check(r#"<stackView><viewLayoutGuide key="safeArea" id="g"/></stackView>"#));
+        assert!(!check(r#"<tableViewCell><tableViewCellContentView><subviews><view><viewLayoutGuide key="safeArea" id="g"/></view></subviews></tableViewCellContentView></tableViewCell>"#));
         assert!(margin(r#"<view id="w"/>"#, "leadingMargin"));
         let uneven = r#"<view id="w"><edgeInsets key="layoutMargins" top="8" left="2" bottom="8" right="5"/></view>"#;
         assert!(margin(uneven, "leadingMargin"));
