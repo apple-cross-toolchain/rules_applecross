@@ -2360,6 +2360,14 @@ in double precision, written before Xcode compiled any. Beside a step it is no m
 group whose grey is kept in halves. Such a colour gives the same warning (`p3_beside_a_step`): it names all 28 and 186 of the 188 that
 are right, and by calculation 66 of 100,000 random colours.
 
+*On untouched colours:* seed 84407, 360 colours picked by [icon-colours/pick_wide.py](icon-colours/pick_wide.py)
+([icon-colours/wide-84407.tsv](icon-colours/wide-84407.tsv)) before Xcode drew them, compared once after our images' hashes and the names the
+warning gives were pushed ([icon-colours/wide-84407-drawn.tsv](icon-colours/wide-84407-drawn.tsv)). All 288 that weren't picked beside a step
+are right in every pixel in Any, Dark and Tintable: random ones, ones of three decimals, in a `style` attribute and as a stroke's colour. Of 72 picked beside a
+step 58 are, in Tintable all, and the warning names the 14 others. In the icon with strokes 10 pixels of each image are off by up to
+38 levels: Xcode paints the pixel diagonally outside a stroke's corner at x = 206 where another shape lies 12 pixels above or below, not
+at the same corners of the other columns. Not explained yet, and not about colours.
+
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
 normal and the light, `h(h(nx·h(0.7071)) + ny·h(0.7071))`; the angle `(dot + 0.309017) / h(1.309017)`, cut to
