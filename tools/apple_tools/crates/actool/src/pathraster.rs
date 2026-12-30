@@ -915,7 +915,7 @@ pub fn in_srgb(data: &[u8]) -> Vec<u8> {
     std::str::from_utf8(data).ok().and_then(|t| without_p3(t, near)).map_or_else(|| data.to_vec(), String::into_bytes)
 }
 
-/// Whether a gradient of an SVG has a stop in Display P3: how Xcode draws one isn't measured.
+/// Whether a gradient of an SVG has a stop in Display P3: drawn close to Xcode's, not exactly.
 pub fn has_p3_stops(data: &[u8]) -> bool {
     parse(data).is_ok_and(|(tree, marks)| !marks.wide.is_empty() && colours(tree.root()).1.iter().any(|c| marks.wide.contains_key(c)))
 }

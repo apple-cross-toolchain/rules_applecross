@@ -2019,16 +2019,30 @@ impl Document {
         })
     }
 
-    /// Whether a layer shown in its SVG's own colours has a gradient with a stop in Display P3, or colours its shadow with a
-    /// Display P3 paint: neither is measured.
-    pub fn wide_paints(&self, appearance: Appearance) -> bool {
+    /// What isn't exact yet where layers are shown in their SVG's own Display P3 colours, each with the most pixels of an image
+    /// that were off in the documents measured (docs/clean-room/icon-renderer.md), for the warnings that say so.
+    pub fn wide_doubts(&self, appearance: Appearance) -> Vec<(&'static str, &'static str)> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
-        self.groups.iter().filter(|g| g.shown(appearance)).any(|g| {
-            let own = g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].fill.is_none());
-            let mut images = own.filter_map(|l| self.images.iter().find(|i| i.file == l.image && i.svg));
-            let shadow = g.looks[k].shadow_kind == 2 && appearance != Appearance::Tinted;
-            images.any(|i| crate::pathraster::has_p3_stops(&i.data) || shadow && crate::pathraster::has_p3(&i.data))
-        })
+        let tinted = appearance == Appearance::Tinted;
+        let mut doubts = Vec::new();
+        for g in self.groups.iter().filter(|g| g.shown(appearance)) {
+            let shadow = g.looks[k].shadow_kind == 2 && !tinted;
+            for l in g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].fill.is_none()) {
+                let Some(image) = self.images.iter().find(|i| i.file == l.image && i.svg) else { continue };
+                let any = crate::pathraster::has_p3(&image.data);
+                if tinted && l.looks[k].glass && any {
+                    doubts.push(("in the grey of glass shapes with Display P3 colours", "63,525"));
+                } else if crate::pathraster::has_p3_stops(&image.data) {
+                    doubts.push(("in the colours of an SVG's Display P3 gradients", "14,351"));
+                }
+                if shadow && any {
+                    doubts.push(("in the shadow a Display P3 shape casts in its own colour", "16,298"));
+                }
+            }
+        }
+        doubts.sort_unstable();
+        doubts.dedup();
+        doubts
     }
 
     /// This actool's glass rendering of an appearance (relaxed): the
@@ -2312,6 +2326,29 @@ mod tests {
         for a in [Appearance::Dark, Appearance::Tinted] {
             assert!(document.render_glass(a).unwrap().is_some());
         }
+    }
+
+    /// The warnings a document's Display P3 colours give, by appearance: none for flat shapes of plain colours, whose are Xcode's.
+    #[test]
+    fn wide_colours_in_doubt() {
+        let plain = r#"<rect width="9" height="9" fill="color(display-p3 0.2 0.7 0.4)"/>"#;
+        let ramp = r##"<linearGradient id="g"><stop stop-color="color(display-p3 1 0 0)"/><stop offset="1" stop-color="#0000FF"/></linearGradient><rect width="9" height="9" fill="url(#g)"/>"##;
+        let doubts = |body: &str, glass: bool, shadow: &str, case: &str| {
+            let doc = std::env::temp_dir().join(format!("wide-{case}-{}.icon", std::process::id()));
+            std::fs::create_dir_all(doc.join("Assets")).unwrap();
+            std::fs::write(doc.join("Assets/a.svg"), format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">{body}</svg>"#)).unwrap();
+            let layer = serde_json::json!({"image-name": "a.svg", "name": "a", "glass": glass});
+            let group = serde_json::json!({"layers": [layer], "shadow": {"kind": shadow, "opacity": 0.5}});
+            std::fs::write(doc.join("icon.json"), serde_json::json!({"fill": {"solid": "srgb:0.2,0.4,0.6,1"}, "groups": [group], "supported-platforms": {"squares": "shared"}}).to_string()).unwrap();
+            let document = read(&doc, "Icon", Platform { mac: false }).unwrap();
+            std::fs::remove_dir_all(&doc).unwrap();
+            [Appearance::Light, Appearance::Tinted].map(|a| document.wide_doubts(a).iter().map(|(_, pixels)| *pixels).collect::<Vec<_>>())
+        };
+        assert_eq!(doubts(plain, false, "neutral", "flat"), [vec![], Vec::<&str>::new()]);
+        assert_eq!(doubts(plain, true, "neutral", "glass"), [vec![], vec!["63,525"]]);
+        assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["16,298"], vec!["63,525"]]);
+        assert_eq!(doubts(ramp, false, "neutral", "ramp"), [vec!["14,351"], vec!["14,351"]]);
+        assert_eq!(doubts(r##"<rect width="9" height="9" fill="#3366CC"/>"##, true, "layer-color", "srgb"), [vec![], Vec::<&str>::new()]);
     }
 
     /// When a Tintable image is stored in grey: at none off, unsettled to the most any grey probe was (143), never from 162.
