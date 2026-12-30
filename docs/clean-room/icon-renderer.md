@@ -2672,3 +2672,6 @@ R0 to R9: every length from one place, one length from every place, both axes, b
 
 What is left is a level, once two, in the corner pixels of soft lines, with a warning. Lines of more than one segment, in a scaled layer or in a group of several keep the
 warning of up to 42 levels: they weren't measured.
+
+Our images of two kept sheets of 185 more lines each (seeds 61207 and 74453), 64 of which the rule makes soft, are in
+[icon-strokes/lines-drawn.tsv](icon-strokes/lines-drawn.tsv) by their hashes, pushed before Xcode's were looked at.
