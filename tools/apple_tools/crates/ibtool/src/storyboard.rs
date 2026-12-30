@@ -656,6 +656,77 @@ impl Nib {
         }
     }
 
+    /// An `<imageReference>`: a system symbol, drawn as a template
+    /// (`UIRenderingMode` 2), at a variable value or in a scale or
+    /// hierarchical colours, its symbol configuration
+    /// (docs/clean-room/ibtool.md, "Attributes of views"). Two alike in one
+    /// nib weren't seen.
+    fn image_reference(&mut self, r: Node) -> Result<Value, String> {
+        only_attributes(r, &[("key", None), ("image", None), ("catalog", Some("system")), ("symbolScale", None), ("renderingMode", None), ("variableValue", None)])?;
+        only_children(r, &["hierarchicalColors"])?;
+        let name = attr(r, "image")?;
+        let plain = r.attributes().all(|a| matches!(a.name(), "key" | "image" | "catalog"));
+        if plain && !r.children().any(|c| c.is_element()) {
+            return self.image_in(name, r.attribute("catalog"));
+        }
+        if r.attribute("catalog").is_none() {
+            return fail("a reference to an image of the document's with a scale or rendering mode is not supported by this ibtool");
+        }
+        let mut values = vec![("UIImageWidth", Value::Float(0.0)), ("UIImageHeight", Value::Float(0.0))];
+        values.push(("UIResourceName", self.string(name)));
+        values.push(("UISystemSymbolResourceName", self.string(name)));
+        let hierarchical = match r.attribute("renderingMode") {
+            None => false,
+            Some("template") => {
+                values.push(("UIRenderingMode", Value::Int(2)));
+                false
+            }
+            Some("hierarchical") => true,
+            Some(other) => return fail(format!("a symbol's rendering mode {other} is not supported by this ibtool")),
+        };
+        if hierarchical != children(r, "hierarchicalColors").next().is_some() {
+            return fail("a symbol's hierarchical colours without that rendering mode, or the other way round, are not supported by this ibtool");
+        }
+        if let Some(v) = r.attribute("variableValue") {
+            if r.attribute("renderingMode") == Some("template") {
+                return fail("a template symbol's variable value is not supported by this ibtool");
+            }
+            values.push(("UIImageVariableValue", Value::Double(number(v)?)));
+        }
+        let mut configuration = Vec::new();
+        if let Some(scale) = r.attribute("symbolScale") {
+            configuration.push(("UISymbolScale", Value::Int(symbol_scale(scale)?)));
+        }
+        if hierarchical {
+            let mut colours = Vec::new();
+            for c in children(r, "hierarchicalColors").flat_map(|h| h.children()).filter(|c| c.is_element()) {
+                if !c.has_tag_name("color") {
+                    return fail("a symbol's hierarchical colours that aren't colours are not supported by this ibtool");
+                }
+                colours.push(color(self, c)?);
+            }
+            configuration.push(("UIHierarchicalColors", self.array("NSArray", colours)));
+            configuration.extend([
+                ("UIDerivativeHierarchicalColors", Value::Bool(false)),
+                ("UISpecifiedPrefersMulticolor", Value::Bool(true)),
+                ("UIPrefersMulticolor", Value::Bool(false)),
+                ("UISpecifiedPrefersMonochrome", Value::Bool(true)),
+                ("UIPrefersMonochrome", Value::Bool(false)),
+            ]);
+        }
+        let configuration = if configuration.is_empty() { Value::Nil } else { Value::New(Object::new("UIImageSymbolConfiguration", configuration)) };
+        values.push(("UISymbolImageConfiguration", configuration));
+        values.push(("UIResourceCatalogName", Value::Nil));
+        // The same reference twice in a nib may be one object or two.
+        let mut key: Vec<String> = r.attributes().filter(|a| a.name() != "key").map(|a| format!("{}={}", a.name(), a.value())).collect();
+        key.sort();
+        let key = format!("symbol reference:{}", key.join(";"));
+        if self.existing(&key).is_some() {
+            return fail("the same symbol with the same scale or rendering mode twice in a nib is not supported by this ibtool");
+        }
+        Ok(self.shared(key, || Object::new("UIImageNibPlaceholder", values)))
+    }
+
     /// A string a translation replaces, the `property` of the object `id`:
     /// in `Base.lproj` an `NSLocalizableString` keyed `<id>.<property>`
     /// with the string as its development value. An empty string is never
@@ -1229,7 +1300,7 @@ fn bar_button_item<'a, 'i>(
     nib: &mut Nib, b: Node<'a, 'i>, name: &str, vc_id: &str, actions: &mut Vec<(String, String, i64)>, segues: &mut Vec<(Node<'a, 'i>, String)>,
     responder: Option<&str>, responder_actions: &mut Vec<(String, String)>, pairs: Option<&mut Vec<Value>>,
 ) -> Result<Object, String> {
-    only_attributes(b, &[("key", None), ("title", None), ("image", None), ("style", None), ("systemItem", None), ("width", None), ("id", None)])?;
+    only_attributes(b, &[("key", None), ("title", None), ("image", None), ("style", None), ("systemItem", None), ("width", None), ("id", None), ("enabled", Some("NO"))])?;
     // A custom view (a button, a segmented control...) is compiled as a
     // subview, first among the item's values and listed after it among the
     // objects (two probes). Its actions on the controller keep their event
@@ -1322,7 +1393,10 @@ fn bar_button_item<'a, 'i>(
             }
         }
     }
-    values.push(("UIEnabled", Value::Bool(true)));
+    // Left out when it isn't (three documents).
+    if b.attribute("enabled").is_none() {
+        values.push(("UIEnabled", Value::Bool(true)));
+    }
     // UIBarButtonSystemItem, as probed.
     if let Some(item) = b.attribute("systemItem") {
         // Xcode archives close as done.
@@ -2236,6 +2310,7 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
             allowed.extend([
                 ("contentHorizontalAlignment", Some("center")),
                 ("contentVerticalAlignment", Some("center")), ("on", Some("YES")), ("enabled", Some("NO")), ("selected", Some("YES")),
+                ("customClass", None), ("customModule", None), ("customModuleProvider", None),
             ]);
             children_allowed.push("color");
         }
@@ -2268,7 +2343,8 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
         _ => {
             allowed.extend([
                 ("hidesWhenStopped", Some("YES")),
-                ("animating", Some("YES")), ("style", None),
+                ("animating", Some("YES")), ("style", None), ("userInteractionEnabled", Some("NO")),
+                ("customClass", None), ("customModule", None), ("customModuleProvider", None),
             ]);
             children_allowed.push("color");
         }
@@ -2345,6 +2421,9 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
     // archived hidden (eight probes, every combination).
     if tag == "activityIndicatorView" && n.attribute("hidesWhenStopped").is_none() && n.attribute("animating").is_none() {
         values.retain(|v| v.0 != "UIHidden");
+    }
+    if n.attribute("userInteractionEnabled").is_some() {
+        values.push(("UIUserInteractionDisabled", Value::Bool(true)));
     }
     values.push(("UIAutoresizeSubviews", Value::Bool(true)));
     values.extend(mask_key(nib, scene, n)?);
@@ -2545,6 +2624,14 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
             "UIActivityIndicatorView"
         }
     };
+    // A switch's or an activity indicator's custom class is swapped in, last
+    // (sixteen documents); the attribute is refused above on the others.
+    if n.attribute("customClass").is_some() {
+        let runtime = runtime_class_name(n, scene.module, class)?;
+        values.push(("UIClassName", nib.string(&runtime)));
+        values.push(("UIOriginalClassName", nib.string(class)));
+        return Ok(Object::new("UIClassSwapper", values));
+    }
     Ok(Object::new(class, values))
 }
 
@@ -2915,35 +3002,105 @@ fn listed_segues<'a, 'i>(scene: &Scene, vc: Node<'a, 'i>) -> Vec<(usize, Node<'a
     order.into_iter().filter_map(|i| vc.descendants().find(|d| d.attribute("id") == Some(scene.segues[i].as_str())).map(|n| (i, n))).collect()
 }
 
+/// A scroll view's attributes beyond a view's.
+const SCROLLING: [&str; 16] = [
+    "showsHorizontalScrollIndicator", "showsVerticalScrollIndicator", "alwaysBounceVertical", "alwaysBounceHorizontal", "pagingEnabled", "bouncesZoom",
+    "directionalLockEnabled", "minimumZoomScale", "maximumZoomScale", "bounces", "scrollEnabled", "delaysContentTouches", "canCancelContentTouches",
+    "keyboardDismissMode", "indicatorStyle", "contentInsetAdjustmentBehavior",
+];
+
+/// Whether a scrolling view scrolls, and what it does with its content's
+/// touches: after its indicators (docs/clean-room/ibtool.md, "Attributes of
+/// views").
+fn scrolling_touches(values: &mut Vec<(&'static str, Value)>, n: Node) {
+    if n.attribute("scrollEnabled").is_some() {
+        values.push(("UIScrollDisabled", Value::Bool(true)));
+    }
+    if n.attribute("delaysContentTouches").is_some() {
+        values.push(("UIDelaysContentTouches", Value::Bool(false)));
+    }
+    if n.attribute("canCancelContentTouches").is_some() {
+        values.push(("UICanCancelContentTouches", Value::Bool(false)));
+    }
+}
+
+/// A scrolling view's indicators' style (black 1, white 2).
+fn indicator_style(values: &mut Vec<(&'static str, Value)>, n: Node) -> Result<(), String> {
+    match n.attribute("indicatorStyle") {
+        None | Some("default") => {}
+        Some("black") => values.push(("UIIndicatorStyle", Value::Int(1))),
+        Some("white") => values.push(("UIIndicatorStyle", Value::Int(2))),
+        Some(other) => return fail(format!("indicatorStyle {other} is not supported by this ibtool")),
+    }
+    Ok(())
+}
+
+/// A date picker's dates: its own (`date`), its earliest and its latest.
+fn picker_dates(n: Node, date: Option<f64>) -> Result<Vec<(&'static str, Value)>, String> {
+    let mut dates = vec![("UIDate", date)];
+    for (key, value) in [("minimumDate", "UIMinimumDate"), ("maximumDate", "UIMaximumDate")] {
+        if let Some(d) = child(n, "date", key) {
+            only_attributes(d, &[("key", None), ("timeIntervalSinceReferenceDate", None)])?;
+            dates.push((value, Some(number(attr(d, "timeIntervalSinceReferenceDate")?)?)));
+        }
+    }
+    Ok(dates.into_iter().filter_map(|(key, t)| Some((key, Value::New(Object::new("NSDate", vec![("NS.time", Value::Double(t?))]))))).collect())
+}
+
+/// How dragging a scrolling view dismisses the keyboard. Xcode stores nothing
+/// for the two modes that spare an accessory view (six probes).
+fn keyboard_dismissal(values: &mut Vec<(&'static str, Value)>, n: Node) -> Result<(), String> {
+    match n.attribute("keyboardDismissMode") {
+        None | Some("none" | "onDragWithAccessory" | "interactiveWithAccessory") => {}
+        Some("onDrag") => values.push(("UIKeyboardDismissMode", Value::Int(1))),
+        Some("interactive") => values.push(("UIKeyboardDismissMode", Value::Int(2))),
+        Some(other) => return fail(format!("keyboardDismissMode {other} is not supported by this ibtool")),
+    }
+    Ok(())
+}
+
+/// UIScrollViewContentInsetAdjustmentBehavior: automatic unless given (never:
+/// a corpus storyboard; the others: six probes).
+fn inset_adjustment(n: Node) -> Result<Value, String> {
+    match n.attribute("contentInsetAdjustmentBehavior") {
+        None => Ok(Value::Int(0)),
+        Some("scrollableAxes") => Ok(Value::Int(1)),
+        Some("never") => Ok(Value::Int(2)),
+        Some("always") => Ok(Value::Int(3)),
+        Some(other) => fail(format!("contentInsetAdjustmentBehavior {other} is not supported by this ibtool")),
+    }
+}
+
 /// A scroll view's own values, after its large content: its indicators,
 /// paging, zoom bouncing, bounces, directional lock and zoom scales, as a
 /// subview or a controller's root view (a corpus storyboard).
 fn scroll_values(values: &mut Vec<(&'static str, Value)>, n: Node) -> Result<(), String> {
     values.push(("UIScrollViewIndicatorInsetAdjustmentBehavior", Value::Int(1)));
+    indicator_style(values, n)?;
+    if n.attribute("bounces").is_some() {
+        values.push(("UIBounceEnabled", Value::Bool(false)));
+    }
     if n.attribute("showsHorizontalScrollIndicator").is_some() {
         values.push(("UIShowsHorizontalScrollIndicator", Value::Bool(false)));
     }
     if n.attribute("showsVerticalScrollIndicator").is_some() {
         values.push(("UIShowsVerticalScrollIndicator", Value::Bool(false)));
     }
+    scrolling_touches(values, n);
     // Paging after the indicators, not bouncing zoom leaving
-    // `UIBouncesZoom` out, then a horizontal bounce (a corpus
-    // storyboard, as a collection view's); both bounces aren't
-    // established.
+    // `UIBouncesZoom` out, then a vertical bounce and a horizontal one (a
+    // corpus storyboard, as a collection view's, and a probe with both).
     if n.attribute("pagingEnabled").is_some() {
         values.push(("UIPagingEnabled", Value::Bool(true)));
     }
     if n.attribute("bouncesZoom").is_none() {
         values.push(("UIBouncesZoom", Value::Bool(true)));
     }
-    if n.attribute("alwaysBounceHorizontal").is_some() {
-        if n.attribute("alwaysBounceVertical").is_some() {
-            return fail("a scroll view bouncing both ways is not supported by this ibtool");
-        }
-        values.push(("UIAlwaysBounceHorizontal", Value::Bool(true)));
-    }
     if n.attribute("alwaysBounceVertical").is_some() {
         values.push(("UIAlwaysBounceVertical", Value::Bool(true)));
+    }
+    if n.attribute("alwaysBounceHorizontal").is_some() {
+        values.push(("UIAlwaysBounceHorizontal", Value::Bool(true)));
     }
     if n.attribute("directionalLockEnabled").is_some() {
         values.push(("UIDirectionalLockEnabled", Value::Bool(true)));
@@ -2953,7 +3110,9 @@ fn scroll_values(values: &mut Vec<(&'static str, Value)>, n: Node) -> Result<(),
             values.push((key, Value::Float(number(z)? as f32)));
         }
     }
-    values.push(("UIScrollViewContentInsetAdjustmentBehavior", Value::Int(0)));
+    // How dragging dismisses the keyboard after its zoom scales (a probe).
+    keyboard_dismissal(values, n)?;
+    values.push(("UIScrollViewContentInsetAdjustmentBehavior", inset_adjustment(n)?));
     Ok(())
 }
 
@@ -3361,6 +3520,17 @@ fn ranked_run<'a>(run: &[(Option<&'a String>, Option<String>)], withheld: &[Stri
     out
 }
 
+/// UIImageSymbolScale.
+fn symbol_scale(scale: &str) -> Result<i64, String> {
+    Ok(match scale {
+        "default" => -1,
+        "small" => 1,
+        "medium" => 2,
+        "large" => 3,
+        other => return fail(format!("symbol scale {other} is not supported by this ibtool")),
+    })
+}
+
 /// A preferred symbol configuration, after the image it applies to (15
 /// probes): `UISymbolScale` (default -1, small 1, medium 2, large 3) when
 /// given, then a point size's `UIPointSize` (a float; a system font's
@@ -3368,17 +3538,10 @@ fn ranked_run<'a>(run: &[(Option<&'a String>, Option<String>)], withheld: &[Stri
 /// `UISymbolWeight` (ultraLight 1 to black 9) when given; a text style's
 /// weight, 4 unless given, and `UITextStyle`.
 fn symbol_configuration(nib: &mut Nib, c: Node) -> Result<Value, String> {
-    only_attributes(c, &[("key", Some("preferredSymbolConfiguration")), ("configurationType", None), ("pointSize", None), ("scale", None), ("weight", None)])?;
+    only_attributes(c, &[("key", None), ("configurationType", None), ("pointSize", None), ("scale", None), ("weight", None)])?;
     let mut values = Vec::new();
     if let Some(scale) = c.attribute("scale") {
-        let code = match scale {
-            "default" => -1,
-            "small" => 1,
-            "medium" => 2,
-            "large" => 3,
-            other => return fail(format!("symbol scale {other} is not supported by this ibtool")),
-        };
-        values.push(("UISymbolScale", Value::Int(code)));
+        values.push(("UISymbolScale", Value::Int(symbol_scale(scale)?)));
     }
     const WEIGHTS: [&str; 9] = ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"];
     let weight = match c.attribute("weight") {
@@ -3410,6 +3573,14 @@ fn symbol_configuration(nib: &mut Nib, c: Node) -> Result<Value, String> {
                 }
                 _ => return fail("this font symbol configuration is not supported by this ibtool"),
             }
+        }
+        // A scale, a weight or both, and nothing else (seven documents).
+        None => {
+            only_children(c, &[])?;
+            if c.attribute("pointSize").is_some() || (c.attribute("scale").is_none() && weight.is_none()) {
+                return fail("a symbol configuration without a type is not supported by this ibtool, but for a scale and a weight");
+            }
+            values.extend(weight.map(|w| ("UISymbolWeight", Value::Int(w))));
         }
         _ => return fail("this symbol configuration type is not supported by this ibtool"),
     }
@@ -4213,10 +4384,13 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 ("restorationIdentifier", None), ("horizontalCompressionResistancePriority", None), ("verticalCompressionResistancePriority", None),
                 ("adjustsFontForContentSizeCategory", Some("YES")), ("preferredMaxLayoutWidth", None),
                 ("fixedFrame", Some("YES")), ("horizontalHuggingPriority", None), ("verticalHuggingPriority", None), ("text", None), ("textAlignment", None),
-                ("lineBreakMode", None), ("numberOfLines", None), ("baselineAdjustment", Some("alignBaselines")),
+                ("lineBreakMode", None), ("numberOfLines", None), ("baselineAdjustment", None),
                 ("adjustsFontSizeToFit", Some("NO")), ("minimumFontSize", None), ("minimumScaleFactor", None),
                 ("adjustsLetterSpacingToFitWidth", Some("YES")), ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("customClass", None),
-                ("customModule", None), ("customModuleProvider", None), ("id", None),
+                ("customModule", None), ("customModuleProvider", None), ("id", None), ("enabled", Some("NO")),
+                // Its placeholder intrinsic size is Interface Builder's
+                // alone, as a view's (six documents).
+                ("placeholderIntrinsicWidth", None), ("placeholderIntrinsicHeight", None),
             ])?;
             only_children(n, &[
                 "rect", "autoresizingMask", "fontDescription", "nil", "color", "constraints", "connections", "string", "userDefinedRuntimeAttributes",
@@ -4360,8 +4534,12 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             // Older documents leave the baseline adjustment out, which is
             // aligning centres (one corpus storyboard).
-            if n.attribute("baselineAdjustment").is_none() {
-                values.push(("UIBaselineAdjustment", Value::Int(1)));
+            match n.attribute("baselineAdjustment") {
+                Some("alignBaselines") => {}
+                None => values.push(("UIBaselineAdjustment", Value::Int(1))),
+                // Four documents.
+                Some("none") => values.push(("UIBaselineAdjustment", Value::Int(2))),
+                Some(other) => return fail(format!("baselineAdjustment=\"{other}\" on <label> is not supported by this ibtool")),
             }
             // Tail truncation, the default, is left out.
             let line_break = match attr(n, "lineBreakMode")? {
@@ -4390,9 +4568,12 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if n.attribute("adjustsLetterSpacingToFitWidth").is_some() {
                 values.push(("UIAdjustsLetterSpacingToFit", Value::Bool(true)));
             }
+            if n.attribute("enabled").is_some() {
+                values.push(("UIEnabled", Value::Bool(false)));
+            }
             // A preferred maximum width, a float, after the alignment, any
-            // scale factor and any letter spacing (one probe, two corpus
-            // storyboards).
+            // scale factor, any letter spacing and whether it is enabled
+            // (three probes, two corpus storyboards).
             if let Some(w) = n.attribute("preferredMaxLayoutWidth") {
                 values.push(("UIPreferredMaxLayoutWidth", Value::Float(number(w)? as f32)));
             }
@@ -4416,6 +4597,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 ("customClass", None), ("customModule", None), ("customModuleProvider", None), ("horizontalHuggingPriority", None),
                 ("verticalHuggingPriority", None), ("tag", None), ("alpha", None), ("horizontalCompressionResistancePriority", None),
                 ("verticalCompressionResistancePriority", None), ("usesAttributedText", Some("YES")),
+                ("adjustsFontForContentSizeCategory", Some("YES")), ("clearsOnBeginEditing", Some("YES")),
                 // `fixedFrame` changes nothing beside a frame (one probe).
                 ("fixedFrame", Some("YES")),
                 ("userInteractionEnabled", Some("NO")), ("adjustsFontSizeToFit", Some("NO")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
@@ -4500,12 +4682,12 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIBackgroundColor", color(nib, c)?));
             }
             values.push(("UIDeepDrawRect", Value::Bool(true)));
-            // Interaction disabled after it, as a label's (a corpus
-            // storyboard).
+            hidden_and_tag(&mut values, n)?;
+            // Interaction disabled after them, as a plain view's (two probes
+            // and a corpus storyboard).
             if n.attribute("userInteractionEnabled").is_some() {
                 values.push(("UIUserInteractionDisabled", Value::Bool(true)));
             }
-            hidden_and_tag(&mut values, n)?;
             values.push(("UIAutoresizeSubviews", Value::Bool(true)));
             values.extend(mask_key(nib, scene, n)?);
             alpha(&mut values, n)?;
@@ -4540,6 +4722,12 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIDisabled", Value::Bool(true)));
             }
             values.push(("UIContentHorizontalAlignment", Value::Int(1)));
+            if n.attribute("adjustsFontForContentSizeCategory").is_some() {
+                if attributed {
+                    return fail("a text field's attributed text in a font that adjusts is not supported by this ibtool");
+                }
+                values.push(("UIAdjustsFontForContentSizeCategory", Value::Bool(true)));
+            }
             if !attributed {
                 values.push(("UIFont", font(nib, child(n, "fontDescription", "fontDescription"), None)?));
             }
@@ -4564,6 +4752,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             if let Some(border) = border {
                 values.push(("UIBorderStyle", Value::Int(border)));
+            }
+            if n.attribute("clearsOnBeginEditing").is_some() {
+                values.push(("UIClearsOnBeginEditing", Value::Bool(true)));
             }
             // Not when the document turns it off (a corpus storyboard).
             if n.attribute("adjustsFontSizeToFit").is_none() {
@@ -4596,7 +4787,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
         "collectionView" => collection::subview_collection(nib, scene, n, &name, &f)?,
         "visualEffectView" => {
             only_attributes(n, &[
-                ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("contentMode", Some("scaleToFill")), ("fixedFrame", Some("YES")),
+                ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("contentMode", None), ("fixedFrame", Some("YES")),
                 ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("userInteractionEnabled", Some("NO")),
                 ("id", None),
             ])?;
@@ -4697,6 +4888,10 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             values.push(("UIAutoresizeSubviews", Value::Bool(true)));
             values.push(("UIAutoresizingMask", Value::Int(36)));
             values.push(("UIShouldNotAdaptToMaterials", Value::Bool(true)));
+            let mode = content_mode(n.attribute("contentMode").unwrap_or("scaleToFill"))?;
+            if mode != 0 {
+                values.push(("UIContentMode", Value::Int(mode)));
+            }
             if n.attribute("clipsSubviews").is_some() {
                 values.push(("UIClipsToBounds", Value::Bool(true)));
             }
@@ -4766,14 +4961,32 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             Object::new("UIPickerView", values)
         }
         "datePicker" => {
-            // Its date isn't archived; its mode unless date and time
-            // (UIDatePickerMode), an inline style (UIPickerStyle 3) and its
-            // minute interval, 0 unless given (eight probes).
+            // An inline style (UIPickerStyle 3), its mode unless date and time
+            // (UIDatePickerMode), a countdown timer's duration, its date, its
+            // earliest and latest dates, its minute interval, 0 unless given,
+            // and that its date isn't the time it loads
+            // (docs/clean-room/ibtool.md, "Attributes of views").
             only_attributes(n, &[
                 ("contentMode", Some("scaleToFill")), ("contentHorizontalAlignment", Some("center")), ("contentVerticalAlignment", Some("center")),
                 ("datePickerMode", None), ("minuteInterval", None), ("style", None), ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("id", None),
+                // `fixedFrame` changes nothing, nor does a countdown's duration
+                // in the document (17 probes).
+                ("fixedFrame", Some("YES")), ("useCurrentDate", Some("NO")), ("countDownDuration", None),
             ])?;
-            only_children(n, &["rect", "date", "constraints"])?;
+            only_children(n, &["rect", "autoresizingMask", "date", "constraints", "connections"])?;
+            if let Some(m) = child(n, "autoresizingMask", "autoresizingMask") {
+                if m.attributes().any(|a| a.name() != "key" && !(matches!(a.name(), "flexibleMaxX" | "flexibleMaxY") && a.value() == "YES")) || m.attributes().len() != 3 {
+                    return fail("a date picker's autoresizing mask other than flexible right and bottom margins is not supported by this ibtool");
+                }
+            }
+            for c in children(n, "connections") {
+                only_children(c, &["action"])?;
+                for a in children(c, "action") {
+                    only_attributes(a, &[("selector", None), ("destination", None), ("eventType", None), ("id", None)])?;
+                    let Some(target) = action_target(scene, a)? else { continue };
+                    scene.actions.push((attr(a, "selector")?.to_string(), name.clone(), control_event(attr(a, "eventType")?)?, target.into()));
+                }
+            }
             // A xib archives the document's date as `UIDate`, after the
             // mode, and so does a storyboard naming its deployment target (a
             // `<deployment>` with a version, iOS 8 on) or deploying before
@@ -4790,7 +5003,14 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 Some(before_14) => before_14,
                 None => return fail("a storyboard's date picker needs --minimum-deployment-target for this ibtool"),
             };
-            let date = match child(n, "date", "date").filter(|_| dated) {
+            // Not using the current date, it archives the document's date
+            // whatever the target (nine probes); without one, a storyboard's
+            // is the time Xcode compiles it.
+            let own_date = n.attribute("useCurrentDate").is_some();
+            if own_date && as_storyboard && child(n, "date", "date").is_none() && n.attribute("datePickerMode") != Some("countDownTimer") {
+                return fail("a date picker that doesn't use the current date and has none is not supported by this ibtool");
+            }
+            let date = match child(n, "date", "date").filter(|_| dated || own_date) {
                 Some(d) => {
                     only_attributes(d, &[("key", Some("date")), ("timeIntervalSinceReferenceDate", None)])?;
                     Some(number(attr(d, "timeIntervalSinceReferenceDate")?)?)
@@ -4810,8 +5030,8 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 Some("inline") => Some(3),
                 Some(other) => return fail(format!("date picker style {other} is not supported by this ibtool")),
             };
-            if mode.is_some() && style.is_some() {
-                return fail("a date picker with both a mode and a style is not supported by this ibtool");
+            if mode == Some(3) && style.is_some() {
+                return fail("a countdown timer with a style is not supported by this ibtool");
             }
             values.extend([("UIDeepDrawRect", Value::Bool(true)), ("UIOpaque", Value::Bool(true)), ("UIAutoresizeSubviews", Value::Bool(true))]);
             values.push(("UIAutoresizingMask", Value::Int(36)));
@@ -4823,27 +5043,33 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
-            if let Some(m) = mode {
-                values.push(("UIDatePickerMode", Value::Int(m)));
-            }
-            if let Some(t) = date.filter(|_| mode != Some(3)) {
-                if style.is_some() {
-                    return fail("a date picker's date beside a style is not supported by this ibtool");
-                }
-                values.push(("UIDate", Value::New(Object::new("NSDate", vec![("NS.time", Value::Double(t))]))));
+            if children(n, "date").any(|d| !matches!(d.attribute("key"), Some("date" | "minimumDate" | "maximumDate"))) {
+                return fail("a date picker's dates other than its own, its earliest and its latest are not supported by this ibtool");
             }
             if let Some(s) = style {
                 values.push(("UIPickerStyle", Value::Int(s)));
+            }
+            if let Some(m) = mode {
+                values.push(("UIDatePickerMode", Value::Int(m)));
             }
             // 0 unless given, and left out at 1, UIDatePicker's default (three
             // probes); a date's, without minutes, 0 as a storyboard has it
             // (`as_storyboard`, twelve probes by mode and target).
             let interval: i64 = n.attribute("minuteInterval").map_or(Ok(0), |i| i.parse().map_err(|_| format!("not a number: {i}")))?;
             let interval = if mode == Some(1) && as_storyboard { 0 } else { interval };
+            if mode == Some(3) {
+                // A countdown timer has no dates, and one interval as its
+                // duration, whatever the document's (18 probes).
+                if interval != 0 {
+                    values.push(("UICountDownDuration", Value::Float(60.0 * interval as f32)));
+                }
+            } else {
+                values.extend(picker_dates(n, date)?);
+            }
             if interval != 1 {
                 values.push(("UIMinuteInterval", Value::Int(interval)));
             }
-            if mode == Some(3) {
+            if mode == Some(3) || own_date {
                 values.push(("UIDatePickerUseCurrentDateDuringDecoding", Value::Bool(false)));
             }
             Object::new("UIDatePicker", values)
@@ -5438,15 +5664,22 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             Object::new("UISearchBar", values)
         }
+        "textView" if nib.platform != Platform::Ios => {
+            // Its text's default colour and its highlight are its own (a
+            // corpus xib).
+            return fail("an Apple TV's text view is not supported by this ibtool");
+        }
         "textView" => {
             only_attributes(n, &[
                 ("clipsSubviews", Some("YES")), ("multipleTouchEnabled", Some("YES")), ("contentMode", Some("scaleToFill")), ("textAlignment", None),
                 ("text", None), ("editable", Some("NO")), ("selectable", Some("NO")), ("scrollEnabled", Some("NO")), ("bounces", Some("NO")),
                 ("bouncesZoom", Some("NO")), ("showsHorizontalScrollIndicator", Some("NO")), ("showsVerticalScrollIndicator", Some("NO")),
                 ("indicatorStyle", None), ("alwaysBounceVertical", Some("YES")),
+                ("delaysContentTouches", Some("NO")), ("canCancelContentTouches", Some("NO")),
                 ("clearsContextBeforeDrawing", Some("NO")), ("contentInsetAdjustmentBehavior", None),
                 ("adjustsFontForContentSizeCategory", Some("YES")), ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("id", None),
                 ("customClass", None), ("customModule", None), ("customModuleProvider", None), ("hidden", Some("YES")), ("tag", None), ("alpha", None),
+                ("userInteractionEnabled", Some("NO")),
                 // `fixedFrame` changes nothing, nor does Interface Builder's
                 // placeholder intrinsic size (one probe each).
                 ("fixedFrame", Some("YES")), ("placeholderIntrinsicWidth", None), ("placeholderIntrinsicHeight", None), ("keyboardDismissMode", None),
@@ -5514,6 +5747,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             values.push(("UIDeepDrawRect", Value::Bool(true)));
             values.push(("UIOpaque", Value::Bool(true)));
             hidden_and_tag(&mut values, n)?;
+            if n.attribute("userInteractionEnabled").is_some() {
+                values.push(("UIUserInteractionDisabled", Value::Bool(true)));
+            }
             if n.attribute("multipleTouchEnabled").is_some() {
                 values.push(("UIMultipleTouchEnabled", Value::Bool(true)));
             }
@@ -5550,12 +5786,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             values.push(("UIScrollViewIndicatorInsetAdjustmentBehavior", Value::Int(1)));
             // Its indicator style (UIScrollViewIndicatorStyle: black 1, white
             // 2; two probes).
-            match n.attribute("indicatorStyle") {
-                None | Some("default") => {}
-                Some("black") => values.push(("UIIndicatorStyle", Value::Int(1))),
-                Some("white") => values.push(("UIIndicatorStyle", Value::Int(2))),
-                Some(other) => return fail(format!("indicatorStyle {other} is not supported by this ibtool")),
-            }
+            indicator_style(&mut values, n)?;
             if n.attribute("bounces").is_some() {
                 values.push(("UIBounceEnabled", Value::Bool(false)));
             }
@@ -5565,9 +5796,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if n.attribute("showsVerticalScrollIndicator").is_some() {
                 values.push(("UIShowsVerticalScrollIndicator", Value::Bool(false)));
             }
-            if !scrolls {
-                values.push(("UIScrollDisabled", Value::Bool(true)));
-            }
+            scrolling_touches(&mut values, n);
             if n.attribute("bouncesZoom").is_none() {
                 values.push(("UIBouncesZoom", Value::Bool(true)));
             }
@@ -5578,20 +5807,8 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             // Its keyboard dismiss mode after `UIBouncesZoom`, as a table's
             // (onDrag 1, interactive 2: one probe).
-            match n.attribute("keyboardDismissMode") {
-                None | Some("none") => {}
-                Some("onDrag") => values.push(("UIKeyboardDismissMode", Value::Int(1))),
-                Some("interactive") => values.push(("UIKeyboardDismissMode", Value::Int(2))),
-                Some(other) => return fail(format!("keyboardDismissMode {other} is not supported by this ibtool")),
-            }
-            // UIScrollViewContentInsetAdjustmentBehavior: automatic unless
-            // never (2: a corpus storyboard).
-            let insets = match n.attribute("contentInsetAdjustmentBehavior") {
-                None => 0,
-                Some("never") => 2,
-                Some(other) => return fail(format!("contentInsetAdjustmentBehavior {other} is not supported by this ibtool")),
-            };
-            values.push(("UIScrollViewContentInsetAdjustmentBehavior", Value::Int(insets)));
+            keyboard_dismissal(&mut values, n)?;
+            values.push(("UIScrollViewContentInsetAdjustmentBehavior", inset_adjustment(n)?));
             let (alignment, font_node, attributed_font) = if attributed {
                 if text.is_some() || child(n, "fontDescription", "fontDescription").is_some() || n.attribute("textAlignment").is_some() || text_color.is_some() {
                     return fail("a text view's attributed text beside its own text, font, alignment or colour is not supported by this ibtool");
@@ -5719,6 +5936,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")), ("id", None),
                 ("showsTouchWhenHighlighted", Some("YES")), ("userInteractionEnabled", Some("NO")),
                 ("adjustsImageSizeForAccessibilityContentSizeCategory", Some("YES")), ("adjustsImageWhenHighlighted", Some("NO")),
+                ("adjustsImageWhenDisabled", Some("NO")), ("pointerInteraction", Some("YES")),
             ])?;
             // UIControlContentHorizontalAlignment and its vertical one,
             // the centre left out.
@@ -5787,7 +6005,10 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 if st.attribute("catalog").is_some() && (st.attribute("image").is_none() || st.attribute("backgroundImage").is_some()) {
                     return fail("a button state's system catalog beside a background image, or without an image, is not supported by this ibtool");
                 }
-                only_children(st, &["color", "preferredSymbolConfiguration"])?;
+                only_children(st, &["color", "preferredSymbolConfiguration", "imageReference"])?;
+                if children(st, "imageReference").any(|r| r.attribute("key") != Some("image") || st.attribute("image").is_some()) || children(st, "imageReference").count() > 1 {
+                    return fail("a button state's image references other than its image's are not supported by this ibtool");
+                }
                 for c in children(st, "color") {
                     if !matches!(c.attribute("key"), Some("titleColor" | "titleShadowColor")) {
                         return fail("button state colours other than title and title shadow colours are not supported by this ibtool");
@@ -5893,6 +6114,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if let Some(h) = horizontal {
                 values.push(("UIContentHorizontalAlignment", Value::Int(h)));
             }
+            if n.attribute("pointerInteraction").is_some() {
+                values.push(("UIPointerInteractionEnabled", Value::Bool(true)));
+            }
             // Below iOS 15 a configured button also archives its normal
             // state, as an unconfigured one does, titled with the
             // configuration's title whatever the state's (a probe at iOS 13
@@ -5924,8 +6148,12 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 if let Some(image) = st.attribute("image") {
                     content.push(("UIImage", nib.image_in(image, st.attribute("catalog"))?));
                 }
+                let reference = child(*st, "imageReference", "image");
+                if let Some(r) = reference {
+                    content.push(("UIImage", nib.image_reference(r)?));
+                }
                 if let Some(c) = child(*st, "preferredSymbolConfiguration", "preferredSymbolConfiguration") {
-                    if st.attribute("image").is_none() {
+                    if st.attribute("image").is_none() && reference.is_none() {
                         return fail("a symbol configuration without an image is not supported by this ibtool");
                     }
                     content.push(("UIImageSymbolConfiguration", symbol_configuration(nib, c)?));
@@ -5989,7 +6217,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if n.attribute("adjustsImageWhenHighlighted").is_none() {
                 values.push(("UIAdjustsImageWhenHighlighted", Value::Bool(true)));
             }
-            values.push(("UIAdjustsImageWhenDisabled", Value::Bool(true)));
+            if n.attribute("adjustsImageWhenDisabled").is_none() {
+                values.push(("UIAdjustsImageWhenDisabled", Value::Bool(true)));
+            }
             if n.attribute("adjustsImageSizeForAccessibilityContentSizeCategory").is_some() {
                 values.push(("UIAdjustsImageSizeForAccessibilityContentSizeCategory", Value::Bool(true)));
             }
@@ -6045,6 +6275,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
         "stackView" => {
             only_attributes(n, &[
                 ("opaque", Some("NO")), ("contentMode", None), ("axis", None), ("distribution", None), ("alignment", None), ("key", None),
+                ("clipsSubviews", Some("YES")), ("autoresizesSubviews", Some("NO")),
+                // Interface Builder's alone, as a view's (two documents).
+                ("placeholderIntrinsicWidth", None), ("placeholderIntrinsicHeight", None),
                 ("spacing", None), ("spacingType", None), ("baselineRelativeArrangement", Some("YES")), ("layoutMarginsRelativeArrangement", Some("YES")),
                 ("layoutMarginsFollowReadableWidth", Some("YES")), ("hidden", Some("YES")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
                 ("customClass", None), ("customModule", None), ("customModuleProvider", None),
@@ -6151,15 +6384,20 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if n.attribute("userInteractionEnabled").is_some() {
                 values.push(("UIUserInteractionDisabled", Value::Bool(true)));
             }
-            values.push(("UIAutoresizeSubviews", Value::Bool(true)));
+            if n.attribute("autoresizesSubviews").is_none() {
+                values.push(("UIAutoresizeSubviews", Value::Bool(true)));
+            }
             values.extend(mask_key(nib, scene, n)?);
+            alpha(&mut values, n)?;
             // A content mode other than scale to fill after its mask (a
             // corpus storyboard's bottom).
             let mode = content_mode(n.attribute("contentMode").unwrap_or("scaleToFill"))?;
             if mode != 0 {
                 values.push(("UIContentMode", Value::Int(mode)));
             }
-            alpha(&mut values, n)?;
+            if n.attribute("clipsSubviews").is_some() {
+                values.push(("UIClipsToBounds", Value::Bool(true)));
+            }
             if does_not_translate(scene, n) {
                 values.push(("UIViewDoesNotTranslateAutoresizingMaskIntoConstraints", Value::Bool(true)));
             }
@@ -6212,11 +6450,6 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if arsk && (children(n, "subviews").next().is_some() || f.x != 0.0 || f.y != 0.0) {
                 return fail("an ARSKView with subviews or away from its superview's origin is not supported by this ibtool");
             }
-            const SCROLLING: [&str; 6] =
-                ["showsHorizontalScrollIndicator", "showsVerticalScrollIndicator", "alwaysBounceVertical", "directionalLockEnabled", "minimumZoomScale", "maximumZoomScale"];
-            if !scroll && ["alwaysBounceHorizontal", "pagingEnabled", "bouncesZoom"].iter().any(|a| n.attribute(*a).is_some()) {
-                return fail("scrolling attributes on a <view> are not supported by this ibtool");
-            }
             if !scroll && SCROLLING.iter().any(|a| n.attribute(*a).is_some()) {
                 return fail("scrolling attributes on a <view> are not supported by this ibtool");
             }
@@ -6226,6 +6459,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                     ("opaque", Some("NO")), ("contentMode", Some("scaleToFill")), ("translatesAutoresizingMaskIntoConstraints", Some("NO")),
                     ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("placeholderIntrinsicWidth", None), ("placeholderIntrinsicHeight", None),
                     ("customClass", None), ("customModule", None), ("customModuleProvider", None), ("id", None), ("hidden", Some("YES")),
+                    ("horizontalCompressionResistancePriority", None), ("verticalCompressionResistancePriority", None),
                 ])?;
                 only_children(n, &["rect", "autoresizingMask", "color", "constraints", "connections"])?;
                 let segues: Vec<Node> = children(n, "connections").flat_map(|c| c.children().filter(|c| c.is_element())).collect();
@@ -6251,6 +6485,8 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                     ("showsHorizontalScrollIndicator", Some("NO")), ("showsVerticalScrollIndicator", Some("NO")), ("alwaysBounceVertical", Some("YES")),
                     ("alwaysBounceHorizontal", Some("YES")), ("pagingEnabled", Some("YES")), ("bouncesZoom", Some("NO")),
                     ("directionalLockEnabled", Some("YES")), ("minimumZoomScale", None), ("maximumZoomScale", None), ("autoresizesSubviews", Some("NO")),
+                    ("bounces", Some("NO")), ("scrollEnabled", Some("NO")), ("delaysContentTouches", Some("NO")), ("canCancelContentTouches", Some("NO")),
+                    ("keyboardDismissMode", None), ("indicatorStyle", None), ("contentInsetAdjustmentBehavior", None),
                     // Its placeholder intrinsic size is Interface Builder's
                     // alone (one probe).
                     ("placeholderIntrinsicWidth", None), ("placeholderIntrinsicHeight", None),
@@ -6421,18 +6657,12 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 ("placeholderIntrinsicWidth", None), ("placeholderIntrinsicHeight", None),
                 ("clearsContextBeforeDrawing", Some("NO")),
             ])?;
-            only_children(n, &["rect", "autoresizingMask", "color", "constraints", "connections", "userDefinedRuntimeAttributes", "accessibility", "imageReference"])?;
+            only_children(n, &["rect", "autoresizingMask", "color", "constraints", "connections", "userDefinedRuntimeAttributes", "accessibility", "imageReference", "preferredSymbolConfiguration"])?;
             // An image reference naming only its image is the `image`
             // attribute (one probe).
-            let image = match child(n, "imageReference", "image") {
-                Some(r) if n.attribute("image").is_none() && n.attribute("catalog").is_none() => {
-                    only_attributes(r, &[("key", Some("image")), ("image", None)])?;
-                    Some(attr(r, "image")?)
-                }
-                Some(_) => return fail("an image view's image reference beside its image or other references is not supported by this ibtool"),
-                None => n.attribute("image"),
-            };
-            if children(n, "imageReference").count() > usize::from(image.is_some() && n.attribute("image").is_none()) {
+            let reference = child(n, "imageReference", "image");
+            let image = n.attribute("image");
+            if children(n, "imageReference").count() > usize::from(reference.is_some()) || (reference.is_some() && (image.is_some() || n.attribute("catalog").is_some())) {
                 return fail("an image view's image reference beside its image or other references is not supported by this ibtool");
             }
             view_connections(scene, n, &name)?;
@@ -6453,7 +6683,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             values.push(("UIDeepDrawRect", Value::Bool(true)));
             // Not opaque, it leaves `UIOpaque` out; multiple touch before
             // the autoresizing keys (Flutter's accessibility launch screen).
-            if n.attribute("opaque").is_none() {
+            if n.attribute("opaque").is_none() && child(n, "preferredSymbolConfiguration", "preferredSymbolConfiguration").is_none() {
                 values.push(("UIOpaque", Value::Bool(true)));
             }
             hidden_and_tag(&mut values, n)?;
@@ -6502,10 +6732,18 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             nib.large_content(&mut values);
             if let Some(image) = image {
                 values.push(("UIImage", nib.image_in(image, n.attribute("catalog"))?));
+            } else if let Some(r) = reference {
+                values.push(("UIImage", nib.image_reference(r)?));
             }
             // One probe.
             if n.attribute("adjustsImageSizeForAccessibilityContentSizeCategory").is_some() {
                 values.push(("UIAdjustsImageSizeForAccessibilityContentSizeCategory", Value::Bool(true)));
+            }
+            if let Some(c) = children(n, "preferredSymbolConfiguration").next() {
+                if image.is_none() && reference.is_none() {
+                    return fail("an image view's symbol configuration without an image is not supported by this ibtool");
+                }
+                values.push(("UIPreferredSymbolConfiguration", symbol_configuration(nib, c)?));
             }
             if n.attribute("customClass").is_some() {
                 let class = runtime_class_name(n, scene.module, "UIImageView")?;
@@ -7907,7 +8145,7 @@ fn text_attributes(nib: &mut Nib, t: Node) -> Result<Value, String> {
 /// `<id>.configuration.title`, and an empty subtitle (four probes).
 fn button_configuration(nib: &mut Nib, c: Node, id: &str) -> Result<Value, String> {
     only_attributes(c, &[("key", Some("configuration")), ("style", None), ("image", None), ("catalog", Some("system")), ("title", None)])?;
-    only_children(c, &["backgroundConfiguration", "color"])?;
+    only_children(c, &["backgroundConfiguration", "color", "imageReference", "preferredSymbolConfiguration"])?;
     // Its background's corner radius and colour, each customized when
     // given, and its base foreground colour (seven probes and a corpus
     // storyboard); a base background colour, which also fills the
@@ -7988,12 +8226,21 @@ fn button_configuration(nib: &mut Nib, c: Node, id: &str) -> Result<Value, Strin
     ]);
     // A system symbol as its image (two probes); other images are refused.
     let image = match (c.attribute("image"), c.attribute("catalog")) {
-        (None, None) => Value::Nil,
-        (Some(name), Some(_)) => nib.system_image(name),
+        (None, None) => match children(c, "imageReference").collect::<Vec<_>>()[..] {
+            [] => Value::Nil,
+            [r] if r.attribute("key") == Some("image") && r.attribute("catalog").is_some() => nib.image_reference(r)?,
+            _ => return fail("a button configuration's image reference other than to a system symbol is not supported by this ibtool"),
+        },
+        (Some(name), Some(_)) if children(c, "imageReference").next().is_none() => nib.system_image(name),
         _ => return fail("a button configuration's image other than a system symbol is not supported by this ibtool"),
     };
     let foreground = match child(c, "color", "baseForegroundColor") {
         Some(k) => color(nib, k)?,
+        None => Value::Nil,
+    };
+    let symbol = match children(c, "preferredSymbolConfiguration").next() {
+        Some(s) if s.attribute("key") == Some("preferredSymbolConfigurationForImage") && !matches!(image, Value::Nil) => symbol_configuration(nib, s)?,
+        Some(_) => return fail("a button configuration's symbol configuration without an image is not supported by this ibtool"),
         None => Value::Nil,
     };
     // An empty title, or none, has no attributes (42 probes).
@@ -8012,7 +8259,7 @@ fn button_configuration(nib: &mut Nib, c: Node, id: &str) -> Result<Value, Strin
         ("UIButtonConfigurationBaseBackgroundColor", Value::Nil),
         ("UIButtonConfigurationBaseForegroundColor", foreground),
         ("UIButtonConfigurationImage", image),
-        ("UIButtonConfigurationPreferredSymbolConfigurationForImage", Value::Nil),
+        ("UIButtonConfigurationPreferredSymbolConfigurationForImage", symbol),
         ("UIButtonConfigurationSymbolContentTransition", Value::Nil),
         ("UIButtonConfigurationShowsActivityIndicator", Value::Bool(false)),
         ("UIButtonConfigurationTitle", Value::New(Object::new("NSAttributedString", title))),
@@ -9116,11 +9363,9 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                 ("showsHorizontalScrollIndicator", Some("NO")), ("showsVerticalScrollIndicator", Some("NO")), ("alwaysBounceVertical", Some("YES")),
                 ("alwaysBounceHorizontal", Some("YES")), ("pagingEnabled", Some("YES")), ("bouncesZoom", Some("NO")),
                 ("directionalLockEnabled", Some("YES")), ("minimumZoomScale", None), ("maximumZoomScale", None),
+                ("bounces", Some("NO")), ("scrollEnabled", Some("NO")), ("delaysContentTouches", Some("NO")), ("canCancelContentTouches", Some("NO")),
+                ("keyboardDismissMode", None), ("indicatorStyle", None), ("contentInsetAdjustmentBehavior", None),
             ])?;
-            const SCROLLING: [&str; 9] = [
-                "showsHorizontalScrollIndicator", "showsVerticalScrollIndicator", "alwaysBounceVertical", "alwaysBounceHorizontal", "pagingEnabled",
-                "bouncesZoom", "directionalLockEnabled", "minimumZoomScale", "maximumZoomScale",
-            ];
             if !view.has_tag_name("scrollView") && SCROLLING.iter().any(|a| view.attribute(*a).is_some()) {
                 return fail("scrolling attributes on a <view> are not supported by this ibtool");
             }
@@ -11151,5 +11396,23 @@ mod tests {
             let c = doc.descendants().find(|d| d.has_tag_name("constraint")).unwrap();
             assert_eq!(margin_offset(c, Some("v"), "centerXWithinMargins", 0), Ok(moved));
         }
+    }
+
+    #[test]
+    fn a_date_picker_keeps_its_dates() {
+        let xml = r#"<datePicker><date key="maximumDate" timeIntervalSinceReferenceDate="20.5"/><date key="minimumDate" timeIntervalSinceReferenceDate="10"/></datePicker>"#;
+        let doc = Document::parse(xml).unwrap();
+        let times = |date| -> Vec<(&str, f64)> {
+            let dates = picker_dates(doc.root_element(), date).unwrap();
+            dates.iter().map(|(key, v)| match v {
+                Value::New(o) => match o.values[..] {
+                    [("NS.time", Value::Double(t))] => (*key, t),
+                    _ => panic!("{key} without its time"),
+                },
+                _ => panic!("{key} isn't a date"),
+            }).collect()
+        };
+        assert_eq!(times(None), [("UIMinimumDate", 10.0), ("UIMaximumDate", 20.5)]);
+        assert_eq!(times(Some(5.0)), [("UIDate", 5.0), ("UIMinimumDate", 10.0), ("UIMaximumDate", 20.5)]);
     }
 }
