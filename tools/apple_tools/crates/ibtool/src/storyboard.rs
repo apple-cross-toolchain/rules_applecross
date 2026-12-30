@@ -7399,7 +7399,7 @@ fn navigation_root<'a>(nav: Node<'a, '_>) -> Result<Option<&'a str>, String> {
 /// other settings isn't established.
 fn rootless_navigation_controller_nib(settings: Settings, module: Option<&str>, nav: Node, swapped: bool) -> Result<(String, Vec<u8>), String> {
     check_navigation_controller(nav)?;
-    if nav.attribute("title").is_some() || !controller_settings(nav)?.is_empty() || child(nav, "tabBarItem", "tabBarItem").is_some() {
+    if nav.attribute("title").is_some() || !controller_settings(nav, None)?.is_empty() || child(nav, "tabBarItem", "tabBarItem").is_some() {
         return fail("a navigation controller without a root view controller, with a title, a tab bar item or presentation settings, is not supported by this ibtool");
     }
     let nav_id = attr(nav, "id")?;
@@ -7603,12 +7603,9 @@ fn embedded_controller(
         let alive = root.recognizers.iter().map(|r| attr(*r, "id").map(|id| reference(format!("{name} gesture {id}")))).collect::<Result<_, _>>()?;
         values.push(("UITopLevelObjectsToKeepAliveFromStoryboard", nib.array("NSArray", alive)));
     }
-    values.extend(controller_settings(vc)?);
+    values.extend(controller_settings(vc, popover_size(vc)?)?);
     if vc.attribute("clearsSelectionOnViewWillAppear").is_some() {
         values.push(("UIClearsSelectionOnViewWillAppear", Value::Bool(false)));
-    }
-    if let Some(size) = popover_size(vc)? {
-        values.push(("UIPreferredContentSize", size));
     }
     // One with its own nib too is swapped in, as it is there.
     let controller = if vc.attribute("customClass").is_some() || root.loadable {
@@ -8034,10 +8031,10 @@ fn check_navigation_controller(nav: Node) -> Result<(), String> {
 
 /// A controller's settings in the archive's one order, whatever its kind and
 /// place: its presentation context, transition and presentation styles,
-/// hidden bottom bar, edges, opaque bars and scroll view insets. They follow
+/// hidden bottom bar, preferred size (`size`), edges, opaque bars and scroll view insets. They follow
 /// its children, segue templates and objects kept alive, and precede what
 /// its own class adds (docs/clean-room/ibtool.md, "Controllers' settings").
-fn controller_settings(n: Node) -> Result<Vec<(&'static str, Value)>, String> {
+fn controller_settings(n: Node, size: Option<Value>) -> Result<Vec<(&'static str, Value)>, String> {
     let set = |name: &str| n.attribute(name).is_some();
     let mut values = Vec::new();
     if set("definesPresentationContext") {
@@ -8054,6 +8051,9 @@ fn controller_settings(n: Node) -> Result<Vec<(&'static str, Value)>, String> {
     }
     if set("hidesBottomBarWhenPushed") {
         values.push(("UIHidesBottomBarWhenPushed", Value::Bool(true)));
+    }
+    if let Some(size) = size {
+        values.push(("UIPreferredContentSize", size));
     }
     if let Some(edges) = extended_edges(n)? {
         values.push(("UIKeyEdgesForExtendedLayout", Value::Int(edges)));
@@ -8160,7 +8160,7 @@ fn navigation_controller(
         identifiers(nib, &mut values);
     }
     values.push(("UIChildViewControllers", nib.array("NSMutableArray", vec![root.value])));
-    values.extend(controller_settings(nav)?);
+    values.extend(controller_settings(nav, None)?);
     values.push(("UIViewControllers", nib.array("NSMutableArray", vec![reference(root_name)])));
     values.push(("UINavigationBar", navigation_bar(nib, nav, &bar_name, Some(&item), name)?));
     // A hidden bar right after it (a corpus storyboard); beside a toolbar
@@ -10307,7 +10307,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             if embedded_here || is_list {
                 return fail("a custom object in an embedded controller's scene is not supported by this ibtool");
             }
-            if !controller_settings(vc)?.is_empty() || !view_segues.is_empty() || !own_segues.is_empty() {
+            if !controller_settings(vc, None)?.is_empty() || !view_segues.is_empty() || !own_segues.is_empty() {
                 return fail("a custom object with these controller settings or segues is not supported by this ibtool");
             }
         }
@@ -10330,7 +10330,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         let mut toolbar_views = Vec::new();
         if !toolbar.is_empty() {
             let later = vc.attribute("autoresizesArchivedViewToFullSize").is_some()
-                || !controller_settings(vc)?.is_empty()
+                || !controller_settings(vc, None)?.is_empty()
                 || children(vc, "value").next().is_some();
             if embedded || is_collection || vc.attribute("storyboardIdentifier").is_none() || later || !recognizers.is_empty()
                 || !view_segues.is_empty() || !own_segues.is_empty() || !bar_segues.is_empty() || bar_items.iter().any(|b| b.starts_with("view "))
@@ -10379,12 +10379,9 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             }
             swapper.push(("UITopLevelObjectsToKeepAliveFromStoryboard", vnib.array("NSArray", alive)));
         }
-        swapper.extend(controller_settings(vc)?);
+        swapper.extend(controller_settings(vc, popover_size(vc)?)?);
         if vc.attribute("clearsSelectionOnViewWillAppear").is_some() {
             swapper.push(("UIClearsSelectionOnViewWillAppear", Value::Bool(false)));
-        }
-        if let Some(size) = popover_size(vc)? {
-            swapper.push(("UIPreferredContentSize", size));
         }
         let controller = if swapped {
             swapper.push(("UIClassName", vnib.string(&class_name)));

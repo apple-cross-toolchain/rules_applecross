@@ -391,7 +391,7 @@ pub(super) fn parent_controller_nib(
         let alive = custom_names.iter().map(|n| reference(n.clone())).collect();
         values.push(("UITopLevelObjectsToKeepAliveFromStoryboard", nib.array("NSArray", alive)));
     }
-    values.extend(controller_settings(node)?);
+    values.extend(controller_settings(node, None)?);
     match kind {
         Kind::Tab => {
             values.push(("UITabBar", tab::tab_bar(&mut nib, node, items, "controller")?));
