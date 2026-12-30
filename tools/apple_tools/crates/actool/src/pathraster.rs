@@ -107,12 +107,16 @@ pub enum EdgeDoubt {
     Cut,
     /// One of several segments, or curved or dashed.
     Joined,
-    /// A slanted line of just `THIN` pixels.
-    Slant,
+    /// A line of just `THIN` pixels.
+    Just,
     /// A filled shape no wider than that, which is drawn by its area.
     Thin,
     /// A filled shape other than an upright rectangle.
     Round,
+    /// A line on whole pixels whose soft or crisp ends `falls_short` tells, 412 of 414 of them right.
+    Told,
+    /// One of the shapes of a scaled layer with a fill of its own.
+    Filled,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
@@ -619,7 +623,7 @@ impl Polygon {
     /// isn't scaled and is its group's only one, others weren't measured, and those have a level off there now and then); at those of a filled rectangle with a side next to a whole pixel,
     /// which Xcode sometimes takes for one on it (0.004 off did, 0.006 didn't); at a corner in the very middle of a pixel, where that edge has
     /// no width and the last place of a distance decides; along an edge that isn't on a whole pixel; at the ends and joints of a line of several
-    /// segments, dashes included; along a slanted line exactly `THIN` wide, whose way of drawing the last place of a length decides; at the corners where its
+    /// segments, dashes included; along a line exactly `THIN` wide, whose way of drawing the last place of a length decides; at the corners where its
     /// layer's canvas, `to`, cuts it, or a filled round shape less than 3 pixels wide; along any edge of a filled shape that isn't an upright
     /// rectangle; and in a filled one of `THIN` or less. `corner` is that of its layer's image, where the layer is alone in its group.
     pub fn edge_doubts(&self, to: Box4, corner: Option<(i32, i32)>) -> Vec<EdgeDoubt> {
@@ -651,16 +655,17 @@ impl Polygon {
         let edge = [x0, y0, x1, y1].into_iter().chain([x0 + inside, y0 + inside].into_iter().filter(|_| framed || matches!(shape, Shape::Box { .. }))).any(part);
         let joined = matches!(shape, Shape::Lines { .. }) && single.is_none() && !(framed && !edge);
         let corner = |i: &f64| (middle(x0 + i) || middle(x1 - i)) && (middle(y0 + i) || middle(y1 - i));
-        let slant = single.is_some_and(|(a, b)| a.0 != b.0 && a.1 != b.1 && (inside - THIN).abs() < 1e-4);
+        let just = single.is_some() && (inside - THIN).abs() < 1e-4;
         [
             (EdgeDoubt::Whole, line && !measured),
             (EdgeDoubt::Soft, line && measured && soft),
-            (EdgeDoubt::Near, pen.is_none() && [x0, y0, x1, y1].into_iter().any(|v| (0.00405..0.00495).contains(&(v - v.floor())))),
+            (EdgeDoubt::Told, line && measured && !soft),
+            (EdgeDoubt::Near, pen.is_none() && [x0, y0, x1, y1].into_iter().any(|v| (0.00405..0.00595).contains(&(v - v.floor())))),
             (EdgeDoubt::Middle, self.past && [0.0, inside].iter().any(corner)),
             // a round one's soft edge is off wherever it lies, if the pen is thin
             (EdgeDoubt::Edge, edge || pen.is_some() && !self.even && !self.past && inside < THIN || single.is_some_and(|(a, b)| a.0 != b.0 && a.1 != b.1)),
             (EdgeDoubt::Joined, joined),
-            (EdgeDoubt::Slant, slant),
+            (EdgeDoubt::Just, just),
             (EdgeDoubt::Thin, pen.is_none() && narrow(THIN)),
             (EdgeDoubt::Cut, cut),
         ].into_iter().filter(|d| d.1).map(|d| d.0).collect()
@@ -1359,7 +1364,7 @@ pub fn thin_strokes(shapes: &mut [Polygon], even: bool, round: bool) {
 }
 
 /// Whether a line from `a` to `b` in a layer scaled by `k` is drawn as thinner than `THIN`: one whose pen is just that is where its way's length, as worked out in single
-/// precision from its scaled points, comes to less than one (every upright line of our own, 46 of 52 with the slanted ones; `EdgeDoubt::Slant`).
+/// precision from its scaled points, comes to less than one (of our own lines 46 of 52 in the icons it was read from, and 101 of 133 in others; `EdgeDoubt::Just`).
 fn thinner(a: (f64, f64), b: (f64, f64), k: f64, pen: f64) -> bool {
     if (pen as f32) < THIN as f32 {
         return true;
@@ -3172,9 +3177,9 @@ mod tests {
         use EdgeDoubt::*;
         const OPEN: Box4 = (-4096.0, -4096.0, 4096.0, 4096.0);
         let doubts = |body: &str| drawn(&body.replace("/>", " fill=\"none\" stroke=\"#fff\"/>")).unwrap()[0].edge_doubts(OPEN, Some((0, 0)));
-        assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16"/>"#), []);
+        assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16"/>"#), [Told]);
         assert_eq!(doubts(r#"<path d="M12 421H79" stroke-width="16"/>"#), [Soft]);
-        assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16" stroke-linecap="square"/>"#), []);
+        assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16" stroke-linecap="square"/>"#), [Told]);
         let line = &drawn(r##"<path d="M90 421H157" fill="none" stroke="#fff" stroke-width="16"/>"##).unwrap()[0];
         assert_eq!((line.edge_doubts(OPEN, None), line.edge_doubts(OPEN, Some((64, 71)))), (vec![Whole], vec![Soft]));
         assert_eq!(doubts(r#"<path d="M90 421H157V500" stroke-width="16"/>"#), [Joined]);
@@ -3186,7 +3191,8 @@ mod tests {
         assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29"/>"#), [Edge]);
         assert_eq!(doubts(r#"<rect x="815.2" y="670" width="60" height="40" stroke-width="20"/>"#), [Edge, Joined]);
         assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="29"/>"#), [Edge]);
-        assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="2.5"/>"#), [Edge, Slant]);
+        assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="2.5"/>"#), [Edge, Just]);
+        assert_eq!(doubts(r#"<path d="M846 101H900" stroke-width="2.5"/>"#), [Edge, Just]);
         assert_eq!(doubts(r#"<path d="M846 101C900 101 900 150 950 150" stroke-width="16"/>"#), [Joined]);
         let fill = |body: &str, to: Box4| drawn(body).unwrap()[0].edge_doubts(to, Some((0, 0)));
         assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40"/>"#, OPEN), [Edge]);

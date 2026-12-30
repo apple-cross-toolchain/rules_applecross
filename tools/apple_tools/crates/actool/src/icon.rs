@@ -2082,7 +2082,7 @@ impl Document {
     }
 
     /// What isn't settled yet at the corners and edges of the shown layers' shapes, for the warnings that say so, and whether that is seldom so
-    /// (3 of about 2,400 filled curved shapes, one or two pixels each), which is no reason to refuse the image.
+    /// (filled curved shapes, and 2 of 414 lines on whole pixels), which is no reason to refuse the image.
     pub fn edge_doubts(&self, appearance: Appearance) -> Vec<(&'static str, bool)> {
         use crate::pathraster::EdgeDoubt::*;
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
@@ -2092,25 +2092,28 @@ impl Document {
             let shapes = self.shapes_of(&g.looks[k], l, k, <[u8]>::to_vec)?;
             // the image's corner, where it is the layer's alone
             let corner = (g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1).then(|| crate::pathraster::bounds(&crate::pathraster::cut_to(shapes.clone(), to))).map(|b| (b.0.max(0), b.1.max(0)));
-            Some(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none())))).collect::<Vec<_>>())
+            let filled = l.looks[k].fill.is_some() && shapes.len() > 1 && g.looks[k].position.scale * l.looks[k].position.scale != 1.0;
+            Some(filled.then_some((Filled, true)).into_iter().chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
         };
         let found: Vec<_> = shown.filter_map(of).flatten().collect();
         let text = [
             (Whole, false, "in the pixel at each corner of a stroked line whose sides all lie on whole pixels, by up to 42 of 255 levels as far as measured"),
             (Soft, false, "in the pixel at each corner of a straight line on whole pixels that Xcode draws with a soft edge, by up to 2 of 255 levels as far as measured"),
             (Middle, false, "in the pixel at a corner of a stroke that lies in the middle of it, by up to all 255 levels"),
-            (Edge, false, "along the edges of a stroke that aren't on whole pixels, by up to 41 of 255 levels as far as measured"),
+            (Told, false, "in the pixel at each corner of a straight line on whole pixels, seldom and by up to 40 of 255 levels as far as measured"),
+            (Edge, false, "along the edges of a stroke that aren't on whole pixels, by up to 108 of 255 levels as far as measured"),
             (Joined, false, "in single pixels of a stroke that is curved or dashed or has corners, mostly at its ends, by up to all 255 levels"),
-            (Slant, false, "along the edges of a slanted line exactly 2.5 pixels wide, by up to 108 of 255 levels as far as measured"),
-            (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, and along the strokes of such a layer with a fill of its own, by up to all 255 levels"),
-            (Round, true, "in single pixels along the edges of a filled shape that isn't an upright rectangle, by up to 23 of 255 levels as far as measured"),
-            (Thin, true, "in single pixels of a filled shape no more than 2.5 pixels wide or high, by up to 71 of 255 levels as far as measured"),
+            (Just, false, "along the edges of a line exactly 2.5 pixels wide, by up to 111 of 255 levels as far as measured"),
+            (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, and along the edges of all shapes of such a layer, by up to all 255 levels"),
+            (Round, true, "in single pixels along the edges of a filled shape that isn't an upright rectangle, seldom and by up to 58 of 255 levels as far as measured"),
+            (Thin, true, "in single pixels of a filled shape no more than 2.5 pixels wide or high, by up to 134 of 255 levels as far as measured"),
             (Near, true, "in the pixel at each corner of a filled rectangle with a side less than a hundredth of a pixel off a whole one, by up to 42 of 255 levels as far as measured"),
             (Middle, true, "in the pixel at a corner of a filled rectangle that lies in the middle of it, by up to all 255 levels"),
-            (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 3 of 255 levels as far as measured"),
-            (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, by up to all 255 levels"),
+            (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 4 of 255 levels as far as measured"),
+            (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, and along the edges of all shapes of such a layer, by up to all 255 levels"),
+            (Filled, true, "along the edges of the shapes of a scaled layer with a fill of its own, by up to 106 of 255 levels as far as measured"),
         ];
-        text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(d, _, t)| (t, d == Round)).collect()
+        text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(d, _, t)| (t, matches!(d, Round | Told))).collect()
     }
 
     /// What isn't exact yet where layers are shown in their SVG's own Display P3 colours, each with the most pixels of an image
