@@ -2417,6 +2417,14 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
         }
     }
     values.push(("UIDeepDrawRect", Value::Bool(true)));
+    // Opaque unless it says it isn't, which every one saved by Interface
+    // Builder does (sliders, steppers and page controls: 23 probes).
+    if n.attribute("opaque").is_none() {
+        if hidden_when_stopped || !matches!(tag, "slider" | "stepper" | "pageControl") {
+            return fail(format!("an opaque {tag} is not supported by this ibtool"));
+        }
+        values.push(("UIOpaque", Value::Bool(true)));
+    }
     if hidden_when_stopped {
         values.push(("UIHidden", Value::Bool(true)));
     }
@@ -3127,10 +3135,20 @@ fn scroll_values(values: &mut Vec<(&'static str, Value)>, n: Node) -> Result<(),
 }
 
 /// A view's content hugging priorities, each 250 unless given.
-fn hugging(nib: &mut Nib, n: Node) -> Result<Value, String> {
+fn hugging(nib: &mut Nib, n: Node) -> Value {
     let h = n.attribute("horizontalHuggingPriority").unwrap_or("250");
     let v = n.attribute("verticalHuggingPriority").unwrap_or("250");
-    Ok(nib.string(&format!("{{{h}, {v}}}")))
+    nib.string(&format!("{{{h}, {v}}}"))
+}
+
+/// A view's hugging where the document gives any: 250 both ways, the
+/// default, isn't written (219 probes, of twelve kinds of view on iOS and
+/// eleven on tvOS).
+fn given_hugging(nib: &mut Nib, values: &mut Vec<(&'static str, Value)>, n: Node) {
+    let given = ["horizontalHuggingPriority", "verticalHuggingPriority"].map(|k| n.attribute(k));
+    if given.iter().any(|p| p.is_some_and(|p| p != "250")) {
+        values.push(("UIViewContentHuggingPriority", hugging(nib, n)));
+    }
 }
 
 /// A label's or text field's `textAlignment`: NSTextAlignment, left when
@@ -4472,10 +4490,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIViewAutolayoutConstraints", own));
             }
             // A label in a cell's style has no hugging priorities.
-            match (n.attribute("horizontalHuggingPriority"), n.attribute("verticalHuggingPriority")) {
-                (None, None) => {}
-                _ => values.push(("UIViewContentHuggingPriority", hugging(nib, n)?)),
-            }
+            given_hugging(nib, &mut values, n);
             // Compression resistance, each 750 unless given.
             let resistance = (n.attribute("horizontalCompressionResistancePriority"), n.attribute("verticalCompressionResistancePriority"));
             if resistance != (None, None) {
@@ -4716,7 +4731,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 if n.attribute("restorationIdentifier").is_some() {
                     return fail("a text field's hugging beside a restoration identifier is not supported by this ibtool");
                 }
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
+                given_hugging(nib, &mut values, n);
             }
             // Then its compression resistance (one probe); beside a
             // restoration identifier it isn't established.
@@ -5164,7 +5179,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIViewAutolayoutConstraints", own));
             }
             // Its hugging, 250 each unless given (one probe).
-            values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
+            values.push(("UIViewContentHuggingPriority", hugging(nib, n)));
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             values.extend([
@@ -5808,9 +5823,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             // Its hugging and compression resistance when given, after its
             // constraints (four probes).
-            if n.attribute("horizontalHuggingPriority").is_some() || n.attribute("verticalHuggingPriority").is_some() {
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
-            }
+            given_hugging(nib, &mut values, n);
             compression_resistance(nib, &mut values, n);
             margins(&mut values, n)?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
@@ -6121,8 +6134,10 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             // A system image button's, unless 750 both ways (three probes).
             let image_type = matches!(button_type, Some(2..=5));
             let both_750 = n.attribute("horizontalHuggingPriority") == Some("750") && n.attribute("verticalHuggingPriority") == Some("750");
-            if (image_type && !both_750) || (!image_type && given("horizontalHuggingPriority", "verticalHuggingPriority")) {
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
+            if !image_type {
+                given_hugging(nib, &mut values, n);
+            } else if !both_750 {
+                values.push(("UIViewContentHuggingPriority", hugging(nib, n)));
             }
             if given("horizontalCompressionResistancePriority", "verticalCompressionResistancePriority") {
                 let p = |k: &str| n.attribute(k).unwrap_or("750");
@@ -6453,9 +6468,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             // Its hugging, then its compression resistance, each when given
             // (nine probes).
-            if n.attribute("horizontalHuggingPriority").is_some() || n.attribute("verticalHuggingPriority").is_some() {
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
-            }
+            given_hugging(nib, &mut values, n);
             compression_resistance(nib, &mut values, n);
             // Its own safe-area guide in use, as a plain view's (20
             // probes, in root views and in cells, iOS and tvOS).
@@ -6653,9 +6666,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 if n.attribute("restorationIdentifier").is_some() || scroll {
                     return fail("a view's hugging or compression resistance beside a restoration identifier or scrolling is not supported by this ibtool");
                 }
-                if n.attribute("horizontalHuggingPriority").is_some() || n.attribute("verticalHuggingPriority").is_some() {
-                    values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
-                }
+                given_hugging(nib, &mut values, n);
                 compression_resistance(nib, &mut values, n);
             }
             margins(&mut values, n)?;
@@ -6774,9 +6785,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if let Some(own) = own_constraints(nib, scene, n, &name)? {
                 values.push(("UIViewAutolayoutConstraints", own));
             }
-            if n.attribute("horizontalHuggingPriority").is_some() || n.attribute("verticalHuggingPriority").is_some() {
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
-            }
+            given_hugging(nib, &mut values, n);
             // Compression resistance, each 750 unless given (one probe).
             let resistance = (n.attribute("horizontalCompressionResistancePriority"), n.attribute("verticalCompressionResistancePriority"));
             if resistance != (None, None) {
@@ -7709,7 +7718,17 @@ fn navigation_root<'a>(nav: Node<'a, '_>) -> Result<Option<&'a str>, String> {
         return fail("navigation controllers with segues other than their root's are not supported by this ibtool");
     }
     only_attributes(segues[0], &[("destination", None), ("kind", Some("relationship")), ("relationship", Some("rootViewController")), ("id", None)])?;
+    relationship(segues[0])?;
     attr(segues[0], "destination").map(Some)
+}
+
+/// A relationship between controllers has to say it is one: without its
+/// kind Xcode takes it for a segue that shows its destination (20 probes).
+fn relationship(segue: Node) -> Result<(), String> {
+    if segue.attribute("kind").is_none() {
+        return fail("a controller's relationship without its kind is not supported by this ibtool");
+    }
+    Ok(())
 }
 
 /// A navigation controller without a root view controller, in its own
@@ -11685,6 +11704,30 @@ mod tests {
             let xml = if inside == size { format!("<{tag}{size}{tag}>") } else { format!("<{tag} {inside}/>") };
             let check = |platform| check_settings_place(Document::parse(&xml).unwrap().root_element(), platform, place).is_ok();
             assert_eq!((check(Platform::Ios), check(Platform::Tvos)), (ios, tvos), "{xml}");
+        }
+    }
+
+    #[test]
+    fn incomplete_documents_refused() {
+        let doc = |xml: &str, f: &dyn Fn(Node) -> bool| f(Document::parse(xml).unwrap().root_element());
+        let table = |xml: &str| doc(xml, &|n| table::check_table(n).is_ok());
+        assert!(table("<tableView/>"));
+        assert!(table(r#"<tableView dataMode="static"><sections><tableViewSection><cells/></tableViewSection></sections></tableView>"#));
+        // Sections in a table that isn't static, a static one without any, a
+        // section without its cells.
+        assert!(!table("<tableView><sections><tableViewSection><cells/></tableViewSection></sections></tableView>"));
+        assert!(!table(r#"<tableView dataMode="static"/>"#));
+        assert!(!table(r#"<tableView dataMode="static"><sections/></tableView>"#));
+        assert!(!table(r#"<tableView dataMode="static"><sections><tableViewSection/></sections></tableView>"#));
+        // A controller's relationship without its kind.
+        let children = |kind: &str, xml: &str, f: &dyn Fn(Node) -> bool| doc(&xml.replace("KIND", kind), f);
+        for (xml, f) in [
+            (r#"<c><connections><segue destination="a" KIND relationship="viewControllers" id="s"/></connections></c>"#, &(|n: Node| tab::tab_children(n).is_ok()) as &dyn Fn(Node) -> bool),
+            (r#"<c><connections><segue destination="a" KIND relationship="masterViewController" id="s"/></connections></c>"#, &|n| split::split_children(n).is_ok()),
+            (r#"<c><connections><segue destination="a" KIND relationship="rootViewController" id="s"/></connections></c>"#, &|n| navigation_root(n).is_ok()),
+        ] {
+            assert!(children(r#"kind="relationship""#, xml, f), "{xml}");
+            assert!(!children("", xml, f), "{xml}");
         }
     }
 

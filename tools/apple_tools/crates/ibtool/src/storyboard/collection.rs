@@ -73,7 +73,7 @@ pub(super) fn collection_view_nib(
         objects.push(reference(name));
     }
 
-    let (values, estimated) = collection_values(&mut nib, module, cv, f, &cells, 0, Vec::new(), "layout")?;
+    let (values, estimated) = collection_values(&mut nib, module, cv, f, &cells, Vec::new(), "layout")?;
     top.push(Value::New(Object::new("UICollectionView", values).named(root_name.clone())));
     objects.push(reference(root_name.clone()));
     objects.push(reference("layout"));
@@ -138,7 +138,7 @@ fn estimated_item_size(nib: &mut Nib, layout: &str) -> Value {
 /// `layout`; and whether that estimates its items' sizes automatically.
 #[allow(clippy::too_many_arguments)]
 fn collection_values(
-    nib: &mut Nib, module: Option<&str>, cv: Node, f: &Frame, cells: &[(&str, Node, Option<String>)], mask_default: i64,
+    nib: &mut Nib, module: Option<&str>, cv: Node, f: &Frame, cells: &[(&str, Node, Option<String>)],
     layout_keys: Vec<(&'static str, Value)>, layout: &str,
 ) -> Result<(Vec<(&'static str, Value)>, bool), String> {
     let mut values = Vec::new();
@@ -162,9 +162,11 @@ fn collection_values(
         values.push(("UIMultipleTouchEnabled", Value::Bool(true)));
     }
     values.push(("UIAutoresizeSubviews", Value::Bool(true)));
+    // Without a mask, Interface Builder's default one, as a controller's own
+    // view too (ten probes).
     let mask = match children(cv, "autoresizingMask").next() {
         Some(m) => autoresizing_mask(m)?,
-        None => mask_default,
+        None => 36,
     };
     values.push(("UIAutoresizingMask", Value::Int(mask)));
     if cv.attribute("clipsSubviews").is_some() {
@@ -326,7 +328,7 @@ pub(super) fn subview_collection(nib: &mut Nib, scene: &mut Scene, n: Node, name
         layout.push(("UIViewAutolayoutConstraints", own));
     }
     let layout_name = format!("{name} layout");
-    let (mut values, estimated) = collection_values(nib, scene.module, n, f, &cells, 36, layout, &layout_name)?;
+    let (mut values, estimated) = collection_values(nib, scene.module, n, f, &cells, layout, &layout_name)?;
     // The objects list its layout as its child.
     scene.subviews.push((Some(name.to_string()), layout_name.clone()));
     if estimated {
