@@ -210,6 +210,14 @@ pub fn p3_in_srgb(p3: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|k| fdot(d::M2[k], l)).map(|v| f(p3_encode(v.abs()).copysign(v)))
 }
 
+/// Whether a Display P3 colour lies so far outside sRGB that Xcode draws its group's grey image in halves, not in 8 bits: a component of
+/// it in sRGB, as a half, under -0.25 (red), -0.2 (green) or -0.1 (blue), or over 1.03 (red) or 1.02 (blue); Display P3's greens end at
+/// 1.017, which doesn't. Where each limit lies was halved in on along 84 lines of colours, to a 2,000th of the line.
+pub fn beyond_8_bits(p3: [f64; 3]) -> bool {
+    let c = p3_in_srgb(p3).map(h);
+    c.iter().zip([-0.25, -0.2, -0.1]).any(|(v, low)| *v < h(low)) || c[0] > h(1.03) || c[2] > h(1.02)
+}
+
 /// The document's colour component (as written, e.g. "0.80000") kept to 3 decimals, half up, as f32.
 fn q3(s: &str) -> f64 {
     let (neg, s) = match s.strip_prefix('-') {
@@ -1124,6 +1132,20 @@ mod tests {
             (["0.82318", "0.20962", "0.70794"], [0.82470703125, 0.2083740234375, 0.70849609375]),
         ] {
             assert_eq!(stop(doc), want, "{doc:?}");
+        }
+    }
+
+    /// Colours a step to either side of where Xcode turns to halves.
+    #[test]
+    fn colours_beyond_8_bits() {
+        for (inside, outside) in [
+            ([0.1603, 0.6232, 0.4149], [0.1600, 0.6232, 0.4149]),
+            ([0.9585, 0.5154, 0.5007], [0.9680, 0.5154, 0.5007]),
+            ([0.2029, 0.6540, 0.9910], [0.4161, 0.6194, 0.9923]),
+            ([0.98, 1.0, 0.45], [0.98, 1.0, 0.2]),
+            ([0.9, 0.05, 0.9], [0.9, 0.0, 0.9]),
+        ] {
+            assert!(!beyond_8_bits(inside) && beyond_8_bits(outside), "{inside:?} {outside:?}");
         }
     }
 

@@ -757,8 +757,9 @@ pub fn tile(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<[u8; 4]> {
 /// `raster` in Tintable: the shapes, their paints made grey (`make_grey`), are blended into an 8-bit image, whose texels then
 /// become greys (`glass::grey`). Dithering before the 8 bits is why a dark grey follows the green noise alone.
 pub fn grey_raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize)) -> Vec<u8> {
-    // a plain colour in Display P3 has the image in halves (our swatches of 97 such colours, to the pixel), a gradient's stops don't
-    if polys.iter().any(|p| p.wide.is_some()) {
+    // a plain colour far enough outside sRGB has the image in halves, all of the group's, wherever it lies and however faint; a
+    // gradient's stops don't
+    if polys.iter().any(|p| p.wide.is_some_and(crate::glass::beyond_8_bits)) {
         let half = |v: f64| to_half(v).to_le_bytes();
         let grey = |t: &[f64]| half(crate::glass::grey_in_halves([t[0], t[1], t[2], t[3]]));
         return draw(polys, rect, dither, Store::Halves).chunks_exact(4).flat_map(|t| [grey(t), grey(t), grey(t), half(t[3])].concat()).collect();
