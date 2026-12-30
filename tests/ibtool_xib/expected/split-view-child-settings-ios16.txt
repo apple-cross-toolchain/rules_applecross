@@ -1,0 +1,4 @@
+split-view-child-settings-ios16.storyboardc/Info.plist 798b87198bdb0936a5f35acd36b40b3f2cc108789521041056e0d4ff36a3b62a
+split-view-child-settings-ios16.storyboardc/UISplitViewController-ctl-p-vc0.nib 727aeb498ee358c45c25948bc1f0759ad1d805a912057bf90684c0afe3bfd25b
+split-view-child-settings-ios16.storyboardc/ctl-a-vc0-view-tbl-a-vw0.nib 1cada3f1a6853efe0997e7733e2457bc5b0cf476b24eaf1e9047183a3ba6ce64
+split-view-child-settings-ios16.storyboardc/ctl-y-vc0-view-vew-y-vw0.nib 6c9b0a8703d2d80b34e663138e9958e3801d0399883c5dba773bd9b65f6b8562

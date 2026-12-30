@@ -1,0 +1,3 @@
+static-cell-margin-settings-ios16.storyboardc/Info.plist 076fc73cc387870cb1044c4562b401b4d49a787ab518b1b5c73aca580d236f04
+static-cell-margin-settings-ios16.storyboardc/UITableViewController-ctl-a0-vc0.nib 8f9fd3e564160bd4fed4e7d85e2d4d505975977bcd20cee0b4ece09a841c4318
+static-cell-margin-settings-ios16.storyboardc/ctl-a0-vc0-view-tbl-a0-vw0.nib 870802e18d920fd2e3484684f46e08398b0ecb461dde4aa442135dfd33b9d1bd

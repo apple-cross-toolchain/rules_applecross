@@ -17,6 +17,7 @@ pub(super) fn split_children<'a>(split: Node<'a, '_>) -> Result<Vec<(&'a str, &'
         only_children(connections, &["segue"])?;
         for s in children(connections, "segue") {
             only_attributes(s, &[("destination", None), ("kind", Some("relationship")), ("relationship", None), ("id", None)])?;
+            super::relationship(s)?;
             let relationship = attr(s, "relationship")?;
             if !matches!(relationship, "masterViewController" | "detailViewController") {
                 return fail(format!("a split view controller's {relationship} is not supported by this ibtool"));
