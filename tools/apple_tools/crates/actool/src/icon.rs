@@ -2071,7 +2071,7 @@ impl Document {
             (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, by up to all 255 levels"),
             (Near, true, "in the pixel at each corner of a filled rectangle with a side less than a hundredth of a pixel off a whole one, by up to 42 of 255 levels as far as measured"),
             (Middle, true, "in the pixel at a corner of a filled rectangle that lies in the middle of it, by up to all 255 levels"),
-            (Edge, true, "along the edges of a filled rectangle that aren't on a 256th of a pixel, by up to 2 of 255 levels as far as measured"),
+            (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 2 of 255 levels as far as measured"),
             (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle, by up to all 255 levels"),
         ];
         text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()

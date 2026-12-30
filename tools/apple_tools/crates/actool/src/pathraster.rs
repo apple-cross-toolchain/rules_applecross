@@ -365,7 +365,7 @@ impl Polygon {
     /// Where it, a stroke or a filled upright rectangle, may be off Xcode's image: at the corners of a line whose sides all lie on whole
     /// pixels, which Xcode sometimes gives a line's soft edge all the same; at those of a filled rectangle with a side next to a whole pixel,
     /// which Xcode sometimes takes for one on it (0.004 off did, 0.006 didn't); at a corner in the very middle of a pixel, where that edge has
-    /// no width and the last place of a distance decides; along an edge at any other fraction of a pixel, for a filled rectangle's a 256th; and at the corners where its
+    /// no width and the last place of a distance decides; along an edge at any other fraction of a pixel, for a filled rectangle's at any at all; and at the corners where its
     /// layer's canvas, `to`, cuts it, which wasn't measured.
     pub fn edge_doubts(&self, to: Box4) -> Vec<EdgeDoubt> {
         let Some(Primitive { inverse, shape, pen }) = &self.primitive else { return Vec::new() };
@@ -373,8 +373,8 @@ impl Polygon {
             return Vec::new();
         }
         let off = |v: f64| (v - v.round()).abs();
-        // a filled one's edge is Xcode's on 256ths, where its quad's corners lie
-        let part = |v: f64| if pen.is_none() { off(256.0 * v) > 1e-3 } else { off(2.0 * v) > 1e-4 };
+        // a filled one's soft edge has pixels a level off now and then wherever it lies
+        let part = |v: f64| if pen.is_none() { off(v) > 0.0 } else { off(2.0 * v) > 1e-4 };
         let middle = |v: f64| (v - v.floor() - 0.5).abs() < 1e-4;
         let (x0, y0, x1, y1) = self.reach.unwrap_or_else(|| extent_of(&self.rings));
         let inside = pen.filter(|_| matches!(shape, Shape::Box { .. })).map_or(0.0, |pen| pen * scale(inverse));
@@ -2516,9 +2516,9 @@ mod tests {
         let fill = |body: &str, to: Box4| drawn(body).unwrap()[0].edge_doubts(to);
         assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40"/>"#, OPEN), [Edge]);
         assert_eq!(fill(r#"<rect x="815" y="670" width="60" height="40"/>"#, OPEN), []);
-        assert_eq!(fill(r#"<rect x="815.25" y="670.0625" width="60" height="40"/>"#, OPEN), []);
-        assert_eq!(fill(r#"<rect x="815.5" y="670" width="60" height="40"/>"#, OPEN), []);
-        assert_eq!(fill(r#"<path d="M815.5 670H875V710.5H815.5Z"/>"#, OPEN), [Middle]);
+        assert_eq!(fill(r#"<rect x="815.25" y="670.0625" width="60" height="40"/>"#, OPEN), [Edge]);
+        assert_eq!(fill(r#"<rect x="815.5" y="670" width="60" height="40"/>"#, OPEN), [Edge]);
+        assert_eq!(fill(r#"<path d="M815.5 670H875V710.5H815.5Z"/>"#, OPEN), [Middle, Edge]);
         assert_eq!(fill(r#"<rect x="696" y="68" width="26.004" height="26.004"/>"#, OPEN), [Near, Edge]);
         assert_eq!(fill(r#"<rect x="815" y="670" width="60" height="40"/>"#, (0.0, 0.0, 850.5, 4096.0)), [Cut]);
         assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40" rx="4"/>"#, (0.0, 0.0, 850.5, 4096.0)), []);

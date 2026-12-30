@@ -2593,8 +2593,21 @@ RF0 and RF1; Xcode 27.2, macOS 27.0.1 26A434). Three rules came out of Xcode's i
 | corners and 256ths | 444 | 46 | 6 |
 
 Not settled, each with a warning: a corner in the very middle of a pixel, where the edge has no width and the last place decides (2 of the 6 pixels);
-a side a few thousandths off a whole pixel (Xcode draws 696 to 722.004 as if on whole pixels, 259.994 to 285.994 not: the other 4); a side that isn't on a 256th, one of which
-is off along its whole length, by up to 2 levels. And one not measured: a stroke or filled rectangle cut where its layer's canvas ends inside the icon.
+a side a few thousandths off a whole pixel (Xcode draws 696 to 722.004 as if on whole pixels, 259.994 to 285.994 not: the other 4); a side that isn't on whole pixels, along which a few pixels
+are off by a level, more of them in Any and Dark than in Tintable (one side is off along its whole length, by up to 2). And one not measured: a stroke or filled rectangle cut where its layer's canvas ends inside the icon.
 The cut's own edge keeps the ramp it was measured with.
 
 In 99 older icons with a rectangle, 297 images, none is worse; 1,064,489 pixels off before, 1,064,321 with the corners, and two more images exact.
+
+**On untouched sheets the rules hold.** Two more sheets of 225 rectangles (seeds 61207 and 74453, `rows.py`), opened once after the code (f47112a8) and
+the hashes of our images ([icon-strokes/fills-drawn.tsv](icon-strokes/fills-drawn.tsv)) were pushed:
+
+| 450 untouched rectangles, Tintable | the same in every pixel | pixels off | by more than 3 levels |
+|---|---|---|---|
+| before | 171 | 2,729 | 383 |
+| now | 442 | 35 | 5 |
+
+The five are named by the warnings: three corners in the middle of a pixel and two of a rectangle with a side at 697.001. In Any and Dark together 261 pixels are off, where
+7,961 were; all lie on a rectangle's soft edge, and but for the same five they are a level off, one 4. They showed that the frozen warning was too narrow: it left out sides on
+256ths, 67 of whose 498 images over all four sheets have a pixel a level off. It names every side that isn't on a whole pixel now; none of the 1,140 images
+of rectangles on whole pixels has a pixel off.
