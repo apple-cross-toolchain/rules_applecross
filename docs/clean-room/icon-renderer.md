@@ -2261,10 +2261,26 @@ that one had nothing to do with Display P3 (next section).
 
 **A document's colour** (a fill, a gradient's stop) goes from sRGB to Display P3 by the profiles' curve,
 its numbers in 65,536ths, its components read to three decimals, the matrix in single precision, and the
-curve's inverse, whose exponent (1/2.4) is in 65,536ths as well: 27,307 of them. With the exponent whole,
-as before, three of 502 measured colours came out a level off; with this none does, and the green
-background above is Xcode's. sRGB's exact curve in place of the profiles' for the first step fits the images
-too, but not the stops read from the fill draw.
+curve's inverse, which is a curve of its own: `(r(a^-g)·y)^(1/g) - r(b/a)`, `r` rounding to 65,536ths, so 74,523 and
+3,605 of them. Before, the inverse had the curve's own numbers, whole.
+
+*How it was found.* A colour's component picks one of the filter's 4,096 steps, so each colour measured says on which
+side of a step it lies. 1,055 are measured: stops read from the fill draw, and flat fills and backgrounds in images.
+Whole numbers give seven of them wrong, by up to two levels. 1/g in 65,536ths gives the first 501 and was
+thought to be the rule; of 410 more, not looked at before, it had one background a level off in 92,365 pixels
+(seed 52711), and one fill of 144 up to five levels off (seed 40917). Of 54 ways to round the inverse's
+numbers one gives all 1,055, some of which lie within a millionth of a step.
+
+*Tintable's greys* of these colours keep the inverse with whole numbers: of 612 greys measured one tells the two apart,
+`srgb:0.86642,0.47344,0.43600`, whose grey is 143, and 142 by a fill's curve. That is thin.
+
+*The way back,* a Display P3 colour to sRGB, is unchanged, with whole numbers. With 1/g in 65,536ths three glass
+shapes of seed 40917 that are a level off come out right (2,347, 2,274 and 2,096 differing pixels in Any become 627,
+549 and 589); with a fill's inverse two of them stay. So that isn't settled.
+
+*The next set* is picked by [icon-colours/pick.py](icon-colours/pick.py), two thirds of it where these curves disagree, and
+[icon-colours/seed-71503.tsv](icon-colours/seed-71503.tsv) says what this renderer gives for each colour, both written
+before Xcode compiled any of them.
 
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
@@ -2299,7 +2315,7 @@ images. The rules were pushed (782d72f9) before Xcode's outputs were opened, and
 | Any and Dark, all (102) | 7,951 | 1,973 |
 
 Every image has Xcode's precision. The 17,938 are one square of the 144, a level off: the grey of
-`srgb:0.86642,0.47344,0.43600` is 143, ours 142. The other three such icons are 22 off. Four of the 153
+`srgb:0.86642,0.47344,0.43600` is 143, ours 142. The other three such icons are 22 off. (Since solved, above.) Four of the 153
 images are Xcode's in every pixel: **icons aren't exact yet.** The largest difference is 54 of 255, in a
 document whose twin reaches 52.
 

@@ -159,15 +159,20 @@ pub enum Ramp {
     Even,
 }
 
-/// A document's colour in encoded Display P3, from its components as written: its own, or sRGB's converted.
-pub fn document_colour(rgb: [&str; 3], p3: bool) -> [f64; 3] {
-    if p3 { rgb.map(|s| q3(s).min(1.0)) } else { doc_p3(rgb) }
+/// A document's colour in encoded Display P3, from its components as written: its own, or sRGB's converted. The greys Tintable makes
+/// of colours have the curve with its numbers whole: of 612 measured, one tells it from a fill's.
+pub fn document_colour(rgb: [&str; 3], p3: bool, grey: bool) -> [f64; 3] {
+    match (p3, grey) {
+        (true, _) => rgb.map(|s| q3(s).min(1.0)),
+        (false, false) => doc_p3(rgb, document_encode),
+        (false, true) => doc_p3(rgb, p3_encode),
+    }
 }
 
 /// The grey Tintable draws a layer's own solid fill in.
 #[cfg(test)]
 pub fn fill_grey(doc_rgb: [&str; 3]) -> f64 {
-    p3_grey(doc_p3(doc_rgb))[0]
+    p3_grey(doc_p3(doc_rgb, p3_encode))[0]
 }
 
 /// The two stops Tintable draws a layer's automatic gradient between: the greys of the colour's own two, which a saturated colour's
@@ -175,7 +180,7 @@ pub fn fill_grey(doc_rgb: [&str; 3]) -> f64 {
 /// level, 12 of which that and a rounded luma left up to 3 levels off).
 #[cfg(test)]
 pub fn automatic_greys(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
-    automatic(doc_p3(doc_rgb), p3_grey)
+    automatic(doc_p3(doc_rgb, p3_encode), p3_grey)
 }
 
 /// An SVG gradient's stop colour in linear light, as Xcode draws it: clipped to the gamut of the Generic RGB colour space (pure red becomes
@@ -251,18 +256,20 @@ fn p3_encode(y: f64) -> f64 {
     if y < c * dd { y / c } else { (y.powf(1.0 / g) - b) / a }
 }
 
-/// The curve's inverse as a document's colours go through it, its exponent, 1/g, in 65536ths too: with that exponent whole, three
-/// colours next to a step of the filter's tables came out a level off; with it, all 502 measured are Xcode's.
+/// The curve's inverse as a document's colours go through it: a curve of its own, y to (a^-g y)^(1/g) - b/a, whose a^-g and b/a are in
+/// 65536ths too. Of 54 ways to round its numbers the only one that gives all 1,055 colours measured, some within a millionth of a step
+/// of the filter's tables; with them whole, or the exponent in 65536ths, a few came out up to 5 levels off.
 fn document_encode(y: f64) -> f64 {
     let [g, a, b, c, dd] = icc_curve();
-    if y < c * dd { y / c } else { (y.powf((65536.0 / g).round() / 65536.0) - b) / a }
+    let r16 = |v: f64| (v * 65536.0).round() / 65536.0;
+    if y < c * dd { y / c } else { (r16(a.powf(-g)) * y).powf(1.0 / g) - r16(b / a) }
 }
 
 /// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
-fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
+fn doc_p3(doc_rgb: [&str; 3], encode: fn(f64) -> f64) -> [f64; 3] {
     // a component over 1 counts as 1 (1.05 thrice is drawn as white is)
     let lin = doc_rgb.map(|s| srgb_decode(q3(s).min(1.0)));
-    [0, 1, 2].map(|k| document_encode(fdot(d::M1[k], lin)))
+    [0, 1, 2].map(|k| encode(fdot(d::M1[k], lin)))
 }
 
 /// A Display P3 colour to the stop the fill draw reads: A[M2 . B[p3]].
@@ -274,7 +281,7 @@ pub fn p3_stop(p3: [f64; 3]) -> [f64; 3] {
 /// The CPU stop colour of a solid fill given the document's sRGB components as written.
 #[cfg(test)]
 pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
-    p3_stop(doc_p3(doc_rgb))
+    p3_stop(doc_p3(doc_rgb, document_encode))
 }
 
 /// An automatic gradient's two stops, top then bottom, and whether the colour is light (the gradient then runs over
@@ -285,7 +292,7 @@ pub fn stop(doc_rgb: [&str; 3]) -> [f64; 3] {
 /// colour itself goes through the solid fill's chain.
 #[cfg(test)]
 pub fn automatic_stops(doc_rgb: [&str; 3]) -> ([f64; 3], [f64; 3], bool) {
-    automatic(doc_p3(doc_rgb), p3_stop)
+    automatic(doc_p3(doc_rgb, document_encode), p3_stop)
 }
 
 /// An SVG gradient's stop in Display P3, from its linear light (`gradient_stop`).
@@ -1128,7 +1135,7 @@ mod tests {
         }
     }
 
-    /// Colours a last digit of the curves decides, as Xcode's fill draw has them (the last from its image: a green a level lower).
+    /// Colours a last digit of the curves decides, as Xcode's fill draw has them (the last four from its images).
     #[test]
     fn stops_next_to_a_step_are_the_measured_ones() {
         for (doc, want) in [
@@ -1136,9 +1143,14 @@ mod tests {
             (["0.20000", "0.49800", "0.80000"], [0.199951171875, 0.498291015625, 0.79736328125]),
             (["0.20000", "0.58400", "0.80000"], [0.1983642578125, 0.58349609375, 0.79736328125]),
             (["0.82318", "0.20962", "0.70794"], [0.82470703125, 0.2083740234375, 0.70849609375]),
+            (["0.02317", "0.76712", "0.81787"], [0.031646728515625, 0.7666015625, 0.81591796875]),
+            (["0.66858", "0.80207", "0.94228"], [0.666015625, 0.80224609375, 0.93994140625]),
+            (["0.00851", "0.15056", "0.01218"], [0.00939178466796875, 0.1505126953125, 0.01204681396484375]),
         ] {
             assert_eq!(stop(doc), want, "{doc:?}");
         }
+        // Tintable's grey of a fill, by the curve with its numbers whole (142 by a fill's)
+        assert_eq!((fill_grey(["0.86642", "0.47344", "0.43600"]) * 255.0).round(), 143.0);
     }
 
     /// Colours a step to either side of where Xcode turns to halves.

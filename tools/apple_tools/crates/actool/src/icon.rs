@@ -245,7 +245,7 @@ impl Fill {
             let own = c.space == 3;
             // a grey is drawn as sRGB's of the same number, though its rendition says gamma 2.2 (0.6 is 153)
             let s = if c.space == 2 { [c.components[0]; 3] } else if own { c.rgb().0 } else { c.rgb().1 }.map(|v| format!("{v:.5}"));
-            document_colour([s[0].as_str(), s[1].as_str(), s[2].as_str()], own)
+            document_colour([s[0].as_str(), s[1].as_str(), s[2].as_str()], own, ink == Ink::Grey)
         };
         let drawn = |p: [f64; 3]| match ink {
             Ink::Srgb => p3_stop(p),
