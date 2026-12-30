@@ -63,6 +63,8 @@ fn check_table(table: Node) -> Result<(), String> {
         ("customClass", None), ("customModule", None), ("customModuleProvider", None),
         // `fixedFrame` changes nothing (one probe).
         ("fixedFrame", Some("YES")), ("bounces", Some("NO")), ("insetsLayoutMarginsFromSafeArea", Some("NO")),
+        ("scrollEnabled", Some("NO")), ("delaysContentTouches", Some("NO")), ("canCancelContentTouches", Some("NO")), ("indicatorStyle", None),
+        ("contentInsetAdjustmentBehavior", None),
         ("layoutMarginsFollowReadableWidth", Some("YES")), ("preservesSuperviewLayoutMargins", Some("YES")), ("contentViewInsetsToSafeArea", Some("NO")),
     ])?;
     only_children(table, &["rect", "autoresizingMask", "color", "inset", "view", "searchBar", "pickerView", "stackView", "prototypes", "sections", "connections", "constraints"])?;
@@ -150,6 +152,9 @@ fn table_values(
     let tv = nib.platform == Platform::Tvos;
     if tv && (table.attribute("bounces").is_some() || table.attribute("showsHorizontalScrollIndicator").is_some()) {
         return fail("a tvOS table view that doesn't bounce or hides its horizontal indicator is not supported by this ibtool");
+    }
+    if tv && ["scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "indicatorStyle", "contentInsetAdjustmentBehavior"].iter().any(|a| table.attribute(*a).is_some()) {
+        return fail("how a tvOS table view scrolls is not supported by this ibtool");
     }
     let (style, ui_style) = match attr(table, "style")? {
         "plain" => (0, 0),
@@ -242,6 +247,7 @@ fn table_values(
     if tv {
         values.push(("UIShowsVerticalScrollIndicator", Value::Bool(false)));
     }
+    super::indicator_style(&mut values, table)?;
     // Not bouncing, before its indicators as a text view's (one probe).
     if table.attribute("bounces").is_some() {
         values.push(("UIBounceEnabled", Value::Bool(false)));
@@ -249,6 +255,7 @@ fn table_values(
     if table.attribute("showsHorizontalScrollIndicator").is_some() {
         values.push(("UIShowsHorizontalScrollIndicator", Value::Bool(false)));
     }
+    super::scrolling_touches(&mut values, table);
     // Left out when it doesn't, as a text view's (ten corpus storyboards).
     if table.attribute("bouncesZoom").is_none() {
         values.push(("UIBouncesZoom", Value::Bool(true)));
@@ -261,13 +268,8 @@ fn table_values(
     if let Some(r) = refresh {
         values.push(("UIRefreshControl", r));
     }
-    match table.attribute("keyboardDismissMode") {
-        None => {}
-        Some("onDrag") => values.push(("UIKeyboardDismissMode", Value::Int(1))),
-        Some("interactive") => values.push(("UIKeyboardDismissMode", Value::Int(2))),
-        Some(other) => return fail(format!("keyboardDismissMode=\"{other}\" is not supported by this ibtool")),
-    }
-    values.push(("UIScrollViewContentInsetAdjustmentBehavior", Value::Int(0)));
+    super::keyboard_dismissal(&mut values, table)?;
+    values.push(("UIScrollViewContentInsetAdjustmentBehavior", super::inset_adjustment(table)?));
     values.push(("UITableViewStyle", Value::Int(style)));
     values.push(("UIStyle", Value::Int(ui_style)));
     // The legacy keys are left out for none (0), the iOS 9 one for the
@@ -899,7 +901,8 @@ struct CellParts<'a> {
 /// cell beside its view). `guide`: a xib's cell's safe-area guide.
 fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, target: &'a str, outlets: bool, guide: Option<&str>) -> Result<(Value, CellParts<'a>), String> {
     only_attributes(cell, &[
-        ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("contentMode", Some("scaleToFill")), ("preservesSuperviewLayoutMargins", Some("YES")),
+        ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("contentMode", None), ("preservesSuperviewLayoutMargins", Some("YES")),
+        ("tag", None), ("showsReorderControl", Some("YES")), ("focusStyle", Some("custom")),
         ("selectionStyle", None), ("hidesAccessoryWhenEditing", Some("NO")), ("indentationLevel", None), ("indentationWidth", None),
         ("accessoryType", None), ("reuseIdentifier", None), ("rowHeight", None), ("customClass", None), ("customModule", None),
         ("customModuleProvider", None), ("userLabel", None), ("textLabel", None), ("detailTextLabel", None), ("style", None), ("restorationIdentifier", None),
@@ -998,6 +1001,10 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     // root view's isn't: encoded where something first refers to it (a
     // corpus storyboard's prototype).
     let left_out = default_excluded_subviews(content)?;
+    // A xib's cell lists them with its traits, which this doesn't write.
+    if !left_out.is_empty() && nib.xib {
+        return fail("a xib's cell whose content view leaves a subview out is not supported by this ibtool");
+    }
     let mut deferred = Vec::new();
     for s in children(content, "subviews") {
         for c in s.children().filter(|c| c.is_element()) {
@@ -1126,6 +1133,9 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if cell.attribute("opaque").is_none() {
         values.push(("UIOpaque", Value::Bool(true)));
     }
+    if let Some(tag) = cell.attribute("tag") {
+        values.push(("UITag", Value::Int(tag.parse().map_err(|_| format!("not a number: {tag}"))?)));
+    }
     // Not interactive, after its opacity (one probe).
     if cell.attribute("userInteractionEnabled").is_some() {
         values.push(("UIUserInteractionDisabled", Value::Bool(true)));
@@ -1133,6 +1143,10 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     values.push(("UIAutoresizeSubviews", Value::Bool(true)));
     if mask != 0 {
         values.push(("UIAutoresizingMask", Value::Int(mask)));
+    }
+    let mode = super::content_mode(cell.attribute("contentMode").unwrap_or("scaleToFill"))?;
+    if mode != 0 {
+        values.push(("UIContentMode", Value::Int(mode)));
     }
     if cell.attribute("clipsSubviews").is_some() {
         values.push(("UIClipsToBounds", Value::Bool(true)));
@@ -1152,6 +1166,9 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     }
     if style != 0 {
         values.push(("UITableViewCellStyle", Value::Int(style)));
+    }
+    if cell.attribute("showsReorderControl").is_some() {
+        values.push(("UIShowsReorderControl", Value::Bool(true)));
     }
     if let Some(level) = cell.attribute("indentationLevel") {
         let level: i64 = level.parse().map_err(|_| format!("not a number: {level}"))?;
@@ -1176,6 +1193,9 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if let Some(i) = child(cell, "inset", "separatorInset") {
         let [top, left, bottom, right] = ["minY", "minX", "maxY", "maxX"].map(|e| attr(i, e).and_then(number));
         values.push(("UISeparatorInset", doubles(&[top?, left?, bottom?, right?])));
+    }
+    if cell.attribute("focusStyle").is_some() {
+        values.push(("UIFocusStyle", Value::Int(1)));
     }
     if system_background {
         values.push(("UISystemBackgroundView", system_background_view(nib, &f)?));

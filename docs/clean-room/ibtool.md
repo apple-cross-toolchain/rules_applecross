@@ -225,8 +225,9 @@ any other (one probe).
   - an attribute varied by size class (a label's font, a stack view's
     axis) is archived with the document device's value, its record
     sharing it, where from 17.0 on it is the default's;
-  - a date picker has no date from iOS 14.0 to 16.x and the compile time
-    before, and a date-mode picker's minute interval is 0, as a
+  - a date picker has no date of its own from iOS 14.0 to 16.x (but its
+    earliest and latest, and its own with `useCurrentDate="NO"`) and the
+    compile time before, and a date-mode picker's minute interval is 0, as a
     storyboard's is at any target, where from 17.0 on the document's are
     kept;
   - in a colour-matched xib saved before toolsVersion 11019 (from before
@@ -1280,7 +1281,9 @@ Not in any of them, so refused, though the order probably holds there too:
 - on a split view controller's child, or on the root of a navigation
   controller that is itself in a tab bar controller;
 - a popover size, or `autoresizesArchivedViewToFullSize="NO"`, beside
-  others on a table or collection view controller;
+  others on a table or collection view controller (but for a table view
+  controller's popover size beside its presentation style alone, which one
+  application's storyboard has);
 - on a tab bar controller with objects of its own or in a navigation
   controller;
 - on tvOS.
@@ -1337,6 +1340,73 @@ and a static table's cell, the cell's own
 cell beside a xib's other objects, they are refused. So are a cell's own
 constraints but in a xib's own cell and a prototype, and the layout guides
 of a view inside a cell but in a xib's own.
+
+## Attributes of views
+
+Measured with 199 documents of our own, each holding a view of one of
+twelve kinds with one attribute, most of them or all, compiled for iOS 16
+by Xcode 27.2. Then 300 random ones (168 views, 39 cells and 93
+with constraints of a cell's own), compiled by Xcode but not looked at
+until the code was fixed and pushed, were compared once: all are Xcode's
+byte for byte. All are iOS documents; on tvOS what they brought is refused.
+
+Refused on iOS too, since no output of Xcode's has shown them yet: the
+scrolling attributes below on a controller's own scroll or table view
+(those a table view took before aside), a cell's `tag`, content mode,
+`showsReorderControl` and `focusStyle` but in a xib's own cell and a
+prototype, and `enabled="NO"` on a bar button item.
+
+- **Scroll views** (and a table view and a text view, for what they have of
+  it). After its indicators: `indicatorStyle` is `UIIndicatorStyle` (black
+  1, white 2), `bounces="NO"` `UIBounceEnabled` false, `scrollEnabled="NO"`
+  `UIScrollDisabled`, `delaysContentTouches="NO"` `UIDelaysContentTouches`
+  false, `canCancelContentTouches="NO"` `UICanCancelContentTouches` false.
+  Later, in this order: paging, `UIBouncesZoom`, the vertical and the
+  horizontal bounce, the directional lock, the zoom scales,
+  `keyboardDismissMode` as `UIKeyboardDismissMode` (on drag 1, interactive
+  2; nothing at all for the two modes that spare an accessory view), and
+  `UIScrollViewContentInsetAdjustmentBehavior` (automatic 0, scrollable
+  axes 1, never 2, always 3).
+- **Labels.** `enabled="NO"` is `UIEnabled` false before the preferred
+  width. `baselineAdjustment="none"` is `UIBaselineAdjustment` 2 where a
+  missing one is 1; `alignCenters` is refused.
+- **Text fields.** An adjusting font is
+  `UIAdjustsFontForContentSizeCategory`, `clearsOnBeginEditing="YES"`
+  `UIClearsOnBeginEditing`. Interaction disabled comes after the hidden
+  flag and the tag.
+- **Buttons.** `pointerInteraction="YES"` is `UIPointerInteractionEnabled`
+  after the content alignments; `adjustsImageWhenDisabled="NO"` leaves
+  `UIAdjustsImageWhenDisabled` out.
+- **Switches and activity indicators** with a custom class are swapped in,
+  their class names last.
+- **Stack views.** The alpha comes before the content mode and
+  `clipsSubviews="YES"`; `autoresizesSubviews="NO"` leaves
+  `UIAutoresizeSubviews` out.
+- **Visual effect views and table view cells** take a content mode as any
+  view does; a cell's `tag`, `showsReorderControl` and `focusStyle="custom"`
+  have places of their own.
+- **Placeholder intrinsic sizes** are Interface Builder's alone, on labels
+  and stack views too.
+- **Image views.** One with an image and a preferred symbol configuration
+  isn't opaque, whatever the document says; a configuration without an
+  image is refused.
+- **Image references**, each only as an application's document has shown it:
+  with a symbol scale (medium or large) in a button's configuration; with
+  one and a variable value in an image view; in a button's state as a
+  template with a symbol scale, or hierarchical with its colours. A symbol
+  configuration without a type, a scale or a weight, is an image view's
+  alone.
+- **Date pickers** (70 more documents, in xibs and storyboards, for iOS 16
+  and 18, then 72 random ones after the code was pushed). After the style
+  and the mode: a countdown timer's `UICountDownDuration`, 60 times its
+  minute interval when it gives one, whatever `countDownDuration` says; the
+  document's date where one is archived; the earliest and latest dates,
+  `UIMinimumDate` and `UIMaximumDate`, always; the minute interval; and
+  `UIDatePickerUseCurrentDateDuringDecoding` false for a countdown or with
+  `useCurrentDate="NO"`, which archives the document's date for every
+  target. A countdown timer has no dates. Refused: the compact and wheels
+  styles, and in a storyboard `useCurrentDate="NO"` without a date, for
+  which Xcode writes the time it compiles.
 
 ## Stack views, content modes, named colours and gesture recognizers
 
@@ -2358,7 +2428,8 @@ deploying before iOS 14.0 (a corpus storyboard at 12.0 to 15.0), archives
 one in the same place, but the time it is compiled, which differs on every
 run (fifteen probes): this ibtool archives the document's date there too,
 so its output is reproducible and has Xcode's shape, differing only in a
-value Xcode's own runs disagree on (a corpus storyboard).
+value Xcode's own runs disagree on (a corpus storyboard). The rest of its
+dates and a countdown's duration are under "Attributes of views".
 
 A controller's view may be a SceneKit view (`<sceneKitView key="view">`,
 Xcode's game templates): an `SCNView` with a root view's keys (white,
