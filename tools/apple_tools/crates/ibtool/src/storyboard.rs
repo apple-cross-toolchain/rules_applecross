@@ -4017,10 +4017,10 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
                         && leaf.ancestors().skip(1).take_while(|a| *a != container).filter(|a| !a.has_tag_name("subviews")).all(|a| matches!(a.tag_name().name(), "view" | "stackView" | "scrollView") || (table_cell && a.has_tag_name("tableViewCellContentView")))
                 })
         };
-        // An old-format xib cell's own safe-area guide as the second item
-        // is ranked so too (five probes and a corpus xib); as the first, as
-        // a sibling.
-        let cell_guide = n != container && scene.safe_areas.iter().any(|g| g.0 == second && g.1 == name);
+        // A cell's own safe-area guide as the second item is ranked so too
+        // (an old-format collection view's: five probes and a corpus xib; a
+        // table's: 12 probes); as the first, as a sibling.
+        let cell_guide = (n != container || table_cell) && scene.safe_areas.iter().any(|g| g.0 == second && g.1 == name);
         let nested = (second != id && ((deeper(second) && nib.variations.is_some()) || cell_guide)).then(|| view_depth(container, second));
         // An item deeper than its subviews with the view itself, as the root
         // view's: grouped by its place in the view (a corpus storyboard and
