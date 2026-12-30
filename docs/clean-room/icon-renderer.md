@@ -2398,3 +2398,38 @@ Two forms are drawn flat, as before, and off by more: a group part glass and par
 opacity. In Any and Dark some colours outside sRGB (linear -0.05, 0.36, 0.13, say) are a level off over a
 whole shape: the 15 documents' largest image has 7,951 differing pixels, its twin 1,321. That gives a
 warning too, which these shapes hadn't had.
+
+## Which rounding: a set picked to tell (2026-12-30)
+
+Seed 33143 is 48 icons of our own with colours picked close to a step, by the exact formula and by no rule's prediction
+([icon-colours/hard.py](icon-colours/hard.py)). A third of them (icon number % 3 == 2) is held back and not looked at. From the
+other two thirds, 644 fills and 150 Display P3 colours show on which side of the step Xcode's value lies.
+
+**No rule came out.** 2,490 sequences of steps were scored: ways to write the base, five powers (exact, exact with the double's
+exponent, logarithm and exponential in steps to base 2 and e, and the polynomials measured for vImage), single and double precision, the
+matrix fused in every order or not, the last line fused or in steps. A tie with the step counted as above it, and once more as below (which
+is worse: 76 at best).
+
+| | fills wrong, of 644 | P3 wrong, of 150 |
+|---|---|---|
+| the rule in use | 92 | 26 |
+| the best for fills: `exp2(g * log2 x)` in single precision, twice; the matrix fused, blue first; the last line fused | 64 | |
+| the best for P3: decoded in double, the matrix plain, the polynomials, the last line fused | | 20 |
+
+The two best are different sequences, and neither is close to right, so neither is used. The colours beside a step keep their warning. Seed
+66772, the test for such a rule, has been drawn by Xcode and stays unopened.
+
+*Where they miss*, for a later idea:
+
+- Channels: no difference. The rule in use misses red 21 of 195, green 37 of 222, blue 34 of 227; the best 22, 20 and 22.
+- Direction: the rule in use misses 59 of 380 where Xcode is below the step and 33 of 264 where it is above. The best is the other way
+  round, 18 and 46.
+- Distance: 59 of the 92 misses of the rule in use are within one last place of the step, 41 of the best's 64.
+- Value of the step, misses of the rule in use (Xcode above, below): under 0.09 3 and 3 of 28; 0.09 to 0.125 5 and 12 of 46; 0.125 to 0.18 3 and 4 of 53; 0.18 to
+  0.25 7 and 15 of 74; 0.25 to 0.5 11 and 10 of 211; 0.5 to 1 4 and 15 of 232.
+- The best sequence from 0.25 to 0.5: 24 of 211 with Xcode above and 2 below; from 0.5: 10 and 2 of 232.
+  Below 0.25 its misses go both ways, 12 and 14 of 201. So above 0.25 it is a little too low.
+- Seen as a spread around the exact value, in last places of single precision: Xcode's value is about half a place low and scatters by 0.15 to
+  0.5 for encoded values above 0.5, and is one or two places low and scatters by one or two between 0.09 and 0.25, where taking 0.055 away
+  leaves fewer places.
+- No single step is always missed: the most is three of three at 25.14 of 255, always with Xcode below; both rules miss it.
