@@ -7528,6 +7528,8 @@ fn embedded_controller(
     let mut templates = segue::templates(nib, root.module.as_deref(), name, root.upstream_used, 1 + gesture_count, &root.view_segues, &root.own_segues, &bar_segues, nib_names)?;
     let gesture_performs: Vec<(String, String)> = templates.performs.iter().filter(|p| p.0.starts_with(&format!("{name} gesture "))).cloned().collect();
     templates.performs.retain(|p| !p.0.starts_with(&format!("{name} gesture ")));
+    let place = SettingsPlace { embedded: true, deeper: parent != "controller", segues: templates.array.is_some(), recognizers: gesture_count > 0, roots: false };
+    check_settings_place(vc, nib.platform, place)?;
     // Its gesture recognizers, defined in its external objects table, in
     // their placeholders' order (two probes).
     let mut gestures = Vec::new();
@@ -8096,6 +8098,66 @@ fn popover_size(vc: Node) -> Result<Option<Value>, String> {
     Ok(Some(doubles(&[number(attr(v, "width")?)?, number(attr(v, "height")?)?])))
 }
 
+/// Where a controller is written, and what of its values stands between its
+/// identifiers and its settings there.
+#[derive(Clone, Copy, Default)]
+struct SettingsPlace {
+    /// In a container's nib, or one that is itself in a container's: a
+    /// split view controller's child, a tab bar controller's navigation
+    /// controller's root.
+    embedded: bool,
+    deeper: bool,
+    /// Beside segues, gesture recognizers, or views beside the controller.
+    segues: bool,
+    recognizers: bool,
+    roots: bool,
+}
+
+/// Refuses a view, table view or collection view controller's settings
+/// where no document compiled by Xcode has shown them. The order is one, but
+/// it was measured with segues or with recognizers on view controllers in
+/// their own nib, and alone in navigation and tab bar controllers, for iOS
+/// (docs/clean-room/ibtool.md, "Controllers' settings").
+fn check_settings_place(vc: Node, platform: Platform, place: SettingsPlace) -> Result<(), String> {
+    let has = |names: &[&str]| names.iter().any(|n| vc.attribute(*n).is_some());
+    let tvos = platform == Platform::Tvos;
+    let plain = vc.has_tag_name("viewController") && !tvos;
+    let context = has(&["definesPresentationContext", "providesPresentationContextTransitionStyle", "extendedLayoutIncludesOpaqueBars", "hidesBottomBarWhenPushed"]);
+    let styles = has(&["modalPresentationStyle", "modalTransitionStyle"]);
+    let size = children(vc, "value").next().is_some();
+    let insets = has(&["automaticallyAdjustsScrollViewInsets"]) || children(vc, "extendedEdge").next().is_some();
+    let restoration = has(&["restorationIdentifier"]);
+    let unmeasured = (context && (tvos || place.roots))
+        || ((context || styles || size || restoration) && place.embedded && (tvos || place.deeper || place.segues || place.recognizers))
+        || (insets && place.embedded && place.recognizers)
+        || ((context || styles || size || insets) && !place.embedded && place.recognizers && (!plain || place.segues))
+        || (context && !place.embedded && place.segues && !plain)
+        || (size && !plain && (place.embedded || context || styles || insets || has(&["clearsSelectionOnViewWillAppear"])))
+        || ((context || styles) && !plain && has(&["autoresizesArchivedViewToFullSize"]))
+        || (restoration && tvos && has(&["storyboardIdentifier"]));
+    if unmeasured {
+        return fail("these settings of a controller here (beside segues, gesture recognizers or each other, or in another controller) are not supported by this ibtool");
+    }
+    Ok(())
+}
+
+/// Refuses a navigation or tab bar controller's settings where no document
+/// compiled by Xcode has shown them (`measured`: its own nib or, a
+/// navigation controller's, a tab bar controller's, for iOS), but those shown
+/// before.
+fn check_container_settings(n: Node, measured: bool) -> Result<(), String> {
+    let has = |names: &[&str]| names.iter().any(|a| n.attribute(*a).is_some());
+    let tab = n.has_tag_name("tabBarController");
+    let unmeasured = has(&["hidesBottomBarWhenPushed", "modalTransitionStyle"])
+        || children(n, "extendedEdge").next().is_some()
+        || (tab && has(&["extendedLayoutIncludesOpaqueBars", "modalPresentationStyle"]))
+        || (has(&["extendedLayoutIncludesOpaqueBars"]) && has(&["modalPresentationStyle", "automaticallyAdjustsScrollViewInsets"]));
+    if unmeasured && !measured {
+        return fail("these settings of a navigation or tab bar controller here are not supported by this ibtool");
+    }
+    Ok(())
+}
+
 /// The attributes `controller_settings` reads.
 const CONTROLLER_SETTINGS: [(&str, Option<&str>); 7] = [
     ("automaticallyAdjustsScrollViewInsets", Some("NO")),
@@ -8160,6 +8222,7 @@ fn navigation_controller(
         identifiers(nib, &mut values);
     }
     values.push(("UIChildViewControllers", nib.array("NSMutableArray", vec![root.value])));
+    check_container_settings(nav, nib.platform == Platform::Ios)?;
     values.extend(controller_settings(nav, None)?);
     values.push(("UIViewControllers", nib.array("NSMutableArray", vec![reference(root_name)])));
     values.push(("UINavigationBar", navigation_bar(nib, nav, &bar_name, Some(&item), name)?));
@@ -10361,6 +10424,8 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         if vc.attribute("autoresizesArchivedViewToFullSize").is_some() {
             swapper.push(("UIAutoresizesArchivedViewToFullSize", Value::Bool(false)));
         }
+        let place = SettingsPlace { embedded: false, deeper: false, segues: templates.array.is_some(), recognizers: !recognizers.is_empty(), roots: !scene_roots.is_empty() };
+        check_settings_place(vc, vnib.platform, place)?;
         if let Some(array) = templates.array {
             swapper.push(("UIStoryboardSegueTemplates", array));
         }
@@ -10860,4 +10925,41 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         }
     }
     Ok(Compiled { files })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_only_where_measured() {
+        let check = |tag: &str, inside: &str, platform: Platform, place: SettingsPlace| {
+            let xml = format!("<{tag} {inside}/>");
+            let doc = Document::parse(&xml).unwrap();
+            check_settings_place(doc.root_element(), platform, place).is_ok()
+        };
+        let own = SettingsPlace::default();
+        let held = SettingsPlace { embedded: true, ..own };
+        let (bar, style) = ("hidesBottomBarWhenPushed=\"YES\"", "modalTransitionStyle=\"crossDissolve\"");
+        let full = "autoresizesArchivedViewToFullSize=\"NO\" modalPresentationStyle=\"formSheet\"";
+        for (tag, inside, place, right) in [
+            ("viewController", bar, SettingsPlace { segues: true, ..own }, true),
+            ("viewController", bar, SettingsPlace { recognizers: true, ..own }, true),
+            ("viewController", bar, SettingsPlace { segues: true, recognizers: true, ..own }, false),
+            ("viewController", bar, SettingsPlace { roots: true, ..own }, false),
+            ("tableViewController", bar, own, true),
+            ("tableViewController", bar, SettingsPlace { segues: true, ..own }, false),
+            ("tableViewController", style, SettingsPlace { segues: true, ..own }, true),
+            ("viewController", style, held, true),
+            ("viewController", style, SettingsPlace { deeper: true, ..held }, false),
+            ("viewController", style, SettingsPlace { segues: true, ..held }, false),
+            ("viewController", style, SettingsPlace { recognizers: true, ..held }, false),
+            ("viewController", full, own, true),
+            ("tableViewController", full, own, false),
+        ] {
+            assert_eq!(check(tag, inside, Platform::Ios, place), right, "{tag} {inside}");
+        }
+        assert!(!check("viewController", bar, Platform::Tvos, own));
+        assert!(check("viewController", style, Platform::Tvos, own));
+    }
 }

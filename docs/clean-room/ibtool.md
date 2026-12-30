@@ -1237,6 +1237,28 @@ bar controller's child, with and without a storyboard identifier. The
 order was read from the nibs Xcode wrote. Then 300 more, drawn at random
 by a seed and compiled by Xcode but not looked at until the code was fixed
 and pushed, were compared once: all 300 are Xcode's byte for byte.
+`autoresizesArchivedViewToFullSize="NO"` beside a transition or
+presentation style is in 28 of the 492, 9 of them of a controller in a
+navigation or tab bar controller.
+
+Not in any of them, so refused, though the order probably holds there too:
+
+- these settings beside segues or gesture recognizers on a table or
+  collection view controller, or on a controller in a navigation or tab bar
+  controller; beside both at once on any controller; and beside other views
+  in the controller's scene;
+- on a split view controller's child, or on the root of a navigation
+  controller that is itself in a tab bar controller;
+- a popover size, or `autoresizesArchivedViewToFullSize="NO"`, beside
+  others on a table or collection view controller;
+- on a tab bar controller with objects of its own or in a navigation
+  controller;
+- on tvOS.
+
+What compiled in these places before still does: scroll view insets and
+layout edges beside segues, for one, and the styles on a table view
+controller beside segues.
+
 `tests/ibtool_xib/cases/*controller*settings*` and
 `controller-preferred-size-and-edges-ios16` are fifteen of ours, with
 `controller-opaque-bars-restored-segue-ios16`.
@@ -1604,7 +1626,8 @@ names last (ten probes, split and tab bar controllers, titled or not, and
 two corpus storyboards). An initial one is refused. An embedded
 controller's `autoresizesArchivedViewToFullSize="NO"` is
 `UIAutoresizesArchivedViewToFullSize` false after its parent (two probes
-and a corpus storyboard). Its bar's `multipleTouchEnabled` is
+and a corpus storyboard), before the recognizers it keeps alive (two
+corpus storyboards). Its bar's `multipleTouchEnabled` is
 `UIMultipleTouchEnabled` before the autoresizing keys and `clipsSubviews`
 `UIClipsToBounds` after them (two corpus storyboards, Swift and
 Objective-C). A navigation controller's tab bar item in its own nib (a
