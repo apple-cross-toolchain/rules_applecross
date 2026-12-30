@@ -8819,6 +8819,7 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "collectionViewCell")).next().ok_or("a xib without a cell")?;
     check_places(root)?;
+    check_symbols(root)?;
     check_written(root, false, xib_platform(root))?;
     let target = target_major(minimum_deployment_target)?;
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target };
@@ -8831,6 +8832,7 @@ pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, modu
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;
     check_places(root)?;
+    check_symbols(root)?;
     check_written(root, false, xib_platform(root))?;
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target: target_major(minimum_deployment_target)? };
     table::cell_nib(settings, module, cell, false, Some(safe_area))
@@ -9057,6 +9059,19 @@ fn reference_shown(reference: Node) -> bool {
     }
 }
 
+/// Whether each system symbol an element names is among the document's
+/// resources, as Interface Builder always lists it: of one that isn't, Xcode
+/// finds the symbol in some runs and not in others (16 of one document).
+fn check_symbols(document: Node) -> Result<(), String> {
+    let listed: Vec<&str> = children(document, "resources").flat_map(|r| children(r, "image")).filter_map(|i| i.attribute("name")).collect();
+    for n in document.descendants().filter(|n| n.attribute("catalog") == Some("system") && !n.has_tag_name("image")) {
+        if n.attribute("image").is_some_and(|i| !listed.contains(&i)) {
+            return fail("a system symbol that isn't among the document's resources is not supported by this ibtool");
+        }
+    }
+    Ok(())
+}
+
 /// Refuses what Xcode has shown, but not in this place (`CELL_PLACES`, how
 /// a controller's own view scrolls, and images with settings).
 fn check_places(root: Node) -> Result<(), String> {
@@ -9170,6 +9185,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         _ => return fail("not an iOS or tvOS storyboard"),
     };
     check_places(root)?;
+    check_symbols(root)?;
     check_written(root, !xib, platform)?;
     // A xib has been checked as it was (xib.rs).
     if platform == Platform::Tvos && !xib {
@@ -11718,6 +11734,17 @@ mod tests {
             assert!(children(r#"kind="relationship""#, xml, f), "{xml}");
             assert!(!children("", xml, f), "{xml}");
         }
+    }
+
+    #[test]
+    fn symbols_only_where_listed() {
+        let check = |resources: &str| {
+            let xml = format!(r#"<document><objects><imageView image="star" catalog="system" id="v"/></objects>{resources}</document>"#);
+            check_symbols(Document::parse(&xml).unwrap().root_element()).is_ok()
+        };
+        assert!(check(r#"<resources><image name="star" catalog="system" width="128" height="116"/></resources>"#));
+        assert!(!check("<resources/>"));
+        assert!(!check(""));
     }
 
     #[test]
