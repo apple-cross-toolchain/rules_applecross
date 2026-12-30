@@ -80,12 +80,8 @@ pub(super) fn parent_controller_nib(
         ("sceneMemberID", Some("viewController")),
     ];
     if kind == Kind::Tab {
-        allowed.extend([
-            ("title", None),
-            ("automaticallyAdjustsScrollViewInsets", Some("NO")),
-            ("definesPresentationContext", Some("YES")),
-            ("providesPresentationContextTransitionStyle", Some("YES")),
-        ]);
+        allowed.push(("title", None));
+        allowed.extend(CONTROLLER_SETTINGS);
     }
     only_attributes(node, &allowed)?;
     let id = attr(node, "id")?;
@@ -395,10 +391,7 @@ pub(super) fn parent_controller_nib(
         let alive = custom_names.iter().map(|n| reference(n.clone())).collect();
         values.push(("UITopLevelObjectsToKeepAliveFromStoryboard", nib.array("NSArray", alive)));
     }
-    presentation_context(node, &mut values);
-    if node.attribute("automaticallyAdjustsScrollViewInsets").is_some() {
-        values.push(("UIKeyAutomaticallyAdjustsScrollViewInsets", Value::Int(0)));
-    }
+    values.extend(controller_settings(node)?);
     match kind {
         Kind::Tab => {
             values.push(("UITabBar", tab::tab_bar(&mut nib, node, items, "controller")?));
