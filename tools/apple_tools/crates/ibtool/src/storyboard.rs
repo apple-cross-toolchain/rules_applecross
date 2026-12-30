@@ -9060,10 +9060,12 @@ fn reference_shown(reference: Node) -> bool {
 }
 
 /// Whether each system symbol an element names is among the document's
-/// resources, as Interface Builder always lists it: of one that isn't, Xcode
-/// finds the symbol in some runs and not in others (16 of one document).
+/// resources as one, as Interface Builder always lists it: of one that isn't,
+/// Xcode finds the symbol in some runs and not in others (more than 30 documents, up to
+/// 16 runs of each).
 fn check_symbols(document: Node) -> Result<(), String> {
-    let listed: Vec<&str> = children(document, "resources").flat_map(|r| children(r, "image")).filter_map(|i| i.attribute("name")).collect();
+    let images = children(document, "resources").flat_map(|r| children(r, "image"));
+    let listed: Vec<&str> = images.filter(|i| i.attribute("catalog") == Some("system")).filter_map(|i| i.attribute("name")).collect();
     for n in document.descendants().filter(|n| n.attribute("catalog") == Some("system") && !n.has_tag_name("image")) {
         if n.attribute("image").is_some_and(|i| !listed.contains(&i)) {
             return fail("a system symbol that isn't among the document's resources is not supported by this ibtool");
@@ -11717,6 +11719,7 @@ mod tests {
         let doc = |xml: &str, f: &dyn Fn(Node) -> bool| f(Document::parse(xml).unwrap().root_element());
         let table = |xml: &str| doc(xml, &|n| table::check_table(n).is_ok());
         assert!(table("<tableView/>"));
+        assert!(table(r#"<tableView dataMode="prototypes"><sections/></tableView>"#));
         assert!(table(r#"<tableView dataMode="static"><sections><tableViewSection><cells/></tableViewSection></sections></tableView>"#));
         // Sections in a table that isn't static, a static one without any, a
         // section without its cells.
@@ -11743,6 +11746,7 @@ mod tests {
             check_symbols(Document::parse(&xml).unwrap().root_element()).is_ok()
         };
         assert!(check(r#"<resources><image name="star" catalog="system" width="128" height="116"/></resources>"#));
+        assert!(!check(r#"<resources><image name="star" width="128" height="116"/></resources>"#));
         assert!(!check("<resources/>"));
         assert!(!check(""));
     }

@@ -94,13 +94,17 @@ pub(super) fn check_table(table: Node) -> Result<(), String> {
     if !matches!(table.attribute("dataMode"), None | Some("prototypes" | "static")) {
         return fail("a table's dataMode other than prototypes or static is not supported by this ibtool");
     }
-    // Sections are a static table's, which has them, each with its cells: what
-    // Xcode makes of others was seen (16 probes) and isn't established.
-    let sections = children(table, "sections").count();
-    if sections != usize::from(table.attribute("dataMode") == Some("static"))
-        || children(table, "sections").any(|s| children(s, "tableViewSection").next().is_none())
-        || children(table, "sections").flat_map(|s| children(s, "tableViewSection")).any(|s| children(s, "cells").next().is_none())
-    {
+    // Sections are a static table's, which has them, each with its cells; one
+    // of prototypes may have an empty list (four corpus storyboards). What
+    // Xcode makes of others was seen (over 40 probes) and isn't established.
+    let lists = children(table, "sections").count();
+    let sections: Vec<Node> = children(table, "sections").flat_map(|s| children(s, "tableViewSection")).collect();
+    let as_saved = match table.attribute("dataMode") {
+        Some("static") => lists == 1 && !sections.is_empty() && sections.iter().all(|s| children(*s, "cells").next().is_some()),
+        Some(_) => lists <= 1 && sections.is_empty(),
+        None => lists == 0,
+    };
+    if !as_saved {
         return fail("sections in a table that isn't static, or a static table or section without its own, are not supported by this ibtool");
     }
     for c in children(table, "color") {
