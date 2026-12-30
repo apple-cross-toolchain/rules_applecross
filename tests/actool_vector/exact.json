@@ -143,6 +143,24 @@
    ]
   }
  },
+ "exact-pdf-blends": {
+  "mac": {
+   "Assets.car": [
+    "7a1ea1387279abba63e36d375d03885acd7b7be59d77165cb237eacb040281e5"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  },
+  "sim": {
+   "Assets.car": [
+    "45540d4288b595d7d61b6fc19adb95108902c7099c38b4b5c2c9bc832611b36c"
+   ],
+   "partial.plist": [
+    "97704a8960b4facceef54397a08fb5d0a456247c3627359215aa2a27df22656c"
+   ]
+  }
+ },
  "exact-pdf-colours": {
   "sim": {
    "Assets.car": [

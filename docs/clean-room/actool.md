@@ -1681,6 +1681,13 @@ for text and 75 for a JPEG.
   dictionary breaks lines at column 73 as others do, but a line that begins with
   `/Matrix` at 74, and one that ends in `/Transparency` right at 73 keeps a space
   before the break (all of 15,974 random dictionaries).
+- **A blend mode** is an ExtGState of its own, `/BM /Multiply`, after the alpha's and the
+  soft mask's, and `/BM /Normal` where it ends. A page with anything blended on it, and not
+  only inside its groups, is one group: the content is `q Q q /Fm1 Do Q`, and the form has
+  the page as a group's is above, in Generic RGB, under a clip to the page. Refused: such a
+  page of other than whole points (the one there is had its clip rounded out to 48 by 48),
+  and one that names a mode in its resources but doesn't paint with it itself (Xcode made a
+  group of each of the 17 there are).
 - **The objects' order:** the content, page and resources; each form with its
   resources, those in it last; then the states and colour spaces the page's streams
   use, in the order they were first used; then the masks, and theirs. A number kept
@@ -1690,11 +1697,17 @@ for text and 75 for a JPEG.
   lacks it: such a PDF is then refused with an error that names the profile, and
   everything else compiles as before.
 - Refused (stored as it is): text, images but those of "Images in PDFs", tiling patterns, other shadings than
-  axial and radial ones, and blend modes, a page not at the origin or with a crop box, rotation or user unit of its own, and
+  axial and radial ones, blend modes but [Multiply and Overlay](#blend-modes-in-pdfs), a page not at the origin or with a crop box, rotation or user unit of its own, and
   more than one page. Of forms and masks: a mask in a form that is itself moved; a
   group whose box has a digit that hangs on a double's last bit, or ends all but on
   a whole point under a turn; and in a group, `Q` back from a clip that cut nothing
-  off (3 of some 30 such pages were written another way, for a reason not found).
+  off (3 of some 30 such pages were written another way, for a reason not found), and a clip that
+  leaves the same box as the one before it (Xcode wrote it again in 2 of 16 such pages; until
+  2026-12-29 this actool always did, without a warning).
+- Known, and stored without a warning: in one page of ours a group's box is a digit off,
+  2.006998 for Xcode's 2.006999. That side is a curve's that turns back just before it ends
+  level, 0.000002 points beyond its end. Seven such curves in the apps' PDFs, 0.000001 to
+  0.00001 beyond, are Xcode's.
 - A closed path of four lines, with or without a fifth back to its start, is
   written as `x y w h re` when it is exactly an upright rectangle, begun at any
   corner either way round, under any upright transform, mirrored or not. So is a
@@ -2185,10 +2198,43 @@ through masks with boxes and matrices of all kinds, 3 are off, in 1 or 2 pixels.
 - **Not drawn, so refused:** a group or a mask in a colour space other than sRGB's or the
   one it takes over (its colours go there and back); luminosity in RGB; a fill and
   stroke in one through a mask; a turned mask; a mask with a transfer function
-  (CoreGraphics leaves parts of some blank, for a reason not found); in a mask, a group
+  (it is a table over the mask's byte, `round(f(v / 255) * 255)`, and pages whose mask covers
+  all of them come out so; but of 3,051 bitmaps of ours 559 differed, nearly all where the
+  mask's box is smaller than the page and `f(0)` isn't 0, so what is painted beside the box
+  isn't known); in a mask, a group
   through a clip that is also translucent, masked or in a mask by luminosity; a group,
   or a path or an image in one, that doesn't meet what the clip leaves but shares pixels
   with it (CoreGraphics leaves a trace there).
+
+#### Blend modes in PDFs
+
+(`Mixed` in `crates/actool/src/vector.rs`.) Multiply and Overlay, as the PDF reference
+defines them; found on 2026-12-29 from what Xcode 27.2 draws of our own pages, each of
+which shows all 65,536 pairs of two colours' levels, at some 40 pairs of opacities. With
+`S`, `Da` and so on premultiplied bytes, `S` scaled by coverage and opacity first as for
+any painting, and `near(v)` the nearest to `v / 255`:
+
+- **Multiply** is `near(S (255 - Da) + D (255 - Sa) + S D)`, all of it rounded once.
+- **A whole group multiplied at full opacity**, through a clip or a soft mask or not, is
+  rounded twice: `near(S (255 - Da) + D (255 - Sa)) + near(S D)`, its alpha likewise.
+- **Overlay** is `near(S (255 - Da) + D (255 - Sa) + X)`, rounded once, also for a group;
+  `X` is `2 S D` where `2 D` is at most `Da`, else `Sa Da - 2 (Da - D) (Sa - S)`.
+- **Groups are isolated,** whatever `/I` says: what is in one blends with that group's own
+  only. `/K` changes nothing either.
+- **In SVGs Xcode ignores `mix-blend-mode`:** multiply and overlay come out as normal does.
+- Refused, as not checked on an untouched set: other modes; a blended path, image or gradient straight
+  through a soft mask; a masked group blended at less than full opacity; blending inside
+  a soft mask; a form that isn't a group under a blend mode; images and gradients that
+  are blended themselves; and blending with an overprint mode.
+- Checked with 900 random drawings, 600 random PDFs without a blend mode and 68 such tables, made after
+  the rule was fixed. Stored PDFs: 1,384 taken, all Xcode's. Bitmaps taken without a warning:
+  1,674 of the drawings, 2 other; 1,290 of the PDFs, 1 other; 180 of the tables, 13 other. Each of
+  those differs at some scales and not at others, in a whole shape or a strip.
+- **Xcode doesn't always draw the same.** 3,726 bitmaps of earlier sets were drawn four times:
+  48 came out different from run to run, by a whole shape or a thin strip, and of each that
+  this actool takes at least one run was its own. The 17 of this check that differ (one of
+  them has a warning) were drawn three times more on a Mac, with 1,594 beside them: at least two of the four
+  runs of each are this actool's, and none of the 1,611 is steadily another.
 
 #### Colours of other profiles in PDFs
 
