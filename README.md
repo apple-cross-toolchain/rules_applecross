@@ -257,6 +257,11 @@ framework. `xcode_version` picks the matching Swift; with your own
     bazel build --config=remote @rules_applecross//examples/ios/HelloWorldSwiftUI:HelloWorld
     ```
 
+A remote build uploads the files its actions read to the cache and the
+executors, and those include files from your own Xcode or SDK archive (headers,
+Swift interfaces, link stubs). They are Apple's files, so the remote cache must
+be private: readable only by you or your organization, never public.
+
 ## Multi-platform RBE
 
 rules_applecross supports multi-platform RBE, which means you can send source
