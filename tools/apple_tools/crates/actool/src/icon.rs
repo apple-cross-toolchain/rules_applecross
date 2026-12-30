@@ -1871,10 +1871,9 @@ impl Document {
                 Some(layer)
             };
             let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false, false) else { return Ok(None) };
-            // a filled layer is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle; on the canvas only
-            // where the fill is a gradient, where its canvas cuts it, or over several shapes, which a translucent fill paints once
+            // a layer with a fill of its own is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle
             let alone = matches!(&layer[..], [p] if p.filled_pixels().is_some());
-            if !alone && own_fill.is_some() && (layer.iter().any(|p| p.gradient.is_some() || p.cut.is_some()) || layer.len() > 1 && layer.iter().any(|p| p.opacity < 1.0)) {
+            if !alone && own_fill.is_some() {
                 let Some(bounds) = crate::pathraster::extent(layer.iter()).map(crate::pathraster::pixels) else { return Ok(None) };
                 layer.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(bounds)));
             }

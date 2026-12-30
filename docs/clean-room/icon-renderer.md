@@ -2705,4 +2705,5 @@ too low by a step on all four sides, for no reason found.
 
 This is a fit to opened sets. Lines of several slanted segments are drawn as before. Sheets of both, and of what else is open (circles, ellipses and rounded rectangles at fractions, shapes a scaled
 layer's canvas cuts, rectangles next to whole pixels, whole-pixel lines in scaled layers and in groups of two), come from `icon-strokes/more.py`: seeds 5309 and 5310 to learn from, 88171 and 90417 kept.
+Icons whose layers have a plain fill of their own come from `icon-strokes/filled.py`: seed 5309 to learn from, 88171 and 90417 kept.
 [icon-strokes/more.tsv](icon-strokes/more.tsv) has the hash of each, pushed before Xcode draws them.
