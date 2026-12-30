@@ -227,7 +227,7 @@ fn q3(s: &str) -> f64 {
     f(if neg { -v } else { v })
 }
 
-/// The parametric curve of the sRGB and Display P3 ICC profiles, with its s15Fixed16 parameters: g, a, b, c and d.
+/// The parametric curve of the Display P3 ICC profile (sRGB's too), with its s15Fixed16 parameters: g, a, b, c and d.
 fn icc_curve() -> [f64; 5] {
     [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045].map(|v: f64| (v * 65536.0).round() / 65536.0)
 }
@@ -243,10 +243,11 @@ fn p3_encode(y: f64) -> f64 {
     if y < c * dd { y / c } else { (y.powf(1.0 / g) - b) / a }
 }
 
-/// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
+/// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from. sRGB's curve is the exact one here and
+/// P3's the profile's: with the profile's numbers both ways, colours next to a step of the filter's tables came out a level off.
 fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
     // a component over 1 counts as 1 (1.05 thrice is drawn as white is)
-    let lin = doc_rgb.map(|s| srgb_decode(q3(s).min(1.0)));
+    let lin = doc_rgb.map(|s| linear(q3(s).min(1.0)));
     [0, 1, 2].map(|k| p3_encode(fdot(d::M1[k], lin)))
 }
 
@@ -903,19 +904,25 @@ impl Glass<'_> {
         if rf > 0.5 && rf < 0.95 {
             let dist = f(f(rf - 0.5) * FIELD_SCALE);
             let (nx, ny) = (1.0 - 2.0 * gf, 1.0 - 2.0 * bf);
-            let ndl = nx * -0.7071 + ny * -0.7071;
+            // the light's direction, its x first, each step in halves
+            let k = -h(0.7071);
+            let ndl = h(h(nx * k) + ny * k);
             let p = self.rim;
             let dpx = dist / scale;
             // the band's edges are anti-aliased on the pixel's fwidth of the distance, as the glow is (factor 1.2): the
             // disc's and Visor's rim-light replays go from 73225 to 74908 of 84276 pixels exact (the ramps' feet remain)
             let wr = f(across * FIELD_SCALE) / scale;
             let wr = if wr > 0.0 { wr } else { 1.0 };
-            for (i, (amp, cut)) in [(0.3 * p.light, -0.309), (0.08 * p.rim, -1000.0)].into_iter().enumerate().filter(|_| self.specular) {
+            for (i, (amp, cut)) in [(0.3 * p.light, 0.309_017), (0.08 * p.rim, 1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 let ri = clamp01(0.5 + 1.2 * (dpx - p.start) / wr);
                 let ro = clamp01(0.5 + 1.2 * (p.start + p.width - dpx) / wr);
-                let dec = h(1.0 - h(p.decay) * clamp01(h(h(dpx - p.start) / p.width)));
-                let ang = clamp01(h(ndl * h(1.0 / (1.0 - cut)) - h(cut / (1.0 - cut))));
-                out[1 + i] = h(h(amp) * h(h(h(ri * ro) * dec) * ang));
+                // From the normals' own pixels in the four closest of Logan's icons: those with one normal share an angle, and the
+                // ranges their pixels allow meet in this one, not rounded again. The first rim faces the light to 108 degrees
+                // from it (0.309017 is the cosine of 72).
+                let left = h(1.0 - clamp01(h(h(dpx - p.start) * f(1.0 / p.width))));
+                let dec = h(h(1.0 - h(p.decay)) + h(p.decay) * left);
+                let ang = clamp01((ndl + cut) / h(1.0 + cut));
+                out[1 + i] = h(h(h(h(ri * ro) * dec) * ang) * h(amp));
             }
         }
         out
@@ -1104,6 +1111,19 @@ mod tests {
         ];
         for (doc, top, bottom, light) in cases {
             assert_eq!(automatic_stops(doc), (top, bottom, light), "{doc:?}");
+        }
+    }
+
+    /// Colours a last digit of the curves decides, as Xcode's fill draw has them (the last from its image: a green a level lower).
+    #[test]
+    fn stops_next_to_a_step_are_the_measured_ones() {
+        for (doc, want) in [
+            (["0.43200", "0.50000", "0.50000"], [0.43115234375, 0.499267578125, 0.50048828125]),
+            (["0.20000", "0.49800", "0.80000"], [0.199951171875, 0.498291015625, 0.79736328125]),
+            (["0.20000", "0.58400", "0.80000"], [0.1983642578125, 0.58349609375, 0.79736328125]),
+            (["0.82318", "0.20962", "0.70794"], [0.82470703125, 0.2083740234375, 0.70849609375]),
+        ] {
+            assert_eq!(stop(doc), want, "{doc:?}");
         }
     }
 
