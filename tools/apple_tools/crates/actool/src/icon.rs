@@ -2082,12 +2082,14 @@ impl Document {
             Appearance::Dark => &[&self.fill, &self.dark_fill],
             Appearance::Tinted => &[],
         };
-        let shown: Vec<_> = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| &g.layers).filter(|l| !l.looks[k].hidden).collect();
-        let fills = ground.iter().copied().chain(shown.iter().filter_map(|l| l.looks[k].fill.as_ref()));
-        let mut colours: Vec<String> = fills.flat_map(|f| f.beside_a_step(tinted)).collect();
-        for l in shown.iter().filter(|l| l.looks[k].fill.is_none()) {
-            let Some(image) = self.images.iter().find(|i| i.file == l.image && i.svg) else { continue };
-            let near = crate::pathraster::p3_plain(&image.data).into_iter().filter(|c| crate::glass::p3_beside_a_step(*c, tinted));
+        let shown = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| &g.layers).filter(|l| !l.looks[k].hidden);
+        let mut colours: Vec<String> = ground.iter().copied().chain(shown.filter_map(|l| l.looks[k].fill.as_ref())).flat_map(|f| f.beside_a_step(tinted)).collect();
+        for g in self.groups.iter().filter(|g| g.shown(appearance)) {
+            let own = g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].fill.is_none());
+            let images = own.filter_map(|l| self.images.iter().find(|i| i.file == l.image && i.svg));
+            let wide: Vec<_> = images.flat_map(|i| crate::pathraster::p3_plain(&i.data)).collect();
+            let grey = tinted.then(|| wide.iter().any(|c| crate::glass::beyond_8_bits(*c)));
+            let near = wide.iter().filter(|c| crate::glass::p3_beside_a_step(**c, grey));
             colours.extend(near.map(|c| format!("color(display-p3 {} {} {})", c[0], c[1], c[2])));
         }
         colours.sort_unstable();

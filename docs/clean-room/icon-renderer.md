@@ -2355,9 +2355,10 @@ Until the rounding is found, a colour within four times that of a step gives a w
 colours of ours, 324 looked at before and the 180 of seed 61757, picked by [icon-colours/pick_p3.py](icon-colours/pick_p3.py): each square's
 mean is Xcode's to 0.4 of a level (channels under 1.2 levels left out, where the way to 8 bits adds up to 0.6). By the profile's
 curve 36 of the 324 are off by more than 0.3. [icon-colours/seed-61757.tsv](icon-colours/seed-61757.tsv) has what the rule gave with its decode
-in double precision, written before Xcode compiled any. Beside a step it is no more certain than the other way: of 150 colours picked there
-(seed 33143, below), drawn after the rule was fixed, 26 are a level or two off in one channel. Such a colour gives the same warning
-(`p3_beside_a_step`): it names all 26, the 124 that are right, and by calculation 66 of 100,000 random colours.
+in double precision, written before Xcode compiled any. Beside a step it is no more certain than the other way: of 216 colours picked there
+(two thirds of seed 33143, below), compiled by Xcode after the rule was fixed, 28 are a level or two off in Any and Dark, and one in Tintable, in a
+group whose grey is kept in halves. Such a colour gives the same warning (`p3_beside_a_step`): it names all 28 and 186 of the 188 that
+are right, and by calculation 66 of 100,000 random colours.
 
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's

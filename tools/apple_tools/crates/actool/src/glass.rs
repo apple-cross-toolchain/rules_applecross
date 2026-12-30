@@ -273,14 +273,12 @@ pub fn beside_a_step<T: PartialEq>(rgb: [&str; 3], draw: impl Fn([f64; 3]) -> T)
     near_a_step(doc_p3(rgb), draw)
 }
 
-/// The same of an SVG's Display P3 colour drawn flat, in Tintable or not. It names all 26 of the 150 colours picked beside a step that
-/// weren't Xcode's (seed 33143, docs/clean-room/icon-renderer.md), the 124 that were, and by calculation 66 of 100,000 random ones.
-pub fn p3_beside_a_step(p3: [f64; 3], tinted: bool) -> bool {
-    let halves = beyond_8_bits(p3);
+/// The same of an SVG's Display P3 colour drawn flat; `grey_image` is for Tintable, and whether its group's image is in halves there
+/// (`beyond_8_bits` of any of its colours). Of 216 colours picked beside a step it names the 28 that weren't Xcode's and 186 that
+/// were (seed 33143, docs/clean-room/icon-renderer.md), and by calculation 66 of 100,000 random ones.
+pub fn p3_beside_a_step(p3: [f64; 3], grey_image: Option<bool>) -> bool {
     near_a_step(p3_in_srgb(p3), |c| {
-        if !tinted {
-            return filter_any(c.map(h));
-        }
+        let Some(halves) = grey_image else { return filter_any(c.map(h)) };
         let g = clamp01(solid_grey(c));
         let byte = (g * 255.0).round() as u8;
         [if halves { look(&d::FILTER_B, grey_in_halves([g, g, g, 1.0])) } else { grey([byte, byte, byte, 255]) as f64 }; 3]
@@ -1237,11 +1235,13 @@ mod tests {
     #[test]
     fn display_p3_colours_beside_steps() {
         for c in [[0.9467, 0.2827, 0.332], [0.8045, 0.296, 0.5353], [0.2486, 0.3949, 0.3605], [0.3252, 0.8608, 0.0235], [0.0002, 0.4194, 0.0371], [0.2775, 0.6497, 0.4326]] {
-            assert!(p3_beside_a_step(c, false), "{c:?}");
+            assert!(p3_beside_a_step(c, None), "{c:?}");
         }
         for c in [[0.2, 0.7, 0.4], [0.3836, 0.0227, 0.7364], [1.0, 0.5, 0.0]] {
-            assert!(!p3_beside_a_step(c, false), "{c:?}");
+            assert!(!p3_beside_a_step(c, None), "{c:?}");
         }
+        // a grey that wasn't Xcode's, in an image in halves
+        assert!(p3_beside_a_step([0.2775, 0.6497, 0.4326], Some(true)));
     }
 
     /// Colours a step to either side of where Xcode turns to halves.
