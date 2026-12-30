@@ -6887,8 +6887,8 @@ fn with_root_key(a1: &str, a2: &str, root_first: bool) -> Result<[usize; 4], Str
 /// How far a constraint's legacy constant moves for an item's margin
 /// attribute (`direction` from `attribute_codes`): the item's own layout
 /// margin on that edge when its document gives it margins (leading as left
-/// and trailing as right), otherwise 8. A centre within margins that aren't
-/// even is refused: Xcode's offset for it isn't half their difference.
+/// and trailing as right), otherwise 8. A centre within margins moves by
+/// half their difference, rounded, a half away from zero (58 probes).
 fn margin_offset(c: Node, item: Option<&str>, attribute: &str, direction: i64) -> Result<f64, String> {
     // The item: given, or the view holding the constraint.
     let view = match item {
@@ -6904,9 +6904,8 @@ fn margin_offset(c: Node, item: Option<&str>, attribute: &str, direction: i64) -
         "leftMargin" | "leadingMargin" => m[1],
         "bottomMargin" => -m[2],
         "rightMargin" | "trailingMargin" => -m[3],
-        "centerXWithinMargins" if m[1] == m[3] => 0.0,
-        "centerYWithinMargins" if m[0] == m[2] => 0.0,
-        "centerXWithinMargins" | "centerYWithinMargins" => return fail("a centre within uneven layout margins is not supported by this ibtool"),
+        "centerXWithinMargins" => ((m[1] - m[3]) / 2.0).round(),
+        "centerYWithinMargins" => ((m[0] - m[2]) / 2.0).round(),
         _ => 0.0,
     })
 }
@@ -10943,5 +10942,16 @@ mod tests {
         }
         assert!(!check("viewController", bar, Platform::Tvos, own));
         assert!(check("viewController", style, Platform::Tvos, own));
+    }
+
+    #[test]
+    fn centres_within_uneven_margins() {
+        // Xcode's legacy constants for a constant of 16 are 18, 19, 13 and 16.
+        for (left, right, moved) in [("5", "9", -2.0), ("2", "7", -3.0), ("7", "2", 3.0), ("2", "2.5", 0.0)] {
+            let xml = format!(r#"<view id="v"><edgeInsets key="layoutMargins" top="8" left="{left}" bottom="8" right="{right}"/><constraints><constraint firstItem="v"/></constraints></view>"#);
+            let doc = Document::parse(&xml).unwrap();
+            let c = doc.descendants().find(|d| d.has_tag_name("constraint")).unwrap();
+            assert_eq!(margin_offset(c, Some("v"), "centerXWithinMargins", 0), Ok(moved));
+        }
     }
 }
