@@ -6,6 +6,7 @@ rust_binary(
     compile_data = [
         "src/font_metrics.bin",
         "src/installed_fonts.txt",
+        "src/storyboard/tvos_shown.txt",
         "src/vimage_pow.bin",
     ],
     visibility = ["//visibility:public"],

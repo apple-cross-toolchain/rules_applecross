@@ -1,0 +1,3 @@
+collection-controller-in-navigation-in-tab-ios16.storyboardc/Info.plist 0dd13b00830e19b98ee6cdaebf34735014f1c7a977286143dea4dc75ae52f9e2
+collection-controller-in-navigation-in-tab-ios16.storyboardc/UITabBarController-ctl-t-vc0.nib f2717367637bb558fcf7ea80f153e2c626a92c7fd67402718677667a7cd37c7f
+collection-controller-in-navigation-in-tab-ios16.storyboardc/ctl-a-vc0-view-col-a-vw0.nib 23398eec68f92cc087e0074b6bc2c4de62e15b3cdeb1d0c0641b6edfcc8547be

@@ -16,11 +16,11 @@ def cases():
                 yield name[:-len(ext)], os.path.join(HERE, "cases", name)
 
 
-def target(case):
-    """The deployment target: iOS 18, or the one a case's name ends with
-    (`-ios16`)."""
-    base, _, version = case.rpartition("-ios")
-    return version + ".0" if base and version.isdigit() else "18.0"
+def target(case, system="ios", default="18.0"):
+    """The deployment target: iOS 18 (tvOS 17), or the one a case's name ends
+    with (`-ios16`, `-tvos16`)."""
+    base, _, version = case.rpartition("-" + system)
+    return version + ".0" if base and version.isdigit() else default
 
 
 def compile_xib(tool, xib, out, env=None):
@@ -28,7 +28,7 @@ def compile_xib(tool, xib, out, env=None):
     does (on a storyboard, as its compile_storyboard does, into `out`'s
     directory), for an iPhone and iPad app of the case's target, or an
     AppKit one for a Mac app of macOS 14, a WatchKit one for a watch app, a
-    tvOS one for a TV app of tvOS 17; returns (status, output)."""
+    tvOS one for a TV app of the case's; returns (status, output)."""
     case = os.path.splitext(os.path.basename(xib))[0]
     output = ["--compilation-directory", os.path.dirname(out)] if xib.endswith(".storyboard") else ["--compile", out]
     # An AppKit document compiles for a Mac app of macOS 14, a WatchKit one
@@ -40,7 +40,7 @@ def compile_xib(tool, xib, out, env=None):
     elif 'targetRuntime="watchKit"' in text:
         devices = ["--minimum-deployment-target", "8.0", "--target-device", "watch"]
     elif 'targetRuntime="AppleTV"' in text:
-        devices = ["--minimum-deployment-target", "17.0", "--target-device", "tv"]
+        devices = ["--minimum-deployment-target", target(case, "tvos", "17.0"), "--target-device", "tv"]
     else:
         devices = ["--minimum-deployment-target", target(case), "--target-device", "iphone", "--target-device", "ipad"]
     args = tool + output + devices + ["--module", "App", "--output-format", "human-readable-text", xib]

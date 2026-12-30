@@ -1,0 +1,3 @@
+tvos-table-controller-settings-tvos16.storyboardc/Info.plist ecc7880568379a14307a15e7a6a003cb1e326e9e9bad8b038eda9f3122a3c979
+tvos-table-controller-settings-tvos16.storyboardc/UITableViewController-ctl-a-vc0.nib 3f0133c1d2f85c5c244295bc7bc1e8dfe08364750245ed4b4ad29baaca682238
+tvos-table-controller-settings-tvos16.storyboardc/ctl-a-vc0-view-tbl-a-vw0.nib b8437037dce10661a3616fd53e1e12c3bb64ba1fd6eb8f98376d92f9a375fc05
