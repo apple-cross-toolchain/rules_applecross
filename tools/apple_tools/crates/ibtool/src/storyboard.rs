@@ -4040,8 +4040,8 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
     for (_, c) in &sizes {
         priority(*c)?;
     }
-    sizes.sort_by(|a, b| a.0.cmp(&b.0).then(priority(a.1).unwrap().total_cmp(&priority(b.1).unwrap())).then(relation(a.1).cmp(&relation(b.1))).then(a.1.attribute("id").cmp(&b.1.attribute("id"))));
-    others.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)).then(a.1.cmp(&b.1)));
+    sizes.sort_by(|a, b| a.0.cmp(&b.0).then(priority(a.1).unwrap().total_cmp(&priority(b.1).unwrap())).then(relation(a.1).cmp(&relation(b.1))).then(a.1.attribute("id").map(id_order).cmp(&b.1.attribute("id").map(id_order))));
+    others.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)).then(constraint_order(&a.1, &b.1)));
     // The view's own safe-area guide measures as an empty rectangle at its
     // origin, as the root view's does (a corpus storyboard).
     let own_guides: Vec<(&str, Frame)> = scene.safe_areas.iter().filter(|g| g.1 == name)
@@ -6595,6 +6595,22 @@ fn nested_origin(container: Node, id: &str) -> Result<Frame, String> {
     Ok(Frame { x, y, w: f.w, h: f.h })
 }
 
+/// Where an id comes among others: whole numbers first (Interface Builder's
+/// old ids), by value, then the rest, byte by byte (36 probes, of views and
+/// of constraints, in a root view and in another).
+fn id_order(id: &str) -> (bool, u64, &str) {
+    match id.parse::<u64>() {
+        Ok(n) if id.bytes().all(|b| b.is_ascii_digit()) => (false, n, id),
+        _ => (true, 0, id),
+    }
+}
+
+/// `constraint_key`s' order: their groups by id, then the kind and the
+/// attributes.
+fn constraint_order(a: &(&str, u8, [usize; 4]), b: &(&str, u8, [usize; 4])) -> std::cmp::Ordering {
+    id_order(a.0).cmp(&id_order(b.0)).then((a.1, a.2).cmp(&(b.1, b.2)))
+}
+
 /// Where Xcode puts a root view's constraint (docs/clean-room/ibtool.md):
 /// grouped by the item other than the root view, or the first item between
 /// siblings, the groups by where their item is (below); in a group,
@@ -6816,9 +6832,9 @@ fn order_ties<'a, 'i, T>(v: &mut [T], of: impl Fn(&T) -> ((&'a str, u8, [usize; 
                 let (a, b) = (&run[i], &run[j]);
                 let base = a.priority.total_cmp(&b.priority).then(a.relation.cmp(&b.relation)).then(b.length.total_cmp(&a.length));
                 match (a.line, b.line) {
-                    (Some(la), Some(lb)) => base.then(lb.total_cmp(&la)).then(a.id.cmp(b.id)),
-                    _ if centres => base.then(b.frame.y.total_cmp(&a.frame.y)).then(b.frame.x.total_cmp(&a.frame.x)).then(a.id.cmp(b.id)),
-                    _ => base.then(a.id.cmp(b.id)),
+                    (Some(la), Some(lb)) => base.then(lb.total_cmp(&la)).then(id_order(a.id).cmp(&id_order(b.id))),
+                    _ if centres => base.then(b.frame.y.total_cmp(&a.frame.y)).then(b.frame.x.total_cmp(&a.frame.x)).then(id_order(a.id).cmp(&id_order(b.id))),
+                    _ => base.then(id_order(a.id).cmp(&id_order(b.id))),
                 }
             });
             let rank: Vec<&str> = order.iter().map(|&i| run[i].id).collect();
@@ -9613,7 +9629,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                     xml_constraints.push((place(key.0)?, key, c, first, Some(second)));
                 }
             }
-            xml_constraints.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)).then(a.1.cmp(&b.1)));
+            xml_constraints.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0).then(a.0 .1.total_cmp(&b.0 .1)).then(constraint_order(&a.1, &b.1)));
             // Xcode compares two views nested in one of the root's subviews
             // by their places in the nearest view holding both, others by
             // their places in the root view, which needn't be an order (13
@@ -10942,6 +10958,13 @@ mod tests {
         }
         assert!(!check("viewController", bar, Platform::Tvos, own));
         assert!(check("viewController", style, Platform::Tvos, own));
+    }
+
+    #[test]
+    fn numbers_come_before_other_ids() {
+        let mut ids = ["9ab", "1xa-8J-nxM", "112", "B2", "a", "30", "4"];
+        ids.sort_by_key(|i| id_order(i));
+        assert_eq!(ids, ["4", "30", "112", "1xa-8J-nxM", "9ab", "B2", "a"]);
     }
 
     #[test]
