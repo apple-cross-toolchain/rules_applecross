@@ -1281,7 +1281,9 @@ Not in any of them, so refused, though the order probably holds there too:
 - on a split view controller's child, or on the root of a navigation
   controller that is itself in a tab bar controller;
 - a popover size, or `autoresizesArchivedViewToFullSize="NO"`, beside
-  others on a table or collection view controller;
+  others on a table or collection view controller (but for a table view
+  controller's popover size beside its presentation style alone, which one
+  application's storyboard has);
 - on a tab bar controller with objects of its own or in a navigation
   controller;
 - on tvOS.
@@ -1343,10 +1345,16 @@ of a view inside a cell but in a xib's own.
 
 Measured with 199 documents of our own, each holding a view of one of
 twelve kinds with one attribute, most of them or all, compiled for iOS 16
-by Xcode 27.2. Then 300 random ones (these, cells' constraints and
-margins), compiled by Xcode but not looked at until the code was fixed and
-pushed, were compared once: all are Xcode's byte for byte. All are iOS
-documents; on tvOS what they brought is refused.
+by Xcode 27.2. Then 300 random ones (168 views, 39 cells and 93
+with constraints of a cell's own), compiled by Xcode but not looked at
+until the code was fixed and pushed, were compared once: all are Xcode's
+byte for byte. All are iOS documents; on tvOS what they brought is refused.
+
+Refused on iOS too, since no output of Xcode's has shown them yet: the
+scrolling attributes below on a controller's own scroll or table view
+(those a table view took before aside), a cell's `tag`, content mode,
+`showsReorderControl` and `focusStyle` but in a xib's own cell and a
+prototype, and `enabled="NO"` on a bar button item.
 
 - **Scroll views** (and a table view and a text view, for what they have of
   it). After its indicators: `indicatorStyle` is `UIIndicatorStyle` (black
@@ -1382,6 +1390,12 @@ documents; on tvOS what they brought is refused.
 - **Image views.** One with an image and a preferred symbol configuration
   isn't opaque, whatever the document says; a configuration without an
   image is refused.
+- **Image references**, each only as an application's document has shown it:
+  with a symbol scale (medium or large) in a button's configuration; with
+  one and a variable value in an image view; in a button's state as a
+  template with a symbol scale, or hierarchical with its colours. A symbol
+  configuration without a type, a scale or a weight, is an image view's
+  alone.
 - **Date pickers** (70 more documents, in xibs and storyboards, for iOS 16
   and 18, then 72 random ones after the code was pushed). After the style
   and the mode: a countdown timer's `UICountDownDuration`, 60 times its

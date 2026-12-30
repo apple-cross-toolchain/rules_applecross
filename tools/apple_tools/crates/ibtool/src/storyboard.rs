@@ -8393,12 +8393,15 @@ fn check_settings_place(vc: Node, platform: Platform, place: SettingsPlace) -> R
     let size = children(vc, "value").next().is_some();
     let insets = has(&["automaticallyAdjustsScrollViewInsets"]) || children(vc, "extendedEdge").next().is_some();
     let restoration = has(&["restorationIdentifier"]);
+    // A table view controller's popover size beside its presentation style
+    // alone (one corpus storyboard).
+    let presented = vc.has_tag_name("tableViewController") && !tvos && !place.segues && !place.roots && !has(&["modalTransitionStyle"]);
     let unmeasured = (context && (tvos || place.roots))
         || ((context || styles || size || restoration) && place.embedded && (tvos || place.deeper || place.segues || place.recognizers))
         || (insets && place.embedded && place.recognizers)
         || ((context || styles || size || insets) && !place.embedded && place.recognizers && (!plain || place.segues))
         || (context && !place.embedded && place.segues && !plain)
-        || (size && !plain && (place.embedded || context || styles || insets || has(&["clearsSelectionOnViewWillAppear"])))
+        || (size && !plain && (place.embedded || context || (styles && !presented) || insets || has(&["clearsSelectionOnViewWillAppear"])))
         || ((context || styles) && !plain && has(&["autoresizesArchivedViewToFullSize"]))
         || (restoration && tvos && has(&["storyboardIdentifier"]));
     if unmeasured {
@@ -8762,11 +8765,9 @@ const IOS_ONLY: &[(&str, &[&str])] = &[
     ("visualEffectView", &["contentMode=scaleToFill"]),
     ("datePicker", &["countDownDuration", "fixedFrame", "useCurrentDate", "autoresizingMask", "connections"]),
     ("button", &["adjustsImageWhenDisabled", "pointerInteraction"]),
-    ("state", &["imageReference"]),
     ("stackView", &["autoresizesSubviews", "clipsSubviews", "placeholderIntrinsicWidth", "placeholderIntrinsicHeight"]),
     ("scrollView", &["bounces", "scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "keyboardDismissMode", "indicatorStyle", "contentInsetAdjustmentBehavior"]),
     ("imageView", &["preferredSymbolConfiguration"]),
-    ("imageReference", &["symbolScale", "renderingMode", "variableValue", "hierarchicalColors"]),
     ("buttonConfiguration", &["imageReference", "preferredSymbolConfiguration"]),
     ("barButtonItem", &["enabled"]),
     ("switch", &["customClass"]),
@@ -8833,6 +8834,10 @@ const CELL_PLACES: &[(&str, &str, &[&str])] = &[
     ("tableViewCell", "edgeInsets", &["xib", "prototype"]),
     ("tableViewCell", "directionalEdgeInsets", &["xib"]),
     ("tableViewCell", "constraints", &["xib", "prototype"]),
+    ("tableViewCell", "tag", &["xib", "prototype"]),
+    ("tableViewCell", "contentMode=scaleToFill", &["xib", "prototype"]),
+    ("tableViewCell", "showsReorderControl", &["xib", "prototype"]),
+    ("tableViewCell", "focusStyle", &["xib", "prototype"]),
     ("tableViewCellContentView", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
     ("tableViewCellContentView", "edgeInsets", &["xib", "prototype"]),
     ("tableViewCellContentView", "directionalEdgeInsets", &["xib"]),
@@ -8860,10 +8865,48 @@ fn has_part(n: Node, what: &str) -> bool {
     }
 }
 
-/// Refuses what Xcode has shown, but not in this place (`CELL_PLACES`).
+/// Whether Xcode has shown an image reference like this one in such a
+/// holder: the attributes it has beside its image's (none on tvOS).
+fn reference_shown(reference: Node, tvos: bool) -> bool {
+    let more: Vec<&str> = ["symbolScale", "variableValue", "renderingMode"].into_iter().filter(|a| reference.attribute(*a).is_some()).collect();
+    let mode = reference.attribute("renderingMode");
+    let colors = children(reference, "hierarchicalColors").next().is_some();
+    if !matches!(reference.attribute("symbolScale"), None | Some("medium" | "large")) {
+        return false;
+    }
+    match reference.parent().map_or("", |p| p.tag_name().name()) {
+        "state" | "buttonConfiguration" if tvos => false,
+        "buttonConfiguration" => more == ["symbolScale"] && !colors,
+        // One naming only its image is the image view's own `image`.
+        "imageView" => !colors && ((!tvos && more == ["symbolScale", "variableValue"]) || (more.is_empty() && reference.attribute("catalog").is_none())),
+        "state" => (mode == Some("hierarchical") && more.len() == 1 && colors) || (mode == Some("template") && more == ["symbolScale", "renderingMode"] && !colors),
+        _ => true,
+    }
+}
+
+/// Refuses what Xcode has shown, but not in this place (`CELL_PLACES`, how
+/// a controller's own view scrolls, and images with settings).
 fn check_places(root: Node) -> Result<(), String> {
+    let tvos = root.attribute("type").is_some_and(|t| t.contains("AppleTV"));
     for n in root.descendants().filter(|n| n.is_element()) {
         let tag = n.tag_name().name();
+        let own = n.attribute("key") == Some("view") || n.parent().is_some_and(|p| p.has_tag_name("objects"));
+        let what = match tag {
+            "scrollView" if own && n.attribute("alwaysBounceVertical").is_some() && n.attribute("alwaysBounceHorizontal").is_some() => Some("alwaysBounceHorizontal"),
+            "scrollView" if own => {
+                ["bounces", "scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "keyboardDismissMode", "indicatorStyle", "contentInsetAdjustmentBehavior"].into_iter().find(|a| n.attribute(*a).is_some())
+            }
+            "tableView" if own && n.attribute("keyboardDismissMode").is_some_and(|m| m.ends_with("WithAccessory")) => Some("keyboardDismissMode"),
+            "tableView" if own => ["scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "indicatorStyle", "contentInsetAdjustmentBehavior"].into_iter().find(|a| n.attribute(*a).is_some()),
+            "barButtonItem" => n.attribute("enabled").map(|_| "enabled"),
+            "buttonConfiguration" => children(n, "preferredSymbolConfiguration").next().map(|_| "preferredSymbolConfiguration"),
+            "imageReference" if !reference_shown(n, tvos) => Some("settings"),
+            "preferredSymbolConfiguration" if n.attribute("configurationType").is_none() && !n.parent().is_some_and(|p| p.has_tag_name("imageView")) => Some("a missing type"),
+            _ => None,
+        };
+        if let Some(what) = what {
+            return fail(format!("{what} on this <{tag}> is not supported by this ibtool"));
+        }
         if let Some(cell) = n.ancestors().find(|a| a.has_tag_name("tableViewCell")) {
             let place = cell_place(cell);
             if let Some((_, what, _)) = CELL_PLACES.iter().find(|(t, what, places)| *t == tag && !places.contains(&place) && has_part(n, what)) {
@@ -11337,6 +11380,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_only_as_shown() {
+        let check = |xml: &str| check_places(Document::parse(xml).unwrap().root_element()).is_ok();
+        assert!(!check(r#"<viewController><scrollView key="view" bounces="NO"/></viewController>"#));
+        assert!(check(r#"<subviews><scrollView bounces="NO"/></subviews>"#));
+        assert!(!check(r#"<items><barButtonItem enabled="NO"/></items>"#));
+        let reference = |holder: &str, more: &str| check(&format!(r#"<{holder}><imageReference key="image" image="star" catalog="system" {more}/></{holder}>"#));
+        assert!(reference("buttonConfiguration", r#"symbolScale="medium""#) && !reference("buttonConfiguration", r#"symbolScale="small""#));
+        assert!(!reference("state", "") && !reference("imageView", "") && reference("state", r#"symbolScale="large" renderingMode="template""#));
+        assert!(!check(r#"<state><preferredSymbolConfiguration scale="large"/></state>"#));
+    }
+
+    #[test]
     fn cells_only_where_shown() {
         let check = |xml: &str| check_places(Document::parse(xml).unwrap().root_element()).is_ok();
         let cell = r#"<tableViewCell><edgeInsets key="layoutMargins"/></tableViewCell>"#;
@@ -11396,6 +11451,11 @@ mod tests {
         ] {
             assert_eq!(check(tag, inside, Platform::Ios, place), right, "{tag} {inside}");
         }
+        let sized = |style: &str| {
+            let xml = format!(r#"<tableViewController {style}="1"><value key="contentSizeForViewInPopover"/></tableViewController>"#);
+            check_settings_place(Document::parse(&xml).unwrap().root_element(), Platform::Ios, SettingsPlace::default()).is_ok()
+        };
+        assert!(sized("modalPresentationStyle") && !sized("modalTransitionStyle"));
         assert!(!check("viewController", bar, Platform::Tvos, own));
         assert!(check("viewController", style, Platform::Tvos, own));
     }
