@@ -2582,7 +2582,6 @@ mod tests {
         near(r#"<rect x="193.5" y="256" width="43" height="43"/>"#, &[(193, 255, 19), (236, 255, 19)]);
     }
 
-    /// A filled rectangle's sides go to the nearest 256th of a pixel: 0.341 to 87 of them, 0.342 to 88.
     /// Which whole-pixel lines have a soft edge in Xcode's images: by where they start and end.
     #[test]
     fn lines_that_fall_short() {
@@ -2598,6 +2597,7 @@ mod tests {
         assert_eq!([1.0, 2.0, 67.0, 65.0].map(|v| v * reciprocal(v) - 1.0), [0.0, 0.0, -f32::EPSILON / 2.0, f32::EPSILON]);
     }
 
+    /// A filled rectangle's sides go to the nearest 256th of a pixel: 0.341 to 87 of them, 0.342 to 88.
     #[test]
     fn sides_on_256ths() {
         let level = |body: &str, x: usize, y: usize| draw(&drawn(body).unwrap(), (0, 0, 1024, 1024), (0, 0), Store::Mask)[(y * 1024 + x) * 4 + 3];
