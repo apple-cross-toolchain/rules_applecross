@@ -2911,7 +2911,11 @@ in groups whose layers overlap. The field keeps that step in its alpha.
 
 **What it changes.** Wrong pixels in the 23 documents: 43,388 before, 26,799 now, and 3,475 and 2,419 by more than a level. Of
 the survey's 78 documents 21 change, none for the worse. Of 709 images of 240 random glass icons of our own, all compared before for other rules, 631 come closer, 77 stay as they were and one has 5 more pixels off, of 84,264.
-None of these is an untouched set: that is still to come.
+None of these is an untouched set.
+
+**Untouched.** 24 random glass icons (seed 60917), listed before Xcode drew them; the rule was frozen and the hashes of our images pushed (`icon-strokes/rims-drawn.tsv`) before they were opened, once. Of their 72 images 57 come
+closer, 15 stay as they were and none gets worse: 122,189 wrong pixels before, 116,107 now; by more than a level 26,502 and 26,293, by more than three 8,532 and 8,534. Three images are Xcode's in every pixel, as before. What is
+left in them is mostly not the rims'. (macOS 27.0.1 26A434 on an M5 Ultra, virtual; Xcode 27.2 27B52.)
 
 **What is left in the band** isn't the rim's: of the 903 pixels of the first rim between the ends, 736 are Xcode's if they take the direction of a texel no more than two away: another point of the edge is about as
 near there, and Xcode's field has that one. Why isn't known; an edge's pixels are a level off here and there, which moves its points. The second rim, which hardly depends on the direction, has 53.
