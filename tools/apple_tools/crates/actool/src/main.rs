@@ -1602,6 +1602,9 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
             // the glass rendering where the model covers the document, else the flat one
             None => match document.render_glass(appearance)? {
                 Some(r) => {
+                    for (what, pixels) in document.wide_doubts(appearance) {
+                        in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's {what}, in up to {pixels} of its 1,048,576 pixels as far as measured", doc.display()))?;
+                    }
                     if document.grazes(appearance) {
                         in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's where a shape only grazes the icon's edge, in up to 95,619 of its 1,048,576 pixels as far as measured", doc.display()))?;
                     }

@@ -2205,3 +2205,55 @@ headers, attributes and compressed length. One up to 150 off is written in colou
 a warning that Xcode may store it in grey, which strict mode refuses. The limit is on the
 difference and not on the share of pixels that differ, because the share says nothing: grey
 probes have up to 63% of theirs off, colour ones as few as 0.25%.
+
+## Display P3 colours in an SVG (2026-12-30)
+
+`color(display-p3 r g b)` was painted black where the layer has no fill of its own. Learned from 37
+documents of our own (seed 101): 158 flat swatches (fills and strokes, among them components below 0
+and above 1 in sRGB), 18 gradients, and shapes drawn with glass beside twins of them in plain sRGB.
+
+- **Xcode takes the P3 colour**, not the sRGB one given beside it for older readers (each of ours had
+  quite another colour there).
+- **The colour** is taken to sRGB as a document's colour goes to Display P3, the other way: the
+  profiles' curve, the matrix in single precision, the curve again, and it stays outside sRGB where it
+  lies there. Through the filter's tables, as before, a third of the swatches were a level off.
+- **Tintable's grey** is the sum of the Rec. 709 luma of that colour uncut, in halves in the order
+  red, green, blue: of seven orders and roundings the only one that gives every swatch. Cut to sRGB
+  first it was up to 39 levels off.
+- **Tintable's layer image** is in halves where a shape has a plain P3 colour, and in 8 bits otherwise,
+  also where only a gradient's stops are P3.
+- **A gradient's stop** is clipped to Generic RGB as an sRGB one is.
+- **A layer-colour shadow's tile** takes the P3 colour as it is.
+
+Only this spelling was measured: `color(display-p3 r g b)`, in small letters, with three numbers. What Xcode makes of
+an opacity after a slash, percentages, `none`, capitals or a space after the bracket isn't known, nor of CSS's other
+colour functions (`color(srgb …)`, `lab()`, `oklch()`, `var()` and so on). usvg fills all of them black and leaves a
+stroke out, so a document whose shown layers have one is refused, and the error names the colour.
+
+### Thirty-seven more documents, untouched (seed 202)
+
+22 documents with Display P3 colours, 66 images, and 15 twins in plain sRGB. The rules were pushed
+(cb883c12) before the comparison; Xcode compiled the documents once, they were compared once, and
+no rule has changed since. "Before" is main (ba79ad84) on the same documents.
+
+| Images | Before: differing pixels, by more than a level | With these rules |
+|---|---|---|
+| Seed 101, the 66 learned from | 31.42%, 29.13% | 0.48%, 0.030% |
+| Seed 202, the 66 untouched | 33.70%, 30.34% | 1.47%, 0.035% |
+
+All 158 swatches of the untouched set are Xcode's at their centres, in all three appearances. Three of
+the 66 images are Xcode's in every pixel, in either set; before, none was.
+
+**What isn't exact yet**, and gives a warning with its measured size:
+
+- **Tintable, glass shapes with Display P3 colours.** The untouched set's 15 images have 98,499 differing pixels, their
+  sRGB twins 15,067. Most are in two documents, large parts of whose shapes are a level off: `H202x0` (63,525, its
+  twin 252; 3,274 by more than a level) and `M202x3` (19,600, its twin 150). Seed 101 had two such as
+  well (43,791 and 25,154). What sets them apart isn't known.
+- **Gradients with Display P3 stops**: up to 14,351 pixels of an image, nearly all by a level; in one
+  Tintable image 1,175 of 6,874 by more.
+- **Layer-colour shadows** of Display P3 shapes: up to 16,298 pixels of an image, the twin's 7,814.
+
+The largest single difference is 124 of 255 (194 in seed 101), in documents whose twins reach 117 and 186.
+The background of `H202x0` in Any is a level off in green over most of the image, its twin's too (691,584 pixels):
+that one has nothing to do with Display P3, and isn't looked into.

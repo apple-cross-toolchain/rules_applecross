@@ -72,6 +72,8 @@ pub struct Polygon {
     pub within: Option<Primitive>,
     /// The rectangle its layer's canvas cuts it at: its coverage is multiplied by the rectangle's.
     pub cut: Option<(f64, f64, f64, f64)>,
+    /// Its plain colour in Display P3, where the SVG gives it so and it isn't replaced by its layer's fill.
+    pub wide: Option<[f64; 3]>,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
@@ -273,17 +275,17 @@ impl Polygon {
         (!past(b.0, b.2) && !past(b.1, b.3)).then(|| Primitive::upright((x0.floor(), y0.floor(), x1.ceil(), y1.ceil())))
     }
 
-    /// Its paint made the grey Tintable draws it in.
+    /// Its paint made the grey Tintable draws it in, from its colour in sRGB, a Display P3 one's outside it too.
     pub fn make_grey(&mut self) {
         match &mut self.gradient {
             Some(g) => g.make_grey(),
-            None => self.colour = [crate::glass::solid_grey(self.colour); 3],
+            None => self.colour = [crate::glass::solid_grey(self.colour).clamp(0.0, 1.0); 3],
         }
     }
 
     /// Its paint taken to Display P3, a gradient's stops: the way between them is theirs there.
     pub fn make_p3(&mut self) {
-        self.colour = crate::glass::to_p3(self.colour);
+        self.colour = self.wide.unwrap_or_else(|| crate::glass::to_p3(self.colour));
         if let Some(g) = &mut self.gradient {
             for (stop, l) in g.stops.iter_mut().zip(&g.linear) {
                 stop.1 = crate::glass::stop_colour_p3(*l);
@@ -755,6 +757,12 @@ pub fn tile(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<[u8; 4]> {
 /// `raster` in Tintable: the shapes, their paints made grey (`make_grey`), are blended into an 8-bit image, whose texels then
 /// become greys (`glass::grey`). Dithering before the 8 bits is why a dark grey follows the green noise alone.
 pub fn grey_raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize)) -> Vec<u8> {
+    // a plain colour in Display P3 has the image in halves (our swatches of 97 such colours, to the pixel), a gradient's stops don't
+    if polys.iter().any(|p| p.wide.is_some()) {
+        let half = |v: f64| to_half(v).to_le_bytes();
+        let grey = |t: &[f64]| half(crate::glass::grey_in_halves([t[0], t[1], t[2], t[3]]));
+        return draw(polys, rect, dither, Store::Halves).chunks_exact(4).flat_map(|t| [grey(t), grey(t), grey(t), half(t[3])].concat()).collect();
+    }
     let image = draw(polys, rect, dither, Store::Bytes);
     let mut out = Vec::with_capacity(image.len() * 2);
     let half = |v: u8| to_half(v as f64 / 255.0).to_le_bytes();
@@ -872,6 +880,102 @@ const FINE: usize = 64;
 struct Marks {
     shapes: HashMap<String, (bool, Option<Box4>)>,
     placed: HashSet<String>,
+    /// The colours that stand for a Display P3 one, which usvg doesn't read and paints black, and that one.
+    wide: HashMap<[u8; 3], [f64; 3]>,
+}
+
+impl Marks {
+    /// A plain paint's own colour where the SVG gives it in Display P3.
+    fn wide_of(&self, paint: &usvg::Paint) -> Option<[f64; 3]> {
+        let usvg::Paint::Color(c) = paint else { return None };
+        self.wide.get(&[c.red, c.green, c.blue]).copied()
+    }
+}
+
+/// CSS's functions that give a colour and that usvg doesn't read: it fills black, and leaves a stroke out.
+const UNREAD: [&str; 11] = ["color", "color-mix", "device-cmyk", "env", "hwb", "lab", "lch", "light-dark", "oklab", "oklch", "var"];
+
+/// The components of `color(display-p3 r g b)`: three numbers, in the one spelling that was measured.
+fn p3_components(colour: &str) -> Option<[f64; 3]> {
+    let inner = colour.strip_prefix("color(display-p3")?.strip_suffix(')')?;
+    let c: Vec<f64> = inner.split_whitespace().map(|v| v.parse().ok().filter(|v: &f64| v.is_finite())).collect::<Option<_>>()?;
+    <[f64; 3]>::try_from(c).ok().filter(|_| inner.starts_with(|c: char| c.is_ascii_whitespace()))
+}
+
+/// The first colour an SVG's text gives by a function that isn't read, whatever its capitals: any of `UNREAD` but a Display P3
+/// one of three numbers. Drawn, it would be black.
+pub fn unread_colour(data: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(data).ok()?;
+    let lower = text.to_ascii_lowercase();
+    lower.match_indices('(').find_map(|(open, _)| {
+        let name = lower.as_bytes()[..open].iter().rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))).map_or(0, |k| k + 1);
+        let end = lower[open..].find(')').map_or(text.len(), |e| open + e + 1);
+        let colour = &text[name..end];
+        (UNREAD.contains(&&lower[name..open]) && p3_components(colour).is_none()).then_some(colour)
+    })
+}
+
+/// An SVG's text with each `color(display-p3 r g b)` in it replaced by what `with` makes of its components.
+fn without_p3(text: &str, mut with: impl FnMut([f64; 3]) -> [u8; 3]) -> Option<String> {
+    let (mut out, mut rest) = (String::with_capacity(text.len()), text);
+    while let Some(i) = rest.find("color(display-p3") {
+        let end = i + rest[i..].find(')')? + 1;
+        let [r, g, b] = with(p3_components(&rest[i..end])?);
+        out.push_str(&rest[..i]);
+        out.push_str(&format!("#{r:02x}{g:02x}{b:02x}"));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// An SVG with its Display P3 colours made sRGB's nearest, for a drawing in sRGB.
+pub fn in_srgb(data: &[u8]) -> Result<Vec<u8>, String> {
+    if let Some(colour) = unread_colour(data) {
+        return Err(format!("the colour {colour:?} is not supported by this actool"));
+    }
+    let near = |c| crate::glass::p3_in_srgb(c).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    Ok(std::str::from_utf8(data).ok().and_then(|t| without_p3(t, near)).map_or_else(|| data.to_vec(), String::into_bytes))
+}
+
+/// Whether a gradient of an SVG has a stop in Display P3: drawn close to Xcode's, not exactly.
+pub fn has_p3_stops(data: &[u8]) -> bool {
+    parse(data).is_ok_and(|(tree, marks)| !marks.wide.is_empty() && colours(tree.root()).1.iter().any(|c| marks.wide.contains_key(c)))
+}
+
+/// Whether an SVG paints anything in Display P3.
+pub fn has_p3(data: &[u8]) -> bool {
+    parse(data).is_ok_and(|(tree, marks)| {
+        let (plain, stops) = colours(tree.root());
+        marks.wide.keys().any(|c| plain.contains(c) || stops.contains(c))
+    })
+}
+
+/// The plain colours a tree's paths are painted in, and those of its gradients' stops.
+fn colours(group: &usvg::Group) -> (HashSet<[u8; 3]>, HashSet<[u8; 3]>) {
+    let own = |c: usvg::Color| [c.red, c.green, c.blue];
+    let (mut plain, mut stops) = (HashSet::new(), HashSet::new());
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(g) => {
+                let (p, s) = colours(g);
+                plain.extend(p);
+                stops.extend(s);
+            }
+            usvg::Node::Path(p) => {
+                for paint in p.fill().map(|f| f.paint()).into_iter().chain(p.stroke().map(|s| s.paint())) {
+                    match paint {
+                        usvg::Paint::Color(c) => _ = plain.insert(own(*c)),
+                        usvg::Paint::LinearGradient(g) => stops.extend(g.stops().iter().map(|s| own(s.color()))),
+                        usvg::Paint::RadialGradient(g) => stops.extend(g.stops().iter().map(|s| own(s.color()))),
+                        usvg::Paint::Pattern(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (plain, stops)
 }
 
 type Box4 = (f64, f64, f64, f64);
@@ -896,8 +1000,22 @@ type Clips = [(Vec<Vec<(f64, f64)>>, bool)];
 /// usvg places a gradient's box itself, and leaves a gradient in user space its id.
 fn parse(data: &[u8]) -> Result<(usvg::Tree, Marks), String> {
     let read = |data: &[u8]| usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string());
-    let mut marks = Marks { shapes: HashMap::new(), placed: HashSet::new() };
+    let mut marks = Marks { shapes: HashMap::new(), placed: HashSet::new(), wide: HashMap::new() };
     let Ok(text) = std::str::from_utf8(data) else { return Ok((read(data)?, marks)) };
+    // a Display P3 colour goes through usvg as an sRGB one that the SVG doesn't have
+    let mut own = None;
+    if text.contains("color(display-p3") {
+        let (plain, stops) = colours(read(data)?.root());
+        let mut free = (1u32..1 << 24).map(|i| [(i >> 16) as u8, (i >> 8) as u8, i as u8]).filter(|c| !plain.contains(c) && !stops.contains(c));
+        own = without_p3(text, |c| {
+            let known = marks.wide.iter().find(|(_, w)| **w == c).map(|(k, _)| *k);
+            known.or_else(|| free.next()).inspect(|k| _ = marks.wide.insert(*k, c)).unwrap_or([0; 3])
+        });
+        if own.is_none() {
+            return Err("an SVG colour in Display P3 that isn't three numbers".into());
+        }
+    }
+    let text = own.as_deref().unwrap_or(text);
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else { return Ok((read(data)?, marks)) };
     let href = |n: roxmltree::Node| n.attributes().find(|a| a.name() == "href").and_then(|a| a.value().trim().strip_prefix('#').map(String::from));
@@ -1301,7 +1419,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     let reach = extent_of(&fine);
                     let points = extent_of(&[path.points().iter().map(|p| map(*p)).collect()]);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
-                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None }
+                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, wide: None }
                 };
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
@@ -1351,17 +1469,17 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                 };
                 if let Some(fill) = p.fill() {
                     let own = |f: Polygon| Polygon { reach: upright(0.0).or(f.reach), ..f };
-                    let (colour, gradient) = paint(fill.paint(), &about(p.data(), mark.is_some()))?;
-                    out.push(Polygon { colour, gradient, opacity: opacity * fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
+                    let (colour, gradient) = paint(fill.paint(), &reading.marks.wide, &about(p.data(), mark.is_some()))?;
+                    out.push(Polygon { colour, gradient, wide: reading.marks.wide_of(fill.paint()), opacity: opacity * fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
                 }
                 if let Some(s) = p.stroke() {
-                    let (colour, gradient) = paint(s.paint(), &about(&stroke_outline(p, s)?, false))?;
+                    let (colour, gradient) = paint(s.paint(), &reading.marks.wide, &about(&stroke_outline(p, s)?, false))?;
                     // a gradient fills a stroke's outline, as any path
                     let drawn = match filled_outline(dashed(p, s)?.as_ref().unwrap_or(p.data()), s) {
                         Some(o) if gradient.is_some() => polygon(&o, false, None),
                         _ => stroke(s)?,
                     };
-                    out.push(Polygon { colour, gradient, opacity: opacity * s.opacity().get() as f64, ..drawn });
+                    out.push(Polygon { colour, gradient, wide: reading.marks.wide_of(s.paint()), opacity: opacity * s.opacity().get() as f64, ..drawn });
                 }
             }
             _ => return Err("an SVG element other than a path".into()),
@@ -1473,7 +1591,7 @@ fn boxed(p: &usvg::Path, to: Box4, q: usvg::tiny_skia_path::Point) -> usvg::tiny
 type Paint = ([f64; 3], Option<Linear>);
 
 /// A gradient's paint: linear from `p1` to `p2`, or radial about `p1`.
-fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &Placed) -> Result<Paint, String> {
+fn gradient(g: &usvg::BaseGradient, wide: &HashMap<[u8; 3], [f64; 3]>, p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &Placed) -> Result<Paint, String> {
     if g.spread_method() != usvg::SpreadMethod::Pad || g.stops().is_empty() {
         return Err("an SVG gradient with another spread".into());
     }
@@ -1485,19 +1603,25 @@ fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Opti
     };
     let inverse = inverse(&to_canvas).ok_or("a degenerate SVG gradient transform")?;
     let alphas = g.stops().iter().map(|s| s.opacity().get() as f64).collect();
-    let linear: Vec<_> = g.stops().iter().map(|s| crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0))).collect();
+    let linear: Vec<_> = g.stops().iter().map(|s| crate::glass::gradient_stop(colour(s.color(), wide))).collect();
     let stops = g.stops().iter().zip(&linear).map(|(s, l)| (s.offset().get() as f64, crate::glass::stop_colour(*l))).collect();
     Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, linear, alphas, eased: None })))
 }
 
+/// A colour in sRGB, one in Display P3 outside it where it lies there.
+fn colour(c: usvg::Color, wide: &HashMap<[u8; 3], [f64; 3]>) -> [f64; 3] {
+    let own = [c.red, c.green, c.blue];
+    wide.get(&own).map_or_else(|| own.map(|k| k as f64 / 255.0), |p| crate::glass::p3_in_srgb(*p))
+}
+
 /// A fill's or stroke's paint: a plain colour, or a gradient (pad) mapped onto the canvas.
-fn paint(paint: &usvg::Paint, map: &Placed) -> Result<Paint, String> {
+fn paint(paint: &usvg::Paint, wide: &HashMap<[u8; 3], [f64; 3]>, map: &Placed) -> Result<Paint, String> {
     Ok(match paint {
-        usvg::Paint::Color(c) => ([c.red, c.green, c.blue].map(|k| k as f64 / 255.0), None),
-        usvg::Paint::LinearGradient(g) => return gradient(g, (g.x1() as f64, g.y1() as f64), (g.x2() as f64, g.y2() as f64), None, map),
+        usvg::Paint::Color(c) => (colour(*c, wide), None),
+        usvg::Paint::LinearGradient(g) => return gradient(g, wide, (g.x1() as f64, g.y1() as f64), (g.x2() as f64, g.y2() as f64), None, map),
         usvg::Paint::RadialGradient(g) if (g.fx(), g.fy()) == (g.cx(), g.cy()) => {
             let c = (g.cx() as f64, g.cy() as f64);
-            return gradient(g, c, c, Some(g.r().get() as f64), map);
+            return gradient(g, wide, c, c, Some(g.r().get() as f64), map);
         }
         _ => return Err("an SVG paint that is not a plain colour or a linear or centred radial gradient".into()),
     })
@@ -1634,11 +1758,55 @@ mod tests {
         std::fs::read(p).unwrap()
     }
 
+    /// A Display P3 paint keeps its colour outside sRGB, and an sRGB one of the SVG that looks like its stand-in keeps its own.
+    #[test]
+    fn display_p3_paints() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V3H0Z" style="fill:#123456;fill:color(display-p3 0.2 0.5 1.0)"/><path d="M0 3H9V6H0Z" fill="#000001"/><path d="M0 6H9V9H0Z" fill="color(display-p3 0.2 0.5 1.0)"/></svg>"##;
+        let polygons = svg_polygons(svg, &|x, y| (x, y)).unwrap();
+        let blue = crate::glass::p3_in_srgb([0.2, 0.5, 1.0]);
+        assert!(blue[2] > 1.0);
+        assert_eq!(polygons.iter().map(|p| p.colour).collect::<Vec<_>>(), [blue, [0.0, 0.0, 1.0 / 255.0], blue]);
+        let mut grey = polygons[0].clone();
+        grey.make_grey();
+        assert!(blue[0] < 0.0);
+        assert_eq!(grey.colour, [crate::glass::solid_grey(blue); 3]);
+        assert!(has_p3(svg) && !has_p3_stops(svg));
+        let flat = String::from_utf8(in_srgb(svg).unwrap()).unwrap();
+        assert!(!flat.contains("display-p3") && flat.contains("ff\"/></svg>"), "{flat}");
+        let ramp = br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><linearGradient id="g"><stop stop-color="color(display-p3 1 0 0)"/><stop offset="1"/></linearGradient><path d="M0 0H9V9H0Z" fill="url(#g)"/></svg>"##;
+        assert!(has_p3(ramp) && has_p3_stops(ramp));
+        assert!(svg_polygons(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V9H0Z" fill="color(display-p3 1 0 0 / 0.5)"/></svg>"#, &|x, y| (x, y)).is_err());
+    }
+
+    /// Every other spelling of a colour usvg doesn't read is found, and named as the SVG has it: none is painted black.
+    #[test]
+    fn unread_colours() {
+        let unread = |colour: &str| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V9H0Z" style="fill:#123456;fill:{colour}"/></svg>"#).into_bytes();
+            let found = unread_colour(&svg).map(String::from);
+            assert_eq!(in_srgb(&svg).is_err(), found.is_some(), "{colour}");
+            found
+        };
+        for colour in [
+            "color(display-p3 1 0 0 / 0.5)", "color(display-p3 100% 0% 0%)", "color(display-p3 none 0 1)", "color(display-p3 1 0)", "color(display-p3 1 0 nan)",
+            "color(display-p3 1, 0, 0)", "color( display-p3 1 0 0)", "color(\ndisplay-p3 1 0 0)", "color(\tdisplay-p3 1 0 0)", "Color(display-p3 1 0 0)",
+            "color(Display-P3 1 0 0)", "COLOR(DISPLAY-P3 1 0 0)", "color(display-p3-linear 1 0 0)", "color(srgb 1 0 0)", "color(rec2020 1 0 0)", "lab(50% 40 59.5)",
+            "LCH(52% 72 50)", "oklab(40% 0.1 0.1)", "oklch(40% 0.2 30)", "hwb(194 0% 0%)", "color-mix(in srgb, red, blue)", "light-dark(red, blue)", "var(--accent)",
+            "device-cmyk(0 1 1 0)", "env(accent)",
+        ] {
+            assert_eq!(unread(colour).as_deref(), Some(colour));
+        }
+        for colour in ["color(display-p3 1 0 0)", "color(display-p3\n 1.0  -0.25 0 )", "rgb(255, 0, 0)", "RGB(255, 0, 0)", "hsl(120, 100%, 50%)", "url(#lab)", "#abc", "red"] {
+            assert_eq!(unread(colour), None, "{colour}");
+        }
+        assert_eq!(unread("#CD853F icc-color(acmecmyk, 0.11, 0.48)"), None);
+    }
+
     /// A 45 degree edge through pixel corners: every edge pixel exactly half, and a shallow edge's integer crossing goes below
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -1659,7 +1827,7 @@ mod tests {
     #[test]
     fn a_clipped_shape_s_blend() {
         let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]];
-        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None };
+        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
         let red = |clips, store| draw(&[shape(0.7, 1.0, vec![]), shape(0.1, 0.3, clips)], (0, 0, 4, 4), (0, 0), store)[(4 + 1) * 4];
         let clip = vec![(square.clone(), false)];
         assert_eq!((red(vec![], Store::Halves), red(clip.clone(), Store::Halves)), (0.5205078125, 0.52001953125));
@@ -1841,7 +2009,7 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
         assert_eq!(ring_signs(&p(true, false).rings, false), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, true).rings, true), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, false).rings, false), [1.0, 0.0]);
@@ -1968,7 +2136,7 @@ mod tests {
     #[test]
     fn a_layer_fill_s_rectangle() {
         let square = vec![vec![(1.25, 1.0), (7.0, 1.0), (7.0, 9.0), (1.25, 9.0)]];
-        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
+        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
         let filled = Polygon { within: Some(Primitive::upright(plain.extent())), ..plain.clone() };
         let alpha = |p: &Polygon, x: usize| {
             let t = &raster(std::slice::from_ref(p), (0, 0, 10, 10), (0, 0))[(5 * 10 + x) * 8..];
@@ -2098,7 +2266,7 @@ mod tests {
     fn small_paths() {
         let corner = |w: f64, h: f64| {
             let ring = vec![(0.0, 0.0), (w - 2.5, 0.0), (w, 2.5), (w, h), (0.0, h)];
-            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
+            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
             let w = w as usize;
             // the edge crosses the row's pixels half way: a corner of one, then a corner of the next left
             let out = draw(&[p], (0, 0, w, 4), (0, 0), Store::Halves);

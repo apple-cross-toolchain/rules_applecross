@@ -101,6 +101,15 @@ pub fn grey(c: [u8; 4]) -> u8 {
     ((divided * whole + 127) / 255) as u8
 }
 
+/// `grey` over an image in halves, which none of the 8-bit steps cut.
+pub fn grey_in_halves(c: [f64; 4]) -> f64 {
+    if c[3] <= 0.0 {
+        return 0.0;
+    }
+    let l = [c[0], c[1], c[2]].map(|v| look(&d::FILTER_B, h(v / c[3])));
+    h(look(&d::FILTER_A, hdot([0.2225, 0.7169, 0.0606].map(to_half), l)) * c[3])
+}
+
 /// The grey Tintable draws a shape of a plain colour in: its Rec. 709 luma, summed in halves.
 pub fn solid_grey(c: [f64; 3]) -> f64 {
     h(h(h(h(0.2126) * h(c[0])) + h(0.7152) * h(c[1])) + h(0.0722) * h(c[2]))
@@ -192,6 +201,13 @@ fn inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     };
     let det = m[0][0] * c(0, 0) + m[0][1] * c(0, 1) + m[0][2] * c(0, 2);
     [0, 1, 2].map(|i| [0, 1, 2].map(|j| c(j, i) / det))
+}
+
+/// An SVG's Display P3 colour in sRGB, outside it where it lies there: the way a document's colour goes to Display P3, back. Fitted to
+/// 97 swatches of our own, every one the pixels Xcode draws; through the filter's tables (`p3_stop`) a third were a level off.
+pub fn p3_in_srgb(p3: [f64; 3]) -> [f64; 3] {
+    let l = p3.map(|v| f(srgb_decode(v.clamp(0.0, 1.0))));
+    [0, 1, 2].map(|k| fdot(d::M2[k], l)).map(|v| f(p3_encode(v.abs()).copysign(v)))
 }
 
 /// The document's colour component (as written, e.g. "0.80000") kept to 3 decimals, half up, as f32.
