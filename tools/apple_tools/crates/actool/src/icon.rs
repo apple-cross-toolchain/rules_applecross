@@ -247,12 +247,12 @@ impl Fill {
     /// Its colours that lie so near a step of the filter's that another rounding would draw them a level or two off, as the
     /// document's components.
     fn beside_a_step(&self, grey: bool) -> Vec<String> {
-        use crate::glass::{automatic, beside_a_step, p3_grey, p3_stop};
-        let drawn = |p: [f64; 3]| if grey { p3_grey(p) } else { p3_stop(p) };
+        use crate::glass::{automatic, beside_a_step, p3_grey_off, p3_stop_off};
+        let drawn = |p: [f64; 3], off: f64| if grey { p3_grey_off(p, off) } else { p3_stop_off(p, off) };
         let near = |c: &Color| {
             let s = written(c);
             let s = [s[0].as_str(), s[1].as_str(), s[2].as_str()];
-            c.space != 3 && if matches!(self, Fill::Automatic(..)) { beside_a_step(s, |p| automatic(p, drawn)) } else { beside_a_step(s, drawn) }
+            if matches!(self, Fill::Automatic(..)) { beside_a_step(s, c.space == 3, |p, off| automatic(p, |p| drawn(p, off))) } else { beside_a_step(s, c.space == 3, drawn) }
         };
         if matches!(self, Fill::SystemLight | Fill::SystemDark) {
             return Vec::new();
@@ -2026,20 +2026,58 @@ impl Document {
     pub fn grazes(&self, appearance: Appearance) -> bool {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         self.groups.iter().filter(|g| g.shown(appearance)).any(|g| {
-            let look = &g.looks[k];
-            g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].glass).any(|l| {
-                let of = || {
-                    let image = self.images.iter().find(|i| i.file == l.image && i.svg)?;
-                    let position = l.looks[k].position;
-                    let r = rect(image.width, image.height, look.position, position).ok()?;
-                    let size = usvg::Tree::from_data(&image.data, &usvg::Options::default()).ok()?.size();
-                    let by = look.position.scale * position.scale;
-                    let at = |x: f64, y: f64| (r.0 as f64 + x * by * image.width / size.width() as f64, r.1 as f64 + y * by * image.height / size.height() as f64);
-                    crate::pathraster::svg_shapes(&crate::pathraster::all_filled(&image.data), &at).ok()
-                };
-                of().is_some_and(|shapes| shapes.iter().any(|s| s.grazes(CANVAS as f64)))
-            })
+            let lit = g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].glass);
+            lit.into_iter().any(|l| self.shapes_of(&g.looks[k], l, k, crate::pathraster::all_filled).is_some_and(|shapes| shapes.iter().any(|s| s.grazes(CANVAS as f64))))
         })
+    }
+
+    /// The shapes of an SVG layer where they lie on the canvas, its text first changed by `read`. None for a PNG, or one that can't be read.
+    fn shapes_of(&self, look: &GroupLook, l: &Layer, k: usize, read: impl Fn(&[u8]) -> Vec<u8>) -> Option<Vec<crate::pathraster::Polygon>> {
+        let image = self.images.iter().find(|i| i.file == l.image && i.svg)?;
+        let position = l.looks[k].position;
+        let r = rect(image.width, image.height, look.position, position).ok()?;
+        let size = usvg::Tree::from_data(&image.data, &usvg::Options::default()).ok()?.size();
+        let by = look.position.scale * position.scale;
+        let at = |x: f64, y: f64| (r.0 as f64 + x * by * image.width / size.width() as f64, r.1 as f64 + y * by * image.height / size.height() as f64);
+        crate::pathraster::svg_shapes(&read(&image.data), &at).ok()
+    }
+
+    /// Where a layer's canvas ends inside the icon's, which cuts its shapes there: far outside where it doesn't.
+    fn canvas_of(&self, look: &GroupLook, l: &Layer, k: usize) -> Option<(f64, f64, f64, f64)> {
+        let image = self.images.iter().find(|i| i.file == l.image && i.svg)?;
+        let r = rect(image.width, image.height, look.position, l.looks[k].position).ok()?;
+        let by = look.position.scale * l.looks[k].position.scale;
+        let (x, y, icon) = (r.0 as f64, r.1 as f64, CANVAS as f64);
+        let (w, h) = (x + by * image.width, y + by * image.height);
+        let far = 4.0 * icon;
+        Some((if x > 0.0 { x } else { -far }, if y > 0.0 { y } else { -far }, if w < icon { w } else { far }, if h < icon { h } else { far }))
+    }
+
+    /// What isn't settled yet at the corners and edges of the shown layers' strokes and filled rectangles, for the warnings that say so.
+    pub fn edge_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
+        use crate::pathraster::EdgeDoubt::*;
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        let shown = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| g.layers.iter().filter(|l| !l.looks[k].hidden).map(move |l| (g, l)));
+        let of = |(g, l): (&Group, &Layer)| {
+            let to = self.canvas_of(&g.looks[k], l, k)?;
+            let shapes = self.shapes_of(&g.looks[k], l, k, <[u8]>::to_vec)?;
+            // the image's corner, where it is the layer's alone
+            let corner = (g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1).then(|| crate::pathraster::bounds(&crate::pathraster::cut_to(shapes.clone(), to))).map(|b| (b.0.max(0), b.1.max(0)));
+            Some(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_some_and(|p| p.pen.is_none())))).collect::<Vec<_>>())
+        };
+        let found: Vec<_> = shown.filter_map(of).flatten().collect();
+        let text = [
+            (Whole, false, "in the pixel at each corner of a stroked line whose sides all lie on whole pixels, by up to 42 of 255 levels as far as measured"),
+            (Soft, false, "in the pixel at each corner of a straight line on whole pixels that Xcode draws with a soft edge, by up to 2 of 255 levels as far as measured"),
+            (Middle, false, "in the pixel at a corner of a stroke that lies in the middle of it, by up to all 255 levels"),
+            (Edge, false, "along the edges of a stroke that aren't on whole pixels, by up to 3 of 255 levels as far as measured"),
+            (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, by up to all 255 levels"),
+            (Near, true, "in the pixel at each corner of a filled rectangle with a side less than a hundredth of a pixel off a whole one, by up to 42 of 255 levels as far as measured"),
+            (Middle, true, "in the pixel at a corner of a filled rectangle that lies in the middle of it, by up to all 255 levels"),
+            (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 2 of 255 levels as far as measured"),
+            (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle, by up to all 255 levels"),
+        ];
+        text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()
     }
 
     /// What isn't exact yet where layers are shown in their SVG's own Display P3 colours, each with the most pixels of an image
@@ -2387,6 +2425,11 @@ mod tests {
         for c in ["0.72000,0.44000,0.03500", "0.57500,0.00700,0.54500", "0.68900,0.49000,0.62000", "0.00400,0.48000,0.19200"] {
             assert!(near("solid", c, false), "{c}");
         }
+        // three whose product with the matrix is the thing beside a step: up to three places below it, where Xcode's isn't
+        for c in ["0.66178,0.87974,0.21238", "0.72900,0.30300,0.49200", "0.62300,0.38100,0.32500"] {
+            assert!(near("solid", c, false), "{c}");
+        }
+        assert!(!near("solid", "0.66178,0.87974,0.22238", false));
         let greys = ["0.08700,0.29200,0.28700", "0.22900,0.05700,0.20100", "0.51400,0.81900,0.03300", "0.51400,0.81900,0.00100"];
         for c in greys.into_iter().chain(["0.00400,0.48000,0.19200", "0.00100,0.93100,0.16200", "0.51400,0.81900,0.00900", "0.80600,0.98700,0.15000"]) {
             assert!(near("solid", c, true), "{c}");

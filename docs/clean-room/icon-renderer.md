@@ -2478,3 +2478,212 @@ the alpha at all: nearly every place is wrong then.
 frozen at 23484c8b and the hashes of our 90 images pushed ([icon-colours/edges-72170-drawn.tsv](icon-colours/edges-72170-drawn.tsv)) before
 Xcode's were opened, once: every image is the same in every pixel, Any, Dark and Tintable. These icons are one background colour and one grey
 square without glass, at 1024 on iOS; they say nothing about glass, gradients or colours beside a step.
+
+## A stroke's corners (2026-12-30)
+
+Until now every upright stroke had one kind of edge, and beside many of them a pixel or more at each corner was wrong, by up to 237 levels, without a
+warning.
+
+*The rule.* `d` is a pixel's distance inside the stroke's edge, and its cover `smoothstep(d / width + 0.5)`. Xcode has two widths:
+
+- **A pixel, always:** a `<rect>`'s stroke, whatever its place, unless it is a square.
+- **What `d` changes by over the pixel's 2x2 block**, counted from the layer's corner: a square `<rect>`, a rectangle written as a `<path>` or
+  `<polygon>`, a line. At a corner whose block lies outside, that is two pixels, so the pixel diagonally outside has 40 of 255, and one just inside
+  214. The stroke is therefore drawn a pixel further than its bounds.
+- A line whose sides all lie on whole pixels has the first width too: no soft pixel at all. Four of our lines didn't (below).
+
+*How it was measured.* Only from Xcode's images of our own icons: 24 of the 48 in [icon-strokes](icon-strokes) (`pens.py` with seed 5151,
+and `steady.py`), white on black, 842 strokes. Each stroke's corner pixels were compared with the levels the two widths give there. Where the two differ, 37 of 40
+`<rect>`s agree with the first in every such pixel, and the other three in all but one or two, 3 levels off at most; the two squares that can show it, and the paths and lines off
+whole pixels, agree with the second. That squares are apart is seen from those two and from 77 in older icons, all of one size (104, with a pen of 40).
+All of this is a fit to opened sets.
+
+*What isn't settled*, each with a warning that says how large it is:
+
+- **A line on whole pixels with the soft edge all the same**: from 72 to 206 (134 wide), from 90 to 157 (16 wide), from 79 to 176 (32 wide)
+  and in older icons from 80 to 228 (124 wide), along either axis, wherever it lies across. 201 others have none, among them ones as long, further on. A rounding in single precision would do that. Ruled out, against
+  the 215 lines whose block can show it: the ends, or the middle and half the length, taken to the layer's or the canvas's units and back in six orders;
+  a direction made by dividing by the length, in four. Each corner is one pixel, off by up to 42 levels.
+- **A corner in the very middle of a pixel**, of a line, a path or a square: `d` is 0 and so is the width, and the last place of a distance decides.
+  Xcode's pixel is nothing in most, and full, half or between in others. Off by up to all 255 levels, one pixel a corner.
+- **Edges at other fractions of a pixel**: an eighth of the soft pixels are one to three levels off. Rounding the ramp in halves in seven
+  orders doesn't help, so it is the distance that is rounded.
+
+| strokes of the 24 icons | | same before | off by more than 3 levels before | same now | off by more than 3 now |
+|---|---|---|---|---|---|
+| `<rect>`, whole or half pixels | 70 | 11 | 59 | 70 | 0 |
+| `<rect>`, other fractions | 15 | 0 | 15 | 2 | 0 |
+| `<rect>`, square | 3 | 1 | 1 | 2 | 0 |
+| path or polygon, whole pixels | 38 | 7 | 31 | 34 | 0 |
+| path or polygon, half pixels | 40 | 4 | 36 | 18 | 22 |
+| path or polygon, other fractions | 23 | 0 | 23 | 4 | 0 |
+| line, whole pixels | 341 | 295 | 46 | 327 | 14 |
+| line, half pixels | 133 | 112 | 21 | 125 | 8 |
+| line, other fractions | 64 | 11 | 16 | 12 | 1 |
+| line, turned | 39 | 0 | 8 | 0 | 0 |
+| two lines | 76 | 60 | 0 | 60 | 0 |
+
+Every pixel still off by more than 3 levels is one of the first two kinds. In 24 older icons with strokes, 72 images, nothing is worse, and
+the ones with upright strokes go from 38 to 57 wrong pixels in Tintable to 3 to 9.
+
+**On untouched icons the rule holds.** The other 24 icons are seeds 28828 (white on black) and 38839 (random colours), 832 strokes. The code was frozen at c556a748 and
+the hashes of our 72 images pushed ([icon-strokes/check-drawn.tsv](icon-strokes/check-drawn.tsv)) before Xcode's were opened, once. Same means every pixel about the
+stroke in Any, Dark and Tintable:
+
+| strokes of the 24 untouched icons | | same before | off by more than 3 levels before | same now | off by more than 3 now |
+|---|---|---|---|---|---|
+| `<rect>`, whole or half pixels | 93 | 10 | 83 | 93 | 0 |
+| `<rect>`, other fractions | 33 | 0 | 33 | 7 | 0 |
+| `<rect>`, square | 4 | 1 | 2 | 1 | 2 |
+| path or polygon, whole pixels | 47 | 10 | 37 | 43 | 0 |
+| path or polygon, half pixels | 44 | 9 | 35 | 20 | 22 |
+| path or polygon, other fractions | 26 | 0 | 26 | 2 | 0 |
+| line, whole pixels | 146 | 96 | 50 | 143 | 3 |
+| line, half pixels | 150 | 98 | 52 | 132 | 16 |
+| line, other fractions | 100 | 14 | 23 | 25 | 0 |
+| line, turned | 64 | 0 | 13 | 0 | 0 |
+| two lines | 125 | 102 | 1 | 102 | 1 |
+
+Beside these strokes 89 pixels are still off by more than 3 levels: 80 are corners in the middle of a pixel, 8 are corners of three lines on whole pixels (from 88 to 168, 10 wide; from 84 to 129, 22 wide; from 95 to 138, 26 wide),
+all with their warning, and one has none (below). With the filled squares below that is 105, where it was 1,215;
+44 are further off than they were, corners in the middle of a pixel. No image is exact as a whole: each has a soft edge a level off somewhere.
+
+*What no warning named*, all three as they were before this change and still to do:
+
+- one pixel at a bevelled corner of a two-piece line, 13 levels;
+- the four corners inside a **filled** `<rect>` on whole pixels, 42 levels. Xcode's are full. Five of the 48 icons can show it, four of them here, and ours are wrong in all five;
+- a background, `srgb:0.66178,0.87974,0.21238`, whose blue is a level off in a sixth of the pixels: not a colour beside a step of the first table, but one whose
+  product with the matrix comes out one place of single precision below a step of the second. No order of that product gives a number above it.
+
+## A product beside a step (2026-12-30)
+
+A fill's colour goes through two tables: its components in Display P3 through the first, those times the matrix through the second. The
+warning for "a colour beside a step" looked at the first alone. The background `srgb:0.66178,0.87974,0.21238` of an untouched icon (seed 38839) showed
+the second needs it too: its blue comes to 0.037582394 after the matrix, a place of single precision below 0.037582397, where the table's next
+entry begins. Xcode's image has that next entry, a level higher in 182,210 pixels.
+
+How far from a step that can happen was measured with 72 flat colours of our own (`icon-colours/product.py`, seed 38113; Xcode 27.2, macOS 27.0.1
+26A434), 54 of them with one product within 4 parts of a step, a part being half a place of single precision of each of the product's three terms
+together. 70 are Xcode's in every pixel. Two aren't, in green, by a level in 10,423 and 7,000 of their 17,956 pixels: `0.729,0.303,0.492`, 2.0
+parts below a step, and `0.623,0.381,0.325`, 2.6 below. Drawn with the green a step higher both are Xcode's in every pixel. The background above is 0.6 below one.
+
+The rule isn't known. Ruled out, against those 72, the background and the colours of the older seeds within 60 parts: the three terms in any
+order, fused or not; any change of the green's three numbers up to 1e-7, added up exactly; two matrices in a row, by way of XYZ, from either the
+textbook's primaries or the ones profiles hold. So every product within 4 parts of a step is named, with "by one or two levels", as the other
+colours beside a step are. By calculation that is 176 more of 100,000 random colours in a fill, and none in the greys Tintable draws.
+Beyond 4 parts nothing was drawn for this question; the colours of seeds 71503 and 90533 there are Xcode's.
+
+## Filled rectangles: corners and sides (2026-12-30)
+
+Measured on two sheets of 225 filled rectangles each, `<rect>`s and paths, white on black, on whole pixels and at fractions (`icon-strokes/rows.py`,
+RF0 and RF1; Xcode 27.2, macOS 27.0.1 26A434). Three rules came out of Xcode's images:
+
+- **On whole pixels a rectangle is crisp:** its corner pixels are full. Ours had 214 of 255 levels in those whose 2x2 block shows the outside.
+- **With a side anywhere else it has the edge of a soft stroke** ("A stroke's corners"): the ramp is as wide as the distance changes over the
+  2x2 block, and it is drawn a pixel further, so the pixel diagonally outside a corner shows faintly (11 to 40 levels). Ours was empty there.
+- **Its sides go to the nearest 256th of a pixel.** The sheets were drawn 36 times with the distance moved by 0.0005 at a time, and for each of 763
+  sides at a fraction the moves noted that give Xcode's pixels all along it. Every side has some; none is needed for 692. The side at 0.341 has to
+  move down and the one at 0.342 up, as the nearest 256th does. With that 760 come out (1/128: 668, 1/250: 625, 1/512: 707, always down: 662). It is what a graphics
+  processor does with the corners of what it draws. Ours are the corners of the rectangle and a pixel around it; what lies between moves in proportion.
+
+| 450 rectangles of the learning sheets | the same in every pixel, Tintable | pixels off | by more than 3 levels |
+|---|---|---|---|
+| before | 160 | 2,426 | 395 |
+| corners | 367 | 2,020 | 7 |
+| corners and 256ths | 444 | 47 | 6 |
+
+Not settled, each with a warning: a corner in the very middle of a pixel, where the edge has no width and the last place decides (2 of the 6 pixels);
+a side a few thousandths past a whole pixel (Xcode draws 696 to 722.004 as if on whole pixels: the other 4; how far past still counts as whole wasn't measured); a side that isn't on whole pixels, along which a few pixels
+are off by a level, more of them in Any and Dark than in Tintable (one side is off along its whole length, by up to 2). And one not measured: a stroke or filled rectangle cut where its layer's canvas ends inside the icon.
+The cut's own edge keeps the ramp it was measured with.
+
+In 99 older icons with a rectangle, 297 images, none is worse; 1,064,489 pixels off before, 1,064,321 with the corners, and two more images exact.
+
+**On untouched sheets the rules hold.** Two more sheets of 225 rectangles (seeds 61207 and 74453, `rows.py`), opened once after the code (f47112a8) and
+the hashes of our images ([icon-strokes/fills-drawn.tsv](icon-strokes/fills-drawn.tsv)) were pushed:
+
+| 450 untouched rectangles, Tintable | the same in every pixel | pixels off | by more than 3 levels |
+|---|---|---|---|
+| before | 171 | 2,831 | 388 |
+| now | 442 | 35 | 5 |
+
+The five are named by the warnings: three corners in the middle of a pixel and two of a rectangle with a side at 697.001. In Any and Dark together 261 pixels are off, where
+7,961 were; all lie on a rectangle's soft edge, and but for the same five they are a level off, one 4. They showed that the frozen warning was too narrow: it left out sides on
+256ths, 67 of whose 498 images over all four sheets have a pixel a level off. It names every side that isn't on a whole pixel now; none of the 1,140 images
+of rectangles on whole pixels has a pixel off.
+
+## Strokes on 256ths, and the seams of a corner (2026-12-30)
+
+A sheet of 225 lines of two upright pieces, bevelled or mitred (`icon-strokes/rows.py`, RB0), showed three things. The first was measured as for filled
+rectangles above, with the sheet drawn at 21 distances 0.0005 apart, for 1,050 sides and ends at fractions:
+
+- **Each piece of a line is drawn through a quad of its own, whose corners go to the nearest 256th of a pixel.** It reaches half the pen and a pixel further than
+  the piece on every side, past its ends too. That gives 1,049 of the 1,050; one quad about the whole line 1,017 at best (its inner sides then come out
+  wrong), quads that end with the piece 1,031, none at all 943.
+- **The corner between two pieces goes on from their sides**, each where its piece's quad has it.
+- **A pixel whose centre is right on the seam between a piece and the corner is one or the other's, not both's.** It is the corner's where the seam is the corner's
+  left or top side, else the piece's: 29 of 29, as graphics processors share out such pixels. Ours gave all of them to the piece; that was the pixel
+  of the untouched icon above, 13 levels off without a warning.
+
+An upright rectangle's stroke is drawn through one quad about its outside.
+
+| | the same in every pixel | pixels off, Tintable | by more than 3 levels |
+|---|---|---|---|
+| RB0, 225 lines: before | 136 | 2,257 | 18 |
+| now | 209 | 241 | 0 |
+
+In 40 older icons with strokes, 120 images, none is worse: 230,393 pixels off before, 203,413 now, 182,210 of them one icon's background.
+What is left is most of all slanted lines, whose quads aren't snapped here: how their corners' places spread over them wasn't measured. Along the soft edges of the others
+a few pixels are off by up to 3 levels, more of them in Any and Dark, on half pixels too; the warning names every side that isn't on whole pixels now.
+
+**On untouched sheets the rules hold.** Two more sheets of 225 bent lines (seeds 61207 and 74453), opened once after the code and the hashes of our images
+([icon-strokes/bends-drawn.tsv](icon-strokes/bends-drawn.tsv)) were pushed. Before is with the filled rectangles' rules:
+
+| 450 untouched bent lines | before | now |
+|---|---|---|
+| the same in every pixel, Tintable | 273 | 432 |
+| pixels off, Tintable | 4,635 | 237 |
+| of those by more than 3 levels | 23 | 0 |
+| pixels off, Any and Dark together | 14,533 | 1,411 |
+
+The largest difference is 3 levels, once. Every line that has one is named by the warning about edges.
+
+## Lines on whole pixels with a soft edge (2026-12-30)
+
+"A stroke's corners" left open why a few lines whose sides all lie on whole pixels have a soft edge all the same. Ten sheets of 185 lines (`icon-strokes/rows.py`,
+R0 to R9: every length from one place, one length from every place, both axes, both ways, two pens; 1,795 lines, 251 of them soft) gave the answer:
+
+- It is the line as a whole: where one end is soft, the other is. Pen and axis don't matter, the way it is drawn does.
+- 67 long, every line that ends at 128 or before is soft and none that ends further on. A last place in single precision is worth twice as much from 128 on: the end is **worked
+  out short by less than that**.
+- For each of the 318 lengths the direction (length times one over the length) was given every error of a few last places. "Soft where the end comes out short of its pixel"
+  leaves at least one for every length; "past it" leaves none for 17, "off it" none for 22.
+- **Which error a length has** was compared with 19 ways to divide by it. One gives all of them: one over the length from an ARM processor's estimate (`FRECPE`, as the
+  architecture's manual defines it) and two of its refining steps (`FRECPS`). The next best is wrong for 21 of 169 lengths, counting twice another as one. The end is the start and the length times
+  that, rounded once.
+- **Places count from the corner of the layer's image.** The sheets couldn't show that, all of theirs being next to 0. In the older icons the three soft lines that were left
+  come out that way (corners at 64, 73 and 63) and not from the canvas's. The third has square ends, which are worked out from the same direction. Of 324 older lines
+  none is wrong; seven more would be soft where their corner pixels can't show it.
+
+| | pixels off | by more than 3 levels | images the same |
+|---|---|---|---|
+| R0 to R9, 30 images: before | 1,506 | 1,501 | 0 |
+| now | 22 | 0 | 20 |
+
+What is left is a level, once two, in the corner pixels of soft lines, with a warning. Lines of more than one segment, in a scaled layer or in a group of several keep the
+warning of up to 42 levels: they weren't measured.
+
+Our images of two kept sheets of 185 more lines each (seeds 61207 and 74453), 64 of which the rule makes soft, are in
+[icon-strokes/lines-drawn.tsv](icon-strokes/lines-drawn.tsv) by their hashes, pushed before Xcode's were looked at.
+
+**On the untouched sheets the rule holds** (opened once at be57d862): Xcode draws the same 64 of the 370 lines soft and the other 306 crisp.
+
+| 370 untouched lines on whole pixels | before | now |
+|---|---|---|
+| the same in every pixel, Tintable | 306 | 370 |
+| Any | 306 | 366 |
+| Dark | 306 | 367 |
+| pixels off, all six images | 372 | 7 |
+| of those by more than 3 levels | 370 | 0 |
+
+The seven are a level off, in corners the warning names. The 40 older icons with strokes, 120 images, have 36 pixels fewer that are more than 3 levels off, and none is worse.
