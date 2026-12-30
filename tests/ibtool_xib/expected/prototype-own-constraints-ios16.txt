@@ -1,0 +1,3 @@
+prototype-own-constraints-ios16.storyboardc/Info.plist 076fc73cc387870cb1044c4562b401b4d49a787ab518b1b5c73aca580d236f04
+prototype-own-constraints-ios16.storyboardc/UITableViewController-ctl-a0-vc0.nib 8f9fd3e564160bd4fed4e7d85e2d4d505975977bcd20cee0b4ece09a841c4318
+prototype-own-constraints-ios16.storyboardc/ctl-a0-vc0-view-tbl-a0-vw0.nib f7866941f7c30729e6d17901b8c1c3e61f712a190d874cf6261bf5d1165cc1ed

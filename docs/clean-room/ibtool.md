@@ -85,6 +85,24 @@ any other (one probe).
   connections they are refused. The cell's outlets may go to its views'
   constraints too, as a view's (one probe), a collection view cell's
   likewise (two corpus xibs).
+  Constraints the cell itself holds, in a xib or a prototype, are its
+  `UIViewAutolayoutConstraints` after its mask and before its margins, and
+  come before its content view's among the objects. They go in the order
+  any view's do; between the same views, one with the cell's safe-area
+  guide comes before one with the cell itself. The guide is archived where
+  the first of them uses it and is then in the cell's
+  `UIViewLayoutGuides`. One whose two items are both the content view or
+  in it belongs to the content view. Measured with 48 cells of ours whose
+  constraints name the cell, its guide, its content view or several of
+  them, and 93 random ones compiled by Xcode but not looked at until the
+  code was fixed; all are Xcode's byte for byte. Refused, not seen: a
+  constraint between two of the content's views, or on the cell's own
+  size; one held by a static table's cell or by a cell beside a view; and
+  a variation of a cell.
+
+  A view's own safe-area guide in a cell is a placeholder first in the
+  view's turn, as in a view's nib, and so is a stack view's anywhere (app
+  documents alone, four of them with a stack view's).
 - **A collection view cell.** A top-level `<collectionViewCell>` compiles
   as a collection view's prototype cell does (Collection views, below),
   with three differences (and a subview's own safe-area guide is a
