@@ -273,11 +273,11 @@ impl Polygon {
         (!past(b.0, b.2) && !past(b.1, b.3)).then(|| Primitive::upright((x0.floor(), y0.floor(), x1.ceil(), y1.ceil())))
     }
 
-    /// Its paint made the grey Tintable draws it in.
+    /// Its paint made the grey Tintable draws it in, from its colour in sRGB: a Display P3 one is cut to it.
     pub fn make_grey(&mut self) {
         match &mut self.gradient {
             Some(g) => g.make_grey(),
-            None => self.colour = [crate::glass::solid_grey(self.colour); 3],
+            None => self.colour = [crate::glass::solid_grey(self.colour.map(|v| v.clamp(0.0, 1.0))); 3],
         }
     }
 
@@ -872,6 +872,71 @@ const FINE: usize = 64;
 struct Marks {
     shapes: HashMap<String, (bool, Option<Box4>)>,
     placed: HashSet<String>,
+    /// The colours that stand for a Display P3 one, which usvg doesn't read and paints black, and that one.
+    wide: HashMap<[u8; 3], [f64; 3]>,
+}
+
+/// An SVG's text with each `color(display-p3 r g b)` in it replaced by what `with` makes of its components.
+fn without_p3(text: &str, mut with: impl FnMut([f64; 3]) -> [u8; 3]) -> Option<String> {
+    const COLOUR: &str = "color(display-p3";
+    let (mut out, mut rest) = (String::with_capacity(text.len()), text);
+    while let Some(i) = rest.find(COLOUR) {
+        let after = &rest[i + COLOUR.len()..];
+        let (inner, end) = after.split_once(')')?;
+        let c: Vec<f64> = inner.split_whitespace().map(|v| v.parse().ok()).collect::<Option<_>>()?;
+        let [r, g, b] = with(<[f64; 3]>::try_from(c).ok()?);
+        out.push_str(&rest[..i]);
+        out.push_str(&format!("#{r:02x}{g:02x}{b:02x}"));
+        rest = end;
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// An SVG with its Display P3 colours made sRGB's nearest, for a drawing in sRGB.
+pub fn in_srgb(data: &[u8]) -> Vec<u8> {
+    let near = |c| crate::glass::p3_stop(c).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    std::str::from_utf8(data).ok().and_then(|t| without_p3(t, near)).map_or_else(|| data.to_vec(), String::into_bytes)
+}
+
+/// Whether a gradient of an SVG has a stop in Display P3: how Xcode draws one isn't measured.
+pub fn has_p3_stops(data: &[u8]) -> bool {
+    parse(data).is_ok_and(|(tree, marks)| !marks.wide.is_empty() && colours(tree.root()).1.iter().any(|c| marks.wide.contains_key(c)))
+}
+
+/// Whether an SVG paints anything in Display P3.
+pub fn has_p3(data: &[u8]) -> bool {
+    parse(data).is_ok_and(|(tree, marks)| {
+        let (plain, stops) = colours(tree.root());
+        marks.wide.keys().any(|c| plain.contains(c) || stops.contains(c))
+    })
+}
+
+/// The plain colours a tree's paths are painted in, and those of its gradients' stops.
+fn colours(group: &usvg::Group) -> (HashSet<[u8; 3]>, HashSet<[u8; 3]>) {
+    let own = |c: usvg::Color| [c.red, c.green, c.blue];
+    let (mut plain, mut stops) = (HashSet::new(), HashSet::new());
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(g) => {
+                let (p, s) = colours(g);
+                plain.extend(p);
+                stops.extend(s);
+            }
+            usvg::Node::Path(p) => {
+                for paint in p.fill().map(|f| f.paint()).into_iter().chain(p.stroke().map(|s| s.paint())) {
+                    match paint {
+                        usvg::Paint::Color(c) => _ = plain.insert(own(*c)),
+                        usvg::Paint::LinearGradient(g) => stops.extend(g.stops().iter().map(|s| own(s.color()))),
+                        usvg::Paint::RadialGradient(g) => stops.extend(g.stops().iter().map(|s| own(s.color()))),
+                        usvg::Paint::Pattern(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (plain, stops)
 }
 
 type Box4 = (f64, f64, f64, f64);
@@ -896,8 +961,22 @@ type Clips = [(Vec<Vec<(f64, f64)>>, bool)];
 /// usvg places a gradient's box itself, and leaves a gradient in user space its id.
 fn parse(data: &[u8]) -> Result<(usvg::Tree, Marks), String> {
     let read = |data: &[u8]| usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string());
-    let mut marks = Marks { shapes: HashMap::new(), placed: HashSet::new() };
+    let mut marks = Marks { shapes: HashMap::new(), placed: HashSet::new(), wide: HashMap::new() };
     let Ok(text) = std::str::from_utf8(data) else { return Ok((read(data)?, marks)) };
+    // a Display P3 colour goes through usvg as an sRGB one that the SVG doesn't have
+    let mut own = None;
+    if text.contains("color(display-p3") {
+        let (plain, stops) = colours(read(data)?.root());
+        let mut free = (1u32..1 << 24).map(|i| [(i >> 16) as u8, (i >> 8) as u8, i as u8]).filter(|c| !plain.contains(c) && !stops.contains(c));
+        own = without_p3(text, |c| {
+            let known = marks.wide.iter().find(|(_, w)| **w == c).map(|(k, _)| *k);
+            known.or_else(|| free.next()).inspect(|k| _ = marks.wide.insert(*k, c)).unwrap_or([0; 3])
+        });
+        if own.is_none() {
+            return Err("an SVG colour in Display P3 that isn't three numbers".into());
+        }
+    }
+    let text = own.as_deref().unwrap_or(text);
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else { return Ok((read(data)?, marks)) };
     let href = |n: roxmltree::Node| n.attributes().find(|a| a.name() == "href").and_then(|a| a.value().trim().strip_prefix('#').map(String::from));
@@ -1351,11 +1430,11 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                 };
                 if let Some(fill) = p.fill() {
                     let own = |f: Polygon| Polygon { reach: upright(0.0).or(f.reach), ..f };
-                    let (colour, gradient) = paint(fill.paint(), &about(p.data(), mark.is_some()))?;
+                    let (colour, gradient) = paint(fill.paint(), &reading.marks.wide, &about(p.data(), mark.is_some()))?;
                     out.push(Polygon { colour, gradient, opacity: opacity * fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
                 }
                 if let Some(s) = p.stroke() {
-                    let (colour, gradient) = paint(s.paint(), &about(&stroke_outline(p, s)?, false))?;
+                    let (colour, gradient) = paint(s.paint(), &reading.marks.wide, &about(&stroke_outline(p, s)?, false))?;
                     // a gradient fills a stroke's outline, as any path
                     let drawn = match filled_outline(dashed(p, s)?.as_ref().unwrap_or(p.data()), s) {
                         Some(o) if gradient.is_some() => polygon(&o, false, None),
@@ -1473,7 +1552,7 @@ fn boxed(p: &usvg::Path, to: Box4, q: usvg::tiny_skia_path::Point) -> usvg::tiny
 type Paint = ([f64; 3], Option<Linear>);
 
 /// A gradient's paint: linear from `p1` to `p2`, or radial about `p1`.
-fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &Placed) -> Result<Paint, String> {
+fn gradient(g: &usvg::BaseGradient, colour: &dyn Fn(usvg::Color) -> [f64; 3], p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &Placed) -> Result<Paint, String> {
     if g.spread_method() != usvg::SpreadMethod::Pad || g.stops().is_empty() {
         return Err("an SVG gradient with another spread".into());
     }
@@ -1485,19 +1564,24 @@ fn gradient(g: &usvg::BaseGradient, p1: (f64, f64), p2: (f64, f64), radius: Opti
     };
     let inverse = inverse(&to_canvas).ok_or("a degenerate SVG gradient transform")?;
     let alphas = g.stops().iter().map(|s| s.opacity().get() as f64).collect();
-    let linear: Vec<_> = g.stops().iter().map(|s| crate::glass::gradient_stop([s.color().red, s.color().green, s.color().blue].map(|k| k as f64 / 255.0))).collect();
+    let linear: Vec<_> = g.stops().iter().map(|s| crate::glass::gradient_stop(colour(s.color()))).collect();
     let stops = g.stops().iter().zip(&linear).map(|(s, l)| (s.offset().get() as f64, crate::glass::stop_colour(*l))).collect();
     Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, linear, alphas, eased: None })))
 }
 
 /// A fill's or stroke's paint: a plain colour, or a gradient (pad) mapped onto the canvas.
-fn paint(paint: &usvg::Paint, map: &Placed) -> Result<Paint, String> {
+fn paint(paint: &usvg::Paint, wide: &HashMap<[u8; 3], [f64; 3]>, map: &Placed) -> Result<Paint, String> {
+    // a Display P3 colour is drawn as a fill in one is: outside sRGB where it lies there
+    let colour = |c: usvg::Color| {
+        let own = [c.red, c.green, c.blue];
+        wide.get(&own).map_or_else(|| own.map(|k| k as f64 / 255.0), |p| crate::glass::p3_stop(p.map(|v| crate::glass::f(v.clamp(0.0, 1.0)))))
+    };
     Ok(match paint {
-        usvg::Paint::Color(c) => ([c.red, c.green, c.blue].map(|k| k as f64 / 255.0), None),
-        usvg::Paint::LinearGradient(g) => return gradient(g, (g.x1() as f64, g.y1() as f64), (g.x2() as f64, g.y2() as f64), None, map),
+        usvg::Paint::Color(c) => (colour(*c), None),
+        usvg::Paint::LinearGradient(g) => return gradient(g, &colour, (g.x1() as f64, g.y1() as f64), (g.x2() as f64, g.y2() as f64), None, map),
         usvg::Paint::RadialGradient(g) if (g.fx(), g.fy()) == (g.cx(), g.cy()) => {
             let c = (g.cx() as f64, g.cy() as f64);
-            return gradient(g, c, c, Some(g.r().get() as f64), map);
+            return gradient(g, &colour, c, c, Some(g.r().get() as f64), map);
         }
         _ => return Err("an SVG paint that is not a plain colour or a linear or centred radial gradient".into()),
     })
@@ -1632,6 +1716,26 @@ mod tests {
     fn read(dir: &str, pat: &str) -> Vec<u8> {
         let p = std::fs::read_dir(dir).unwrap().filter_map(Result::ok).map(|e| e.path()).find(|p| p.file_name().unwrap().to_str().unwrap().starts_with(pat)).unwrap_or_else(|| panic!("{pat} in {dir}"));
         std::fs::read(p).unwrap()
+    }
+
+    /// A Display P3 paint keeps its colour outside sRGB, and an sRGB one of the SVG that looks like its stand-in keeps its own.
+    #[test]
+    fn display_p3_paints() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V3H0Z" style="fill:#123456;fill:color(display-p3 0.2 0.5 1.0)"/><path d="M0 3H9V6H0Z" fill="#000001"/><path d="M0 6H9V9H0Z" fill="color(display-p3 0.2 0.5 1.0)"/></svg>"##;
+        let polygons = svg_polygons(svg, &|x, y| (x, y)).unwrap();
+        let blue = crate::glass::p3_stop([0.2, 0.5, 1.0].map(crate::glass::f));
+        assert!(blue[2] > 1.0);
+        assert_eq!(polygons.iter().map(|p| p.colour).collect::<Vec<_>>(), [blue, [0.0, 0.0, 1.0 / 255.0], blue]);
+        let mut grey = polygons[0].clone();
+        grey.make_grey();
+        assert!(blue[0] < 0.0);
+        assert_eq!(grey.colour, [crate::glass::solid_grey([0.0, blue[1], 1.0]); 3]);
+        assert!(has_p3(svg) && !has_p3_stops(svg));
+        let flat = String::from_utf8(in_srgb(svg)).unwrap();
+        assert!(!flat.contains("display-p3") && flat.contains("ff\"/></svg>"), "{flat}");
+        let ramp = br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><linearGradient id="g"><stop stop-color="color(display-p3 1 0 0)"/><stop offset="1"/></linearGradient><path d="M0 0H9V9H0Z" fill="url(#g)"/></svg>"##;
+        assert!(has_p3(ramp) && has_p3_stops(ramp));
+        assert!(svg_polygons(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V9H0Z" fill="color(display-p3 1 0 0 / 0.5)"/></svg>"#, &|x, y| (x, y)).is_err());
     }
 
     /// A 45 degree edge through pixel corners: every edge pixel exactly half, and a shallow edge's integer crossing goes below

@@ -1663,7 +1663,7 @@ fn draw_image(image: &Image, r: (i32, i32, u32, u32)) -> Result<tiny_skia::Pixma
     let (sx, sy) = (r.2 as f32 / image.width.max(1.0) as f32, r.3 as f32 / image.height.max(1.0) as f32);
     let placement = tiny_skia::Transform::from_row(sx, 0.0, 0.0, sy, r.0 as f32, r.1 as f32);
     if image.svg {
-        let tree = usvg::Tree::from_data(&image.data, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
+        let tree = usvg::Tree::from_data(&crate::pathraster::in_srgb(&image.data), &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
         let fit = tiny_skia::Transform::from_scale(image.width as f32 / tree.size().width(), image.height as f32 / tree.size().height());
         resvg::render(&tree, placement.pre_concat(fit), &mut layer.as_mut());
     } else {
@@ -2015,6 +2015,18 @@ impl Document {
                 };
                 of().is_some_and(|shapes| shapes.iter().any(|s| s.grazes(CANVAS as f64)))
             })
+        })
+    }
+
+    /// Whether a layer shown in its SVG's own colours has a gradient with a stop in Display P3, or colours its shadow with a
+    /// Display P3 paint: neither is measured.
+    pub fn wide_paints(&self, appearance: Appearance) -> bool {
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        self.groups.iter().filter(|g| g.shown(appearance)).any(|g| {
+            let own = g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].fill.is_none());
+            let mut images = own.filter_map(|l| self.images.iter().find(|i| i.file == l.image && i.svg));
+            let shadow = g.looks[k].shadow_kind == 2 && appearance != Appearance::Tinted;
+            images.any(|i| crate::pathraster::has_p3_stops(&i.data) || shadow && crate::pathraster::has_p3(&i.data))
         })
     }
 
