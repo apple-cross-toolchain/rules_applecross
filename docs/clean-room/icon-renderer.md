@@ -2589,7 +2589,7 @@ RF0 and RF1; Xcode 27.2, macOS 27.0.1 26A434). Three rules came out of Xcode's i
 | 450 rectangles of the learning sheets | the same in every pixel | pixels off | by more than 3 levels |
 |---|---|---|---|
 | before | 160 | 2,383 | 393 |
-| corners | 365 | 1,982 | 7 |
+| corners | 367 | 1,982 | 7 |
 | corners and 256ths | 444 | 46 | 6 |
 
 Not settled, each with a warning: a corner in the very middle of a pixel, where the edge has no width and the last place decides (2 of the 6 pixels);
