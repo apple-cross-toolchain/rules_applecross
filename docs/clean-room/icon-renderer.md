@@ -2220,8 +2220,8 @@ and above 1 in sRGB), 18 gradients, and shapes drawn with glass beside twins of 
 - **Tintable's grey** is the sum of the Rec. 709 luma of that colour uncut, in halves in the order
   red, green, blue: of seven orders and roundings the only one that gives every swatch. Cut to sRGB
   first it was up to 39 levels off.
-- **Tintable's layer image** is in halves where a shape has a plain P3 colour, and in 8 bits otherwise,
-  also where only a gradient's stops are P3.
+- **Tintable's layer image** is in halves where a group has a plain colour far enough outside sRGB, and in
+  8 bits otherwise ("Which of Tintable's images are in halves", below).
 - **A gradient's stop** is clipped to Generic RGB as an sRGB one is.
 - **A layer-colour shadow's tile** takes the P3 colour as it is.
 
@@ -2246,14 +2246,62 @@ the 66 images are Xcode's in every pixel, in either set; before, none was.
 
 **What isn't exact yet**, and gives a warning with its measured size:
 
-- **Tintable, glass shapes with Display P3 colours.** The untouched set's 15 images have 98,499 differing pixels, their
-  sRGB twins 15,067. Most are in two documents, large parts of whose shapes are a level off: `H202x0` (63,525, its
-  twin 252; 3,274 by more than a level) and `M202x3` (19,600, its twin 150). Seed 101 had two such as
-  well (43,791 and 25,154). What sets them apart isn't known.
+- **Tintable, glass shapes with Display P3 colours.** The untouched set's 15 images had 98,499 differing pixels, their
+  sRGB twins 15,067, most in two documents, large parts of whose shapes were a level off. Since solved (next
+  section): on a newer untouched set the 15 have 10,337, their twins 9,521, and none more than 3,480.
 - **Gradients with Display P3 stops**: up to 14,351 pixels of an image, nearly all by a level; in one
   Tintable image 1,175 of 6,874 by more.
 - **Layer-colour shadows** of Display P3 shapes: up to 16,298 pixels of an image, the twin's 7,814.
 
 The largest single difference is 124 of 255 (194 in seed 101), in documents whose twins reach 117 and 186.
-The background of `H202x0` in Any is a level off in green over most of the image, its twin's too (691,584 pixels):
-that one has nothing to do with Display P3, and isn't looked into.
+The background of `H202x0` in Any was a level off in green over most of the image, its twin's too (691,584 pixels):
+that one had nothing to do with Display P3 (next section).
+
+## Colours beside a step, the rims' angle, and which images are in halves (2026-12-30)
+
+**A document's colour** (a fill, a gradient's stop) goes from sRGB to Display P3 by sRGB's exact curve,
+its components read to three decimals, the matrix in single precision, and the profile's own curve in
+65,536ths back. The profile's curve both ways, as before, gave 500 of 503 measured colours; this gives all
+503, and the green background above.
+
+**The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
+order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
+normal and the light, `h(h(nx·h(0.7071)) + ny·h(0.7071))`; the angle `(dot + 0.309017) / h(1.309017)`, cut to
+0 to 1 (a thousand of 1,001 on the second rim); the fall `h((1 - h(d)) + h(d)·h(1 - t))`, where `t` is
+the depth past the rim's start by its width; and the rim `h(h(fall·angle)·h(strength))`. Of the second rim's
+4,603 pixels that didn't come out, 3,996 now do; about 1,600 of the 460,000 are left on the two.
+
+### Which of Tintable's images are in halves
+
+A group's layer image is in halves if a plain colour, of a fill or a stroke, in one of its shown layers
+without a fill of its own lies far enough outside sRGB: its red below -0.25 or above 1.03, its green below
+-0.2, or its blue below -0.1 or above 1.02, encoded, as halves. A Display P3 colour's green can't be above 1.017,
+which stays in 8 bits. Before, any Display P3 colour counted, so an image whose colours lie inside sRGB, or
+a little outside, was drawn too precisely, and large parts of a shape came out a level off.
+
+Found by halving the way between a colour that does it and one that doesn't, along 84 lines through
+the colours (three gave no answer). The shape counts wherever it lies: off the canvas, under another,
+fully transparent or a pixel wide. These don't: a hidden layer, a layer's own fill, a gradient's stops,
+the icon's fill, another group.
+
+### Fifty-one documents, untouched (seed 40917)
+
+22 kinds as above with 15 twins, ten with colours near the limits, and four icons of 36 flat fills, 153
+images. The rules were pushed (782d72f9) before Xcode's outputs were opened, and compared once.
+
+| Images | Differing pixels, the most of an image | by more than a level |
+|---|---|---|
+| Tintable, glass shapes with Display P3 colours (25) | 3,480 | 1,472 |
+| the same shapes in sRGB (15) | 3,384 | 1,471 |
+| Tintable, 144 flat fills (4) | 17,938 | 0 |
+| Any and Dark, all (102) | 7,951 | 1,973 |
+
+Every image has Xcode's precision. The 17,938 are one square of the 144, a level off: the grey of
+`srgb:0.86642,0.47344,0.43600` is 143, ours 142. The other three such icons are 22 off. Four of the 153
+images are Xcode's in every pixel: **icons aren't exact yet.** The largest difference is 54 of 255, in a
+document whose twin reaches 52.
+
+Two forms are drawn flat, as before, and off by more: a group part glass and part flat, and a layer with an
+opacity. In Any and Dark some colours outside sRGB (linear -0.05, 0.36, 0.13, say) are a level off over a
+whole shape: the 15 documents' largest image has 7,951 differing pixels, its twin 1,321. That gives a
+warning too, which these shapes hadn't had.

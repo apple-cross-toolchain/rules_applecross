@@ -2034,9 +2034,12 @@ impl Document {
                 let Some(image) = self.images.iter().find(|i| i.file == l.image && i.svg) else { continue };
                 let any = crate::pathraster::has_p3(&image.data);
                 if tinted && l.looks[k].glass && any {
-                    doubts.push(("in the grey of glass shapes with Display P3 colours", "63,525"));
+                    doubts.push(("in the grey of glass shapes with Display P3 colours", "3,480"));
                 } else if crate::pathraster::has_p3_stops(&image.data) {
                     doubts.push(("in the colours of an SVG's Display P3 gradients", "14,351"));
+                }
+                if !tinted && l.looks[k].glass && any {
+                    doubts.push(("in glass shapes with Display P3 colours", "7,951"));
                 }
                 if shadow && any {
                     doubts.push(("in the shadow a Display P3 shape casts in its own colour", "16,298"));
@@ -2348,8 +2351,8 @@ mod tests {
             [Appearance::Light, Appearance::Tinted].map(|a| document.wide_doubts(a).iter().map(|(_, pixels)| *pixels).collect::<Vec<_>>())
         };
         assert_eq!(doubts(plain, false, "neutral", "flat"), [vec![], Vec::<&str>::new()]);
-        assert_eq!(doubts(plain, true, "neutral", "glass"), [vec![], vec!["63,525"]]);
-        assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["16,298"], vec!["63,525"]]);
+        assert_eq!(doubts(plain, true, "neutral", "glass"), [vec!["7,951"], vec!["3,480"]]);
+        assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["7,951", "16,298"], vec!["3,480"]]);
         assert_eq!(doubts(ramp, false, "neutral", "ramp"), [vec!["14,351"], vec!["14,351"]]);
         assert_eq!(doubts(r##"<rect width="9" height="9" fill="#3366CC"/>"##, true, "layer-color", "srgb"), [vec![], Vec::<&str>::new()]);
     }
