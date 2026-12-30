@@ -1214,7 +1214,8 @@ cleaned the row named the stage.
   exact pixels among some thirty orders: the way through the band H(H(d -
   start) / width); the angle's factor H(n.l H(1 / (1 - cut)) - H(cut / (1 -
   cut))); the light H(H(amplitude) H(H(H(ri ro) decay) angle)). The distance
-  itself stays a float (as a half, 47% more rim pixels are wrong). The choice of
+  itself stays a float (as a half, 47% more rim pixels are wrong; the depth past
+  the band's start is a half, see "The rims' two ends"). The choice of
   the first is clear; the angle's gains 2% of the rims' wrong pixels and the
   product's less.
 
@@ -2372,7 +2373,8 @@ at the same corners of the other columns. Not explained yet, and not about colou
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
 normal and the light, `h(h(nx·h(0.7071)) + ny·h(0.7071))`; the angle `(dot + 0.309017) / h(1.309017)`, cut to
 0 to 1 (a thousand of 1,001 on the second rim); the fall `h((1 - h(d)) + h(d)·h(1 - t))`, where `t` is
-the depth past the rim's start by its width; and the rim `h(h(fall·angle)·h(strength))`. Of the second rim's
+the depth past the rim's start by its width; and the rim `h(h(fall·angle)·h(strength))` (inside the band; "The rims' two ends"
+has the whole of it). Of the second rim's
 4,603 pixels that didn't come out, 3,996 now do; about 1,600 of the 460,000 are left on the two.
 
 ### Which of Tintable's images are in halves
@@ -2857,3 +2859,59 @@ Of the 10,465 shapes on the 38 learning sheets 153 are still more than 3 levels 
 - A canvas that cuts a rectangle, 2 of 47, by up to 21 levels, and one that cuts several shapes in a fill of their own, where the start of the 2x2 blocks is wrong on one of its two axes.
 - Filled curved shapes: 3 of about 2,400, one or two pixels each, by up to 23 levels.
 - Everywhere else an edge's pixels are a level off here and there, 3 to 5 of 1,000.
+
+## The rims' two ends (2026-12-30)
+
+A layer's two rims share a band, 12 pixels wide from 6 pixels inside its edge. In the 23 surveyed documents this actool draws in full (69 images of 1024) 43,388 pixels weren't Xcode's: 27,426 in the band and two thirds of
+those at its two ends, where the light goes from none to all over a pixel or so.
+
+**How it was measured.** Everything else about such a pixel is known, so the light the rim adds was changed step by step, 128 halves about ours, and those kept that give all three of Xcode's channels. That leaves one half or a
+few per pixel, for 1,464,459 pixels of the documents. The orders of steps below were tried on those. The rule that came out was then counted on 577,568 pixels of 12 icons of our own, from Xcode's images we had already and that
+no step was chosen on.
+
+**The rule.** With `t` the depth in the band, `s` its step and `h` rounding to a half:
+
+    t     = h(depth - start)                              depth = the distance field's red, less 0.5, times 409.6, in single precision
+    s     = h(h|t(right) - t| + h|t(below) - t|)          right and below: the other texels of the pixel's 2x2 block
+    slope = h(h(1.2) / s)
+    inner = h(clamp(0.5 + h(t slope)))
+    outer = h(clamp(0.5 + h(h(width - t) slope)))
+    fall  = h(h(1 - h(decay)) + h(decay) h(1 - clamp(h(t / width))))
+    rim   = h(h(h(inner outer) h(fall angle)) h(strength))
+
+Before, only the fall was worked out from `t`; the ends and their step were from the depth in single precision.
+
+**What the numbers rule out.** Wrong pixels of the 12 icons, with one step changed at a time. "In" is less than 0.8 pixels into the band, "out" more than 11.2:
+
+| | first rim: in | between | out | second rim: in | between | out | all |
+|---|---|---|---|---|---|---|---|
+| pixels | 35,429 | 249,970 | 34,687 | 27,518 | 200,612 | 29,260 | 577,476 |
+| **the rule** | 148 | 903 | 110 | 9 | 53 | 9 | **1,232** |
+| the depth isn't rounded | 141 | 2,229 | 5,145 | 6 | 392 | 5,552 | 13,465 |
+| the ends are eased, 3x² - 2x³ | 20,472 | 903 | 19,330 | 15,370 | 53 | 15,217 | 71,345 |
+| the fall's own two steps aren't rounded | 267 | 2,176 | 201 | 64 | 341 | 16 | 3,065 |
+| the fall's product is rounded before its sum | 148 | 1,657 | 110 | 9 | 369 | 9 | 2,302 |
+| the ends by the fall first, then the angle | 207 | 903 | 133 | 172 | 53 | 7 | 1,475 |
+| the strength by the angle and fall, then the ends | 255 | 903 | 113 | 12 | 53 | 13 | 1,349 |
+| the strength first | 450 | 3,059 | 159 | 40 | 645 | 34 | 4,387 |
+| the strength by the angle first | 453 | 2,847 | 177 | 39 | 702 | 35 | 4,253 |
+| the angle is rounded | 346 | 1,762 | 144 | 33 | 486 | 34 | 2,805 |
+| the depth by the slope isn't rounded | 177 | 903 | 102 | 172 | 53 | 9 | 1,416 |
+| only the sum is rounded | 417 | 3,398 | 220 | 248 | 911 | 63 | 5,257 |
+
+And on the documents' pixels, 5,924 of 1,464,459 wrong with the rule: 21,835 with the step taken from depths rounded before the start is subtracted.
+
+- **It depends on** the depth, its step within the 2x2 block and, through the angle, the edge's direction; the two rims differ in the angle's cut and the strength alone.
+- **It doesn't depend on** the icon's appearance or which side of the shape it is on: the same rule holds in Any, Dark and Tintable, and the wrong pixels that are left have no side.
+- **Not told apart**: whether 1.2, the slope and the two ends are rounded (1,240, 1,226 and 1,232 wrong without it). Of the documents' pixels 6,127 are wrong without the first, 5,924 with it.
+- **Not measured**: other sizes. Both sets are 1024 images of iOS; macOS's smaller ones use the same steps.
+
+**A lower layer beside an upper one.** Where a texel's neighbour in the block belongs to a layer above, its step is its own shape's, as if the layer above weren't there. Without that the ends of lower layers were worse than before
+in groups whose layers overlap. The field keeps that step in its alpha.
+
+**What it changes.** Wrong pixels in the 23 documents: 43,388 before, 26,799 now, and 3,475 and 2,419 by more than a level. Of
+the survey's 78 documents 21 change, none for the worse. Of 709 images of 240 random glass icons of our own, all compared before for other rules, 631 come closer, 77 stay as they were and one has 5 more pixels off, of 84,264.
+None of these is an untouched set: that is still to come.
+
+**What is left in the band** isn't the rim's: of the 903 pixels of the first rim between the ends, 736 are Xcode's if they take the direction of a texel no more than two away: another point of the edge is about as
+near there, and Xcode's field has that one. Why isn't known; an edge's pixels are a level off here and there, which moves its points. The second rim, which hardly depends on the direction, has 53.
