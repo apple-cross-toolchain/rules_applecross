@@ -2635,3 +2635,15 @@ An upright rectangle's stroke is drawn through one quad about its outside.
 In 40 older icons with strokes, 120 images, none is worse: 230,393 pixels off before, 203,413 now, 182,210 of them one icon's background.
 What is left is most of all slanted lines, whose quads aren't snapped here: how their corners' places spread over them wasn't measured. Along the soft edges of the others
 a few pixels are off by up to 3 levels, more of them in Any and Dark, on half pixels too; the warning names every side that isn't on whole pixels now.
+
+**On untouched sheets the rules hold.** Two more sheets of 225 bent lines (seeds 61207 and 74453), opened once after the code and the hashes of our images
+([icon-strokes/bends-drawn.tsv](icon-strokes/bends-drawn.tsv)) were pushed. Before is with the filled rectangles' rules:
+
+| 450 untouched bent lines | before | now |
+|---|---|---|
+| the same in every pixel, Tintable | 273 | 432 |
+| pixels off, Tintable | 4,486 | 228 |
+| of those by more than 3 levels | 23 | 0 |
+| pixels off, Any and Dark together, the mitres' points included | 14,533 | 1,411 |
+
+The largest difference is 3 levels, once. Every line that has one is named by the warning about edges.
