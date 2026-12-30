@@ -247,12 +247,12 @@ impl Fill {
     /// Its colours that lie so near a step of the filter's that another rounding would draw them a level or two off, as the
     /// document's components.
     fn beside_a_step(&self, grey: bool) -> Vec<String> {
-        use crate::glass::{automatic, beside_a_step, p3_grey, p3_stop};
-        let drawn = |p: [f64; 3]| if grey { p3_grey(p) } else { p3_stop(p) };
+        use crate::glass::{automatic, beside_a_step, p3_grey_off, p3_stop_off};
+        let drawn = |p: [f64; 3], off: f64| if grey { p3_grey_off(p, off) } else { p3_stop_off(p, off) };
         let near = |c: &Color| {
             let s = written(c);
             let s = [s[0].as_str(), s[1].as_str(), s[2].as_str()];
-            c.space != 3 && if matches!(self, Fill::Automatic(..)) { beside_a_step(s, |p| automatic(p, drawn)) } else { beside_a_step(s, drawn) }
+            if matches!(self, Fill::Automatic(..)) { beside_a_step(s, c.space == 3, |p, off| automatic(p, |p| drawn(p, off))) } else { beside_a_step(s, c.space == 3, drawn) }
         };
         if matches!(self, Fill::SystemLight | Fill::SystemDark) {
             return Vec::new();
@@ -2401,6 +2401,9 @@ mod tests {
         for c in ["0.72000,0.44000,0.03500", "0.57500,0.00700,0.54500", "0.68900,0.49000,0.62000", "0.00400,0.48000,0.19200"] {
             assert!(near("solid", c, false), "{c}");
         }
+        // a background whose product with the matrix is the thing beside a step: a place below it, where Xcode's isn't
+        assert!(near("solid", "0.66178,0.87974,0.21238", false));
+        assert!(!near("solid", "0.66178,0.87974,0.22238", false));
         let greys = ["0.08700,0.29200,0.28700", "0.22900,0.05700,0.20100", "0.51400,0.81900,0.03300", "0.51400,0.81900,0.00100"];
         for c in greys.into_iter().chain(["0.00400,0.48000,0.19200", "0.00100,0.93100,0.16200", "0.51400,0.81900,0.00900", "0.80600,0.98700,0.15000"]) {
             assert!(near("solid", c, true), "{c}");

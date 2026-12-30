@@ -2554,3 +2554,15 @@ all with their warning, and one has none (below). With the filled squares below 
 - the four corners inside a **filled** `<rect>` on whole pixels, 42 levels. Xcode's are full. Five of the 48 icons can show it, four of them here, and ours are wrong in all five;
 - a background, `srgb:0.66178,0.87974,0.21238`, whose blue is a level off in a sixth of the pixels: not a colour beside a step of the first table, but one whose
   product with the matrix comes out one place of single precision below a step of the second. No order of that product gives a number above it.
+
+## A product beside a step (2026-12-30)
+
+A fill's colour goes through two tables: its components in Display P3 through the first, those times the matrix through the second. The
+warning for "a colour beside a step" looked at the first alone. The background `srgb:0.66178,0.87974,0.21238` of an untouched icon (seed 38839) showed
+the second needs it too: its blue comes to 0.037582394 after the matrix, a place of single precision below 0.037582397, where the table's next
+entry begins. Xcode's image has that next entry, a level higher in 182,210 pixels. The exact product is lower still, and none of the 18 orders of the three terms, fused
+or not, comes out above it.
+
+So a product that near to a step is named as well: within half a place of single precision of each of its three terms, added up ("a part"; this one is 0.59 of it
+away). By calculation that is 40 more of 100,000 random colours in a fill, 100 in all, and none in the greys Tintable draws, 30 as before. None of the 932 values of seed 90533 and the 471 fills
+of seed 71503 is that near, which is why they didn't show it.
