@@ -1,0 +1,3 @@
+tvos-controller-with-tap-recognizer-tvos16.storyboardc/Info.plist 9eb76a7d00173580ebd3e983aa545c88ed5396fc6ba8f2f6d64e62d6c18a617b
+tvos-controller-with-tap-recognizer-tvos16.storyboardc/UIViewController-ctl-a-vc0.nib 26cfe8be0547c6c0cb92c6b0c6ed84ba7b4f2a88bcd8919c41cc74bf5307bc00
+tvos-controller-with-tap-recognizer-tvos16.storyboardc/ctl-a-vc0-view-vew-a-vw0.nib 15fe172a1c7f9eea9490a2e9e1a754a570465efa82ef914e20711429f03341c7

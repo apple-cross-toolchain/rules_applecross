@@ -1125,7 +1125,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if let Some(c) = background {
         values.push(("UIBackgroundColor", color(nib, c)?));
     } else if system_background {
-        values.push(("UIBackgroundColor", nib.system_color("tableCellPlainBackgroundColor", &SystemColor::Gray([1.0, 1.0]))?));
+        values.push(("UIBackgroundColor", plain_background(nib)?));
         values.push(("UIDidEncodeCompatibilityBackgroundColor", Value::Bool(true)));
     }
     values.push(("UIDeepDrawRect", Value::Bool(true)));
@@ -1582,6 +1582,14 @@ fn cell_connections<'a>(cell: Node<'a, '_>) -> Result<(Option<&'a str>, Vec<(&'a
     Ok((segue, outlets))
 }
 
+/// The plain cell background: clear on tvOS (four probes).
+fn plain_background(nib: &mut Nib) -> Result<Value, String> {
+    if nib.platform == Platform::Tvos {
+        return nib.system_color("clearColor", &SystemColor::Gray([0.0, 0.0]));
+    }
+    nib.system_color("tableCellPlainBackgroundColor", &SystemColor::Gray([1.0, 1.0]))
+}
+
 /// The background view of a cell that selects other than by default: its
 /// size rounded up, holding a background configuration of the plain cell
 /// background.
@@ -1591,13 +1599,13 @@ fn system_background_view(nib: &mut Nib, f: &Frame) -> Result<Value, String> {
     values.extend([("UIDeepDrawRect", Value::Bool(true)), ("UIOpaque", Value::Bool(true)), ("UIAutoresizeSubviews", Value::Bool(true))]);
     values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
     nib.large_content(&mut values);
-    let background = nib.system_color("tableCellPlainBackgroundColor", &SystemColor::Gray([1.0, 1.0]))?;
+    let background = plain_background(nib)?;
     let insets = nib.string("{0, 0, 0, 0}");
     let clear = nib.system_color("clearColor", &SystemColor::Gray([0.0, 0.0]))?;
     let configuration = Object::new("UIBackgroundConfiguration", vec![
         ("customView", Value::Nil),
         ("hasCustomized-customView", Value::Bool(false)),
-        ("cornerRadius", Value::Double(0.0)),
+        ("cornerRadius", Value::Double(if nib.platform == Platform::Tvos { 33.0 } else { 0.0 })),
         ("hasCustomized-cornerRadius", Value::Bool(false)),
         ("maskedCorners", Value::Int(15)),
         ("hasCustomized-maskedCorners", Value::Bool(false)),

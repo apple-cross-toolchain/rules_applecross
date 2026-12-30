@@ -519,6 +519,10 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         return fail("a collection view cell's old-format content view with an id is not supported by this ibtool");
     }
     let held = children(cell, "constraints").any(|c| c.has_children());
+    // Xcode archives the content view's guide all the same (one probe).
+    if old && !held && xib.is_some_and(|x| x.safe_area.is_some()) && children(content, "subviews").any(|s| s.has_children()) {
+        return fail("an old-format collection view cell with a safe-area guide and subviews but no constraints of its own is not supported by this ibtool");
+    }
     if held && !old {
         return fail("constraints held by a collection view cell are not supported by this ibtool");
     }
