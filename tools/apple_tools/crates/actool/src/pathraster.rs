@@ -891,7 +891,9 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         let even = p.even && !p.softens((ox, oy));
         // a mitre's ramp goes past the bounds of its point
         let mitred = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Lines { joint: Joint::Miter(_), ramp: true, .. }, .. }));
-        let far = i32::from(shapes.iter().any(|p| p.past || p.even && !even || mitred(p)));
+        // and so does the edge of a round shape, where its 2x2 block's distances change by more than a pixel's worth
+        let round = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Box { .. }, pen: None, .. })) && !p.plain_rectangle();
+        let far = i32::from(shapes.iter().any(|p| p.past || p.even && !even || mitred(p) || round(p)));
         let (bx, by, bw, bh) = (bx - far, by - far, bw + 2 * far as usize, bh + 2 * far as usize);
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
