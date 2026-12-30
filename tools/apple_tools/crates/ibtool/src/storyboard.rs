@@ -4220,11 +4220,11 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
         // (an old-format collection view's: five probes and a corpus xib; a
         // table's: 12 probes); as the first, as a sibling.
         let cell_guide = (n != container || table_cell) && scene.safe_areas.iter().any(|g| g.0 == second && g.1 == name);
-        let nested = (second != id && ((deeper(second) && nib.variations.is_some()) || cell_guide)).then(|| view_depth(container, second));
+        let nested = (second != id && (deeper(second) || cell_guide)).then(|| view_depth(container, second));
         // An item deeper than its subviews with the view itself, as the root
         // view's: grouped by its place in the view (a corpus storyboard and
         // eight probes).
-        let with_deeper = nib.variations.is_some() && ((second == id && deeper(first)) || (first == id && deeper(second)) || (table_cell && (deeper(first) || deeper(second))));
+        let with_deeper = deeper(first) || deeper(second);
         let nested_second = nested.is_some();
         let key = constraint_key(id, first, a, second, attr(c, "secondAttribute")?, nested)?;
         // Its own safe-area guide, either item, counts as at the origin, as
