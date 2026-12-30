@@ -1633,7 +1633,12 @@ fn gesture_recognizer(nib: &mut Nib, module: Option<&str>, r: Node, vc_id: &str)
     if r.attribute("delaysTouchesBegan").is_some() {
         values.push(("UIGestureRecognizer.delaysTouchesBegan", Value::Bool(true)));
     }
-    values.extend([("UIGestureRecognizer.allowedTouchTypes", Value::Int(15)), ("UIGestureRecognizer.requiresExclusiveTouchType", Value::Bool(true))]);
+    // On tvOS none of the touch types (six probes of a tap recognizer).
+    let tvos = nib.platform == Platform::Tvos;
+    if tvos && (!r.has_tag_name("tapGestureRecognizer") || r.attributes().any(|a| a.name() != "id")) {
+        return fail("a tvOS gesture recognizer other than a plain tap one is not supported by this ibtool");
+    }
+    values.extend([("UIGestureRecognizer.allowedTouchTypes", Value::Int(if tvos { 0 } else { 15 })), ("UIGestureRecognizer.requiresExclusiveTouchType", Value::Bool(true))]);
     let class = match r.tag_name().name() {
         "tapGestureRecognizer" => {
             only_attributes(r, &[("enabled", Some("NO")), ("delaysTouchesBegan", Some("YES")), ("numberOfTapsRequired", None), ("numberOfTouchesRequired", None), ("id", None), ("customClass", None), ("customModule", None), ("customModuleProvider", None)])?;
@@ -2585,7 +2590,12 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
         }
         _ => {
             // The modern style and the legacy one.
+            let tvos = nib.platform == Platform::Tvos;
             let (modern, legacy) = match attr(n, "style")? {
+                // tvOS has styles of its own, and no tint (14 probes).
+                "medium" if tvos => (19, 19),
+                "large" if tvos => (20, 20),
+                _ if tvos => return fail("a tvOS activity indicator other than medium or large is not supported by this ibtool"),
                 "medium" => (100, 1),
                 "large" => (101, 0),
                 "whiteLarge" => (0, 0),
@@ -4862,7 +4872,10 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             cv.extend([("UIDeepDrawRect", Value::Bool(true)), ("UIMultipleTouchEnabled", Value::Bool(true)), ("UIAutoresizeSubviews", Value::Bool(true))]);
             cv.push(("UIAutoresizingMask", Value::Int(18)));
-            cv.push(("UIShouldNotAdaptToMaterials", Value::Bool(true)));
+            // Not on tvOS, nor its effect view's (19 probes).
+            if nib.platform != Platform::Tvos {
+                cv.push(("UIShouldNotAdaptToMaterials", Value::Bool(true)));
+            }
             cv.push(("UIContentMode", Value::Int(4)));
             cv.push(("UIClipsToBounds", Value::Bool(true)));
             // A vibrancy effect's tints it white (five probes).
@@ -4887,7 +4900,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             values.push(("UIAutoresizeSubviews", Value::Bool(true)));
             values.push(("UIAutoresizingMask", Value::Int(36)));
-            values.push(("UIShouldNotAdaptToMaterials", Value::Bool(true)));
+            if nib.platform != Platform::Tvos {
+                values.push(("UIShouldNotAdaptToMaterials", Value::Bool(true)));
+            }
             let mode = content_mode(n.attribute("contentMode").unwrap_or("scaleToFill"))?;
             if mode != 0 {
                 values.push(("UIContentMode", Value::Int(mode)));
@@ -5191,6 +5206,12 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             let translucent = n.attribute("translucent").is_none();
             let mut items = Vec::new();
             let mut names = Vec::new();
+            // None at all are left out (nine probes, iOS and tvOS); an empty
+            // list isn't established.
+            let listed = children(n, "items").next().is_some();
+            if listed && !children(n, "items").any(|l| children(l, "navigationItem").next().is_some()) {
+                return fail("a navigation bar's empty list of items is not supported by this ibtool");
+            }
             for list in children(n, "items") {
                 only_children(list, &["navigationItem"])?;
                 for i in children(list, "navigationItem") {
@@ -5237,11 +5258,21 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             values.push(("UIViewContentHuggingPriority", nib.string("{250, 250}")));
             compression_resistance(nib, &mut values, n);
-            values.push(("UIViewLayoutMargins", doubles(&[0.0; 4])));
-            values.push(("UIViewLayoutMarginsAreDirectional", Value::Bool(true)));
+            // None on tvOS, where only a bar without items has been shown
+            // (four probes).
+            if nib.platform == Platform::Tvos {
+                if listed || !translucent || n.attributes().any(|a| a.name().ends_with("Priority")) {
+                    return fail("a tvOS navigation bar in a view with items, priorities or no translucence is not supported by this ibtool");
+                }
+            } else {
+                values.push(("UIViewLayoutMargins", doubles(&[0.0; 4])));
+                values.push(("UIViewLayoutMarginsAreDirectional", Value::Bool(true)));
+            }
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
-            values.push(("UIItems", nib.array("NSMutableArray", items)));
+            if listed {
+                values.push(("UIItems", nib.array("NSMutableArray", items)));
+            }
             values.push(("UIBarPosition", Value::Int(2)));
             values.push(("UIBarTranslucence", Value::Int(if translucent { 1 } else { 2 })));
             scene.toolbar_items.push((name.clone(), names));
@@ -5602,8 +5633,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 ("MKZoomEnabled", Value::Bool(true)),
                 ("MKScrollEnabled", Value::Bool(true)),
                 ("MKShowsUserLocation", Value::Bool(false)),
-                ("MKPitchEnabled", Value::Bool(true)),
-                ("MKRotateEnabled", Value::Bool(true)),
+                // Neither on tvOS (ten probes).
+                ("MKPitchEnabled", Value::Bool(nib.platform != Platform::Tvos)),
+                ("MKRotateEnabled", Value::Bool(nib.platform != Platform::Tvos)),
                 ("MKShowsBuildings", Value::Bool(true)),
                 ("MKShowsTraffic", Value::Bool(false)),
                 ("MKShowsCompass", Value::Bool(n.attribute("showsCompass").is_none())),
@@ -6114,7 +6146,8 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if let Some(h) = horizontal {
                 values.push(("UIContentHorizontalAlignment", Value::Int(h)));
             }
-            if n.attribute("pointerInteraction").is_some() {
+            // Not on tvOS (three probes).
+            if n.attribute("pointerInteraction").is_some() && nib.platform != Platform::Tvos {
                 values.push(("UIPointerInteractionEnabled", Value::Bool(true)));
             }
             // Below iOS 15 a configured button also archives its normal
@@ -6136,6 +6169,17 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 None => return fail("a configured button needs --minimum-deployment-target for this ibtool"),
             };
             let legacy = legacy_title.is_some();
+            // And the configuration's image, a plain system symbol, shared
+            // with the configuration (two probes, at iOS 13 and 14). One
+            // with a symbol configuration of its own or by reference is
+            // written otherwise and refused.
+            let legacy_image = match configuration.filter(|_| legacy) {
+                Some(c) if children(c, "imageReference").next().is_some() || children(c, "preferredSymbolConfiguration").next().is_some() => {
+                    return fail("a configured button below iOS 15 with an image reference or a symbol configuration is not supported by this ibtool");
+                }
+                Some(c) => c.attribute("image"),
+                None => None,
+            };
             let mut stateful = Vec::new();
             for (value, key, st) in states.iter().filter(|_| configuration.is_none() || legacy) {
                 stateful.push(nib.int_number(*value));
@@ -6147,6 +6191,9 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 }
                 if let Some(image) = st.attribute("image") {
                     content.push(("UIImage", nib.image_in(image, st.attribute("catalog"))?));
+                }
+                if let Some(symbol) = legacy_image {
+                    content.push(("UIImage", nib.system_image(symbol)));
                 }
                 let reference = child(*st, "imageReference", "image");
                 if let Some(r) = reference {
@@ -6410,6 +6457,15 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
             }
             compression_resistance(nib, &mut values, n);
+            // Its own safe-area guide in use, as a plain view's (20
+            // probes, in root views and in cells, iOS and tvOS).
+            if let Some(at) = scene.layout_guides.iter().position(|g| g.0 == name) {
+                if n.attributes().any(|a| a.name().ends_with("HuggingPriority") || a.name().ends_with("CompressionResistancePriority")) {
+                    return fail("a stack view's priorities beside its safe-area guide in use are not supported by this ibtool");
+                }
+                let (_, guide) = scene.layout_guides.remove(at);
+                values.push(("UIViewLayoutGuides", nib.array("NSMutableArray", vec![guide])));
+            }
             margins_or(&mut values, n, Some(([0.0; 4], false)))?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
@@ -8382,49 +8438,63 @@ struct SettingsPlace {
 }
 
 /// Refuses a view, table view or collection view controller's settings
-/// where no document compiled by Xcode has shown them. The order is one, but
-/// it was measured with segues or with recognizers on view controllers in
-/// their own nib, and alone in navigation and tab bar controllers, for iOS
-/// (docs/clean-room/ibtool.md, "Controllers' settings").
+/// where no document compiled by Xcode has shown them
+/// (docs/clean-room/ibtool.md, "Controllers' settings"). For iOS that is
+/// beside segues with recognizers in a container, beside either in a
+/// container's container, and beside views next to a controller that has
+/// segues; for tvOS all but the places and settings listed here.
 fn check_settings_place(vc: Node, platform: Platform, place: SettingsPlace) -> Result<(), String> {
     let has = |names: &[&str]| names.iter().any(|n| vc.attribute(*n).is_some());
-    let tvos = platform == Platform::Tvos;
-    let plain = vc.has_tag_name("viewController") && !tvos;
     let context = has(&["definesPresentationContext", "providesPresentationContextTransitionStyle", "extendedLayoutIncludesOpaqueBars", "hidesBottomBarWhenPushed"]);
     let styles = has(&["modalPresentationStyle", "modalTransitionStyle"]);
     let size = children(vc, "value").next().is_some();
-    let insets = has(&["automaticallyAdjustsScrollViewInsets"]) || children(vc, "extendedEdge").next().is_some();
+    let edges = children(vc, "extendedEdge").next().is_some();
+    let insets = edges || has(&["automaticallyAdjustsScrollViewInsets"]);
     let restoration = has(&["restorationIdentifier"]);
-    // A table view controller's popover size beside its presentation style
-    // alone (one corpus storyboard).
-    let presented = vc.has_tag_name("tableViewController") && !tvos && !place.segues && !place.roots && !has(&["modalTransitionStyle"]);
-    let unmeasured = (context && (tvos || place.roots))
-        || ((context || styles || size || restoration) && place.embedded && (tvos || place.deeper || place.segues || place.recognizers))
-        || (insets && place.embedded && place.recognizers)
-        || ((context || styles || size || insets) && !place.embedded && place.recognizers && (!plain || place.segues))
-        || (context && !place.embedded && place.segues && !plain)
-        || (size && !plain && (place.embedded || context || (styles && !presented) || insets || has(&["clearsSelectionOnViewWillAppear"])))
-        || ((context || styles) && !plain && has(&["autoresizesArchivedViewToFullSize"]))
-        || (restoration && tvos && has(&["storyboardIdentifier"]));
+    let plain = vc.has_tag_name("viewController");
+    let alone = !place.segues && !place.recognizers && !place.roots;
+    // Its storyboard identifier or not resizing its view.
+    let named = has(&["storyboardIdentifier", "autoresizesArchivedViewToFullSize"]);
+    let unmeasured = if platform == Platform::Tvos {
+        if alone && !place.embedded {
+            // Its own nib: all, but a list's popover size, or its
+            // restoration identifier beside a storyboard one.
+            !plain && (size || (restoration && has(&["storyboardIdentifier"])))
+        } else {
+            // Beside segues or recognizers (a plain controller's), or in a
+            // navigation or tab bar controller.
+            let shown = !place.roots && !place.deeper && if place.embedded { alone } else { plain && !(place.segues && place.recognizers) };
+            named && (!alone || has(&["autoresizesArchivedViewToFullSize"])) && (context || edges) || (!plain && !(place.embedded && shown))
+                || styles || size || has(&["automaticallyAdjustsScrollViewInsets"])
+                || (restoration && !(plain && place.embedded && shown))
+                || (context && !shown)
+                || (edges && !(plain && shown))
+                || (!plain && has(&["providesPresentationContextTransitionStyle"]))
+        }
+    } else {
+        // Beside settings: with segues or recognizers alone a plain
+        // controller's in its own nib, a list's alone.
+        let named_unmeasured = place.deeper || place.roots || (place.segues && place.recognizers) || (!alone && (place.embedded || !plain))
+            || (place.embedded && !plain && has(&["autoresizesArchivedViewToFullSize"]));
+        ((context || styles || size || insets || restoration) && ((place.deeper && !alone) || (place.embedded && place.segues && place.recognizers)))
+            || ((context || size) && place.roots && (place.segues || place.recognizers))
+            || (restoration && place.embedded && (place.deeper || !alone))
+            || (named && (context || styles || size || insets || restoration || has(&["autoresizesArchivedViewToFullSize"])) && named_unmeasured)
+    };
     if unmeasured {
         return fail("these settings of a controller here (beside segues, gesture recognizers or each other, or in another controller) are not supported by this ibtool");
     }
     Ok(())
 }
 
-/// Refuses a navigation or tab bar controller's settings where no document
-/// compiled by Xcode has shown them (`measured`: its own nib or, a
-/// navigation controller's, a tab bar controller's, for iOS), but those shown
-/// before.
-fn check_container_settings(n: Node, measured: bool) -> Result<(), String> {
+/// Refuses a tab bar controller's settings where no document compiled by
+/// Xcode has shown them, in a navigation controller or beside custom objects
+/// (unless `measured`), but those shown before.
+fn check_tab_settings(n: Node, measured: bool) -> Result<(), String> {
     let has = |names: &[&str]| names.iter().any(|a| n.attribute(*a).is_some());
-    let tab = n.has_tag_name("tabBarController");
-    let unmeasured = has(&["hidesBottomBarWhenPushed", "modalTransitionStyle"])
-        || children(n, "extendedEdge").next().is_some()
-        || (tab && has(&["extendedLayoutIncludesOpaqueBars", "modalPresentationStyle"]))
-        || (has(&["extendedLayoutIncludesOpaqueBars"]) && has(&["modalPresentationStyle", "automaticallyAdjustsScrollViewInsets"]));
+    let unmeasured = has(&["hidesBottomBarWhenPushed", "modalTransitionStyle", "extendedLayoutIncludesOpaqueBars", "modalPresentationStyle"]) || children(n, "extendedEdge").next().is_some();
     if unmeasured && !measured {
-        return fail("these settings of a navigation or tab bar controller here are not supported by this ibtool");
+        return fail("these settings of a tab bar controller here are not supported by this ibtool");
     }
     Ok(())
 }
@@ -8493,7 +8563,12 @@ fn navigation_controller(
         identifiers(nib, &mut values);
     }
     values.push(("UIChildViewControllers", nib.array("NSMutableArray", vec![root.value])));
-    check_container_settings(nav, nib.platform == Platform::Ios)?;
+    // In a tvOS tab bar controller only these three (three probes).
+    let only_bar = nav.attributes().all(|a| !CONTROLLER_SETTINGS.iter().any(|s| s.0 == a.name()) || matches!(a.name(), "hidesBottomBarWhenPushed" | "definesPresentationContext" | "extendedLayoutIncludesOpaqueBars"))
+        && children(nav, "extendedEdge").next().is_none();
+    if nib.platform == Platform::Tvos && is_held && !only_bar {
+        return fail("these settings of a tvOS tab bar controller's navigation controller are not supported by this ibtool");
+    }
     values.extend(controller_settings(nav, None)?);
     values.push(("UIViewControllers", nib.array("NSMutableArray", vec![reference(root_name)])));
     values.push(("UINavigationBar", navigation_bar(nib, nav, &bar_name, Some(&item), name)?));
@@ -8737,9 +8812,6 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     let cell = children(root, "objects").flat_map(|o| children(o, "collectionViewCell")).next().ok_or("a xib without a cell")?;
     check_places(root)?;
     check_written(root, false, xib_platform(root))?;
-    if xib_platform(root) == Platform::Tvos {
-        check_tvos(root)?;
-    }
     let target = target_major(minimum_deployment_target)?;
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target };
     let xib = collection::XibCell { safe_area, before_17: target.map(|t| t < 17) };
@@ -8752,9 +8824,6 @@ pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, modu
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;
     check_places(root)?;
     check_written(root, false, xib_platform(root))?;
-    if xib_platform(root) == Platform::Tvos {
-        check_tvos(root)?;
-    }
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target: target_major(minimum_deployment_target)? };
     table::cell_nib(settings, module, cell, false, Some(safe_area))
 }
@@ -8812,70 +8881,116 @@ fn check_written(root: Node, storyboard: bool, platform: Platform) -> Result<(),
     Ok(())
 }
 
-/// What of a view Xcode has shown for iOS alone, by element: attributes and
-/// children (`name`, or `name=value` for an attribute any value of which but
-/// that one is meant).
-const IOS_ONLY: &[(&str, &[&str])] = &[
-    ("label", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins"]),
-    ("label", &["enabled", "baselineAdjustment=alignBaselines", "placeholderIntrinsicWidth", "placeholderIntrinsicHeight"]),
-    ("textField", &["adjustsFontForContentSizeCategory", "clearsOnBeginEditing"]),
-    ("visualEffectView", &["contentMode=scaleToFill"]),
-    ("datePicker", &["countDownDuration", "fixedFrame", "useCurrentDate", "autoresizingMask", "connections"]),
-    ("button", &["adjustsImageWhenDisabled", "pointerInteraction"]),
-    ("stackView", &["autoresizesSubviews", "clipsSubviews", "placeholderIntrinsicWidth", "placeholderIntrinsicHeight"]),
-    ("scrollView", &["bounces", "scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "keyboardDismissMode", "indicatorStyle", "contentInsetAdjustmentBehavior"]),
-    ("imageView", &["preferredSymbolConfiguration"]),
-    ("buttonConfiguration", &["imageReference", "preferredSymbolConfiguration"]),
-    ("barButtonItem", &["enabled"]),
-    ("switch", &["customClass"]),
-    ("activityIndicatorView", &["customClass", "userInteractionEnabled"]),
-    ("tableViewCell", &["contentMode=scaleToFill", "tag", "showsReorderControl", "focusStyle"]),
-    ("textField", &MARGINS),
-    ("pickerView", &["insetsLayoutMarginsFromSafeArea", "layoutMarginsFollowReadableWidth"]),
-    ("textView", &MARGINS),
-    ("textView", &["edgeInsets", "directionalEdgeInsets"]),
-    ("button", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins", "edgeInsets", "directionalEdgeInsets"]),
-    ("imageView", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins"]),
-    ("navigationBar", &["preservesSuperviewLayoutMargins"]),
-    ("tableView", &MARGINS),
-    ("tableView", &["contentViewInsetsToSafeArea"]),
-    ("refreshControl", &["insetsLayoutMarginsFromSafeArea"]),
-    ("tableViewCell", &["layoutMarginsFollowReadableWidth", "edgeInsets", "directionalEdgeInsets", "constraints"]),
-    ("tableViewCellContentView", &["layoutMarginsFollowReadableWidth", "directionalEdgeInsets"]),
+/// What tvOS documents Xcode compiled as this ibtool does hold: a line for an
+/// element in a place (`tvos_place`), then its attributes, with their values
+/// unless they are free (`TVOS_FREE`, or a number), and its children (`<name`
+/// or `<name.key`), a constraint to its margins (`margin`, `margin=own` if it
+/// has its own) and its layout guides in use (`guide=key`).
+const TVOS_SHOWN: &str = include_str!("storyboard/tvos_shown.txt");
+
+/// Attributes of any value: names, texts, ids and classes.
+const TVOS_FREE: &[&str] = &[
+    "title", "text", "name", "destination", "property", "selector", "target", "placeholder", "image", "firstItem", "secondItem", "customClass", "customModule",
+    "storyboardIdentifier", "identifier", "reuseIdentifier", "restorationIdentifier", "content", "systemColor", "tableViewCell", "headerTitle", "footerTitle",
+    "storyboardName", "bundleIdentifier", "referencedIdentifier",
 ];
 
-/// Refuses a tvOS document with what only iOS documents have shown
-/// (`IOS_ONLY`, and a few that need more than a name).
-fn check_tvos(root: Node) -> Result<(), String> {
+/// Where an element of a tvOS document is: in, or as, which kind of cell and
+/// where that is, a controller's own view (`root`) or anywhere else (`-`).
+fn tvos_place(n: Node) -> String {
+    const CELLS: [&str; 3] = ["tableViewCell", "collectionViewCell", "collectionReusableView"];
+    match n.ancestors().find(|a| CELLS.contains(&a.tag_name().name())) {
+        Some(cell) => {
+            let place = match cell.parent() {
+                Some(p) if p.has_tag_name("objects") || p.has_tag_name("prototypes") || p.has_tag_name("cells") => cell_place(cell),
+                _ => "storyboard",
+            };
+            format!("{}.{place}", cell.tag_name().name())
+        }
+        None if n.attribute("key") == Some("view") => "root".into(),
+        None => "-".into(),
+    }
+}
+
+/// Refuses a tvOS document with anything no tvOS document compiled by Xcode
+/// has shown in its place: an element, an attribute or its value, a child, a
+/// constraint to margins or a layout guide in use (`TVOS_SHOWN`), and a few
+/// combinations of those.
+pub fn check_tvos(root: Node) -> Result<(), String> {
+    let shown: HashMap<(&str, &str), HashSet<&str>> = TVOS_SHOWN
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split(' ').filter(|w| !w.is_empty());
+            Some(((words.next()?, words.next()?), words.collect()))
+        })
+        .collect();
+    let refused = |n: Node, what: &str| fail(format!("{what} on <{}> for tvOS is not supported by this ibtool", n.tag_name().name()));
+    let seen = |n: Node, what: &str| shown.get(&(n.tag_name().name(), tvos_place(n).as_str())).is_some_and(|items| items.contains(what));
+    let find = |id: &str| root.descendants().find(|d| d.is_element() && d.attribute("id") == Some(id));
+    // Not looked into: what isn't compiled, sizes and positions.
+    const APART: [&str; 7] = ["dependencies", "resources", "rect", "point", "size", "inferredMetricsTieBreakers", "device"];
     for n in root.descendants().filter(|n| n.is_element()) {
+        if n.ancestors().any(|a| APART.contains(&a.tag_name().name())) || matches!(n.tag_name().name(), "document" | "scenes") {
+            continue;
+        }
         let tag = n.tag_name().name();
-        let has = |what: &str| has_part(n, what);
-        let listed = IOS_ONLY.iter().filter(|(t, _)| *t == tag).flat_map(|(_, names)| names.iter()).find(|name| has(name));
-        let more = match tag {
-            "collectionView" if n.parent().is_some_and(|p| p.has_tag_name("subviews")) => MARGINS.iter().copied().find(|a| has(a)),
-            "stackView" if has("layoutMarginsFollowReadableWidth") && has("preservesSuperviewLayoutMargins") => Some("layoutMarginsFollowReadableWidth"),
-            "stackView" if has("viewLayoutGuide") => Some("viewLayoutGuide"),
-            "scrollView" if has("alwaysBounceVertical") && has("alwaysBounceHorizontal") => Some("alwaysBounceHorizontal"),
-            "tableView" if n.attribute("keyboardDismissMode").is_some_and(|m| m.ends_with("WithAccessory")) => Some("keyboardDismissMode"),
-            "preferredSymbolConfiguration" if !has("configurationType") => Some("scale"),
-            // A guide of a view in a table view cell.
-            "viewLayoutGuide" if n.ancestors().any(|a| a.has_tag_name("tableViewCell")) && !n.parent().is_some_and(|p| p.has_tag_name("tableViewCell")) => Some("key"),
-            // Margins of a stack or map view that has none, and centres
-            // within uneven ones.
-            "constraint" => [("firstItem", "firstAttribute"), ("secondItem", "secondAttribute")].into_iter().find_map(|(item, attribute)| {
-                let to = n.attribute(attribute).filter(|a| a.contains("Margin"))?;
-                let view = match n.attribute(item) {
-                    Some(id) => root.descendants().find(|d| d.is_element() && d.attribute("id") == Some(id))?,
-                    None => n.parent()?.parent()?,
-                };
-                let margins = layout_margins(view).ok().flatten().map(|m| m.0);
-                let uneven = margins.is_some_and(|m| m[0] != m[2] || m[1] != m[3]);
-                (margins.is_none() && matches!(view.tag_name().name(), "stackView" | "mapView") || (uneven && to.contains("Within"))).then_some(to)
-            }),
-            _ => None,
+        let place = tvos_place(n);
+        let Some(items) = shown.get(&(tag, place.as_str())) else {
+            return fail(format!("<{tag}> here for tvOS is not supported by this ibtool"));
         };
-        if let Some(what) = listed.map(|name| name.split('=').next().unwrap_or(name)).or(more) {
-            return fail(format!("{what} on <{tag}> for tvOS is not supported by this ibtool"));
+        for a in n.attributes() {
+            let (name, value) = (a.name(), a.value());
+            if matches!(name, "id" | "key" | "userLabel" | "sceneMemberID" | "sceneID" | "ambiguous" | "misplaced") {
+                continue;
+            }
+            if tag == "constraint" && matches!(name, "firstAttribute" | "secondAttribute") && value.contains("argin") {
+                let to = match n.attribute(if name == "firstAttribute" { "firstItem" } else { "secondItem" }) {
+                    Some(id) => find(id),
+                    None => n.parent().and_then(|p| p.parent()),
+                };
+                let Some(view) = to else { continue };
+                let own = children(view, "edgeInsets").next().is_some() || children(view, "directionalEdgeInsets").next().is_some();
+                if !seen(view, if own { "margin=own" } else { "margin" }) {
+                    return refused(view, "a constraint to the margins");
+                }
+                // Centres within uneven margins: a plain or stack view's.
+                let uneven = layout_margins(view).ok().flatten().is_some_and(|m| m.0[0] != m.0[2] || m.0[1] != m.0[3]);
+                if uneven && value.ends_with("WithinMargins") && !matches!(view.tag_name().name(), "view" | "stackView") {
+                    return refused(view, "a centre within uneven margins");
+                }
+                continue;
+            }
+            let free = TVOS_FREE.contains(&name) || (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit() || b"-+.:eE".contains(&b)));
+            let item = if free { name.to_string() } else { format!("{name}={value}") };
+            if !items.contains(item.as_str()) {
+                return refused(n, &item);
+            }
+        }
+        for c in n.children().filter(|c| c.is_element() && !APART.contains(&c.tag_name().name())) {
+            let item = c.attribute("key").map_or_else(|| format!("<{}", c.tag_name().name()), |k| format!("<{}.{k}", c.tag_name().name()));
+            if !items.contains(item.as_str()) {
+                return refused(n, &format!("{item}>"));
+            }
+        }
+        if tag == "viewLayoutGuide" {
+            let id = n.attribute("id");
+            let used = root.descendants().any(|c| c.has_tag_name("constraint") && id.is_some() && [c.attribute("firstItem"), c.attribute("secondItem")].contains(&id));
+            if let Some(owner) = n.parent().filter(|_| used) {
+                if !seen(owner, &format!("guide={}", n.attribute("key").unwrap_or_default())) {
+                    return refused(owner, "a layout guide in use");
+                }
+            }
+        }
+        // Each shown, but not together.
+        let has = |what: &str| n.attribute(what).is_some();
+        let together = match tag {
+            "stackView" => has("layoutMarginsFollowReadableWidth") && has("preservesSuperviewLayoutMargins"),
+            "preferredSymbolConfiguration" => has("configurationType") && has("scale"),
+            "imageView" => children(n, "preferredSymbolConfiguration").next().is_some() && !has("image"),
+            _ => false,
+        };
+        if together {
+            return refused(n, "this combination");
         }
     }
     Ok(())
@@ -8883,22 +8998,21 @@ fn check_tvos(root: Node) -> Result<(), String> {
 
 /// What of a table view cell and its content view Xcode has shown in some
 /// places alone (`cell_place`): the element, the attribute or child
-/// (`name=value` for an attribute any value of which but that one is meant)
-/// and the places.
+/// (`name=value,value` for an attribute any value of which but those is meant)
+/// and the places. For tvOS `TVOS_SHOWN` says it.
 const CELL_PLACES: &[(&str, &str, &[&str])] = &[
-    ("tableViewCell", "insetsLayoutMarginsFromSafeArea", &["xib"]),
-    ("tableViewCell", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
-    ("tableViewCell", "edgeInsets", &["xib", "prototype"]),
-    ("tableViewCell", "directionalEdgeInsets", &["xib"]),
     ("tableViewCell", "constraints", &["xib", "prototype"]),
-    ("tableViewCell", "tag", &["xib", "prototype"]),
-    ("tableViewCell", "contentMode=scaleToFill", &["xib", "prototype"]),
-    ("tableViewCell", "showsReorderControl", &["xib", "prototype"]),
-    ("tableViewCell", "focusStyle", &["xib", "prototype"]),
-    ("tableViewCellContentView", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
-    ("tableViewCellContentView", "edgeInsets", &["xib", "prototype"]),
-    ("tableViewCellContentView", "directionalEdgeInsets", &["xib"]),
+    ("tableViewCell", "opaque", &["xib", "prototype"]),
+    ("tableViewCell", "userInteractionEnabled", &["xib", "prototype"]),
+    ("tableViewCell", "indentationLevel", &["xib", "prototype"]),
+    ("tableViewCell", "accessoryType", &["xib", "prototype", "static"]),
+    ("tableViewCell", "accessoryType=disclosureIndicator", &["xib", "prototype"]),
+    ("tableViewCell", "selectionStyle=default", &["xib", "prototype", "static"]),
+    ("tableViewCell", "selectionStyle=default,none", &["xib", "prototype"]),
 ];
+
+/// How a scroll view scrolls, but for which way it bounces.
+const HOW_IT_SCROLLS: &[&str] = &["bounces", "scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "keyboardDismissMode", "indicatorStyle", "contentInsetAdjustmentBehavior"];
 
 /// Where a table view cell is: a xib's own (`xib`), beside a xib's other
 /// top-level objects (`beside`), a table's prototype or a static table's.
@@ -8913,30 +9027,24 @@ fn cell_place(cell: Node) -> &'static str {
     }
 }
 
-/// Whether a node has an attribute (of another value than the one given as
-/// `name=value`) or a child of that name.
+/// Whether a node has an attribute (of another value than those given as
+/// `name=value,value`) or a child of that name.
 fn has_part(n: Node, what: &str) -> bool {
     match what.split_once('=') {
-        Some((name, value)) => n.attribute(name).is_some_and(|v| v != value),
+        Some((name, values)) => n.attribute(name).is_some_and(|v| values.split(',').all(|x| x != v)),
         None => n.attribute(what).is_some() || children(n, what).next().is_some(),
     }
 }
 
 /// Whether Xcode has shown an image reference like this one in such a
-/// holder: the attributes it has beside its image's (none on tvOS).
-fn reference_shown(reference: Node, tvos: bool) -> bool {
-    let more: Vec<&str> = ["symbolScale", "variableValue", "renderingMode"].into_iter().filter(|a| reference.attribute(*a).is_some()).collect();
-    let mode = reference.attribute("renderingMode");
-    let colors = children(reference, "hierarchicalColors").next().is_some();
-    if !matches!(reference.attribute("symbolScale"), None | Some("medium" | "large")) {
-        return false;
-    }
+/// holder: to a system symbol with any scale, value and rendering mode this
+/// ibtool compiles (57 probes).
+fn reference_shown(reference: Node) -> bool {
+    let bare = !reference.attributes().any(|a| matches!(a.name(), "symbolScale" | "variableValue" | "renderingMode")) && children(reference, "hierarchicalColors").next().is_none();
     match reference.parent().map_or("", |p| p.tag_name().name()) {
-        "state" | "buttonConfiguration" if tvos => false,
-        "buttonConfiguration" => more == ["symbolScale"] && !colors,
         // One naming only its image is the image view's own `image`.
-        "imageView" => !colors && ((!tvos && more == ["symbolScale", "variableValue"]) || (more.is_empty() && reference.attribute("catalog").is_none())),
-        "state" => (mode == Some("hierarchical") && more.len() == 1 && colors) || (mode == Some("template") && more == ["symbolScale", "renderingMode"] && !colors),
+        "imageView" if bare => reference.attribute("catalog").is_none(),
+        "imageView" | "state" | "buttonConfiguration" => !bare,
         _ => true,
     }
 }
@@ -8944,21 +9052,33 @@ fn reference_shown(reference: Node, tvos: bool) -> bool {
 /// Refuses what Xcode has shown, but not in this place (`CELL_PLACES`, how
 /// a controller's own view scrolls, and images with settings).
 fn check_places(root: Node) -> Result<(), String> {
-    let tvos = root.attribute("type").is_some_and(|t| t.contains("AppleTV"));
     for n in root.descendants().filter(|n| n.is_element()) {
         let tag = n.tag_name().name();
-        let own = n.attribute("key") == Some("view") || n.parent().is_some_and(|p| p.has_tag_name("objects"));
+        let own = n.attribute("key") == Some("view");
+        let outer = n.parent().is_some_and(|p| p.has_tag_name("objects"));
         let what = match tag {
-            "scrollView" if own && n.attribute("alwaysBounceVertical").is_some() && n.attribute("alwaysBounceHorizontal").is_some() => Some("alwaysBounceHorizontal"),
-            "scrollView" if own => {
-                ["bounces", "scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "keyboardDismissMode", "indicatorStyle", "contentInsetAdjustmentBehavior"].into_iter().find(|a| n.attribute(*a).is_some())
+            // Top-level in a xib, or beside a controller.
+            "scrollView" if outer && n.attribute("alwaysBounceVertical").is_some() && n.attribute("alwaysBounceHorizontal").is_some() => Some("alwaysBounceHorizontal"),
+            "scrollView" if outer => HOW_IT_SCROLLS.iter().copied().find(|a| n.attribute(*a).is_some()),
+            "tableView" if outer && n.attribute("keyboardDismissMode").is_some_and(|m| m.ends_with("WithAccessory")) => Some("keyboardDismissMode"),
+            "tableView" if outer || (own && !n.parent().is_some_and(|p| p.has_tag_name("tableViewController"))) => ["scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "indicatorStyle", "contentInsetAdjustmentBehavior"].into_iter().find(|a| n.attribute(*a).is_some()),
+            // A controller's navigation item's, of a title or a system item
+            // (six probes).
+            "barButtonItem" if n.attribute("enabled").is_some() => {
+                let item = n.parent().filter(|p| p.has_tag_name("navigationItem") && p.attribute("key") == Some("navigationItem"));
+                let shown = matches!(n.attribute("key"), Some("leftBarButtonItem" | "rightBarButtonItem" | "backBarButtonItem"))
+                    && (n.attribute("title").is_some() || n.attribute("systemItem").is_some())
+                    && n.attribute("image").is_none()
+                    && !n.children().any(|c| c.is_element());
+                (item.is_none() || !shown).then_some("enabled")
             }
-            "tableView" if own && n.attribute("keyboardDismissMode").is_some_and(|m| m.ends_with("WithAccessory")) => Some("keyboardDismissMode"),
-            "tableView" if own => ["scrollEnabled", "delaysContentTouches", "canCancelContentTouches", "indicatorStyle", "contentInsetAdjustmentBehavior"].into_iter().find(|a| n.attribute(*a).is_some()),
-            "barButtonItem" => n.attribute("enabled").map(|_| "enabled"),
-            "buttonConfiguration" => children(n, "preferredSymbolConfiguration").next().map(|_| "preferredSymbolConfiguration"),
-            "imageReference" if !reference_shown(n, tvos) => Some("settings"),
-            "preferredSymbolConfiguration" if n.attribute("configurationType").is_none() && !n.parent().is_some_and(|p| p.has_tag_name("imageView")) => Some("a missing type"),
+            // Of a scale, a weight or both, for a symbol by name (11 probes).
+            "buttonConfiguration" => children(n, "preferredSymbolConfiguration")
+                .next()
+                .filter(|c| c.attribute("configurationType").is_some() || n.attribute("image").is_none())
+                .map(|_| "preferredSymbolConfiguration"),
+            "imageReference" if !reference_shown(n) => Some("settings"),
+            "preferredSymbolConfiguration" if n.attribute("configurationType").is_none() && n.parent().is_some_and(|p| p.has_tag_name("state") && p.attribute("image").is_none()) => Some("a missing type"),
             _ => None,
         };
         if let Some(what) = what {
@@ -8970,9 +9090,14 @@ fn check_places(root: Node) -> Result<(), String> {
                 let what = what.split('=').next().unwrap_or(what);
                 return fail(format!("{what} on <{tag}> of a {place} cell is not supported by this ibtool"));
             }
-            // A layout guide of a view in it (three corpus xibs).
-            if tag == "viewLayoutGuide" && n.parent() != Some(cell) && place != "xib" {
-                return fail(format!("a layout guide in a {place} cell's views is not supported by this ibtool"));
+            // A layout guide of a view in it: in a xib (three corpus xibs,
+            // 12 probes) and, a plain, stack or scroll view's, in a
+            // prototype (15 probes).
+            if tag == "viewLayoutGuide" && n.parent() != Some(cell) {
+                let known = n.parent().is_some_and(|p| matches!(p.tag_name().name(), "view" | "stackView" | "scrollView"));
+                if !(place == "xib" || (place == "prototype" && known)) {
+                    return fail(format!("a layout guide in a {place} cell's views is not supported by this ibtool"));
+                }
             }
         }
     }
@@ -9038,7 +9163,8 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
     };
     check_places(root)?;
     check_written(root, !xib, platform)?;
-    if platform == Platform::Tvos {
+    // A xib has been checked as it was (xib.rs).
+    if platform == Platform::Tvos && !xib {
         check_tvos(root)?;
     }
     // Without a <device>, Interface Builder lays an iOS scene out on its
@@ -11087,6 +11213,16 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                 if !xs.safe_areas.is_empty() || !xs.scroll_guides.is_empty() {
                     return fail("a view beside a controller with a safe-area guide in use or scroll view guides is not supported by this ibtool");
                 }
+                // A view without a guide of its own is still listed with one
+                // in a document that uses safe areas (25 probes).
+                if r.document().root_element().attribute("useSafeAreas") == Some("YES")
+                    && !children(*r, "viewLayoutGuide").any(|g| g.attribute("key") == Some("safeArea"))
+                {
+                    if !r.has_tag_name("view") {
+                        return fail("something other than a plain view beside a controller without a safe-area guide is not supported by this ibtool");
+                    }
+                    xs.unused_guides.push(view_name(attr(*r, "id")?));
+                }
                 // Each level: each view's unused safe-area guide (a
                 // placeholder), its constraints, then its subviews.
                 let mut level = vec![view_name(attr(*r, "id")?)];
@@ -11440,26 +11576,44 @@ mod tests {
     #[test]
     fn settings_only_as_shown() {
         let check = |xml: &str| check_places(Document::parse(xml).unwrap().root_element()).is_ok();
-        assert!(!check(r#"<viewController><scrollView key="view" bounces="NO"/></viewController>"#));
+        assert!(check(r#"<viewController><scrollView key="view" bounces="NO"/></viewController>"#));
+        assert!(!check(r#"<objects><scrollView bounces="NO"/></objects>"#));
         assert!(check(r#"<subviews><scrollView bounces="NO"/></subviews>"#));
+        assert!(check(r#"<tableViewController><tableView key="view" scrollEnabled="NO"/></tableViewController>"#));
+        assert!(!check(r#"<viewController><tableView key="view" scrollEnabled="NO"/></viewController>"#));
         assert!(!check(r#"<items><barButtonItem enabled="NO"/></items>"#));
+        let bar = |more: &str| check(&format!(r#"<navigationItem key="navigationItem"><barButtonItem enabled="NO" {more}/></navigationItem>"#));
+        assert!(bar(r#"key="leftBarButtonItem" title="A""#) && bar(r#"key="backBarButtonItem" systemItem="add""#));
+        assert!(!bar(r#"key="leftBarButtonItem" image="a" title="A""#) && !bar(r#"title="A""#));
         let reference = |holder: &str, more: &str| check(&format!(r#"<{holder}><imageReference key="image" image="star" catalog="system" {more}/></{holder}>"#));
-        assert!(reference("buttonConfiguration", r#"symbolScale="medium""#) && !reference("buttonConfiguration", r#"symbolScale="small""#));
-        assert!(!reference("state", "") && !reference("imageView", "") && reference("state", r#"symbolScale="large" renderingMode="template""#));
-        assert!(!check(r#"<state><preferredSymbolConfiguration scale="large"/></state>"#));
+        assert!(reference("buttonConfiguration", r#"symbolScale="small""#) && reference("state", r#"renderingMode="template""#));
+        assert!(!reference("state", "") && !reference("imageView", ""));
+        let scaled = r#"<preferredSymbolConfiguration key="k" scale="large"/>"#;
+        assert!(check(&format!(r#"<state image="star">{scaled}</state>"#)) && !check(&format!("<state>{scaled}</state>")));
+        assert!(check(&format!(r#"<buttonConfiguration image="star">{scaled}</buttonConfiguration>"#)));
+        assert!(!check(r#"<buttonConfiguration image="star"><preferredSymbolConfiguration configurationType="pointSize"/></buttonConfiguration>"#));
     }
 
     #[test]
     fn cells_only_where_shown() {
         let check = |xml: &str| check_places(Document::parse(xml).unwrap().root_element()).is_ok();
-        let cell = r#"<tableViewCell><edgeInsets key="layoutMargins"/></tableViewCell>"#;
-        assert!(check(&format!("<objects><placeholder/>{cell}</objects>")));
-        assert!(!check(&format!("<objects><view/>{cell}</objects>")));
-        assert!(check(&format!("<tableView><prototypes>{cell}</prototypes></tableView>")));
-        assert!(!check(&format!("<tableViewSection><cells>{cell}</cells></tableViewSection>")));
-        let guide = r#"<tableViewCell><view><viewLayoutGuide key="safeArea"/></view></tableViewCell>"#;
-        assert!(check(&format!("<objects>{guide}</objects>")) && !check(&format!("<prototypes>{guide}</prototypes>")));
-        assert!(!check(r#"<prototypes><tableViewCell insetsLayoutMarginsFromSafeArea="NO"/></prototypes>"#));
+        // In a xib, beside another object in one, a prototype, static.
+        let places = |cell: &str| {
+            [
+                format!("<objects><placeholder/>{cell}</objects>"),
+                format!("<objects><view/>{cell}</objects>"),
+                format!("<tableView><prototypes>{cell}</prototypes></tableView>"),
+                format!("<tableViewSection><cells>{cell}</cells></tableViewSection>"),
+            ]
+            .map(|x| check(&x))
+        };
+        assert_eq!(places(r#"<tableViewCell><edgeInsets key="layoutMargins"/></tableViewCell>"#), [true; 4]);
+        assert_eq!(places("<tableViewCell><constraints/></tableViewCell>"), [true, false, true, false]);
+        assert_eq!(places(r#"<tableViewCell selectionStyle="none"/>"#), [true, false, true, true]);
+        assert_eq!(places(r#"<tableViewCell selectionStyle="blue"/>"#), [true, false, true, false]);
+        let guide = |view: &str| format!(r#"<tableViewCell><{view}><viewLayoutGuide key="safeArea"/></{view}></tableViewCell>"#);
+        assert_eq!(places(&guide("stackView")), [true, false, true, false]);
+        assert_eq!(places(&guide("imageView")), [true, false, false, false]);
     }
 
     #[test]
@@ -11486,57 +11640,52 @@ mod tests {
     #[test]
     fn tvos_only_as_shown() {
         let check = |xml: &str| check_tvos(Document::parse(xml).unwrap().root_element()).is_ok();
-        assert!(!check(r#"<view><label preservesSuperviewLayoutMargins="YES"/></view>"#));
-        assert!(!check(r#"<view><button><edgeInsets key="layoutMargins"/></button></view>"#));
-        assert!(check(r#"<view preservesSuperviewLayoutMargins="YES"><label insetsLayoutMarginsFromSafeArea="NO"/></view>"#));
-        let margin = |view: &str, to: &str| check(&format!(r#"<view id="v"><subviews>{view}</subviews><constraints><constraint firstItem="w" firstAttribute="{to}"/></constraints></view>"#));
-        assert!(!margin(r#"<stackView id="w"/>"#, "leadingMargin"));
-        assert!(margin(r#"<stackView id="w"/>"#, "leading"));
-        assert!(!check(r#"<label baselineAdjustment="none"/>"#));
-        assert!(check(r#"<label baselineAdjustment="alignBaselines"/>"#));
-        assert!(!check(r#"<stackView><viewLayoutGuide key="safeArea" id="g"/></stackView>"#));
-        assert!(!check(r#"<tableViewCell><tableViewCellContentView><subviews><view><viewLayoutGuide key="safeArea" id="g"/></view></subviews></tableViewCellContentView></tableViewCell>"#));
-        assert!(margin(r#"<view id="w"/>"#, "leadingMargin"));
-        let uneven = r#"<view id="w"><edgeInsets key="layoutMargins" top="8" left="2" bottom="8" right="5"/></view>"#;
-        assert!(margin(uneven, "leadingMargin"));
-        assert!(!margin(uneven, "centerXWithinMargins"));
+        let view = |inside: &str| check(&format!(r#"<objects><view contentMode="scaleToFill" id="v"><subviews>{inside}</subviews></view></objects>"#));
+        assert!(view(r#"<label preservesSuperviewLayoutMargins="YES"/>"#) && view(r#"<label baselineAdjustment="alignBaselines"/>"#));
+        assert!(!view(r#"<label baselineAdjustment="none"/>"#) && !view("<slider/>") && !view(r#"<label unknown="1"/>"#));
+        assert!(view(r#"<scrollView bounces="NO"/>"#) && !check(r#"<objects><viewController><scrollView key="view"/></viewController></objects>"#));
+        let cell = |style: &str| check(&format!(r#"<objects><tableViewCell selectionStyle="{style}"/></objects>"#));
+        assert!(cell("none") && !cell("gray"));
+        let margin = |view: &str, to: &str| {
+            let xml = format!(r#"<objects><view id="v"><subviews>{view}</subviews><constraints><constraint firstItem="w" firstAttribute="{to}"/></constraints></view></objects>"#);
+            check(&xml)
+        };
+        assert!(margin(r#"<stackView id="w"/>"#, "leadingMargin"));
+        let uneven = |view: &str, to: &str| margin(&format!(r#"<{view} id="w"><edgeInsets key="layoutMargins" top="8" left="2" bottom="8" right="5"/></{view}>"#), to);
+        assert!(uneven("view", "centerXWithinMargins"));
+        assert!(!uneven("button", "centerXWithinMargins"));
     }
 
     #[test]
     fn settings_only_where_measured() {
-        let check = |tag: &str, inside: &str, platform: Platform, place: SettingsPlace| {
-            let xml = format!("<{tag} {inside}/>");
-            let doc = Document::parse(&xml).unwrap();
-            check_settings_place(doc.root_element(), platform, place).is_ok()
-        };
         let own = SettingsPlace::default();
         let held = SettingsPlace { embedded: true, ..own };
-        let (bar, style) = ("hidesBottomBarWhenPushed=\"YES\"", "modalTransitionStyle=\"crossDissolve\"");
-        let full = "autoresizesArchivedViewToFullSize=\"NO\" modalPresentationStyle=\"formSheet\"";
-        for (tag, inside, place, right) in [
-            ("viewController", bar, SettingsPlace { segues: true, ..own }, true),
-            ("viewController", bar, SettingsPlace { recognizers: true, ..own }, true),
-            ("viewController", bar, SettingsPlace { segues: true, recognizers: true, ..own }, false),
-            ("viewController", bar, SettingsPlace { roots: true, ..own }, false),
-            ("tableViewController", bar, own, true),
-            ("tableViewController", bar, SettingsPlace { segues: true, ..own }, false),
-            ("tableViewController", style, SettingsPlace { segues: true, ..own }, true),
-            ("viewController", style, held, true),
-            ("viewController", style, SettingsPlace { deeper: true, ..held }, false),
-            ("viewController", style, SettingsPlace { segues: true, ..held }, false),
-            ("viewController", style, SettingsPlace { recognizers: true, ..held }, false),
-            ("viewController", full, own, true),
-            ("tableViewController", full, own, false),
+        let (segues, recognizers, roots) = (SettingsPlace { segues: true, ..own }, SettingsPlace { recognizers: true, ..own }, SettingsPlace { roots: true, ..own });
+        let (bar, style) = (r#"hidesBottomBarWhenPushed="YES""#, r#"modalTransitionStyle="crossDissolve""#);
+        let size = r#"><value key="contentSizeForViewInPopover"/></"#;
+        let (view, table) = ("viewController", "tableViewController");
+        for (tag, inside, place, ios, tvos) in [
+            (view, bar, own, true, true),
+            (view, bar, segues, true, true),
+            (view, bar, SettingsPlace { recognizers: true, ..segues }, true, false),
+            (view, bar, roots, true, false),
+            (view, bar, SettingsPlace { roots: true, ..segues }, false, false),
+            (view, bar, held, true, true),
+            (view, style, held, true, false),
+            (view, style, recognizers, true, false),
+            (view, style, SettingsPlace { segues: true, ..held }, true, false),
+            (view, style, SettingsPlace { segues: true, recognizers: true, ..held }, false, false),
+            (view, style, SettingsPlace { deeper: true, ..held }, true, false),
+            (view, style, SettingsPlace { deeper: true, segues: true, ..held }, false, false),
+            (view, size, own, true, true),
+            (table, size, own, true, false),
+            (table, bar, held, true, true),
+            (table, bar, segues, true, false),
         ] {
-            assert_eq!(check(tag, inside, Platform::Ios, place), right, "{tag} {inside}");
+            let xml = if inside == size { format!("<{tag}{size}{tag}>") } else { format!("<{tag} {inside}/>") };
+            let check = |platform| check_settings_place(Document::parse(&xml).unwrap().root_element(), platform, place).is_ok();
+            assert_eq!((check(Platform::Ios), check(Platform::Tvos)), (ios, tvos), "{xml}");
         }
-        let sized = |style: &str| {
-            let xml = format!(r#"<tableViewController {style}="1"><value key="contentSizeForViewInPopover"/></tableViewController>"#);
-            check_settings_place(Document::parse(&xml).unwrap().root_element(), Platform::Ios, SettingsPlace::default()).is_ok()
-        };
-        assert!(sized("modalPresentationStyle") && !sized("modalTransitionStyle"));
-        assert!(!check("viewController", bar, Platform::Tvos, own));
-        assert!(check("viewController", style, Platform::Tvos, own));
     }
 
     #[test]

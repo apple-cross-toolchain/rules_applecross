@@ -304,7 +304,10 @@ pub(super) fn parent_controller_nib(
             Child::Navigation(nav, r) => {
                 check_navigation_controller(*nav)?;
                 if kind == Kind::Split {
-                    check_container_settings(*nav, false)?;
+                    let named = nav.attribute("storyboardIdentifier").is_some();
+                    if named && (nav.attributes().any(|a| CONTROLLER_SETTINGS.iter().any(|s| s.0 == a.name())) || children(*nav, "extendedEdge").next().is_some()) {
+                        return fail("the settings of a split view controller's navigation controller with an identifier are not supported by this ibtool");
+                    }
                 }
                 let root_name = format!("child {i} root");
                 let title = navigation_title(&mut nib, *nav)?;
@@ -398,7 +401,7 @@ pub(super) fn parent_controller_nib(
         values.push(("UITopLevelObjectsToKeepAliveFromStoryboard", nib.array("NSArray", alive)));
     }
     if kind == Kind::Tab {
-        check_container_settings(node, nib.platform == Platform::Ios && in_navigation.is_none() && custom_names.is_empty())?;
+        check_tab_settings(node, in_navigation.is_none() && custom_names.is_empty())?;
     }
     values.extend(controller_settings(node, None)?);
     match kind {
@@ -476,10 +479,22 @@ pub(super) fn parent_controller_nib(
         }
     }
     // The controller's storyboard outlet, then the others in preorder,
-    // stably by their controllers' original classes.
+    // stably by their controllers' original classes. A collection view
+    // controller doesn't sort so: as the root of a tab bar controller's one
+    // navigation controller it follows it (twelve probes). It is accepted
+    // there, before a split view controller's plain view controller (twelve
+    // more) and among its own kind; elsewhere its place isn't established.
     let mut connections = vec![outlet(&mut nib, "storyboard", loaded, "storyboard")];
     let mut by_class = held.clone();
-    by_class.sort_by(|a, b| a.1.cmp(b.1));
+    let classes: Vec<&str> = held.iter().map(|h| h.1).collect();
+    match (class, &classes[..]) {
+        ("UITabBarController", ["UINavigationController", "UICollectionViewController"]) => {}
+        ("UISplitViewController", ["UICollectionViewController", "UIViewController"]) => {}
+        (_, all) if all.contains(&"UICollectionViewController") && all.iter().any(|c| *c != "UICollectionViewController") => {
+            return fail("a collection view controller among other controllers of a container is not supported by this ibtool");
+        }
+        _ => by_class.sort_by(|a, b| a.1.cmp(b.1)),
+    }
     for (held_name, _) in &by_class {
         connections.push(outlet(&mut nib, "storyboard", held_name, &format!("{held_name} storyboard")));
     }

@@ -1272,25 +1272,37 @@ and pushed, were compared once: all 300 are Xcode's byte for byte.
 presentation style is in 28 of the 492, 9 of them of a controller in a
 navigation or tab bar controller.
 
-Not in any of them, so refused, though the order probably holds there too:
+Of 1,873 more documents of ours ("Every place it was seen in") 530 put these
+settings in the places the first ones left out. The order holds in all of
+them that this ibtool compiles: beside segues, gesture recognizers, both, or
+views beside the controller; under a split view controller; as the root of a
+navigation controller in a tab bar controller; a popover size and
+`autoresizesArchivedViewToFullSize="NO"` beside others on a table or
+collection view controller; and, for tvOS, in the controller's own nib, a
+navigation controller's and a tab bar controller's. Still refused, since
+nothing has shown them:
 
-- these settings beside segues or gesture recognizers on a table or
-  collection view controller, or on a controller in a navigation or tab bar
-  controller; beside both at once on any controller; and beside other views
-  in the controller's scene;
-- on a split view controller's child, or on the root of a navigation
-  controller that is itself in a tab bar controller;
-- a popover size, or `autoresizesArchivedViewToFullSize="NO"`, beside
-  others on a table or collection view controller (but for a table view
-  controller's popover size beside its presentation style alone, which one
-  application's storyboard has);
+- beside segues and recognizers together in a container, or beside either in
+  a container's container;
+- with a storyboard identifier or `autoresizesArchivedViewToFullSize="NO"`
+  as well, where only the settings were seen: in a container's container,
+  beside views next to the controller, beside segues and recognizers
+  together, and beside either in a container or on a table or collection
+  view controller;
 - on a tab bar controller with objects of its own or in a navigation
   controller;
-- on tvOS.
+- on tvOS a transition or presentation style, a popover size or scroll view
+  insets but in the controller's own nib, and a table or collection view
+  controller's beside segues.
 
-What compiled in these places before still does: scroll view insets and
-layout edges beside segues, for one, and the styles on a table view
-controller beside segues.
+Two things beside a controller came out of the same documents. A view beside
+one, in a document that uses safe areas, is listed with an unowned layout
+guide of its own whether or not it has a `viewLayoutGuide` (25 documents).
+And a container's storyboard outlets, otherwise ordered by its controllers'
+classes, keep the document's order for a collection view controller at the
+root of a tab bar controller's navigation controller (12 documents); one
+among controllers of other classes is refused but there and before a split
+view controller's plain view controller.
 
 `tests/ibtool_xib/cases/*controller*settings*` and
 `controller-preferred-size-and-edges-ios16` are fifteen of ours, with
@@ -1326,20 +1338,23 @@ random by a seed and compiled by Xcode but not looked at until the code
 was fixed and pushed, were compared once: all 300 are Xcode's byte for
 byte.
 
-All of these are iOS documents, so on tvOS what they brought is refused:
-these attributes where a view's element didn't take them before, a margin
-of a stack or map view that has none of its own, and a centre within
-uneven margins. The order of ids is the same code on tvOS, where it wasn't
-measured.
+Without margins of its own a view has 8 on every side, for a constraint to
+its margins, on iOS and tvOS: every one of the 27 kinds of view tried, and table
+view cells and reusable views themselves. A stack view and a
+map view have none, and neither has a navigation bar on iOS; on tvOS that has
+8 like the others, and archives no `UIViewLayoutMargins`. A centre within
+uneven margins is moved by half their difference on tvOS too, for plain and
+stack views. A collection view cell's own margins are refused:
+Xcode writes no constraint to them at all.
 
-A table view cell takes them only where Xcode has shown them: margins of
-the cell or its content view in a xib's own cell and a prototype,
-directional ones in a xib's own cell alone, the readable width in both
-and a static table's cell, the cell's own
-`insetsLayoutMarginsFromSafeArea` in a xib's own cell. Elsewhere, and in a
-cell beside a xib's other objects, they are refused. So are a cell's own
-constraints but in a xib's own cell and a prototype, and the layout guides
-of a view inside a cell but in a xib's own.
+A table view cell and its content view take all of these wherever they are, a
+cell's own constraints only in a xib's own cell and a prototype. A safe-area
+guide of a view inside a cell is accepted in a xib's own cell, and a plain,
+stack or scroll view's in a prototype.
+
+A stack view's safe-area guide that a constraint uses is archived as a plain
+view's is, `UIViewLayoutGuides` between the constraints and the margins (20
+documents, iOS and tvOS); beside priorities of its own it is refused.
 
 ## Attributes of views
 
@@ -1348,13 +1363,15 @@ twelve kinds with one attribute, most of them or all, compiled for iOS 16
 by Xcode 27.2. Then 300 random ones (168 views, 39 cells and 93
 with constraints of a cell's own), compiled by Xcode but not looked at
 until the code was fixed and pushed, were compared once: all are Xcode's
-byte for byte. All are iOS documents; on tvOS what they brought is refused.
+byte for byte.
 
-Refused on iOS too, since no output of Xcode's has shown them yet: the
-scrolling attributes below on a controller's own scroll or table view
-(those a table view took before aside), a cell's `tag`, content mode,
-`showsReorderControl` and `focusStyle` but in a xib's own cell and a
-prototype, and `enabled="NO"` on a bar button item.
+A controller's own scroll view and a table view controller's table view take
+the scrolling attributes below as any other does (40 documents); a xib's
+top-level one doesn't yet. A cell's `tag`, content mode, `showsReorderControl`
+and `focusStyle` are the same wherever the cell is. `enabled="NO"` on a bar
+button item was seen in a controller's navigation item, on the left, the
+right and the back item, with a title or a system item, and is refused
+elsewhere.
 
 - **Scroll views** (and a table view and a text view, for what they have of
   it). After its indicators: `indicatorStyle` is `UIIndicatorStyle` (black
@@ -1390,12 +1407,20 @@ prototype, and `enabled="NO"` on a bar button item.
 - **Image views.** One with an image and a preferred symbol configuration
   isn't opaque, whatever the document says; a configuration without an
   image is refused.
-- **Image references**, each only as an application's document has shown it:
-  with a symbol scale (medium or large) in a button's configuration; with
-  one and a variable value in an image view; in a button's state as a
-  template with a symbol scale, or hierarchical with its colours. A symbol
-  configuration without a type, a scale or a weight, is an image view's
-  alone.
+- **Image references** to a system symbol: in an image view, a button's state
+  and a button's configuration, with every scale, with and without a variable
+  value, as a template or hierarchical with its colours (57 documents). A
+  template's variable value and the `original` mode are refused. A symbol
+  configuration without a type, a scale or a weight, is the same in all three
+  (16 documents).
+- **Configured buttons below iOS 15** archive their normal state too, and it
+  has the configuration's image, the same object, when that is a plain system
+  symbol (two documents, at iOS 13 and 14). An image by reference, or with a
+  symbol configuration, is written otherwise in the two nibs and refused.
+- **Navigation bars** in a view: without an `items` element there is no
+  `UIItems` (nine documents). An empty one is refused.
+- **Container views** archive their compression resistance, not their
+  hugging, which is refused.
 - **Date pickers** (70 more documents, in xibs and storyboards, for iOS 16
   and 18, then 72 random ones after the code was pushed). After the style
   and the mode: a countdown timer's `UICountDownDuration`, 60 times its
@@ -3778,3 +3803,46 @@ to place them are refused.
 
 A cell alone in a xib with its First Responder after it has the owner, the
 cell and then the responder, in the top-level objects and the objects list.
+
+## Every place it was seen in
+
+After the four changes above, what they accepted was counted against what
+documents compiled byte for byte as Xcode does had shown: element, attribute
+and value, place and platform. Whatever none had shown was refused, and 1,873
+documents of our own were written for just those, 773 of them for tvOS, and
+compiled by Xcode 27.2. This ibtool compiles 1,436 of them, all as Xcode does,
+and refuses 437. Nothing in the count comes from the text of an application's
+document, only that an attribute occurs.
+
+**tvOS** documents go by a list of what was seen, `src/storyboard/tvos_shown.txt`:
+for each element, in or as a cell of each kind and place, a controller's own
+view or anywhere else, the attributes with their values (names, texts,
+classes and numbers aside), the children, and whether a constraint to its
+margins and its guide in use were seen. It was generated from 672 byte-identical
+documents; anything not in it is refused by name. So sliders, switches,
+steppers, date pickers, toolbars, web views, configured buttons, split view
+controllers and static tables are refused for tvOS until documents of ours
+have shown them.
+
+What is different on tvOS, from those documents:
+
+- a tap recognizer's `allowedTouchTypes` is 0, not 15;
+- a visual effect view and its content view have no
+  `UIShouldNotAdaptToMaterials`;
+- an activity indicator's styles are 19 (medium) and 20 (large), both keys,
+  and it has no `UITintColor`;
+- a map view's `MKPitchEnabled` and `MKRotateEnabled` are false;
+- a table view cell whose selection style isn't the default has a clear
+  background, and its background view's configuration a corner radius of 33
+  and the same clear stroke colour;
+- a button's `pointerInteraction` isn't archived.
+
+New in the golden cases: `*-tvos16`, `navigation-bar-without-items-ios16`,
+`stack-view-guide-in-use-ios16`, `configured-button-symbol-ios13`,
+`view-beside-*`, `collection-controller-in-navigation-in-tab-ios16`,
+`controller-scroll-view-attributes-ios16`,
+`controller-table-view-attributes-ios16`, `disabled-bar-button-item-ios16`,
+`split-view-child-settings-ios16`,
+`navigation-controller-settings-in-split-ios16`,
+`static-cell-margin-settings-ios16`, `cell-beside-view-margin-settings-ios16`,
+`symbol-*-in-*-ios16` and `container-view-compression-resistance-ios16`.

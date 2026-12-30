@@ -90,6 +90,9 @@ fn compile_with(xml: &str, minimum_deployment_target: Option<&str>, module: Opti
         }
         return crate::storyboard::compile_xib_window(xml, minimum_deployment_target, module, localizable);
     }
+    if kind == Some("com.apple.InterfaceBuilder.AppleTV.XIB") {
+        crate::storyboard::check_tvos(root)?;
+    }
     let mut owner = None;
     let mut responder = None;
     let mut view = None;

@@ -1,0 +1,3 @@
+tvos-tab-bar-controller-settings-tvos16.storyboardc/Info.plist fdf6271de3d84d28941eb92dd24b7aa74fee6dbb0f5e166e1a817cce9a4ab097
+tvos-tab-bar-controller-settings-tvos16.storyboardc/UITabBarController-ctl-a-vc0.nib 297aae5ed95fb9c495d43e0e1587ca0fcaaea66aae3ababb723b5fd81c617a13
+tvos-tab-bar-controller-settings-tvos16.storyboardc/ctl-b-vc0-view-vew-b-vw0.nib 5c3187cc22b3ba2a303e4cbee2c9530346721814394743d92aa4d7a4c8ff7cce
