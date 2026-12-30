@@ -2746,8 +2746,9 @@ the extra pixel stays empty. That was the cause of nearly everything off where a
 now none), once two more things were as Xcode has them: a rectangle that the canvas cuts is drawn whole and multiplied by the canvas, and a line's end falls short by its place in the canvas's pixels, not in the
 layer's own.
 
-- Shapes that go past the canvas by less than the rest of its last pixel aren't cut at all. This rests on one document, where 176 pixels of a column have 0.81 of the paint, 0.9 twice, and not the 0.72
-  that a cut at 0.8 gives.
+- A layer in a fill of its own is drawn through the rectangle of its bounds, which already ends where the canvas cuts it: the canvas's edge counts once. This rests on one document. In 176 pixels of a column its path
+  covers 0.9 and the canvas 0.8 of the pixel, 0.896 by the edge's ramp, and Xcode has 0.806 of the paint, their product. (We had 0.896 twice; a first guess, that the canvas doesn't cut there at
+  all, gave 0.875.)
 
 **The distance field and the outlines** are worked out faster: the edges near a block of 16x16 texels are looked for once, and shapes and edges whose bounds are apart aren't compared. Drawn with main and with main and this alone, the 76
 catalogs of the 78 documents that have an image are the same byte for byte, and so are all their messages.

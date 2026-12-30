@@ -863,11 +863,15 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
     let (ox, oy, w, hh) = rect;
     let mut out = vec![0.0f64; w * hh * 4];
     let one = |a: &Polygon, b: &Polygon| store != Store::Mask && a.within.is_some() && a.within == b.within && a.colour == b.colour && a.opacity == b.opacity && a.gradient == b.gradient;
+    let ends = |p: &Polygon, c: Box4| match &p.within {
+        Some(Primitive { shape: Shape::Box { centre, half, .. }, .. }) => centre.0 - half.0 > c.0 - 1e-3 && centre.1 - half.1 > c.1 - 1e-3 && centre.0 + half.0 < c.2 + 1e-3 && centre.1 + half.1 < c.3 + 1e-3,
+        _ => false,
+    };
     for shapes in polys.chunk_by(one) {
         let p = &shapes[0];
         // that is an image of its own, whose quads start a pixel outside the layer's bounds
         let merged = (shapes.len() > 1).then(|| {
-            let bare: Vec<_> = shapes.iter().map(|p| Polygon { opacity: 1.0, gradient: None, within: None, ..p.clone() }).collect();
+            let bare: Vec<_> = shapes.iter().map(|p| Polygon { opacity: 1.0, gradient: None, within: None, cut: p.cut.filter(|c| !ends(p, *c)), ..p.clone() }).collect();
             let (left, top, ..) = extent(shapes.iter()).map(pixels).unwrap_or_default();
             let odd = |edge: f64, from: i32| (edge.floor() as i32 - 1 - from).rem_euclid(2);
             let (l, t) = (odd(left, ox), odd(top, oy));
@@ -887,7 +891,8 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         // the mask keeps analytic shapes and small paths in 8 bits
         let bytes = p.primitive.is_some() || small(p.points.unwrap_or_else(|| extent_of(&p.rings)));
         let c = p.colour.map(h);
-        let cut = p.cut.map(Primitive::upright);
+        // a layer's own fill ends where its canvas cuts it, and that is all the cut there is
+        let cut = p.cut.filter(|c| !ends(p, *c)).map(Primitive::upright);
         // an upright rectangle, filled or stroked; a line's segments each have a quad of their own (`on_quad`)
         let quad = (p.even || p.past) && matches!(p.primitive, Some(Primitive { shape: Shape::Box { .. }, .. }));
         let own = p.primitive.as_ref().filter(|_| merged.is_none()).map(|s| match p.reach {
@@ -1063,11 +1068,10 @@ pub fn svg_shapes(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result<Ve
     Ok(out)
 }
 
-/// A layer's shapes cut at an upright rectangle (x0, y0, x1, y1), its canvas, those it leaves nothing of dropped. They are as they were where none
-/// leaves the whole pixels the rectangle touches.
+/// A layer's shapes cut at an upright rectangle (x0, y0, x1, y1), its canvas, those it leaves nothing of dropped. They are as they were where it
+/// cuts none.
 pub fn cut_to(shapes: Vec<Polygon>, to: Box4) -> Vec<Polygon> {
-    let whole = (to.0.floor(), to.1.floor(), to.2.ceil(), to.3.ceil());
-    let leaves = |b: Box4| b.0 < whole.0 || b.1 < whole.1 || b.2 > whole.2 || b.3 > whole.3;
+    let leaves = |b: Box4| b.0 < to.0 || b.1 < to.1 || b.2 > to.2 || b.3 > to.3;
     if !shapes.iter().any(|p| leaves(p.extent())) {
         return shapes;
     }
