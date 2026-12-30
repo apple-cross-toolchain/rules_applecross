@@ -25,7 +25,8 @@ def half_dot(row, v):
 def light(colours, curve="rule"):
     """The linear sRGB of colours given in ten thousandths."""
     v = f(CURVES[curve][0](np.asarray(colours) / 10000))
-    return np.stack([dot(row, v) for row in M2], -1)
+    order = (1, 0, 2) if curve in ("double", "inverse", "whole") else (0, 1, 2)
+    return np.stack([dot(row, v, order) for row in M2], -1)
 
 
 def srgb(colours, curve="rule"):

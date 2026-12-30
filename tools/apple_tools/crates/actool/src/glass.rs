@@ -203,11 +203,10 @@ fn inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     [0, 1, 2].map(|i| [0, 1, 2].map(|j| c(j, i) / det))
 }
 
-/// An SVG's Display P3 colour in sRGB, outside it where it lies there: the way a document's colour goes to Display P3, back, by the
-/// same formulas. Of 324 flat colours of ours each square's mean is Xcode's to 0.3 of a level; by the profile's curve 36 are off by more.
+/// An SVG's Display P3 colour in sRGB, outside it where it lies there: the way a document's colour goes to Display P3, back. Of 504
+/// flat colours of ours each square's mean is Xcode's to 0.4 of a level.
 pub fn p3_in_srgb(p3: [f64; 3]) -> [f64; 3] {
-    let l = p3.map(|v| f(linear(v.clamp(0.0, 1.0))));
-    [0, 1, 2].map(|k| document_encode(fdot(d::M2[k], l)))
+    converted(&d::M2, p3.map(|v| v.clamp(0.0, 1.0)))
 }
 
 /// Whether a Display P3 colour lies so far outside sRGB that Xcode draws its group's grey image in halves, not in 8 bits: a component of
@@ -246,19 +245,25 @@ fn p3_encode(y: f64) -> f64 {
     if y < c * dd { y / c } else { (y.powf(1.0 / g) - b) / a }
 }
 
-/// sRGB's curve as a document's colours are encoded, Display P3's too: the textbook formula with 1/2.4 cut to five digits. After the
-/// textbook decode it gives all 1,413 components of 471 colours, most of them picked beside the steps of the filter's tables; 1/2.4 misses
-/// 59, and the profile's decode 61. The result is in single precision: two of the 435 greys tell.
-fn document_encode(y: f64) -> f64 {
-    let a = y.abs();
-    f((if a <= 0.0031308 { a * 12.92 } else { 1.055 * a.powf(0.41667) - 0.055 }).copysign(y))
+/// A colour from sRGB to Display P3 or back (`matrix`), as a document's colours go: sRGB's textbook formulas, which are Display P3's too, with
+/// 1/2.4 cut to five digits, in single precision. The 1,413 components of 471 colours, most of them picked beside the steps of the filter's
+/// tables, all come out right; 1/2.4 misses 59 of them, and the profile's decode 61. Decoding in double precision has 9 of 180
+/// other colours a level off, picked where the two disagree.
+fn converted(matrix: &[[f32; 3]; 3], colour: [f64; 3]) -> [f64; 3] {
+    // 1 / 1.055 and 0.055 / 1.055, as single precision has them
+    let decode = |v: f32| if v <= 0.04045 { v / 12.92 } else { (v.mul_add(0.9478673, 0.0521327) as f64).powf(2.4f32 as f64) as f32 };
+    let encode = |y: f32| if y <= 0.0031308 { 12.92 * y } else { (1.055 * (y as f64).powf(0.41667) - 0.055) as f32 };
+    let l = colour.map(|v| decode(v as f32));
+    matrix.map(|r| {
+        let y = r[2].mul_add(l[2], r[1].mul_add(l[1], r[0] * l[0]));
+        encode(y.abs()).copysign(y) as f64
+    })
 }
 
 /// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
 fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
     // a component over 1 counts as 1 (1.05 thrice is drawn as white is)
-    let lin = doc_rgb.map(|s| f(linear(q3(s).min(1.0))));
-    [0, 1, 2].map(|k| document_encode(fdot(d::M1[k], lin)))
+    converted(&d::M1, doc_rgb.map(|s| q3(s).min(1.0)))
 }
 
 /// A Display P3 colour to the stop the fill draw reads: A[M2 . B[p3]].
@@ -1162,6 +1167,8 @@ mod tests {
             ([0.5724, 0.7247, 0.4265], [134.85, 185.71, 98.37]),
             ([0.6895, 0.249, 0.7431], [191.08, 51.98, 196.12]),
             ([0.708, 0.6061, 0.8216], [185.66, 153.13, 213.66]),
+            // off with a decode in double precision
+            ([0.5862, 0.1207, 0.1299], [162.97, 4.59, 25.1]),
         ] {
             let got = filter_any(p3_in_srgb(p3).map(h)).map(|v| clamp01(v) * 255.0);
             assert!((0..3).all(|k| (got[k] - want[k]).abs() < 0.2), "{p3:?}: {got:?}, not {want:?}");
