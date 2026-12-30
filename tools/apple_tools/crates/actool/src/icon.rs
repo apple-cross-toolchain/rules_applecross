@@ -1833,6 +1833,7 @@ impl Document {
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
                     for p in &mut layer {
                         p.colour = top;
+                        p.wide = None;
                         p.opacity = if gradient.is_some() { 1.0 } else { alphas[0] };
                         p.within = bounded.then(|| crate::pathraster::Primitive::upright(bounds));
                         p.gradient = gradient.map(|(bottom, ramp, way)| crate::pathraster::Linear { alphas: alphas.to_vec(), ..crate::pathraster::eased(bounds, way, top, bottom, ramp) });

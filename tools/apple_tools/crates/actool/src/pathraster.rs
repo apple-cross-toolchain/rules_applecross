@@ -72,6 +72,8 @@ pub struct Polygon {
     pub within: Option<Primitive>,
     /// The rectangle its layer's canvas cuts it at: its coverage is multiplied by the rectangle's.
     pub cut: Option<(f64, f64, f64, f64)>,
+    /// Its plain colour in Display P3, where the SVG gives it so and it isn't replaced by its layer's fill.
+    pub wide: Option<[f64; 3]>,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
@@ -273,17 +275,17 @@ impl Polygon {
         (!past(b.0, b.2) && !past(b.1, b.3)).then(|| Primitive::upright((x0.floor(), y0.floor(), x1.ceil(), y1.ceil())))
     }
 
-    /// Its paint made the grey Tintable draws it in, from its colour in sRGB: a Display P3 one is cut to it.
+    /// Its paint made the grey Tintable draws it in, from its colour in sRGB, a Display P3 one's outside it too.
     pub fn make_grey(&mut self) {
         match &mut self.gradient {
             Some(g) => g.make_grey(),
-            None => self.colour = [crate::glass::solid_grey(self.colour.map(|v| v.clamp(0.0, 1.0))); 3],
+            None => self.colour = [crate::glass::solid_grey(self.colour).clamp(0.0, 1.0); 3],
         }
     }
 
     /// Its paint taken to Display P3, a gradient's stops: the way between them is theirs there.
     pub fn make_p3(&mut self) {
-        self.colour = crate::glass::to_p3(self.colour);
+        self.colour = self.wide.unwrap_or_else(|| crate::glass::to_p3(self.colour));
         if let Some(g) = &mut self.gradient {
             for (stop, l) in g.stops.iter_mut().zip(&g.linear) {
                 stop.1 = crate::glass::stop_colour_p3(*l);
@@ -755,6 +757,12 @@ pub fn tile(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<[u8; 4]> {
 /// `raster` in Tintable: the shapes, their paints made grey (`make_grey`), are blended into an 8-bit image, whose texels then
 /// become greys (`glass::grey`). Dithering before the 8 bits is why a dark grey follows the green noise alone.
 pub fn grey_raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize)) -> Vec<u8> {
+    // a plain colour in Display P3 has the image in halves (our swatches of 97 such colours, to the pixel), a gradient's stops don't
+    if polys.iter().any(|p| p.wide.is_some()) {
+        let half = |v: f64| to_half(v).to_le_bytes();
+        let grey = |t: &[f64]| half(crate::glass::grey_in_halves([t[0], t[1], t[2], t[3]]));
+        return draw(polys, rect, dither, Store::Halves).chunks_exact(4).flat_map(|t| [grey(t), grey(t), grey(t), half(t[3])].concat()).collect();
+    }
     let image = draw(polys, rect, dither, Store::Bytes);
     let mut out = Vec::with_capacity(image.len() * 2);
     let half = |v: u8| to_half(v as f64 / 255.0).to_le_bytes();
@@ -876,6 +884,14 @@ struct Marks {
     wide: HashMap<[u8; 3], [f64; 3]>,
 }
 
+impl Marks {
+    /// A plain paint's own colour where the SVG gives it in Display P3.
+    fn wide_of(&self, paint: &usvg::Paint) -> Option<[f64; 3]> {
+        let usvg::Paint::Color(c) = paint else { return None };
+        self.wide.get(&[c.red, c.green, c.blue]).copied()
+    }
+}
+
 /// An SVG's text with each `color(display-p3 r g b)` in it replaced by what `with` makes of its components.
 fn without_p3(text: &str, mut with: impl FnMut([f64; 3]) -> [u8; 3]) -> Option<String> {
     const COLOUR: &str = "color(display-p3";
@@ -895,7 +911,7 @@ fn without_p3(text: &str, mut with: impl FnMut([f64; 3]) -> [u8; 3]) -> Option<S
 
 /// An SVG with its Display P3 colours made sRGB's nearest, for a drawing in sRGB.
 pub fn in_srgb(data: &[u8]) -> Vec<u8> {
-    let near = |c| crate::glass::p3_stop(c).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let near = |c| crate::glass::p3_in_srgb(c).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
     std::str::from_utf8(data).ok().and_then(|t| without_p3(t, near)).map_or_else(|| data.to_vec(), String::into_bytes)
 }
 
@@ -1380,7 +1396,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     let reach = extent_of(&fine);
                     let points = extent_of(&[path.points().iter().map(|p| map(*p)).collect()]);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
-                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None }
+                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, wide: None }
                 };
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
@@ -1431,7 +1447,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                 if let Some(fill) = p.fill() {
                     let own = |f: Polygon| Polygon { reach: upright(0.0).or(f.reach), ..f };
                     let (colour, gradient) = paint(fill.paint(), &reading.marks.wide, &about(p.data(), mark.is_some()))?;
-                    out.push(Polygon { colour, gradient, opacity: opacity * fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
+                    out.push(Polygon { colour, gradient, wide: reading.marks.wide_of(fill.paint()), opacity: opacity * fill.opacity().get() as f64, ..own(polygon(p.data(), even_odd(fill), filled())) });
                 }
                 if let Some(s) = p.stroke() {
                     let (colour, gradient) = paint(s.paint(), &reading.marks.wide, &about(&stroke_outline(p, s)?, false))?;
@@ -1440,7 +1456,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                         Some(o) if gradient.is_some() => polygon(&o, false, None),
                         _ => stroke(s)?,
                     };
-                    out.push(Polygon { colour, gradient, opacity: opacity * s.opacity().get() as f64, ..drawn });
+                    out.push(Polygon { colour, gradient, wide: reading.marks.wide_of(s.paint()), opacity: opacity * s.opacity().get() as f64, ..drawn });
                 }
             }
             _ => return Err("an SVG element other than a path".into()),
@@ -1552,7 +1568,7 @@ fn boxed(p: &usvg::Path, to: Box4, q: usvg::tiny_skia_path::Point) -> usvg::tiny
 type Paint = ([f64; 3], Option<Linear>);
 
 /// A gradient's paint: linear from `p1` to `p2`, or radial about `p1`.
-fn gradient(g: &usvg::BaseGradient, colour: &dyn Fn(usvg::Color) -> [f64; 3], p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &Placed) -> Result<Paint, String> {
+fn gradient(g: &usvg::BaseGradient, wide: &HashMap<[u8; 3], [f64; 3]>, p1: (f64, f64), p2: (f64, f64), radius: Option<f64>, map: &Placed) -> Result<Paint, String> {
     if g.spread_method() != usvg::SpreadMethod::Pad || g.stops().is_empty() {
         return Err("an SVG gradient with another spread".into());
     }
@@ -1564,24 +1580,25 @@ fn gradient(g: &usvg::BaseGradient, colour: &dyn Fn(usvg::Color) -> [f64; 3], p1
     };
     let inverse = inverse(&to_canvas).ok_or("a degenerate SVG gradient transform")?;
     let alphas = g.stops().iter().map(|s| s.opacity().get() as f64).collect();
-    let linear: Vec<_> = g.stops().iter().map(|s| crate::glass::gradient_stop(colour(s.color()))).collect();
+    let linear: Vec<_> = g.stops().iter().map(|s| crate::glass::gradient_stop(colour(s.color(), wide))).collect();
     let stops = g.stops().iter().zip(&linear).map(|(s, l)| (s.offset().get() as f64, crate::glass::stop_colour(*l))).collect();
     Ok(([0.0; 3], Some(Linear { inverse, p1, p2, radius, stops, linear, alphas, eased: None })))
 }
 
+/// A colour in sRGB, one in Display P3 outside it where it lies there.
+fn colour(c: usvg::Color, wide: &HashMap<[u8; 3], [f64; 3]>) -> [f64; 3] {
+    let own = [c.red, c.green, c.blue];
+    wide.get(&own).map_or_else(|| own.map(|k| k as f64 / 255.0), |p| crate::glass::p3_in_srgb(*p))
+}
+
 /// A fill's or stroke's paint: a plain colour, or a gradient (pad) mapped onto the canvas.
 fn paint(paint: &usvg::Paint, wide: &HashMap<[u8; 3], [f64; 3]>, map: &Placed) -> Result<Paint, String> {
-    // a Display P3 colour is drawn as a fill in one is: outside sRGB where it lies there
-    let colour = |c: usvg::Color| {
-        let own = [c.red, c.green, c.blue];
-        wide.get(&own).map_or_else(|| own.map(|k| k as f64 / 255.0), |p| crate::glass::p3_stop(p.map(|v| crate::glass::f(v.clamp(0.0, 1.0)))))
-    };
     Ok(match paint {
-        usvg::Paint::Color(c) => (colour(*c), None),
-        usvg::Paint::LinearGradient(g) => return gradient(g, &colour, (g.x1() as f64, g.y1() as f64), (g.x2() as f64, g.y2() as f64), None, map),
+        usvg::Paint::Color(c) => (colour(*c, wide), None),
+        usvg::Paint::LinearGradient(g) => return gradient(g, wide, (g.x1() as f64, g.y1() as f64), (g.x2() as f64, g.y2() as f64), None, map),
         usvg::Paint::RadialGradient(g) if (g.fx(), g.fy()) == (g.cx(), g.cy()) => {
             let c = (g.cx() as f64, g.cy() as f64);
-            return gradient(g, &colour, c, c, Some(g.r().get() as f64), map);
+            return gradient(g, wide, c, c, Some(g.r().get() as f64), map);
         }
         _ => return Err("an SVG paint that is not a plain colour or a linear or centred radial gradient".into()),
     })
@@ -1723,13 +1740,13 @@ mod tests {
     fn display_p3_paints() {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V3H0Z" style="fill:#123456;fill:color(display-p3 0.2 0.5 1.0)"/><path d="M0 3H9V6H0Z" fill="#000001"/><path d="M0 6H9V9H0Z" fill="color(display-p3 0.2 0.5 1.0)"/></svg>"##;
         let polygons = svg_polygons(svg, &|x, y| (x, y)).unwrap();
-        let blue = crate::glass::p3_stop([0.2, 0.5, 1.0].map(crate::glass::f));
+        let blue = crate::glass::p3_in_srgb([0.2, 0.5, 1.0]);
         assert!(blue[2] > 1.0);
         assert_eq!(polygons.iter().map(|p| p.colour).collect::<Vec<_>>(), [blue, [0.0, 0.0, 1.0 / 255.0], blue]);
         let mut grey = polygons[0].clone();
         grey.make_grey();
         assert!(blue[0] < 0.0);
-        assert_eq!(grey.colour, [crate::glass::solid_grey([0.0, blue[1], 1.0]); 3]);
+        assert_eq!(grey.colour, [crate::glass::solid_grey(blue); 3]);
         assert!(has_p3(svg) && !has_p3_stops(svg));
         let flat = String::from_utf8(in_srgb(svg)).unwrap();
         assert!(!flat.contains("display-p3") && flat.contains("ff\"/></svg>"), "{flat}");
@@ -1742,7 +1759,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -1763,7 +1780,7 @@ mod tests {
     #[test]
     fn a_clipped_shape_s_blend() {
         let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]];
-        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None };
+        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
         let red = |clips, store| draw(&[shape(0.7, 1.0, vec![]), shape(0.1, 0.3, clips)], (0, 0, 4, 4), (0, 0), store)[(4 + 1) * 4];
         let clip = vec![(square.clone(), false)];
         assert_eq!((red(vec![], Store::Halves), red(clip.clone(), Store::Halves)), (0.5205078125, 0.52001953125));
@@ -1945,7 +1962,7 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
         assert_eq!(ring_signs(&p(true, false).rings, false), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, true).rings, true), [1.0, -1.0]);
         assert_eq!(ring_signs(&p(false, false).rings, false), [1.0, 0.0]);
@@ -2072,7 +2089,7 @@ mod tests {
     #[test]
     fn a_layer_fill_s_rectangle() {
         let square = vec![vec![(1.25, 1.0), (7.0, 1.0), (7.0, 9.0), (1.25, 9.0)]];
-        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
+        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
         let filled = Polygon { within: Some(Primitive::upright(plain.extent())), ..plain.clone() };
         let alpha = |p: &Polygon, x: usize| {
             let t = &raster(std::slice::from_ref(p), (0, 0, 10, 10), (0, 0))[(5 * 10 + x) * 8..];
@@ -2202,7 +2219,7 @@ mod tests {
     fn small_paths() {
         let corner = |w: f64, h: f64| {
             let ring = vec![(0.0, 0.0), (w - 2.5, 0.0), (w, 2.5), (w, h), (0.0, h)];
-            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None };
+            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, wide: None };
             let w = w as usize;
             // the edge crosses the row's pixels half way: a corner of one, then a corner of the next left
             let out = draw(&[p], (0, 0, w, 4), (0, 0), Store::Halves);
