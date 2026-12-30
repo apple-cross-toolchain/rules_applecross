@@ -2675,3 +2675,15 @@ warning of up to 42 levels: they weren't measured.
 
 Our images of two kept sheets of 185 more lines each (seeds 61207 and 74453), 64 of which the rule makes soft, are in
 [icon-strokes/lines-drawn.tsv](icon-strokes/lines-drawn.tsv) by their hashes, pushed before Xcode's were looked at.
+
+**On the untouched sheets the rule holds** (opened once at be57d862): Xcode draws the same 64 of the 370 lines soft and the other 306 crisp.
+
+| 370 untouched lines on whole pixels | before | now |
+|---|---|---|
+| the same in every pixel, Tintable | 306 | 370 |
+| Any | 306 | 366 |
+| Dark | 306 | 367 |
+| pixels off, all six images | 372 | 7 |
+| of those by more than 3 levels | 370 | 0 |
+
+The seven are a level off, in corners the warning names. The 40 older icons with strokes, 120 images, have 36 pixels fewer that are more than 3 levels off, and none is worse.
