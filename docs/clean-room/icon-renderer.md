@@ -2220,8 +2220,8 @@ and above 1 in sRGB), 18 gradients, and shapes drawn with glass beside twins of 
 - **Tintable's grey** is the sum of the Rec. 709 luma of that colour uncut, in halves in the order
   red, green, blue: of seven orders and roundings the only one that gives every swatch. Cut to sRGB
   first it was up to 39 levels off.
-- **Tintable's layer image** is in halves where a shape has a plain P3 colour, and in 8 bits otherwise,
-  also where only a gradient's stops are P3.
+- **Tintable's layer image** is in halves where a group has a plain colour far enough outside sRGB, and in
+  8 bits otherwise ("Which of Tintable's images are in halves", below).
 - **A gradient's stop** is clipped to Generic RGB as an sRGB one is.
 - **A layer-colour shadow's tile** takes the P3 colour as it is.
 
@@ -2246,14 +2246,235 @@ the 66 images are Xcode's in every pixel, in either set; before, none was.
 
 **What isn't exact yet**, and gives a warning with its measured size:
 
-- **Tintable, glass shapes with Display P3 colours.** The untouched set's 15 images have 98,499 differing pixels, their
-  sRGB twins 15,067. Most are in two documents, large parts of whose shapes are a level off: `H202x0` (63,525, its
-  twin 252; 3,274 by more than a level) and `M202x3` (19,600, its twin 150). Seed 101 had two such as
-  well (43,791 and 25,154). What sets them apart isn't known.
+- **Tintable, glass shapes with Display P3 colours.** The untouched set's 15 images had 98,499 differing pixels, their
+  sRGB twins 15,067, most in two documents, large parts of whose shapes were a level off. Since solved (next
+  section): on a newer untouched set the 15 have 10,337, their twins 9,521, and none more than 3,480.
 - **Gradients with Display P3 stops**: up to 14,351 pixels of an image, nearly all by a level; in one
   Tintable image 1,175 of 6,874 by more.
 - **Layer-colour shadows** of Display P3 shapes: up to 16,298 pixels of an image, the twin's 7,814.
 
 The largest single difference is 124 of 255 (194 in seed 101), in documents whose twins reach 117 and 186.
-The background of `H202x0` in Any is a level off in green over most of the image, its twin's too (691,584 pixels):
-that one has nothing to do with Display P3, and isn't looked into.
+The background of `H202x0` in Any was a level off in green over most of the image, its twin's too (691,584 pixels):
+that one had nothing to do with Display P3 (next section).
+
+## Colours beside a step, the rims' angle, and which images are in halves (2026-12-30)
+
+**A document's colour** (a fill, a gradient's stop, and what Tintable makes grey) goes from sRGB to Display P3 by sRGB's
+textbook formulas, not by the profiles' curve: its components read to three decimals, `((x + 0.055) / 1.055)^2.4`,
+the matrix, and `1.055·y^0.41667 - 0.055`, the exponent 1/2.4 cut to five digits, all in single precision (`converted` in
+`src/glass.rs`: the decode's scale and offset fused, the matrix red first, fused). Tintable's grey is the luma of that in halves, as before.
+
+*How it was found.* A colour's component picks one of the filter's 4,096 steps, so each colour measured says on which
+side of a step it lies. Three earlier rules had the profiles' curve and rounded the numbers of its inverse in different
+ways. Each gave all colours seen so far and failed on the next ones:
+
+| Rule | Untouched colours it failed on |
+|---|---|
+| whole numbers (before December 30) | 7 of 1,055 values |
+| 1/g in 65,536ths | seed 52711: a background a level off in 92,365 pixels; seed 40917: a fill of 144, five levels |
+| the inverse a curve of its own, greys by whole numbers | seed 71503, below |
+
+Seed 71503 has 471 colours, 435 of them with a grey, two thirds of them picked where those three rules disagree
+([icon-colours/seed-71503.tsv](icon-colours/seed-71503.tsv) has what the third rule gave for each, written before Xcode
+compiled them). Whole images compared, the third rule had:
+
+| Picked | Fills right | Greys right |
+|---|---|---|
+| at random | 144 of 144 | 144 of 144 |
+| where the rules disagree on the fill | 74 of 108 | 107 of 108 |
+| where they disagree on the grey | 172 of 180 | 78 of 180 |
+| known cases | 3 of 3 | 3 of 3 |
+
+and of 36 backgrounds 8 wrong, over up to 757,637 pixels. The largest difference was 5 levels.
+
+Then each colour's steps were read from its pixels: the renderer drew every triple of steps near the expected one, and
+the triple that gives Xcode's pixels is the colour's. That bounds the 1,413 components of the 471 colours from both sides. With
+the textbook decode and any curve after it, no two of them contradict each other, at 405 steps seen from both
+sides; with the profile's decode they do. Fitting the inverse's three numbers freely left a small region, with 0.055,
+1.055 and 0.41667 in it. What each change of one thing gets wrong:
+
+| Changed | Fills, of 471 | Greys, of 435 |
+|---|---|---|
+| nothing | 0 | 0 |
+| the exponent 1/2.4 | 59 | 103 |
+| 0.416667 | 56 | 96 |
+| 0.4167 | 99 | 77 |
+| 0.41666 | 69 | 103 |
+| the profile's decode | 60 | 103 |
+| the decode in double precision, the matrix green first | 0 | 0 |
+| each operation rounded by itself, not fused | 0 | 2 |
+| the straight part's end at 0.03928, not 0.04045 | 0 | 1 |
+
+*Precision* was told by the way back: 180 Display P3 colours in SVGs (seed 61757, untouched), which go by the same formulas with
+the matrix the other way. With the decode in double precision 171 were Xcode's in every pixel, and nine a level or two off,
+all of them among the 12 picked where single and double precision disagree. In single precision, as above, no square's mean is off. Of the orders the
+operations can have, a few others do as well; the last three lines of the table rest on a grey or two.
+
+**The rule is fitted to these colours, not tested by them.** The test is a new set, [icon-colours/pick.py](icon-colours/pick.py)'s
+with seed 90533: picked where the rule and such rivals disagree, on both sides of the straight part's end, at 0 and 1, and at
+random. [icon-colours/seed-90533.tsv](icon-colours/seed-90533.tsv) has the colours and what the rule gives. They were
+picked before Xcode compiled any, when the rule had its decode in double precision ("single" was then the rival's name). What the rule gives was
+written again when that changed, for 18 of the colours, with Xcode's images still unopened. (Seed 71503's file was written by the script as it
+was at 43195487.)
+
+*The test*, opened once, at 6b361a19. A colour is right if no pixel of its square differs:
+
+| Picked | Fills right | Greys right |
+|---|---|---|
+| at random | 144 of 144 | 144 of 144 |
+| beside the straight part's end | 26 of 26 | 26 of 26 |
+| 0 and 1 | 8 of 8 | 8 of 8 |
+| where the rule and a rival disagree on the fill | 105 of 108 | 108 of 108 |
+| where they disagree on the grey | 179 of 180 | 172 of 180 |
+| known cases and a document's own Display P3, not untouched | 7 of 7 | 7 of 7 |
+
+Of 36 backgrounds 28 are right in every pixel, all 18 random ones among them; 8 have one to five pixels one or two levels off.
+**So the rule isn't exact yet: 12 of 932 values are wrong,** by a level or two over the whole shape. Eleven of them were picked where
+single and double precision disagree, and one where `inverse` does. All 12 lie within 2^-23 of a step, as part
+of the component: the last binary place of single precision. The numbers in the formula aren't in doubt, only how each operation is rounded. What the rivals get wrong of the same
+932 values, a wrong one of ours counted as right for a rival only if it moves the way Xcode's pixels do:
+
+| Rule | Fills, of 466 | Greys, of 466 |
+|---|---|---|
+| the rule | 4 | 8 |
+| each operation rounded by itself | 5 | 11 |
+| the decode in double precision, the matrix green first | 10 | 13 |
+| 0.03928 | 29 | 34 |
+| the exponent 0.416667 | 49 | 71 |
+| 1/2.4 | 51 | 75 |
+| 0.4167 | 54 | 52 |
+| `inverse` | 57 | 74 |
+| the profile's decode | 67 | 106 |
+| `whole` | 69 | 95 |
+| 0.41666 | 79 | 113 |
+
+Until the rounding is found, a colour within four times that of a step gives a warning, which names it (`beside_a_step` in
+`src/glass.rs`): all 12 do, 40 values of the set that are right, and by calculation 85 of 100,000 random colours. Seed 90533 is used up; another order of rounding needs a set of its own.
+
+*The way back,* a Display P3 colour of an SVG to sRGB, is `converted` too, with the matrix the other way. It is fitted to 504 flat
+colours of ours, 324 looked at before and the 180 of seed 61757, picked by [icon-colours/pick_p3.py](icon-colours/pick_p3.py): each square's
+mean is Xcode's to 0.4 of a level (channels under 1.2 levels left out, where the way to 8 bits adds up to 0.6). By the profile's
+curve 36 of the 324 are off by more than 0.3. [icon-colours/seed-61757.tsv](icon-colours/seed-61757.tsv) has what the rule gave with its decode
+in double precision, written before Xcode compiled any. Beside a step it is no more certain than the other way: of 216 colours picked there
+(two thirds of seed 33143, below), compiled by Xcode after the rule was fixed, 28 are a level or two off in Any and Dark, and one in Tintable, in a
+group whose grey is kept in halves. Such a colour gives the same warning (`p3_beside_a_step`): it names all 28 and 186 of the 188 that
+are right, and by calculation 66 of 100,000 random colours.
+
+*On untouched colours:* seed 84407, 360 colours picked by [icon-colours/pick_wide.py](icon-colours/pick_wide.py)
+([icon-colours/wide-84407.tsv](icon-colours/wide-84407.tsv)) before Xcode drew them, compared once after our images' hashes and the names the
+warning gives were pushed ([icon-colours/wide-84407-drawn.tsv](icon-colours/wide-84407-drawn.tsv)). All 288 that weren't picked beside a step
+are right in every pixel in Any, Dark and Tintable: random ones, ones of three decimals, in a `style` attribute and as a stroke's colour. Of 72 picked beside a
+step 58 are, in Tintable all, and the warning names the 14 others. In the icon with strokes 10 pixels of each image are off by up to
+38 levels: Xcode paints the pixel diagonally outside a stroke's corner at x = 206 where another shape lies 12 pixels above or below, not
+at the same corners of the other columns. Not explained yet, and not about colours.
+
+**The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
+order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
+normal and the light, `h(h(nx·h(0.7071)) + ny·h(0.7071))`; the angle `(dot + 0.309017) / h(1.309017)`, cut to
+0 to 1 (a thousand of 1,001 on the second rim); the fall `h((1 - h(d)) + h(d)·h(1 - t))`, where `t` is
+the depth past the rim's start by its width; and the rim `h(h(fall·angle)·h(strength))`. Of the second rim's
+4,603 pixels that didn't come out, 3,996 now do; about 1,600 of the 460,000 are left on the two.
+
+### Which of Tintable's images are in halves
+
+A group's layer image is in halves if a plain colour, of a fill or a stroke, in one of its shown layers
+without a fill of its own lies far enough outside sRGB: its red below -0.25 or above 1.03, its green below
+-0.2, or its blue below -0.1 or above 1.02, encoded, as halves. A Display P3 colour's green can't be above 1.017,
+which stays in 8 bits. Before, any Display P3 colour counted, so an image whose colours lie inside sRGB, or
+a little outside, was drawn too precisely, and large parts of a shape came out a level off.
+
+Found by halving the way between a colour that does it and one that doesn't, along 84 lines through
+the colours (three gave no answer). The shape counts wherever it lies: off the canvas, under another,
+fully transparent or a pixel wide. These don't: a hidden layer, a layer's own fill, a gradient's stops,
+the icon's fill, another group.
+
+### Fifty-one documents, untouched (seed 40917)
+
+22 kinds as above with 15 twins, ten with colours near the limits, and four icons of 36 flat fills, 153
+images. The rules were pushed (782d72f9) before Xcode's outputs were opened, and compared once.
+
+| Images | Differing pixels, the most of an image | by more than a level |
+|---|---|---|
+| Tintable, glass shapes with Display P3 colours (25) | 3,480 | 1,472 |
+| the same shapes in sRGB (15) | 3,384 | 1,471 |
+| Tintable, 144 flat fills (4) | 17,938 | 0 |
+| Any and Dark, all (102) | 7,951 | 1,973 |
+
+Every image has Xcode's precision. The 17,938 are one square of the 144, a level off: the grey of
+`srgb:0.86642,0.47344,0.43600` is 143, ours 142. The other three such icons are 22 off. (Since solved, above.) Four of the 153
+images are Xcode's in every pixel: **icons aren't exact yet.** The largest difference is 54 of 255, in a
+document whose twin reaches 52.
+
+Two forms are drawn flat, as before, and off by more: a group part glass and part flat, and a layer with an
+opacity. In Any and Dark some colours outside sRGB (linear -0.05, 0.36, 0.13, say) are a level off over a
+whole shape: the 15 documents' largest image has 7,951 differing pixels, its twin 1,321. That gives a
+warning too, which these shapes hadn't had.
+
+## Which rounding: a set picked to tell (2026-12-30)
+
+Seed 33143 is 48 icons of our own with colours picked close to a step, by the exact formula and by no rule's prediction
+([icon-colours/hard.py](icon-colours/hard.py)). A third of them (icon number % 3 == 2) is held back and not looked at. From the
+other two thirds, 644 fills and 150 Display P3 colours show on which side of the step Xcode's value lies.
+
+**No rule came out.** 2,490 sequences of steps were scored: ways to write the base, five powers (exact, exact with the double's
+exponent, logarithm and exponential in steps to base 2 and e, and the polynomials measured for vImage), single and double precision, the
+matrix fused in every order or not, the last line fused or in steps. A tie with the step counted as above it, and once more as below (which
+is worse: 76 at best).
+
+| | fills wrong, of 644 | P3 wrong, of 150 |
+|---|---|---|
+| the rule in use | 92 | 26 |
+| the best for fills: `exp2(g * log2 x)` in single precision, twice; the matrix fused, blue first; the last line fused | 64 | |
+| the best for P3: decoded in double, the matrix plain, the polynomials, the last line fused | | 20 |
+
+The two best are different sequences, and neither is close to right, so neither is used. The colours beside a step keep their warning. Seed
+66772, the test for such a rule, has been drawn by Xcode and stays unopened.
+
+*Where they miss*, for a later idea:
+
+- Channels: no difference. The rule in use misses red 21 of 195, green 37 of 222, blue 34 of 227; the best 22, 20 and 22.
+- Direction: the rule in use misses 59 of 380 where Xcode is below the step and 33 of 264 where it is above. The best is the other way
+  round, 18 and 46.
+- Distance: 59 of the 92 misses of the rule in use are within one last place of the step, 41 of the best's 64.
+- Value of the step, misses of the rule in use (Xcode above, below): under 0.09 3 and 3 of 28; 0.09 to 0.125 5 and 12 of 46; 0.125 to 0.18 3 and 4 of 53; 0.18 to
+  0.25 7 and 15 of 74; 0.25 to 0.5 11 and 10 of 211; 0.5 to 1 4 and 15 of 232.
+- The best sequence from 0.25 to 0.5: 24 of 211 with Xcode above and 2 below; from 0.5: 10 and 2 of 232.
+  Below 0.25 its misses go both ways, 12 and 14 of 201. So above 0.25 it is a little too low.
+- Seen as a spread around the exact value, in last places of single precision: Xcode's value is about half a place low and scatters by 0.15 to
+  0.5 for encoded values above 0.5, and is one or two places low and scatters by one or two between 0.09 and 0.25, where taking 0.055 away
+  leaves fewer places.
+- No single step is always missed: the most is three of three at 25.14 of 255, always with Xcode below; both rules miss it.
+
+## The edge's line (2026-12-30)
+
+Xcode draws a thin line along the icon's outer edge: white in Dark and over a dark background in Any, black over a white one. In Dark, 27
+of its pixels were a level off in every flat icon; over a dark background 18 to 42 were a level or two off, over a white one 18 to 32.
+
+*The rule.* The line's alpha is a number with more places than the half we had captured. What is under it is kept by one minus the whole
+alpha, rounded to a half once: `h(1 - a) * c + h(a)` in white, and in black `h(1 - a * h(0.8)) * c`, where the product isn't rounded on
+its own. The missing part of `a` shows only where it changes what that rounds to. `HAIRLINE_REST` in `src/glass.rs` has it for 40 groups of
+up to eight mirrored places, in 32nds of the half's last place; everywhere else the captured half does.
+
+*How it was measured.* Only from Xcode's images of our own icons: ten white backgrounds (seed 23733) and 39 with one of 15 dark ones
+(seeds 71503 and 90533) in Any, and the system's in Dark. For each place we asked which alphas within the rounding of its half (32nds from -15 to 15)
+give Xcode's pixel in all 50 images. All 255 places that were wrong somewhere have such alphas, a range without gaps for each group
+of places with the same half, and the table has the middle of it. White and dark backgrounds ask for the same alpha: at (35, 105) both
+need one and the ranges overlap. The values are measured, not calculated from the line's shape; nothing in the table lies outside the half
+that was captured before.
+
+| wrong pixels of the line's 10,516 | ten white images | 39 dark | the system's dark |
+|---|---|---|---|
+| the captured half | 212 | 891 | 27 |
+| with the missing part | 0 | 0 | 0 |
+
+(The first row has the product by `h(0.8)` too. As it was, with 0.8 rounded after the product, the white ones had 242.)
+
+*Ruled out.* That mirrored places have the same alpha: in 93 groups the captured halves differ by a place or more, and for 35 of those no
+single alpha fits. That the last places could be left out over white: `h(1 - h(0.8 * a))` leaves 12 groups wrong. Not rounding one minus
+the alpha at all: nearly every place is wrong then.
+
+**On untouched icons all of it is right.** Seed 72170 is 30 icons with 20 dark, six white and four other backgrounds, picked by
+[icon-colours/edges.py](icon-colours/edges.py) before Xcode drew them ([icon-colours/edges-72170.tsv](icon-colours/edges-72170.tsv)). The rule was
+frozen at 23484c8b and the hashes of our 90 images pushed ([icon-colours/edges-72170-drawn.tsv](icon-colours/edges-72170-drawn.tsv)) before
+Xcode's were opened, once: every image is the same in every pixel, Any, Dark and Tintable. These icons are one background colour and one grey
+square without glass, at 1024 on iOS; they say nothing about glass, gradients or colours beside a step.

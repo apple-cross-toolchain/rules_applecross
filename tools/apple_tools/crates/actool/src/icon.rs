@@ -237,15 +237,35 @@ enum Ink {
     P3,
 }
 
+/// A document colour's components as they are drawn from: its own in Display P3, and sRGB's for any other.
+fn written(c: &Color) -> [String; 3] {
+    // a grey is drawn as sRGB's of the same number, though its rendition says gamma 2.2 (0.6 is 153)
+    if c.space == 2 { [c.components[0]; 3] } else if c.space == 3 { c.rgb().0 } else { c.rgb().1 }.map(|v| format!("{v:.5}"))
+}
+
 impl Fill {
+    /// Its colours that lie so near a step of the filter's that another rounding would draw them a level or two off, as the
+    /// document's components.
+    fn beside_a_step(&self, grey: bool) -> Vec<String> {
+        use crate::glass::{automatic, beside_a_step, p3_grey, p3_stop};
+        let drawn = |p: [f64; 3]| if grey { p3_grey(p) } else { p3_stop(p) };
+        let near = |c: &Color| {
+            let s = written(c);
+            let s = [s[0].as_str(), s[1].as_str(), s[2].as_str()];
+            c.space != 3 && if matches!(self, Fill::Automatic(..)) { beside_a_step(s, |p| automatic(p, drawn)) } else { beside_a_step(s, drawn) }
+        };
+        if matches!(self, Fill::SystemLight | Fill::SystemDark) {
+            return Vec::new();
+        }
+        self.stops().iter().filter(|c| near(c)).map(|c| written(c).join(",")).collect()
+    }
+
     /// What a fill is drawn with.
     fn glass_stops(&self, ink: Ink) -> GlassStops {
         use crate::glass::{automatic, document_colour, p3_grey, p3_stop, Ramp};
         let document = |c: &Color| {
-            let own = c.space == 3;
-            // a grey is drawn as sRGB's of the same number, though its rendition says gamma 2.2 (0.6 is 153)
-            let s = if c.space == 2 { [c.components[0]; 3] } else if own { c.rgb().0 } else { c.rgb().1 }.map(|v| format!("{v:.5}"));
-            document_colour([s[0].as_str(), s[1].as_str(), s[2].as_str()], own)
+            let s = written(c);
+            document_colour([s[0].as_str(), s[1].as_str(), s[2].as_str()], c.space == 3)
         };
         let drawn = |p: [f64; 3]| match ink {
             Ink::Srgb => p3_stop(p),
@@ -2034,9 +2054,12 @@ impl Document {
                 let Some(image) = self.images.iter().find(|i| i.file == l.image && i.svg) else { continue };
                 let any = crate::pathraster::has_p3(&image.data);
                 if tinted && l.looks[k].glass && any {
-                    doubts.push(("in the grey of glass shapes with Display P3 colours", "63,525"));
+                    doubts.push(("in the grey of glass shapes with Display P3 colours", "3,480"));
                 } else if crate::pathraster::has_p3_stops(&image.data) {
                     doubts.push(("in the colours of an SVG's Display P3 gradients", "14,351"));
+                }
+                if !tinted && l.looks[k].glass && any {
+                    doubts.push(("in glass shapes with Display P3 colours", "7,951"));
                 }
                 if shadow && any {
                     doubts.push(("in the shadow a Display P3 shape casts in its own colour", "16,298"));
@@ -2046,6 +2069,32 @@ impl Document {
         doubts.sort_unstable();
         doubts.dedup();
         doubts
+    }
+
+    /// The document's colours whose place beside a step isn't certain in an appearance (`Fill::beside_a_step`): its background's,
+    /// its layers' own fills' and, where a layer has none, its SVG's in Display P3, for the warning that says so.
+    pub fn colours_beside_a_step(&self, appearance: Appearance) -> Vec<String> {
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        let tinted = appearance == Appearance::Tinted;
+        let ground: &[&Fill] = match appearance {
+            Appearance::Light => &[&self.fill],
+            // the light fill may be a light layer's body there
+            Appearance::Dark => &[&self.fill, &self.dark_fill],
+            Appearance::Tinted => &[],
+        };
+        let shown = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| &g.layers).filter(|l| !l.looks[k].hidden);
+        let mut colours: Vec<String> = ground.iter().copied().chain(shown.filter_map(|l| l.looks[k].fill.as_ref())).flat_map(|f| f.beside_a_step(tinted)).collect();
+        for g in self.groups.iter().filter(|g| g.shown(appearance)) {
+            let own = g.layers.iter().filter(|l| !l.looks[k].hidden && l.looks[k].fill.is_none());
+            let images = own.filter_map(|l| self.images.iter().find(|i| i.file == l.image && i.svg));
+            let wide: Vec<_> = images.flat_map(|i| crate::pathraster::p3_plain(&i.data)).collect();
+            let grey = tinted.then(|| wide.iter().any(|c| crate::glass::beyond_8_bits(*c)));
+            let near = wide.iter().filter(|c| crate::glass::p3_beside_a_step(**c, grey));
+            colours.extend(near.map(|c| format!("color(display-p3 {} {} {})", c[0], c[1], c[2])));
+        }
+        colours.sort_unstable();
+        colours.dedup();
+        colours
     }
 
     /// This actool's glass rendering of an appearance (relaxed): the
@@ -2331,12 +2380,28 @@ mod tests {
         }
     }
 
-    /// The warnings a document's Display P3 colours give, by appearance: none for flat shapes of plain colours, whose are Xcode's.
+    /// Which colours the warning names: those of an untouched set that weren't Xcode's, and not white, black or a plain blue.
+    #[test]
+    fn colours_beside_steps() {
+        let near = |kind: &str, c: &str, grey: bool| !fill(&serde_json::json!({kind: format!("srgb:{c},1.00000")})).unwrap().unwrap().beside_a_step(grey).is_empty();
+        for c in ["0.72000,0.44000,0.03500", "0.57500,0.00700,0.54500", "0.68900,0.49000,0.62000", "0.00400,0.48000,0.19200"] {
+            assert!(near("solid", c, false), "{c}");
+        }
+        let greys = ["0.08700,0.29200,0.28700", "0.22900,0.05700,0.20100", "0.51400,0.81900,0.03300", "0.51400,0.81900,0.00100"];
+        for c in greys.into_iter().chain(["0.00400,0.48000,0.19200", "0.00100,0.93100,0.16200", "0.51400,0.81900,0.00900", "0.80600,0.98700,0.15000"]) {
+            assert!(near("solid", c, true), "{c}");
+        }
+        for c in ["0.00000,0.00000,0.00000", "1.00000,1.00000,1.00000", "1.00000,0.00000,0.00000", "0.20000,0.40000,0.60000"] {
+            assert!(!near("solid", c, false) && !near("solid", c, true) && !near("automatic-gradient", c, false), "{c}");
+        }
+    }
+
+    /// The warnings a document's Display P3 colours give, by appearance: none for flat shapes of plain colours, but for one beside a step.
     #[test]
     fn wide_colours_in_doubt() {
         let plain = r#"<rect width="9" height="9" fill="color(display-p3 0.2 0.7 0.4)"/>"#;
         let ramp = r##"<linearGradient id="g"><stop stop-color="color(display-p3 1 0 0)"/><stop offset="1" stop-color="#0000FF"/></linearGradient><rect width="9" height="9" fill="url(#g)"/>"##;
-        let doubts = |body: &str, glass: bool, shadow: &str, case: &str| {
+        let document = |body: &str, glass: bool, shadow: &str, case: &str| {
             let doc = std::env::temp_dir().join(format!("wide-{case}-{}.icon", std::process::id()));
             std::fs::create_dir_all(doc.join("Assets")).unwrap();
             std::fs::write(doc.join("Assets/a.svg"), format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">{body}</svg>"#)).unwrap();
@@ -2345,11 +2410,19 @@ mod tests {
             std::fs::write(doc.join("icon.json"), serde_json::json!({"fill": {"solid": "srgb:0.2,0.4,0.6,1"}, "groups": [group], "supported-platforms": {"squares": "shared"}}).to_string()).unwrap();
             let document = read(&doc, "Icon", Platform { mac: false }).unwrap();
             std::fs::remove_dir_all(&doc).unwrap();
+            document
+        };
+        let doubts = |body: &str, glass: bool, shadow: &str, case: &str| {
+            let document = document(body, glass, shadow, case);
             [Appearance::Light, Appearance::Tinted].map(|a| document.wide_doubts(a).iter().map(|(_, pixels)| *pixels).collect::<Vec<_>>())
         };
+        // one that wasn't Xcode's
+        let near = plain.replace("0.2 0.7 0.4", "0.9467 0.2827 0.332");
+        assert_eq!(document(&near, false, "neutral", "near").colours_beside_a_step(Appearance::Light), ["color(display-p3 0.9467 0.2827 0.332)"]);
+        assert!(document(plain, false, "neutral", "far").colours_beside_a_step(Appearance::Light).is_empty());
         assert_eq!(doubts(plain, false, "neutral", "flat"), [vec![], Vec::<&str>::new()]);
-        assert_eq!(doubts(plain, true, "neutral", "glass"), [vec![], vec!["63,525"]]);
-        assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["16,298"], vec!["63,525"]]);
+        assert_eq!(doubts(plain, true, "neutral", "glass"), [vec!["7,951"], vec!["3,480"]]);
+        assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["7,951", "16,298"], vec!["3,480"]]);
         assert_eq!(doubts(ramp, false, "neutral", "ramp"), [vec!["14,351"], vec!["14,351"]]);
         assert_eq!(doubts(r##"<rect width="9" height="9" fill="#3366CC"/>"##, true, "layer-color", "srgb"), [vec![], Vec::<&str>::new()]);
     }
