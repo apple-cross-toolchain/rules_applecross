@@ -1,8 +1,9 @@
 """pick.py SEED OUT: an untouched set for the rule by which a document's colour is drawn (icon-renderer.md, "Colours beside a step").
 
 Writes icons of flat fills to OUT, for Xcode to compile, and to standard output one line per colour with what the renderer is to give:
-the fill's stop in 255ths before the dither, and Tintable's grey in 255ths. The rule: sRGB's decode, the matrix in single precision, and
-`1.055 y^0.41667 - 0.055`, rounded to single precision. The colours are
+the fill's stop in 255ths before the dither, and Tintable's grey in 255ths. The rule: sRGB's decode, the matrix, and
+`1.055 y^0.41667 - 0.055`, all in single precision (`converted` in src/glass.rs). `pick.py again FILE` writes FILE's lines with what the
+rule gives now. The colours are
 
 - picked where the rule and a rival disagree, as many for each rival, more of them about the grey than about the fill;
 - picked beside 0.0031308, where the curve's straight part ends, half of them on either side;
@@ -12,7 +13,8 @@ the fill's stop in 255ths before the dither, and Tintable's grey in 255ths. The 
 The rivals differ from the rule in one thing each, but for the last two:
 
 - 1/2.4, 0.4167, 0.416667, 0.41666: that exponent
-- single: every step in single precision, powers too
+- double: the decode in double precision, and the matrix green first
+- steps: the rule, but each operation rounded by itself
 - 0.03928: the straight part ends there in the decode, and at 0.03928 / 12.92 in the encode, as sRGB's first draft had it
 - profile: the decode by the profile's curve, its numbers in 65536ths
 - inverse: that decode, and (r(a^-g) y)^(1/g) - r(b/a), r to 65536ths: the rule seed 71503 was picked for
@@ -81,23 +83,30 @@ def inverted(curve):
 F32 = np.float32
 
 
-def decode_single(v):
+def single(v):
     v = v.astype(F32)
-    return np.where(v <= F32(0.04045), v / F32(12.92), ((v + F32(0.055)) / F32(1.055)) ** F32(2.4))
+    base = f(v.astype(float) * float(F32(1 / 1.055)) + float(F32(0.055 / 1.055)))
+    return np.where(v <= F32(0.04045), v / F32(12.92), f(base ** float(F32(2.4))))
 
 
-def encode_single(y):
+def single_steps(v):
+    v = v.astype(F32)
+    return np.where(v <= F32(0.04045), v / F32(12.92), f(((v + F32(0.055)) / F32(1.055)).astype(float) ** float(F32(2.4))))
+
+
+def encode_steps(y):
     y = y.astype(F32)
-    return np.where(y <= F32(END), F32(12.92) * y, F32(1.055) * np.maximum(y, F32(1e-9)) ** F32(0.41667) - F32(0.055)).astype(float)
+    return np.where(y <= F32(END), F32(12.92) * y, F32(1.055) * f(np.maximum(y, F32(1e-9)).astype(float) ** float(F32(0.41667))).astype(F32) - F32(0.055)).astype(float)
 
 
 CURVES = {
-    "rule": (decode, encode(0.41667)),
-    "1/2.4": (decode, encode(1 / 2.4)),
-    "0.4167": (decode, encode(0.4167)),
-    "0.416667": (decode, encode(0.416667)),
-    "0.41666": (decode, encode(0.41666)),
-    "single": (decode_single, encode_single),
+    "rule": (single, encode(0.41667)),
+    "1/2.4": (single, encode(1 / 2.4)),
+    "0.4167": (single, encode(0.4167)),
+    "0.416667": (single, encode(0.416667)),
+    "0.41666": (single, encode(0.41666)),
+    "double": (decode, encode(0.41667)),
+    "steps": (single_steps, encode_steps),
     "0.03928": (lambda v: decode(v, 0.03928), encode(0.41667, 0.03928 / 12.92)),
     "profile": (profile, encode(0.41667)),
     "inverse": (profile, inverted(lambda y: (r16(SLOPE**-G) * y) ** (1 / G) - r16(OFFSET / SLOPE))),
@@ -105,16 +114,18 @@ CURVES = {
 }
 
 
-def dot(row, v):
-    x = f(row[1] * v[..., 1])
-    x = f(row[0] * v[..., 0] + x)
-    return f(row[2] * v[..., 2] + x)
+def dot(row, v, order=(1, 0, 2)):
+    a, b, c = order
+    x = f(row[a] * v[..., a])
+    x = f(row[b] * v[..., b] + x)
+    return f(row[c] * v[..., c] + x)
 
 
 def light(colours, curve="rule"):
     """The linear Display P3 of colours given in thousandths."""
     v = f(CURVES[curve][0](f(np.asarray(colours) / 1000)))
-    return np.stack([dot(row, v) for row in M1], -1)
+    order = (1, 0, 2) if curve in ("double", "inverse", "whole") else (0, 1, 2)
+    return np.stack([dot(row, v, order) for row in M1], -1)
 
 
 def p3(colours, curve="rule"):
@@ -130,10 +141,14 @@ def fill(colours, curve="rule"):
     return stop(p3(colours, curve))
 
 
-def grey(colours, curve="rule"):
-    p = h(p3(colours, curve))
+def tint(p):
+    p = h(p)
     luma = h(h(h(h(0.2126) * p[..., 0]) + h(0.7152) * p[..., 1]) + h(0.0722) * p[..., 2])
     return stop(np.stack([luma] * 3, -1))[..., 0]
+
+
+def grey(colours, curve="rule"):
+    return tint(p3(colours, curve))
 
 
 KNOWN = [
@@ -148,7 +163,19 @@ OWN = [(100, 950, 200), (980, 120, 60)]
 RIVALS = [curve for curve in CURVES if curve != "rule"]
 
 
+def again(file):
+    lines = open(file).read().splitlines()
+    print(lines[0])
+    for line in lines[1:]:
+        icon, place, picked, c, _, old = line.split("\t")
+        own, c = c.startswith("display-p3"), np.round(np.array(c.split(":")[1].split(",")[:3], float) * 1000).astype(int)
+        p = f(c / 1000) if own else p3(c)
+        print(icon, place, picked, line.split("\t")[3], ",".join("%.2f" % v for v in stop(p)), "%.2f" % tint(p) if old != "-" else "-", sep="\t")
+
+
 def main():
+    if sys.argv[1] == "again":
+        return again(sys.argv[2])
     seed, out = int(sys.argv[1]), sys.argv[2]
     rng = np.random.default_rng(seed)
 
@@ -196,8 +223,7 @@ def main():
     def row(icon, place, picked, c, is_grey=True):
         own = picked.startswith("own")
         p = f(np.asarray(c) / 1000) if own else p3(c)
-        luma = h(h(h(h(0.2126) * h(p[0])) + h(0.7152) * h(p[1])) + h(0.0722) * h(p[2]))
-        print(icon, place, picked, text(c, own), ",".join("%.2f" % v for v in stop(p)), "%.2f" % stop(np.stack([luma] * 3))[0] if is_grey else "-", sep="\t")
+        print(icon, place, picked, text(c, own), ",".join("%.2f" % v for v in stop(p)), "%.2f" % tint(p) if is_grey else "-", sep="\t")
 
     def save(icon, ground, cells, size):
         folder = os.path.join(out, icon, "Icon.icon")

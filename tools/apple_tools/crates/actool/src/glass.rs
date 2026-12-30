@@ -251,19 +251,25 @@ fn p3_encode(y: f64) -> f64 {
     if y < c * dd { y / c } else { (y.powf(1.0 / g) - b) / a }
 }
 
-/// sRGB's curve as a document's colours are encoded, Display P3's too: the textbook formula with 1/2.4 cut to five digits. After the
-/// textbook decode it gives all 1,413 components of 471 colours, most of them picked beside the steps of the filter's tables; 1/2.4 misses
-/// 59, and the profile's decode 61. The result is in single precision: two of the 435 greys tell.
-fn document_encode(y: f64) -> f64 {
-    let a = y.abs();
-    f((if a <= 0.0031308 { a * 12.92 } else { 1.055 * a.powf(0.41667) - 0.055 }).copysign(y))
+/// A colour from sRGB to Display P3 or back (`matrix`), as a document's colours go: sRGB's textbook formulas, which are Display P3's too, with
+/// 1/2.4 cut to five digits, in single precision. The 1,413 components of 471 colours, most of them picked beside the steps of the filter's
+/// tables, all come out right; 1/2.4 misses 59 of them, and the profile's decode 61. Decoding in double precision has 9 of 180
+/// other colours a level off, picked where the two disagree.
+fn converted(matrix: &[[f32; 3]; 3], colour: [f64; 3]) -> [f64; 3] {
+    // 1 / 1.055 and 0.055 / 1.055, as single precision has them
+    let decode = |v: f32| if v <= 0.04045 { v / 12.92 } else { (v.mul_add(0.9478673, 0.0521327) as f64).powf(2.4f32 as f64) as f32 };
+    let encode = |y: f32| if y <= 0.0031308 { 12.92 * y } else { (1.055 * (y as f64).powf(0.41667) - 0.055) as f32 };
+    let l = colour.map(|v| decode(v as f32));
+    matrix.map(|r| {
+        let y = r[2].mul_add(l[2], r[1].mul_add(l[1], r[0] * l[0]));
+        encode(y.abs()).copysign(y) as f64
+    })
 }
 
 /// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
 fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
     // a component over 1 counts as 1 (1.05 thrice is drawn as white is)
-    let lin = doc_rgb.map(|s| f(linear(q3(s).min(1.0))));
-    [0, 1, 2].map(|k| document_encode(fdot(d::M1[k], lin)))
+    converted(&d::M1, doc_rgb.map(|s| q3(s).min(1.0)))
 }
 
 /// A Display P3 colour to the stop the fill draw reads: A[M2 . B[p3]].

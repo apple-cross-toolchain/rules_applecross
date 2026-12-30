@@ -2261,8 +2261,8 @@ that one had nothing to do with Display P3 (next section).
 
 **A document's colour** (a fill, a gradient's stop, and what Tintable makes grey) goes from sRGB to Display P3 by sRGB's
 textbook formulas, not by the profiles' curve: its components read to three decimals, `((x + 0.055) / 1.055)^2.4`,
-the matrix in single precision, and `1.055·y^0.41667 - 0.055`, the exponent 1/2.4 cut to five digits, its result in single
-precision. Tintable's grey is the luma of that in halves, as before.
+the matrix, and `1.055·y^0.41667 - 0.055`, the exponent 1/2.4 cut to five digits, all in single precision (`converted` in
+`src/glass.rs`: the decode's scale and offset fused, the matrix red first, fused). Tintable's grey is the luma of that in halves, as before.
 
 *How it was found.* A colour's component picks one of the filter's 4,096 steps, so each colour measured says on which
 side of a step it lies. Three earlier rules had the profiles' curve and rounded the numbers of its inverse in different
@@ -2293,28 +2293,31 @@ the textbook decode and any curve after it, no two of them contradict each other
 sides; with the profile's decode they do. Fitting the inverse's three numbers freely left a small region, with 0.055,
 1.055 and 0.41667 in it. What each change of one thing gets wrong:
 
-| Changed | Components of fills, of 1,413 | Greys, of 435 |
+| Changed | Fills, of 471 | Greys, of 435 |
 |---|---|---|
 | nothing | 0 | 0 |
 | the exponent 1/2.4 | 59 | 103 |
 | 0.416667 | 56 | 96 |
-| 0.4167 | 100 | 76 |
-| 0.41666 | 70 | 103 |
-| 0.4166695 and 0.4166705 | 11 and 9 | |
-| the profile's decode | 61 | 103 |
-| powers in single precision too | 0 | 1 |
-| the result not rounded to single precision | 0 | 2 |
-| the straight part's end at 0.03928, not 0.04045 | 0 | 0 |
+| 0.4167 | 99 | 77 |
+| 0.41666 | 69 | 103 |
+| the profile's decode | 60 | 103 |
+| the decode in double precision, the matrix green first | 0 | 0 |
+| each operation rounded by itself, not fused | 0 | 2 |
+| the straight part's end at 0.03928, not 0.04045 | 0 | 1 |
 
-So the last is open, and the two before it rest on one grey and two.
+*Precision* was told by the way back: 180 Display P3 colours in SVGs (seed 61757, untouched), which go by the same formulas with
+the matrix the other way. With the decode in double precision 171 were Xcode's in every pixel, and nine a level or two off,
+all of them among the 12 picked where single and double precision disagree. In single precision, as above, no square's mean is off. Of the orders the
+operations can have, a few others do as well; the last three lines of the table rest on a grey or two.
 
-**The rule is fitted to seed 71503, not tested by it.** The test is a new set, [icon-colours/pick.py](icon-colours/pick.py)'s
-with seed 90533: picked where the rule and each of these rivals disagree, on both sides of the straight part's end, at 0 and 1, and at
-random. [icon-colours/seed-90533.tsv](icon-colours/seed-90533.tsv) has what the rule gives, written before Xcode
-compiled any. (Seed 71503's file was written by the script as it was at 43195487.)
+**The rule is fitted to these colours, not tested by them.** The test is a new set, [icon-colours/pick.py](icon-colours/pick.py)'s
+with seed 90533: picked where the rule and such rivals disagree, on both sides of the straight part's end, at 0 and 1, and at
+random. [icon-colours/seed-90533.tsv](icon-colours/seed-90533.tsv) has the colours and what the rule gives. They were
+picked before Xcode compiled any, when the rule had its decode in double precision ("single" was then the rival's name). What the rule gives was
+written again when that changed, for 18 of the colours, with Xcode's images still unopened. (Seed 71503's file was written by the script as it
+was at 43195487.)
 
-*The way back,* a Display P3 colour of an SVG to sRGB, still has the profiles' curve with whole numbers. The same formulas
-seem to hold there; that is a change of its own.
+In the renderer the way back is unchanged here, by the profile's curve; that is a change of its own.
 
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
