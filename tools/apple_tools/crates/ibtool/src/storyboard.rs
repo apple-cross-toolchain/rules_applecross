@@ -3939,7 +3939,15 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
         .flat_map(|cs| children(cs, "constraint"))
         .filter(|c| c.attribute("firstItem") == Some(id) && c.attribute("secondItem") == Some(id))
         .collect();
-    let own: Vec<Node> = children(n, "constraints").flat_map(|cs| children(cs, "constraint")).collect();
+    // A table view cell's between its content view and that one's subviews
+    // are the content view's (a corpus xib).
+    let held: Vec<Node> = if n.has_tag_name("tableViewCellContentView") {
+        n.parent().into_iter().flat_map(|cell| children(cell, "constraints")).flat_map(|cs| children(cs, "constraint")).filter(|c| table::content_holds(*c, n)).collect()
+    } else {
+        held
+    };
+    let content = child(n, "tableViewCellContentView", "contentView").filter(|_| n.has_tag_name("tableViewCell"));
+    let own: Vec<Node> = children(n, "constraints").flat_map(|cs| children(cs, "constraint")).filter(|c| !content.is_some_and(|v| table::content_holds(*c, v))).collect();
     let excluded = excluded_constraints(n)?;
     let withheld_ids = device_withheld(nib, n, &excluded)?;
     if own.is_empty() && held.is_empty() {
@@ -3949,7 +3957,14 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
     for cs in children(n, "constraints") {
         only_children(cs, &["constraint"])?;
     }
-    let direct: Vec<Node> = children(container, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())).collect();
+    // A table view cell's one subview is its content view, and the views its
+    // constraints name are that one's (`table::cell_constraints`).
+    let table_cell = container.has_tag_name("tableViewCell");
+    let direct: Vec<Node> = if table_cell {
+        children(container, "tableViewCellContentView").collect()
+    } else {
+        children(container, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())).collect()
+    };
     let mut sizes = Vec::new();
     let mut others: Vec<((f64, f64), (&str, u8, [usize; 4]), Node, &str, &str)> = Vec::new();
     for c in own.into_iter().chain(held) {
@@ -3999,7 +4014,7 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
             !direct.iter().any(|v| v.attribute("id") == Some(item))
                 && container.descendants().find(|d| d.is_element() && d.attribute("id") == Some(item)).is_some_and(|leaf| {
                     leaf.parent().is_some_and(|p| p.has_tag_name("subviews"))
-                        && leaf.ancestors().skip(1).take_while(|a| *a != container).filter(|a| !a.has_tag_name("subviews")).all(|a| matches!(a.tag_name().name(), "view" | "stackView" | "scrollView"))
+                        && leaf.ancestors().skip(1).take_while(|a| *a != container).filter(|a| !a.has_tag_name("subviews")).all(|a| matches!(a.tag_name().name(), "view" | "stackView" | "scrollView") || (table_cell && a.has_tag_name("tableViewCellContentView")))
                 })
         };
         // An old-format xib cell's own safe-area guide as the second item
@@ -4010,7 +4025,7 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
         // An item deeper than its subviews with the view itself, as the root
         // view's: grouped by its place in the view (a corpus storyboard and
         // eight probes).
-        let with_deeper = nib.variations.is_some() && ((second == id && deeper(first)) || (first == id && deeper(second)));
+        let with_deeper = nib.variations.is_some() && ((second == id && deeper(first)) || (first == id && deeper(second)) || (table_cell && (deeper(first) || deeper(second))));
         let nested_second = nested.is_some();
         let key = constraint_key(id, first, a, second, attr(c, "secondAttribute")?, nested)?;
         // Its own safe-area guide, either item, counts as at the origin, as
@@ -4051,7 +4066,7 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
     // objects' turn of its constraints.
     let deep = |item: &str| item != id && !direct.iter().any(|v| v.attribute("id") == Some(item)) && container.descendants().any(|d| d.is_element() && d.attribute("id") == Some(item) && d.parent().is_some_and(|p| p.has_tag_name("subviews")));
     for (_, _, c, first, second) in &others {
-        for item in [*first, *second].into_iter().filter(|i| deep(i)) {
+        for item in [*first, *second].into_iter().filter(|i| !table_cell && deep(i)) {
             let view = view_name(item);
             let excluded = if c.attribute("id").is_some_and(|c| withheld_ids.contains(&c)) { Some(constraint_name(*c)?) } else { None };
             match scene.held_pulled.iter_mut().find(|p| p.holder == name && p.view == view) {
@@ -6569,7 +6584,7 @@ fn nested_origin(container: Node, id: &str) -> Result<Frame, String> {
     let leaf = container.descendants().find(|d| d.is_element() && d.attribute("id") == Some(id)).ok_or_else(nested)?;
     let (mut x, mut y, mut v) = (0.0, 0.0, leaf);
     while v != container {
-        let parent = v.parent().filter(|p| p.has_tag_name("subviews")).and_then(|p| p.parent()).ok_or_else(nested)?;
+        let parent = if v.has_tag_name("tableViewCellContentView") { v.parent() } else { v.parent().filter(|p| p.has_tag_name("subviews")).and_then(|p| p.parent()) }.ok_or_else(nested)?;
         let f = if parent == container {
             let (laid, document) = (subview_frame(v)?, frame(v)?);
             if (laid.w, laid.h) != (document.w, document.h) {
@@ -8478,7 +8493,7 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     collection::cell_nib(settings, module, cell, false, Some(xib))
 }
 
-pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, module: Option<&str>, localizable: bool, safe_area: bool) -> Result<Vec<u8>, String> {
+pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, module: Option<&str>, localizable: bool, safe_area: Option<&str>) -> Result<Vec<u8>, String> {
     let doc = Document::parse(xml).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;

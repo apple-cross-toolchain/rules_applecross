@@ -187,7 +187,7 @@ fn compile_with(xml: &str, minimum_deployment_target: Option<&str>, module: Opti
         let document = format!("{}{cell}{}", &xml[..view.range().start], &xml[view.range().end..]);
         let guide = elements(view).find(|c| safe_area(c)).map(|c| c.attribute("id").ok_or("a safe-area guide without an id")).transpose()?;
         return if view.has_tag_name("tableViewCell") {
-            crate::storyboard::compile_xib_cell(&document, minimum_deployment_target, module, localizable, guide.is_some())
+            crate::storyboard::compile_xib_cell(&document, minimum_deployment_target, module, localizable, guide)
         } else {
             crate::storyboard::compile_xib_collection_cell(&document, minimum_deployment_target, module, localizable, guide)
         };
