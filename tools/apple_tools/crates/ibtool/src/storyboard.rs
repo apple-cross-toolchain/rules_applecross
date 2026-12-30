@@ -8520,7 +8520,7 @@ const IOS_ONLY: &[(&str, &[&str])] = &[
     ("tableView", &MARGINS),
     ("tableView", &["contentViewInsetsToSafeArea"]),
     ("refreshControl", &["insetsLayoutMarginsFromSafeArea"]),
-    ("tableViewCell", &["layoutMarginsFollowReadableWidth", "edgeInsets", "directionalEdgeInsets"]),
+    ("tableViewCell", &["layoutMarginsFollowReadableWidth", "edgeInsets", "directionalEdgeInsets", "constraints"]),
     ("tableViewCellContentView", &["layoutMarginsFollowReadableWidth", "directionalEdgeInsets"]),
 ];
 
@@ -8534,6 +8534,9 @@ fn check_tvos(root: Node) -> Result<(), String> {
         let more = match tag {
             "collectionView" if n.parent().is_some_and(|p| p.has_tag_name("subviews")) => MARGINS.iter().copied().find(|a| has(a)),
             "stackView" if has("layoutMarginsFollowReadableWidth") && has("preservesSuperviewLayoutMargins") => Some("layoutMarginsFollowReadableWidth"),
+            "stackView" if has("viewLayoutGuide") => Some("viewLayoutGuide"),
+            // A guide of a view in a table view cell.
+            "viewLayoutGuide" if n.ancestors().any(|a| a.has_tag_name("tableViewCell")) && !n.parent().is_some_and(|p| p.has_tag_name("tableViewCell")) => Some("key"),
             // Margins of a stack or map view that has none, and centres
             // within uneven ones.
             "constraint" => [("firstItem", "firstAttribute"), ("secondItem", "secondAttribute")].into_iter().find_map(|(item, attribute)| {
@@ -11085,6 +11088,8 @@ mod tests {
         let margin = |view: &str, to: &str| check(&format!(r#"<view id="v"><subviews>{view}</subviews><constraints><constraint firstItem="w" firstAttribute="{to}"/></constraints></view>"#));
         assert!(!margin(r#"<stackView id="w"/>"#, "leadingMargin"));
         assert!(margin(r#"<stackView id="w"/>"#, "leading"));
+        assert!(!check(r#"<stackView><viewLayoutGuide key="safeArea" id="g"/></stackView>"#));
+        assert!(!check(r#"<tableViewCell><tableViewCellContentView><subviews><view><viewLayoutGuide key="safeArea" id="g"/></view></subviews></tableViewCellContentView></tableViewCell>"#));
         assert!(margin(r#"<view id="w"/>"#, "leadingMargin"));
         let uneven = r#"<view id="w"><edgeInsets key="layoutMargins" top="8" left="2" bottom="8" right="5"/></view>"#;
         assert!(margin(uneven, "leadingMargin"));
