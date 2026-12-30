@@ -2586,11 +2586,11 @@ RF0 and RF1; Xcode 27.2, macOS 27.0.1 26A434). Three rules came out of Xcode's i
   move down and the one at 0.342 up, as the nearest 256th does. With that 760 come out (1/128: 668, 1/250: 625, 1/512: 707, always down: 662). It is what a graphics
   processor does with the corners of what it draws. Ours are the corners of the rectangle and a pixel around it; what lies between moves in proportion.
 
-| 450 rectangles of the learning sheets | the same in every pixel | pixels off | by more than 3 levels |
+| 450 rectangles of the learning sheets | the same in every pixel, Tintable | pixels off | by more than 3 levels |
 |---|---|---|---|
-| before | 160 | 2,383 | 393 |
-| corners | 367 | 1,982 | 7 |
-| corners and 256ths | 444 | 46 | 6 |
+| before | 160 | 2,426 | 395 |
+| corners | 367 | 2,020 | 7 |
+| corners and 256ths | 444 | 47 | 6 |
 
 Not settled, each with a warning: a corner in the very middle of a pixel, where the edge has no width and the last place decides (2 of the 6 pixels);
 a side a few thousandths off a whole pixel (Xcode draws 696 to 722.004 as if on whole pixels, 259.994 to 285.994 not: the other 4); a side that isn't on whole pixels, along which a few pixels
@@ -2604,7 +2604,7 @@ the hashes of our images ([icon-strokes/fills-drawn.tsv](icon-strokes/fills-draw
 
 | 450 untouched rectangles, Tintable | the same in every pixel | pixels off | by more than 3 levels |
 |---|---|---|---|
-| before | 171 | 2,729 | 383 |
+| before | 171 | 2,831 | 388 |
 | now | 442 | 35 | 5 |
 
 The five are named by the warnings: three corners in the middle of a pixel and two of a rectangle with a side at 697.001. In Any and Dark together 261 pixels are off, where
