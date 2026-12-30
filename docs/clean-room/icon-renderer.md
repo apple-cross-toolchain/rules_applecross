@@ -2313,8 +2313,11 @@ with seed 90533: picked where the rule and each of these rivals disagree, on bot
 random. [icon-colours/seed-90533.tsv](icon-colours/seed-90533.tsv) has what the rule gives, written before Xcode
 compiled any. (Seed 71503's file was written by the script as it was at 43195487.)
 
-*The way back,* a Display P3 colour of an SVG to sRGB, still has the profiles' curve with whole numbers. The same formulas
-seem to hold there; that is a change of its own.
+*The way back,* a Display P3 colour of an SVG to sRGB, is by the same formulas with the matrix the other way. Of 324
+flat colours of ours, looked at before, each square's mean is Xcode's to 0.3 of a level (channels under one level left out, where the
+way to 8 bits adds up to 0.6); 36 are off by more with the profile's curve, 28 with 1/2.4, 17 with 0.4167.
+It is fitted to those. Its test is another set, picked the same way: [icon-colours/pick_p3.py](icon-colours/pick_p3.py)
+with seed 61757, and what the rule gives in [icon-colours/seed-61757.tsv](icon-colours/seed-61757.tsv).
 
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's

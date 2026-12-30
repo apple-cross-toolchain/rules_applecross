@@ -203,11 +203,11 @@ fn inverse(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     [0, 1, 2].map(|i| [0, 1, 2].map(|j| c(j, i) / det))
 }
 
-/// An SVG's Display P3 colour in sRGB, outside it where it lies there: the way a document's colour goes to Display P3, back. Fitted to
-/// 97 swatches of our own, every one the pixels Xcode draws; through the filter's tables (`p3_stop`) a third were a level off.
+/// An SVG's Display P3 colour in sRGB, outside it where it lies there: the way a document's colour goes to Display P3, back, by the
+/// same formulas. Of 324 flat colours of ours each square's mean is Xcode's to 0.3 of a level; by the profile's curve 36 are off by more.
 pub fn p3_in_srgb(p3: [f64; 3]) -> [f64; 3] {
-    let l = p3.map(|v| f(srgb_decode(v.clamp(0.0, 1.0))));
-    [0, 1, 2].map(|k| fdot(d::M2[k], l)).map(|v| f(p3_encode(v.abs()).copysign(v)))
+    let l = p3.map(|v| f(linear(v.clamp(0.0, 1.0))));
+    [0, 1, 2].map(|k| document_encode(fdot(d::M2[k], l)))
 }
 
 /// Whether a Display P3 colour lies so far outside sRGB that Xcode draws its group's grey image in halves, not in 8 bits: a component of
@@ -238,11 +238,6 @@ fn q3(s: &str) -> f64 {
 /// The parametric curve of the sRGB and Display P3 ICC profiles, with its s15Fixed16 parameters: g, a, b, c and d.
 fn icc_curve() -> [f64; 5] {
     [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045].map(|v: f64| (v * 65536.0).round() / 65536.0)
-}
-
-fn srgb_decode(v: f64) -> f64 {
-    let [g, a, b, c, dd] = icc_curve();
-    if v < dd { v * c } else { (a * v + b).powf(g) }
 }
 
 /// The curve's encode.
@@ -1155,6 +1150,21 @@ mod tests {
             (["0.61663", "0.29638", "0.62181"], 99.0),
         ] {
             assert_eq!((fill_grey(doc) * 255.0).round(), want, "{doc:?}");
+        }
+    }
+
+    /// Flat colours of an SVG in Display P3, by the mean of each square in Xcode's image: with the profile's curve, or 1/2.4 for the
+    /// exponent, a channel is about a level off.
+    #[test]
+    fn display_p3_colours_are_the_measured_ones() {
+        for (p3, want) in [
+            ([0.3836, 0.0227, 0.7364], [107.34, 0.0, 196.1]),
+            ([0.5724, 0.7247, 0.4265], [134.85, 185.71, 98.37]),
+            ([0.6895, 0.249, 0.7431], [191.08, 51.98, 196.12]),
+            ([0.708, 0.6061, 0.8216], [185.66, 153.13, 213.66]),
+        ] {
+            let got = filter_any(p3_in_srgb(p3).map(h)).map(|v| clamp01(v) * 255.0);
+            assert!((0..3).all(|k| (got[k] - want[k]).abs() < 0.2), "{p3:?}: {got:?}, not {want:?}");
         }
     }
 
