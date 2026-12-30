@@ -1522,7 +1522,18 @@ fn extended_edges(vc: Node) -> Result<Option<i64>, String> {
 /// of the nib, and its gesture recognizer outlet collection.
 fn view_connections(scene: &mut Scene, n: Node, name: &str) -> Result<(), String> {
     for c in children(n, "connections") {
-        only_children(c, &["outlet", "outletCollection"])?;
+        only_children(c, &["outlet", "outletCollection", "action"])?;
+        for a in children(c, "action") {
+            // A control of the document's own class.
+            only_attributes(a, &[("selector", None), ("destination", None), ("eventType", None), ("id", None)])?;
+            let Some(target) = action_target(scene, a)? else { continue };
+            let mask = match attr(a, "eventType")? {
+                "touchUpInside" => 64,
+                "valueChanged" => 4096,
+                other => return fail(format!("a view's {other} action is not supported by this ibtool")),
+            };
+            scene.actions.push((attr(a, "selector")?.to_string(), name.to_string(), mask, target.into()));
+        }
         for o in children(c, "outlet") {
             only_attributes(o, &[("property", None), ("destination", None), ("id", None)])?;
             let (label, destination) = (attr(o, "property")?.to_string(), attr(o, "destination")?);
