@@ -244,20 +244,25 @@ pub fn wide_gamut(colorants: &[[i32; 3]; 3]) -> Option<bool> {
 /// P3, opaque and translucent pixels).
 const EIGHT_BIT_RANGE: std::ops::RangeInclusive<i64> = -102..=4109;
 
+/// The exponent of the largest power of two that isn't over `a`, a normal number over nothing.
+pub fn binade(a: f64) -> i32 {
+    (a.to_bits() >> 52) as i32 - 1023
+}
+
+/// Two to the power `e`, which gives a normal number.
+pub fn two_to(e: i32) -> f64 {
+    f64::from_bits(((e + 1023) as u64) << 52)
+}
+
 /// A half float's bits for `x`, rounding to nearest, ties to even.
 pub fn to_half(x: f64) -> u16 {
     let sign = if x.is_sign_negative() { 0x8000 } else { 0 };
     let a = x.abs();
-    if a < 2f64.powi(-14) {
-        return sign | (a * 2f64.powi(24)).round_ties_even() as u16;
+    if a < 1.0 / 16384.0 {
+        return sign | (a * 16777216.0).round_ties_even() as u16;
     }
-    let mut e = a.log2().floor() as i32;
-    if 2f64.powi(e) > a {
-        e -= 1;
-    } else if 2f64.powi(e + 1) <= a {
-        e += 1;
-    }
-    let mut m = (a / 2f64.powi(e) * 1024.0).round_ties_even() as u16;
+    let mut e = binade(a);
+    let mut m = (a / two_to(e) * 1024.0).round_ties_even() as u16;
     if m == 2048 {
         m = 1024;
         e += 1;
@@ -269,7 +274,7 @@ pub fn to_half(x: f64) -> u16 {
 pub fn half_to_f64(h: u16) -> f64 {
     let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
     let (e, m) = ((h >> 10) & 0x1f, (h & 0x3ff) as f64);
-    sign * if e == 0 { m * 2f64.powi(-24) } else { (1.0 + m / 1024.0) * 2f64.powi(e as i32 - 15) }
+    sign * if e == 0 { m / 16777216.0 } else { (1.0 + m / 1024.0) * two_to(e as i32 - 15) }
 }
 
 /// How a profile's colours convert to sRGB.
@@ -509,6 +514,21 @@ mod tests {
     fn half_floats() {
         assert_eq!([4476, -928, -613, 4096].map(|v| to_half(v as f64 / 4096.0)), [15455, 45888, 45258, 15360]);
         assert_eq!(half_to_f64(45888), -928.0 / 4096.0);
+        // as the logarithm says, on both sides of every power of two and all the way between
+        let slow = |a: f64| {
+            let e = (-14..16).rev().find(|e| 2f64.powi(*e) <= a);
+            match e {
+                None => (a * 2f64.powi(24)).round_ties_even() as u16,
+                Some(e) => (((e + 14) as u16) << 10) + (a / 2f64.powi(e) * 1024.0).round_ties_even() as u16,
+            }
+        };
+        for i in 0..200_000u64 {
+            let near = 2f64.powi((i % 40) as i32 - 25);
+            for a in [f64::from_bits(near.to_bits() - 3 + i % 7), near * (1.0 + i as f64 / 200_000.0), near * (1.0 + ((i / 97) % 2048) as f64 / 2048.0)] {
+                assert_eq!(to_half(a), slow(a), "{a:e}");
+                assert_eq!(to_half(-a), slow(a) | 0x8000, "{a:e}");
+            }
+        }
         assert_eq!(to_half(0.0), 0);
     }
 

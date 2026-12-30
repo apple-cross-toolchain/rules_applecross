@@ -2746,16 +2746,88 @@ the extra pixel stays empty. That was the cause of nearly everything off where a
 now none), once two more things were as Xcode has them: a rectangle that the canvas cuts is drawn whole and multiplied by the canvas, and a line's end falls short by its place in the canvas's pixels, not in the
 layer's own.
 
-- A layer in a fill of its own is drawn through the rectangle of its bounds, which already ends where the canvas cuts it: the canvas's edge counts once. This rests on one document. In 176 pixels of a column its path
+- A layer in a fill of its own is drawn through the rectangle of its bounds, which already ends where the canvas cuts it: for a lone shape the canvas's edge counts once. This rests on one document. In 176 pixels of a column its path
   covers 0.9 and the canvas 0.8 of the pixel, 0.896 by the edge's ramp, and Xcode has 0.806 of the paint, their product. (We had 0.896 twice; a first guess, that the canvas doesn't cut there at
   all, gave 0.875.)
+
+- With several shapes in a fill of its own the canvas's edge counts twice, once in the image of the shapes and once more at the fill's end: where it covers 0.6 of a pixel Xcode has 107 of 255, 0.647
+  squared. The 2x2 blocks of that image are counted from its own corner. (`icon-strokes/paths.py`, seed 62418, sheet U2: 1,771 pixels more than 3 levels off before, 6 now.)
+
+**Every piece has a quad of its own**, whose corners go to the nearest 256th of a pixel, and what is drawn moves with them. Upright rectangles and lines were known to be drawn so. Read from the 16 learning
+sheets of `icon-strokes/paths.py` and `moved.py` (seeds 62418 and 33751) and the older ones. To tell one quad from another we worked back from Xcode's levels how far each piece's edge lies from where it
+should, and compared that with how far the corners of a quad would have moved it: a right quad stands out from thousands of wrong ones at once (correlation 0.4 to 0.7 against 0.1).
+
+- *An ellipse or a rounded rectangle*, filled: the rounded rectangle's quad reaches a pixel past its bounds, the ellipse's w / max(w, h) pixels across and h / max(w, h) down. Only pixels whose centre lies
+  inside the quad are painted, those on its left and top sides included. Of 267 rows and columns whose centre is less than half a pixel past an ellipse the seven empty ones lie outside it, one row by a
+  tie: at (17, 4.25) the row above is painted and the one below isn't.
+- *A slanted segment of a stroke of several*: half a pixel wider than the pen on each side. Past a free end it goes half the pen less half a pixel (flat) or half the pen and half a pixel (square). At a
+  pointed or bevelled joint it ends at the joint. At a round joint and between the chords of a curve it ends half a pixel past the line that halves the angle, each side for itself; where the line turns by 90 degrees or
+  more it goes half the pen and half a pixel past the joint instead.
+- The quad is halved from its first corner to its third, and each half moves by its own three corners. The other diagonal has four times as many pixels off.
+- A stroked circle's ramp is worked out in halves, as the others' are.
+
+Pixels off by a level or more on the sheets of joined strokes: 33,763 before, 2,514 now; on those of curved ones 14,449 and 2,521.
+
+The rest was read from six more learning icons with 114 layers of thin strokes and shapes, in layers scaled by 0.25 to 2 and some of them more one way than the other (`icon-strokes/thin.py`, seed 19634, sheets T0
+to T5).
+
+**Thin strokes.** A straight line of less than 2.5 pixels is drawn another way, whatever its layer's scale. Its two sides each go up straight, not eased, over as much as the distance changes one pixel across and one down
+together, and so do its two ends; the line covers the sum of its sides less one, times that of its ends. A round end is a square one there. The canvas cuts such a line at whole pixels.
+
+- *Of 2.5 pixels exactly* it is drawn one way or the other, line by line. Every upright one, and 46 of 52 altogether, are drawn as thin where the length of the line's direction, worked out in single precision
+  from its scaled points, comes to less than one. No other order of the same steps does better, and six slanted ones stay wrong, by up to 78 levels (108 without the rule). A warning says so.
+- *A pen under a pixel* is drawn a pixel wide and that much fainter, for lines, circles and ellipses alike. An upright line that then lies on whole pixels is full.
+- *The joints* of a pen of half a pixel or less are round, whatever the document asks for.
+
+**The ends of a line of several segments, or a curve, or a dash.**
+
+- An end piece of no more than a pixel is cut a pixel further out; a dash of no more than two pixels is so at its far end (2 is, 2.0005 isn't).
+- A curve's own flat end is square to the way the curve goes there and not to its last chord, so it narrows the pen on one side. Where that is by more than 0.009 of a pixel (0.0086 isn't, 0.0104 is) the last chord is
+  whole up to where the narrowing starts, and only the piece beyond has the slanted end's ramp: 110 of 113 pixels at 90 ends.
+
+**Rectangles.** A `<rect>`'s stroke is four lines joined, whether its corners are round or not. That of a square is the shape itself, as a circle's is, round corners or not. A path of the same four sides was measured only as before.
+
+**Layers scaled more one way than the other**, or as good as: where width by layer width and height by layer height differ in the last digits of single precision every line has a ramp a pixel wide, thin ones too, and a circle or a square is drawn
+along its line, not as a shape.
+
+**Where several shapes in a fill of their own start.** The 2x2 blocks of their image are counted from the box about the shapes' points, a curve's control points among them, and half a pen; what a square end or a mitre
+adds to that counts, what a flat end takes away doesn't. A circle's or a square's stroke and a thin line reach a pixel further. On 18 of 18 axes where the canvas cuts nothing this is Xcode's start.
+
+**Thin filled shapes.** A rounded rectangle less than 2.5 pixels wide or high has square corners: of 135, 120 are Xcode's to a level with those only, 5 either way, 10 neither way, and none with round ones only.
+
+Each of these switched off alone, in pixels off on all 38 sheets opened so far (by any level, more than one, more than three):
+
+| | any | over 1 | over 3 |
+|---|---|---|---|
+| all rules | 54,346 | 8,048 | 2,216 |
+| slanted curve ends cut the whole chord | 55,120 | 8,926 | 3,009 |
+| an image in a fill of its own starts at the outlines' bounds | 60,778 | 13,547 | 6,052 |
+| a square's stroke is four lines | 130,904 | 83,621 | 70,705 |
+| unevenly scaled layers as the others | 65,410 | 18,737 | 12,143 |
+| no line of just 2.5 pixels is thin | 55,491 | 9,100 | 3,227 |
+| thin lines drawn as wide ones | 245,309 | 197,457 | 180,922 |
+| pens under a pixel as they are | 158,482 | 111,307 | 95,444 |
+| short end pieces cut where they end | 56,038 | 10,305 | 4,480 |
+| joints of half a pixel as asked for | 54,965 | 8,290 | 2,445 |
+| circles and squares as shapes in uneven layers too | 59,657 | 13,142 | 6,856 |
+| segments not cut by their quads | 67,963 | 19,552 | 11,493 |
+| faint lines on whole pixels stay faint | 54,520 | 8,222 | 2,390 |
+| thin rounded rectangles stay round | 56,260 | 10,445 | 4,271 |
+
+One shape for each way of drawing, 114 in all, is kept with Xcode's own levels in `actool/data/layer_shapes.txt`, and a unit test draws them.
 
 **The distance field and the outlines** are worked out faster: the edges near a block of 16x16 texels are looked for once, and shapes and edges whose bounds are apart aren't compared. Drawn with main and with main and this alone, the 76
 catalogs of the 78 documents that have an image are the same byte for byte, and so are all their messages.
 
 ### Left
 
-- An edge's pixels are a level off here and there, about 20 to a round shape. Rounding the distance, its change over the block, or their quotient to halves doesn't settle it: for stroked circles one of these is
-  better (930 pixels instead of 1,084), for the others none is.
-- One ellipse of 80 has a column beside it that Xcode leaves empty (ours up to 12 levels), one mitre's tip of 450 corners is 80 levels off, and a corner in the very middle of a pixel can be full or empty.
-- One corner of a path is 23 levels off. In one of the documents an edge's end lies on a tie between two 256ths, to the last digit of single precision.
+Of the shapes on the 38 sheets, about 9,900, these are still more than 3 levels off. Each of the 463 shapes off by more than one was also compiled in an icon of its own, and each has a warning that states at least what it is off by.
+
+- A curve's ends, 64 of 584 curved strokes: single pixels, by up to 254 levels, mostly where the curve bends sharply in its last pixel or the pen is under a pixel wide.
+- Slanted lines of just 2.5 pixels, 6 of 69, as above.
+- Circles, ellipses and rounded rectangles stroked with a pen under a pixel or in an unevenly scaled layer: 45 of 987, by up to 41 levels.
+- Joints: 15 of 1,024 strokes, one or two pixels each, by up to 84 levels; a bevel's inner side where the line turns by less than 50 degrees, and a mitre's tip.
+- A corner in the very middle of a pixel can be full or empty: two rectangles, 255 levels in one pixel each.
+- A canvas that cuts a rectangle, 3 of 47, by up to 21 levels, and one that cuts several shapes in a fill of their own, where the start of the 2x2 blocks is wrong on one of its two axes.
+- Filled curved shapes: 3 of about 1,500, one or two pixels each, by up to 23 levels.
+- Everywhere else an edge's pixels are a level off here and there, 3 to 5 of 1,000.

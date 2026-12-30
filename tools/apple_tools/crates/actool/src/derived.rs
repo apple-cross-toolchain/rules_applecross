@@ -24,7 +24,7 @@
 //! shadow's strength column by column.
 #![allow(dead_code)]
 
-use crate::colour::{half_to_f64, to_half};
+use crate::colour::{binade, half_to_f64, to_half, two_to};
 use crate::glass::{f, from_p3, h, mix, partner, FIELD_SCALE};
 use crate::pathraster::{extent_of, inside, mask, tile, Polygon};
 
@@ -118,12 +118,12 @@ fn between_bytes(v: f64) -> f64 {
 
 /// What a read between texels of halves gives, from each texel and its weight.
 fn between<const N: usize>(texels: [(f64, f64); N]) -> f64 {
-    let place = |v: f64| if v == 0.0 { i32::MIN / 2 } else { v.abs().log2().floor() as i32 };
+    let place = |v: f64| if v == 0.0 { i32::MIN / 2 } else { binade(v.abs()) };
     let least = texels.iter().map(|(t, w)| place(*t) + place(*w)).max().unwrap();
     if least < -100 {
         return 0.0;
     }
-    let unit = 2f64.powi(least - 17);
+    let unit = two_to(least - 17);
     fetch(texels.iter().map(|(t, w)| (t * w / unit).trunc()).sum::<f64>() * unit)
 }
 
@@ -304,21 +304,36 @@ fn off_the_edge((a, b): Segment, size: f64) -> Option<Segment> {
 /// The side of the blocks of texels whose nearest edges are looked for together.
 const BLOCK: usize = 16;
 
+/// The edges that can be the nearest to a texel of each block, in their order, for the blocks of a square of `side` of them from (x, y): no further from its middle
+/// than the nearest one is by more than its diagonal. Found for all of the square, then of those for its quarters.
+fn near_blocks(edges: &[Segment], (x, y): (usize, usize), side: usize, out: &mut [Vec<Segment>], blocks: usize) {
+    if x >= blocks || y >= blocks {
+        return;
+    }
+    let wide = (side * BLOCK) as f64;
+    let middle = |i: usize| (i * BLOCK) as f64 + (wide - 1.0) / 2.0 - 0.5;
+    let far: Vec<f64> = edges.iter().map(|e| nearest((middle(x), middle(y)), e.0, e.1).0).collect();
+    // a hair more, for what rounding leaves between a square's distances and its quarters'
+    let most = far.iter().copied().fold(f64::INFINITY, f64::min) + wide * std::f64::consts::SQRT_2 + if side > 1 { 1e-6 } else { 0.0 };
+    let near: Vec<Segment> = edges.iter().zip(&far).filter(|(_, d)| **d <= most).map(|(e, _)| *e).collect();
+    if side == 1 {
+        out[y * blocks + x] = near;
+        return;
+    }
+    let half = side / 2;
+    for (i, j) in [(0, 0), (half, 0), (0, half), (half, half)] {
+        near_blocks(&near, (x + i, y + j), half, out, blocks);
+    }
+}
+
 /// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
 /// raster they are drawn in.
 pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> {
     let w = size + 2;
     let edges: Vec<Segment> = outline(polys).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
-    // the edges that can be the nearest to a texel of a block: no further from its middle than the nearest one is by more than its diagonal
     let blocks = w.div_ceil(BLOCK);
-    let about: Vec<Vec<Segment>> = (0..blocks * blocks)
-        .map(|b| {
-            let middle = |i: usize| (i * BLOCK) as f64 + (BLOCK as f64 - 1.0) / 2.0 - 0.5;
-            let far: Vec<f64> = edges.iter().map(|e| nearest((middle(b % blocks), middle(b / blocks)), e.0, e.1).0).collect();
-            let most = far.iter().copied().fold(f64::INFINITY, f64::min) + (BLOCK as f64) * std::f64::consts::SQRT_2;
-            edges.iter().zip(&far).filter(|(_, d)| **d <= most).map(|(e, _)| *e).collect()
-        })
-        .collect();
+    let mut about = vec![Vec::new(); blocks * blocks];
+    near_blocks(&edges, (0, 0), blocks.next_power_of_two(), &mut about, blocks);
     let boxes: Vec<_> = polys.iter().map(|p| extent_of(&p.rings)).collect();
     // the signed distance (+ inside) of a texel to the union's outline, and the vector to the nearest point on it
     let exact = |i: usize| {
@@ -503,7 +518,7 @@ mod tests {
     /// Two overlapping squares' outline is their union's, and one inside another leaves nothing.
     #[test]
     fn union_outline() {
-        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false };
+        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None };
         let length = |p: &[Polygon]| outline(p).iter().map(|(a, b)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()).sum::<f64>();
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(5.0, 5.0, 10.0)]) - 60.0).abs() < 1e-6);
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(2.0, 2.0, 5.0)]) - 40.0).abs() < 1e-6);
@@ -609,7 +624,7 @@ mod tests {
     /// two layers', where the upper one's reaches less than a pixel past its edge.
     #[test]
     fn square_fields() {
-        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false }];
+        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None }];
         let at = |f: &[u8], x: usize, y: usize| {
             let o = ((y + 1) * 98 + x + 1) * 8;
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))

@@ -69,6 +69,11 @@ pub struct Polygon {
     /// Whether its edge's ramp is a pixel wide, whatever its 2x2 block of texels: a stroked `<rect>`'s, but a square's, and a line's
     /// whose sides all lie on pixels' edges.
     pub even: bool,
+    /// What its coverage is multiplied by: a stroke of less than a pixel is one of a whole pixel that much fainter.
+    pub faint: f64,
+    /// A stroke's bounds as those of its layer's image are taken from: its path's points and half the pen, not the curve through them nor
+    /// where flat ends stop, and a pixel more about a circle or a `Edge::Thin` line.
+    pub about: Option<Box4>,
     /// The bounds of its path's points, those off its curves among them.
     pub points: Option<(f64, f64, f64, f64)>,
     /// The shape its coverage is computed from instead of its rings.
@@ -100,6 +105,14 @@ pub enum EdgeDoubt {
     Middle,
     Edge,
     Cut,
+    /// One of several segments, or curved or dashed.
+    Joined,
+    /// A slanted line of just `THIN` pixels.
+    Slant,
+    /// A filled shape no wider than that, which is drawn by its area.
+    Thin,
+    /// A filled shape other than an upright rectangle.
+    Round,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.
@@ -120,9 +133,20 @@ type Line = (Vec<(f64, f64)>, (f64, f64, f64, f64), Option<[(f64, f64); 2]>, Vec
 pub enum Shape {
     /// An ellipse, or with corner radii a rectangle, by its centre and half its width and height.
     Box { centre: (f64, f64), half: (f64, f64), corner: Option<(f64, f64)> },
-    /// Lines through points, each with its bounds. `ramp`: the edge's ramp is a pixel wide whatever its direction, that of a stroke of several
-    /// segments, curves or dashes.
-    Lines { lines: Vec<Line>, end: End, joint: Joint, ramp: bool },
+    /// Lines through points, each with its bounds.
+    /// They are drawn `wider` than their pen by so many pixels where that is less than one (`thin_strokes`).
+    Lines { lines: Vec<Line>, end: End, joint: Joint, ramp: Edge, wider: f64 },
+}
+
+/// How wide the ramp along a line's edge is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edge {
+    /// As wide as the distance changes over its 2x2 block: one segment's.
+    Block,
+    /// A pixel, whatever its direction: that of several segments, curves or dashes.
+    Pixel,
+    /// A straight one of `Primitive::thin`.
+    Thin,
 }
 
 /// How a stroke's lines end.
@@ -149,24 +173,57 @@ impl Primitive {
         Primitive { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], shape, pen: None }
     }
 
-    /// It drawn through a quad about its bounds, a pixel further on each side, whose corners go to the nearest 256th of a pixel: what lies between
+    /// How much further than its bounds the quad it is drawn through goes on each axis: a pixel, but an ellipse's only as much of one across
+    /// its narrow side as that is of its long one, as if the whole grew by a pixel of that (of 267 rows and columns whose centre lies less than
+    /// half a pixel past an ellipse, the seven that are empty lie past this; at (17, 4.25) the one above, on its side to the last place, is
+    /// painted and the one below isn't).
+    fn further(&self, b: Box4) -> (f64, f64) {
+        match self.shape {
+            Shape::Box { corner: None, .. } => {
+                let (w, h) = (b.2 - b.0, b.3 - b.1);
+                (w / w.max(h), h / w.max(h))
+            }
+            _ => (1.0, 1.0),
+        }
+    }
+
+    /// The pixels its quad paints, by their centres: from the first corner, itself included, to the last.
+    fn painted(&self, b: Box4) -> Box4 {
+        let (ex, ey) = self.further(b);
+        (on_256th(b.0 - ex), on_256th(b.1 - ey), on_256th(b.2 + ex), on_256th(b.3 + ey))
+    }
+
+    /// It drawn through a quad about its bounds, `further` on each side, whose corners go to the nearest 256th of a pixel: what lies between
     /// them moves with them (763 sides of filled rectangles, 692 of which come out without it, 760 with). A turned one is as it was.
     fn snapped(&self, b: Box4) -> Primitive {
         let m = self.inverse;
         if m[1] != 0.0 || m[2] != 0.0 {
             return self.clone();
         }
-        let ((x, sx), (y, sy)) = (on_256ths(b.0, b.2), on_256ths(b.1, b.3));
+        let (ex, ey) = self.further(b);
+        let ((x, sx), (y, sy)) = (on_256ths(b.0, b.2, ex), on_256ths(b.1, b.3, ey));
         Primitive { inverse: [m[0] * sx, 0.0, 0.0, m[3] * sy, m[4] + m[0] * x, m[5] + m[3] * y], ..self.clone() }
     }
 
     /// A point of the canvas in the shape's space, as the quad of a line's segment from `a` to `b` has it: each segment has one of its own, half the
     /// pen and a pixel further than the segment on every side. That of a slanted line with flat ends reaches a pixel past them.
-    fn on_quad(&self, at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    /// That of a slanted segment of several is but half a pixel wider than the pen, and `past` says how far it goes past its ends; without that it is
+    /// drawn as if its quad weren't moved.
+    fn on_quad(&self, at: (f64, f64), a: (f64, f64), b: (f64, f64), past: Option<[[f64; 2]; 2]>) -> (f64, f64) {
         let m = self.inverse;
         let upright = m[1] == 0.0 && m[2] == 0.0;
-        if upright && a.0 != b.0 && a.1 != b.1 && self.is_one_flat_line() {
-            return self.on_slanted_quad(at, a, b);
+        if let (true, Some(past), true) = (upright, past, matches!(self.shape, Shape::Lines { ramp: Edge::Pixel, .. })) {
+            return self.on_slanted_quad(at, a, b, past, 0.5 - self.wider() / 2.0);
+        }
+        if upright && a.0 != b.0 && a.1 != b.1 {
+            if self.is_one_flat_line() || matches!(self.shape, Shape::Lines { ramp: Edge::Thin, .. }) {
+                let half = self.pen.unwrap_or(0.0) / 2.0 / m[0].abs();
+                let past = if let Shape::Lines { end: End::Flat(p), .. } = &self.shape { p * 2.0 * half } else { half } + 1.0;
+                return self.on_slanted_quad(at, a, b, [[past; 2]; 2], 1.0);
+            }
+            if let Some(past) = past {
+                return self.on_slanted_quad(at, a, b, past, 0.5);
+            }
         }
         if !upright || a.0 != b.0 && a.1 != b.1 {
             return (m[0] * at.0 + m[2] * at.1 + m[4], m[1] * at.0 + m[3] * at.1 + m[5]);
@@ -174,10 +231,36 @@ impl Primitive {
         let pen = self.pen.unwrap_or(0.0) / 2.0;
         let on = |v: f64, a: f64, b: f64, m: f64, o: f64| {
             let (p, q) = ((a.min(b) - pen - o) / m, (a.max(b) + pen - o) / m);
-            let (from, by) = on_256ths(p.min(q), p.max(q));
+            let (from, by) = on_256ths(p.min(q), p.max(q), 1.0);
             m * (from + v * by) + o
         };
         (on(at.0, a.0, b.0, m[0], m[4]), on(at.1, a.1, b.1, m[3], m[5]))
+    }
+
+    /// How far past its two ends the quad of a slanted segment of several goes, in pixels, on the left and on the right of its way: `joined` tells of each end how
+    /// far the line turns there to the next segment, in radians to the right, and whether it is a joint with a shape of its own. At a flat end it is half the pen less
+    /// half a pixel, at a square one half the pen and half a pixel, and none at a pointed or bevelled joint. At a round one or on a curve the quad is cut half a pixel past
+    /// the line halving the angle or, where that is less than a right one, goes half the pen and half a pixel on. (Of 57,000 pixels along 390 strokes of straight
+    /// segments and 128 curves of our own.)
+    fn past_ends(&self, joined: [Option<(f64, bool)>; 2]) -> Option<[[f64; 2]; 2]> {
+        let Shape::Lines { end, wider, .. } = &self.shape else { return None };
+        // the pen's own half, not the wider line's
+        let half = (self.pen? / self.inverse[0].abs() - wider) / 2.0;
+        let past = |j: Option<(f64, bool)>| match (j, end) {
+            (Some((_, true)), _) => [0.0; 2],
+            (Some((turn, _)), _) if turn.abs() < std::f64::consts::FRAC_PI_2 => {
+                let cut = (half + 0.5) * (turn / 2.0).tan();
+                [0.5 + cut, 0.5 - cut]
+            }
+            (None, End::Flat(p)) if *p == 0.0 => [half - 0.5; 2],
+            _ => [half + 0.5; 2],
+        };
+        Some(joined.map(past))
+    }
+
+    /// How many pixels wider than its pen it is drawn.
+    fn wider(&self) -> f64 {
+        if let Shape::Lines { wider, .. } = &self.shape { *wider } else { 0.0 }
     }
 
     /// Whether it is lines of one segment each, with flat ends.
@@ -185,25 +268,18 @@ impl Primitive {
         matches!(&self.shape, Shape::Lines { lines, end: End::Flat(_), .. } if lines.iter().all(|l| l.0.len() == 2))
     }
 
-    /// `on_quad` for a slanted segment with flat ends: the quad's corners go to the nearest 256th of a pixel each, and in between a point has what its
-    /// triangle of three of them gives it (which way the quad is halved made no difference on 60 lines).
-    fn on_slanted_quad(&self, at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    /// `on_quad` for a slanted segment, its quad `back` and `fore` past its ends and `over` wider than the pen on each side
+    /// (`moved`).
+    fn on_slanted_quad(&self, at: (f64, f64), a: (f64, f64), b: (f64, f64), [back, fore]: [[f64; 2]; 2], over: f64) -> (f64, f64) {
         let m = self.inverse;
         let canvas = |p: (f64, f64)| ((p.0 - m[4]) / m[0], (p.1 - m[5]) / m[3]);
         let (p, q, half) = (canvas(a), canvas(b), self.pen.unwrap_or(0.0) / 2.0 / m[0].abs());
         let l = (q.0 - p.0).hypot(q.1 - p.1);
         let u = ((q.0 - p.0) / l, (q.1 - p.1) / l);
-        let past = if let Shape::Lines { end: End::Flat(p), .. } = &self.shape { p * 2.0 * half } else { half } + 1.0;
         let to = |along: f64, across: f64| (p.0 + u.0 * along - u.1 * across, p.1 + u.1 * along + u.0 * across);
-        let own = [to(-past, -half - 1.0), to(l + past, -half - 1.0), to(l + past, half + 1.0), to(-past, half + 1.0)];
-        let drawn = own.map(|c| (on_256th(c.0), on_256th(c.1)));
-        let cross = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-        // the triangle on the point's side of the diagonal
-        let k = if (cross(drawn[0], drawn[2], at) >= 0.0) == (cross(drawn[0], drawn[2], drawn[1]) >= 0.0) { 1 } else { 3 };
-        let all = cross(drawn[0], drawn[2], drawn[k]);
-        let share = [cross(drawn[2], drawn[k], at) / all, cross(drawn[k], drawn[0], at) / all, cross(drawn[0], drawn[2], at) / all];
-        let mix = |f: fn((f64, f64)) -> f64| share[0] * f(own[0]) + share[1] * f(own[2]) + share[2] * f(own[k]);
-        (m[0] * mix(|c| c.0) + m[4], m[3] * mix(|c| c.1) + m[5])
+        let own = [to(-back[0], -half - over), to(l + fore[0], -half - over), to(l + fore[1], half + over), to(-back[1], half + over)];
+        let (x, y) = moved(at, own);
+        (m[0] * x + m[4], m[3] * y + m[5])
     }
 
     /// The corners of a stroke's square ends, in its own space: on a curve they lie along its last chord, off its outline's.
@@ -225,34 +301,58 @@ impl Primitive {
         let (x, y) = (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
         let (centre, half, corner) = match &self.shape {
             Shape::Box { centre, half, corner } => (centre, half, corner),
-            Shape::Lines { lines, end, joint, ramp } => {
+            Shape::Lines { lines, end, joint, ramp, wider } => {
                 let pen = self.pen.unwrap_or(0.0) / 2.0;
                 // a line whose bounds are further than its edge's ramp reaches covers nothing here
                 let pixel = m[0].hypot(m[1]);
                 let tip = pen * if let Joint::Miter(limit) = joint { limit.max(std::f64::consts::SQRT_2) } else { std::f64::consts::SQRT_2 };
-                let reach = tip + if *ramp { 2.0 * pixel } else { f64::INFINITY };
+                let reach = tip + if *ramp == Edge::Pixel { 2.0 * pixel } else { f64::INFINITY };
                 let (flat, past) = match end {
                     End::Round => (false, 0.0),
                     End::Flat(p) => (true, p * 2.0 * pen),
                 };
                 let near = |(_, b, ..): &&Line| x > b.0 - reach && y > b.1 - reach && x < b.2 + reach && y < b.3 + reach;
+                // the joints of a pen of half a pixel or less are round ones
+                let joined = *joint != Joint::Round && (pen * 2.0 / pixel - wider) as f32 > 0.5;
                 // the distance to one segment, and the room to a flat end: a line's end segments go on past it, so that the nearest
                 // segment tells which
-                let to = |a: (f64, f64), b: (f64, f64), first: bool, last: bool, cut: &Option<[(f64, f64); 2]>| {
-                    let (x, y) = self.on_quad(at, a, b);
+                let to = |a: (f64, f64), b: (f64, f64), first: bool, last: bool, cut: &Option<[(f64, f64); 2]>, quad: Option<[[f64; 2]; 2]>| {
+                    let (x, y) = self.on_quad(at, a, b, quad);
                     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                     // a line of no length is a dot
                     let l = dx.hypot(dy);
                     let (ux, uy) = if l > 0.0 { (dx / l, dy / l) } else { (0.0, 0.0) };
                     let along = (x - a.0) * ux + (y - a.1) * uy;
+                    // an end piece of no more than a pixel is cut a pixel further out, and a dash of no more than two is at its far end (2 is, 2.0005 isn't)
+                    let short = |than: f64| if (l / pixel) as f32 <= than as f32 { pixel } else { 0.0 };
+                    let dash = first && last && *ramp == Edge::Pixel;
+                    // how far a curve's own end, square to the way it goes and not to its last chord, narrows the pen, unless that is hardly any
+                    let bend = |i: usize| cut.map_or(0.0, |c| pen * (c[i].0 * uy - c[i].1 * ux).abs());
+                    let more = |i: usize| Some(bend(i)).filter(|b| *b > BENT * pixel).map_or(0.0, |b| b + 0.5 * pixel);
+                    let square = |i: usize| dash || bend(i) <= BENT * pixel;
+                    let (before, after) = (if square(0) { short(1.0) } else { 0.0 }, if square(1) { short(if dash { 2.0 } else { 1.0 }) } else { 0.0 });
+                    // its quad's ends cut it, by the pixels' centres
+                    if let (Some([back, fore]), Edge::Pixel, true) = (quad, ramp, l > 0.0) {
+                        let side = 0.5 + ((y - a.1) * ux - (x - a.0) * uy) * (m[0] * m[3]).signum() / (2.0 * pen + (1.0 - wider) * pixel);
+                        let of = |ends: [f64; 2]| (ends[0] + (ends[1] - ends[0]) * side) * pixel;
+                        if !(0.0..=1.0).contains(&side) || along < -of(back) - before - if first { more(0) } else { 0.0 } || along > l + of(fore) + after + if last { more(1) } else { 0.0 } {
+                            return (f64::INFINITY, 0.0);
+                        }
+                    }
                     // as far as the pen reaches about the end, not into the rest of a line that comes back there
-                    let on = pen + past + 2.0 * pixel;
+                    let on = pen + past + 3.0 * pixel;
                     let t = along.clamp(if first { -on } else { 0.0 }, if last { l + on } else { l });
-                    // an end piece shorter than a pixel is cut a pixel further out
-                    let out = past + if l < pixel { pixel } else { 0.0 };
                     let [s, e] = cut.unwrap_or([(ux, uy); 2]);
                     let (from, left) = ((x - a.0) * s.0 + (y - a.1) * s.1, (b.0 - x) * e.0 + (b.1 - y) * e.1);
-                    let room = (if first { from } else { f64::INFINITY }).min(if last { left } else { f64::INFINITY }) + out;
+                    // such an end cuts only the piece past where it starts to narrow the pen (84 of 193 ends of our own have full pixels up to there,
+                    // 110 of 113 of the pixels at them)
+                    let up_to = |i: usize, far: f64| bend(i) > BENT * pixel && far >= bend(i);
+                    let whole = cut.is_some() && !dash && *ramp == Edge::Pixel && (!first || up_to(0, along)) && (!last || up_to(1, l - along));
+                    let room = if whole {
+                        f64::INFINITY
+                    } else {
+                        (if first { from + before } else { f64::INFINITY }).min(if last { left + after } else { f64::INFINITY }) + past
+                    };
                     ((x - a.0 - t * ux).hypot(y - a.1 - t * uy), room)
                 };
                 // the room to the edge about a joint past both of its segments' ends
@@ -260,24 +360,36 @@ impl Primitive {
                     let (u, v) = (unit(a, b)?, unit(b, c)?);
                     let dot = u.0 * v.0 + u.1 * v.1;
                     let here = (x - b.0, y - b.1);
-                    if *joint == Joint::Round || turn(a, b, c)? < TURN || !beyond(here, u) || !beyond(here, (-v.0, -v.1)) {
+                    // the joint's own edges are the pen's, not the wider line's
+                    let pen = pen - wider / 2.0 * pixel;
+                    if !joined || turn(a, b, c)? < TURN {
                         return None;
                     }
-                    // it goes on from the segments' sides, each where that segment's quad has it
-                    let (p, q) = (self.on_quad(at, a, b), self.on_quad(at, b, c));
-                    let (px, py) = (if a.0 == b.0 { p.0 } else { q.0 } - b.0, if a.1 == b.1 { p.1 } else { q.1 } - b.1);
-                    let miter = pen - (px * u.1 - py * u.0).abs().max((px * v.1 - py * v.0).abs());
                     // half the angle turned by: the point is 1 / cos of it pens long, the bevel's middle cos of it out
                     let half = ((1.0 + dot) / 2.0).sqrt();
-                    let away = ((u.0 - v.0) * px + (u.1 - v.1) * py) / (u.0 - v.0).hypot(u.1 - v.1);
                     let pointed = matches!(joint, Joint::Miter(limit) if half * limit >= 1.0);
-                    // it is painted through a shape of its own, half a pixel wider than the pen, which a turn near all the way round makes
-                    // narrow: to a pixel past a point's, and as far as the two sides' normals go together for a bevel's (none of 2,145 pixels
-                    // at the edges of 340 joints otherwise, but one)
-                    let (wide, across) = (pen + 0.5 * pixel, ((u.0 + v.0) * px + (u.1 + v.1) * py).abs() / (u.0 + v.0).hypot(u.1 + v.1));
+                    // it is painted through a quad of its own, half a pixel wider than the pen, which a turn near all the way round makes
+                    // narrow: from the joint to both sides and to a pixel past a point, or as far as the two sides' normals go together for a bevel's
+                    // (none of 2,145 pixels at the edges of 340 joints otherwise, but one)
+                    let wide = pen + 0.5 * pixel;
                     let (side, up) = (wide * (1.0 - half * half).max(0.0).sqrt(), wide * half);
                     let tip = if pointed { pen / half + pixel } else { 2.0 * up };
-                    if side * (away - up) + (tip - up) * (across - side) > 1e-9 {
+                    let (out, l) = ((u.0 - v.0, u.1 - v.1), (u.0 - v.0).hypot(u.1 - v.1));
+                    let normal = |u: (f64, f64)| if u.0 * out.1 > u.1 * out.0 { (-u.1, u.0) } else { (u.1, -u.0) };
+                    let (px, py) = if m[1] == 0.0 && m[2] == 0.0 {
+                        let to = |(x, y): (f64, f64), far: f64| ((b.0 + x * far - m[4]) / m[0], (b.1 + y * far - m[5]) / m[3]);
+                        let (x, y) = moved(at, [to(out, -pixel / l), to(normal(u), wide), to(out, tip / l), to(normal(v), wide)]);
+                        (m[0] * x + m[4] - b.0, m[3] * y + m[5] - b.1)
+                    } else {
+                        here
+                    };
+                    let ((nx, ny), (ox, oy)) = (normal(u), normal(v));
+                    let miter = pen - (px * nx + py * ny).max(px * ox + py * oy);
+                    let (away, across) = ((out.0 * px + out.1 * py) / l, ((u.0 + v.0) * px + (u.1 + v.1) * py).abs() / (u.0 + v.0).hypot(u.1 + v.1));
+                    // on the inside it goes on to a pixel from a point's joint, narrowing, and to one back along both segments from a bevel's, but where that turns by less
+                    // than 50 degrees (0.986 of one is painted there and 0.992 isn't)
+                    let inner = if pointed || half > 0.906 { across * (up + pixel) <= side * (away + pixel) + 1e-9 } else { across * half - away * (1.0 - half * half).sqrt() <= 0.99 * pixel && (away > 0.0 || away.hypot(across) < 1.42 * pixel) };
+                    if side * (away - up) + (tip - up) * (across - side) > 1e-9 || !inner {
                         return None;
                     }
                     Some(if pointed { miter } else { miter.min(pen * half - away) })
@@ -286,6 +398,23 @@ impl Primitive {
                     let closed = l.len() > 2 && l.first() == l.last();
                     let flat = flat && !closed;
                     let n = l.len() - 1;
+                    // the quad of the segment before point i
+                    let quad = |i: usize| {
+                        let u = unit(l[i - 1], l[i])?;
+                        // the next segment that way with a length, and how far the line turns to it
+                        let other = |back: bool| {
+                            let ways = (1..n).map(|k| if back { i as isize - k as isize } else { (i + k) as isize });
+                            let on = |k: isize| if closed { Some((k - 1).rem_euclid(n as isize) as usize + 1) } else { (1..=n as isize).contains(&k).then_some(k as usize) };
+                            ways.map_while(on).find_map(|k| unit(l[k - 1], l[k]))
+                        };
+                        let joint = |back: bool, k: usize| {
+                            let v = other(back)?;
+                            let way = if back { -1.0 } else { 1.0 } * (m[0] * m[3]).signum();
+                            let turn = way * (u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1);
+                            Some((turn, joined && own[k] && turn.abs() >= TURN))
+                        };
+                        self.past_ends([joint(true, i - 1), joint(false, i)])
+                    };
                     // past a segment's end at a joint is the next segment's part, or the joint's own: a sharp one's corner, else round about it,
                     // where neither segment reaches. So a flat end cuts its own segment only, not another it lies on
                     let past = |i: usize| {
@@ -294,15 +423,21 @@ impl Primitive {
                                 return false;
                             }
                             let (a, c) = if k == 0 || k == n { (l[n - 1], l[1]) } else { (l[k - 1], l[k + 1]) };
-                            let sharp = *joint != Joint::Round && own[k] && turn(a, l[k], c).is_some_and(|t| t >= TURN);
+                            let sharp = joined && own[k] && turn(a, l[k], c).is_some_and(|t| t >= TURN);
                             sharp || unit(l[k], l[next]).is_some_and(|v| (x - l[k].0) * v.0 + (y - l[k].1) * v.1 > 0.0)
                         };
                         let before = if i > 1 { i - 2 } else { n - 1 };
                         let after = if i < n { i + 1 } else { 1 };
                         unit(l[i - 1], l[i]).is_some_and(|u| at(i - 1, (-u.0, -u.1), before) || at(i, u, after))
                     };
-                    let d = (1..=n).filter(|i| !past(*i)).map(|i| to(l[i - 1], l[i], flat && i == 1, flat && i == n, cut)).map(|(d, room)| (pen - d).min(room)).fold(f64::NEG_INFINITY, f64::max);
-                    if *joint == Joint::Round {
+                    // a segment further off than its pen and ramp reach covers nothing here
+                    let far = if *ramp == Edge::Pixel { 2.0 * pen + 3.0 * pixel } else { f64::INFINITY };
+                    let close = |i: usize| {
+                        let (a, b) = (l[i - 1], l[i]);
+                        x > a.0.min(b.0) - far && x < a.0.max(b.0) + far && y > a.1.min(b.1) - far && y < a.1.max(b.1) + far
+                    };
+                    let d = (1..=n).filter(|i| close(*i) && !past(*i)).map(|i| to(l[i - 1], l[i], flat && i == 1, flat && i == n, cut, quad(i))).map(|(d, room)| (pen - d).min(room)).fold(f64::NEG_INFINITY, f64::max);
+                    if !joined {
                         return d;
                     }
                     let seam = (closed && own[0]).then(|| (l[l.len() - 2], l[0], l[1]));
@@ -333,23 +468,51 @@ impl Primitive {
         self.pen.map_or(d, |w| w / 2.0 - d.abs())
     }
 
+    /// The coverage of the pixel about (x, y) by a line of a scaled layer whose pen is less than `THIN` pixels: that of its two sides together, times its two ends'.
+    /// Each goes straight up, over as much as the distance changes a pixel across and a pixel down together, where the line's quad has them (`on_quad`; 160 lines
+    /// of our own, pens of 0.5 to 2.45: of 2,900 pixels, those off by a level go from 134 to 40 with the quad's corners on 256ths, to 14 with the slopes from it too).
+    fn thin(&self, x: f64, y: f64) -> f64 {
+        let (Shape::Lines { lines, end, .. }, Some(pen)) = (&self.shape, self.pen) else { return 0.0 };
+        let (m, k) = (&self.inverse, scale(&self.inverse));
+        let canvas = |p: (f64, f64)| ((p.0 - m[4]) / m[0], (p.1 - m[5]) / m[3]);
+        let wide = pen * k;
+        // a round end is a square one
+        let past = if let End::Flat(p) = end { *p } else { 0.5 } * wide;
+        lines.iter().filter_map(|(l, ..)| {
+            let (a, b) = (canvas(l[0]), canvas(l[1]));
+            let (u, length) = (unit(a, b)?, (b.0 - a.0).hypot(b.1 - a.1));
+            // how far along the line and across it
+            let at = |x: f64, y: f64| {
+                let (x, y) = canvas(self.on_quad((x, y), l[0], l[1], None));
+                [(x - a.0) * u.0 + (y - a.1) * u.1, (x - a.0) * u.1 - (y - a.1) * u.0]
+            };
+            let step = 1e-4;
+            let (here, right, below) = (at(x, y), at(x + step, y), at(x, y + step));
+            let slope = |i: usize| ((right[i] - here[i]).abs() + (below[i] - here[i]).abs()) / step;
+            let both = |near: f64, far: f64, slope: f64| {
+                let up = |d: f64| (d / slope + 0.5).clamp(0.0, 1.0);
+                (up(near) + up(far) - 1.0).max(0.0)
+            };
+            Some(both(wide / 2.0 + here[1], wide / 2.0 - here[1], slope(1)) * both(here[0] + past, length - here[0] + past, slope(0)))
+        }).fold(0.0, f64::max)
+    }
+
     /// The coverage of texel (x, y) of a texture whose corner is at `origin` on the canvas.
     fn coverage(&self, x: usize, y: usize, origin: (i32, i32), even: bool) -> f64 {
+        if matches!(self.shape, Shape::Lines { ramp: Edge::Thin, .. }) {
+            return self.thin(origin.0 as f64 + x as f64 + 0.5, origin.1 as f64 + y as f64 + 0.5);
+        }
         let at = |x: usize, y: usize| self.distance(origin.0 as f64 + x as f64 + 0.5, origin.1 as f64 + y as f64 + 0.5);
         let d = at(x, y);
         let width = match &self.shape {
-            Shape::Lines { ramp: true, .. } => 1.0 / scale(&self.inverse),
+            Shape::Lines { ramp: Edge::Pixel, .. } => 1.0 / scale(&self.inverse),
             _ if even => 1.0 / scale(&self.inverse),
             _ => (at(x | 1, y) - at(x & !1, y)).abs() + (at(x, y | 1) - at(x, y & !1)).abs(),
         };
         let t = if width > 0.0 { (d / width + 0.5).clamp(0.0, 1.0) } else { (d > 0.0) as u8 as f64 };
-        if self.pen.is_none() || matches!(self.shape, Shape::Lines { .. }) {
-            // the ramp is worked out in halves
-            let t = h(t);
-            h(h(t * t) * h(3.0 - 2.0 * t))
-        } else {
-            t * t * (3.0 - 2.0 * t)
-        }
+        // the ramp is worked out in halves
+        let t = h(t);
+        h(h(t * t) * h(3.0 - 2.0 * t))
     }
 }
 
@@ -427,6 +590,11 @@ impl Polygon {
         self.clips.iter().map(|c| extent_of(&c.0)).chain(self.cut).fold(self.reach.unwrap_or_else(|| extent_of(&self.rings)), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))
     }
 
+    /// `extent`, but `about` it, a pixel past the canvas too where that doesn't cut the shape itself.
+    fn image(&self) -> Box4 {
+        self.cut.filter(|c| self.reach.is_none_or(|b| b.0 < c.0 || b.1 < c.1 || b.2 > c.2 || b.3 > c.3)).into_iter().fold(self.about.unwrap_or_else(|| self.extent()), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)))
+    }
+
     /// Whether its outline runs slantwise, by less than 20 degrees, along a side of a `size` canvas within 3 pixels of it, two of
     /// its bounds lie inside the canvas by no more than a pixel, or one by more than that and less than 3.
     pub fn grazes(&self, size: f64) -> bool {
@@ -450,30 +618,51 @@ impl Polygon {
     /// pixels, which Xcode sometimes gives a line's soft edge all the same (`falls_short` tells which of one segment with flat ends, in a layer that
     /// isn't scaled and is its group's only one, others weren't measured, and those have a level off there now and then); at those of a filled rectangle with a side next to a whole pixel,
     /// which Xcode sometimes takes for one on it (0.004 off did, 0.006 didn't); at a corner in the very middle of a pixel, where that edge has
-    /// no width and the last place of a distance decides; along an edge that isn't on a whole pixel; and at the corners where its
-    /// layer's canvas, `to`, cuts it, which wasn't measured. `corner` is that of its layer's image, where the layer is alone in its group.
+    /// no width and the last place of a distance decides; along an edge that isn't on a whole pixel; at the ends and joints of a line of several
+    /// segments, dashes included; along a slanted line exactly `THIN` wide, whose way of drawing the last place of a length decides; at the corners where its
+    /// layer's canvas, `to`, cuts it, or a filled round shape less than 3 pixels wide; along any edge of a filled shape that isn't an upright
+    /// rectangle; and in a filled one of `THIN` or less. `corner` is that of its layer's image, where the layer is alone in its group.
     pub fn edge_doubts(&self, to: Box4, corner: Option<(i32, i32)>) -> Vec<EdgeDoubt> {
-        let Some(Primitive { inverse, shape, pen }) = &self.primitive else { return Vec::new() };
+        let (x0, y0, x1, y1) = self.reach.unwrap_or_else(|| extent_of(&self.rings));
+        let cut = x0 < to.0 || y0 < to.1 || x1 > to.2 || y1 > to.3;
+        let narrow = |by: f64| (x1 - x0).min(y1 - y0) < by + 1e-3;
+        let filled = if narrow(THIN) { EdgeDoubt::Thin } else { EdgeDoubt::Round };
+        let Some(Primitive { inverse, shape, pen }) = &self.primitive else {
+            return vec![filled];
+        };
         if pen.is_none() && !self.even && !self.past {
-            return Vec::new();
+            // the one of 105 round shapes cut by their canvas that differs is 2.75 pixels high
+            return if cut && narrow(3.0) { vec![filled, EdgeDoubt::Cut] } else { vec![filled] };
         }
         let off = |v: f64| (v - v.round()).abs();
         // a soft edge has pixels a level off now and then wherever it lies
         let part = |v: f64| off(v) > 1e-4 || pen.is_none() && off(v) > 0.0;
         let middle = |v: f64| (v - v.floor() - 0.5).abs() < 1e-4;
-        let (x0, y0, x1, y1) = self.reach.unwrap_or_else(|| extent_of(&self.rings));
-        let inside = pen.filter(|_| matches!(shape, Shape::Box { .. })).map_or(0.0, |pen| pen * scale(inverse));
+        let inside = pen.map_or(0.0, |pen| pen * scale(inverse));
         let line = self.even && matches!(shape, Shape::Lines { .. });
-        let measured = corner.is_some() && *inverse == AS_IT_IS && matches!(shape, Shape::Lines { lines, end: End::Flat(_), .. } if matches!(&lines[..], [l] if l.0.len() == 2));
+        let single = match shape {
+            Shape::Lines { lines, ramp: Edge::Block, .. } => lines.first().map(|l| (l.0[0], l.0[1])),
+            _ => None,
+        };
+        let measured = corner.is_some() && *inverse == AS_IT_IS && single.is_some() && matches!(shape, Shape::Lines { end: End::Flat(_), .. });
         let soft = corner.is_some_and(|c| self.softens(c));
+        // four upright lines about a rectangle, as those of a `<rect>` are
+        let framed = matches!(shape, Shape::Lines { lines, .. } if matches!(&lines[..], [l] if l.0.len() == 5 && l.0[0] == l.0[4] && l.0.windows(2).all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1)));
+        let edge = [x0, y0, x1, y1].into_iter().chain([x0 + inside, y0 + inside].into_iter().filter(|_| framed || matches!(shape, Shape::Box { .. }))).any(part);
+        let joined = matches!(shape, Shape::Lines { .. }) && single.is_none() && !(framed && !edge);
         let corner = |i: &f64| (middle(x0 + i) || middle(x1 - i)) && (middle(y0 + i) || middle(y1 - i));
+        let slant = single.is_some_and(|(a, b)| a.0 != b.0 && a.1 != b.1 && (inside - THIN).abs() < 1e-4);
         [
             (EdgeDoubt::Whole, line && !measured),
             (EdgeDoubt::Soft, line && measured && soft),
             (EdgeDoubt::Near, pen.is_none() && [x0, y0, x1, y1].into_iter().any(|v| (0.00405..0.00495).contains(&(v - v.floor())))),
             (EdgeDoubt::Middle, self.past && [0.0, inside].iter().any(corner)),
-            (EdgeDoubt::Edge, !self.even && !self.past || [x0, y0, x1, y1, x0 + inside, y0 + inside].into_iter().any(part)),
-            (EdgeDoubt::Cut, x0 < to.0 || y0 < to.1 || x1 > to.2 || y1 > to.3),
+            // a round one's soft edge is off wherever it lies, if the pen is thin
+            (EdgeDoubt::Edge, edge || pen.is_some() && !self.even && !self.past && inside < THIN || single.is_some_and(|(a, b)| a.0 != b.0 && a.1 != b.1)),
+            (EdgeDoubt::Joined, joined),
+            (EdgeDoubt::Slant, slant),
+            (EdgeDoubt::Thin, pen.is_none() && narrow(THIN)),
+            (EdgeDoubt::Cut, cut),
         ].into_iter().filter(|d| d.1).map(|d| d.0).collect()
     }
 
@@ -498,11 +687,24 @@ impl Polygon {
     }
 }
 
-/// Where a quad's sides at `lo` and `hi`, a pixel further out, go when its corners go to the nearest 256th of a pixel: a place v of the canvas then
+/// A place of the canvas as a quad drawn there has it, whose corners go to the nearest 256th of a pixel each: in between it has what its triangle of three of
+/// them gives it (halved the other way, 160 thin lines have 57 pixels off by a level, not 14).
+fn moved(at: (f64, f64), own: [(f64, f64); 4]) -> (f64, f64) {
+    let drawn = own.map(|c| (on_256th(c.0), on_256th(c.1)));
+    let cross = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    // the triangle on the point's side of the diagonal
+    let k = if (cross(drawn[0], drawn[2], at) >= 0.0) == (cross(drawn[0], drawn[2], drawn[1]) >= 0.0) { 1 } else { 3 };
+    let all = cross(drawn[0], drawn[2], drawn[k]);
+    let share = [cross(drawn[2], drawn[k], at) / all, cross(drawn[k], drawn[0], at) / all, cross(drawn[0], drawn[2], at) / all];
+    let mix = |f: fn((f64, f64)) -> f64| share[0] * f(own[0]) + share[1] * f(own[2]) + share[2] * f(own[k]);
+    (mix(|c| c.0), mix(|c| c.1))
+}
+
+/// Where a quad's sides at `lo` and `hi`, `further` out, go when its corners go to the nearest 256th of a pixel: a place v of the canvas then
 /// has what lies at from + v by.
-fn on_256ths(lo: f64, hi: f64) -> (f64, f64) {
+fn on_256ths(lo: f64, hi: f64, further: f64) -> (f64, f64) {
     use crate::glass::f;
-    let (lo, hi) = (f(lo - 1.0), f(hi + 1.0));
+    let (lo, hi) = (f(lo - further), f(hi + further));
     let by = (hi - lo) / (on_256th(hi) - on_256th(lo));
     (lo - on_256th(lo) * by, by)
 }
@@ -867,12 +1069,13 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         Some(Primitive { shape: Shape::Box { centre, half, .. }, .. }) => centre.0 - half.0 > c.0 - 1e-3 && centre.1 - half.1 > c.1 - 1e-3 && centre.0 + half.0 < c.2 + 1e-3 && centre.1 + half.1 < c.3 + 1e-3,
         _ => false,
     };
+    let thin = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Lines { ramp: Edge::Thin, .. }, .. }));
     for shapes in polys.chunk_by(one) {
         let p = &shapes[0];
         // that is an image of its own, whose quads start a pixel outside the layer's bounds
         let merged = (shapes.len() > 1).then(|| {
-            let bare: Vec<_> = shapes.iter().map(|p| Polygon { opacity: 1.0, gradient: None, within: None, cut: p.cut.filter(|c| !ends(p, *c)), ..p.clone() }).collect();
-            let (left, top, ..) = extent(shapes.iter()).map(pixels).unwrap_or_default();
+            let bare: Vec<_> = shapes.iter().map(|p| Polygon { opacity: 1.0, gradient: None, within: None, from: None, ..p.clone() }).collect();
+            let (left, top, ..) = shapes.iter().map(Polygon::image).filter(|b| b.0 < b.2 && b.1 < b.3).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))).map(pixels).unwrap_or_default();
             let odd = |edge: f64, from: i32| (edge.floor() as i32 - 1 - from).rem_euclid(2);
             let (l, t) = (odd(left, ox), odd(top, oy));
             (draw(&bare, (ox - l, oy - t, w + l as usize, hh + t as usize), dither, Store::Halves), w + l as usize, l as usize, t as usize)
@@ -891,10 +1094,14 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         // the mask keeps analytic shapes and small paths in 8 bits
         let bytes = p.primitive.is_some() || small(p.points.unwrap_or_else(|| extent_of(&p.rings)));
         let c = p.colour.map(h);
-        // a layer's own fill ends where its canvas cuts it, and that is all the cut there is
-        let cut = p.cut.filter(|c| !ends(p, *c)).map(Primitive::upright);
-        // an upright rectangle, filled or stroked; a line's segments each have a quad of their own (`on_quad`)
-        let quad = (p.even || p.past) && matches!(p.primitive, Some(Primitive { shape: Shape::Box { .. }, .. }));
+        // a lone shape in its layer's own fill ends where its canvas cuts it, and that is all the cut there is; several are cut in the
+        // image of their own and once more by that fill's end
+        let cut = p.cut.filter(|c| !ends(p, *c) && !thin(p)).map(Primitive::upright);
+        // a thin line's canvas ends at whole pixels
+        let within_canvas = |x: f64, y: f64| merged.is_some() || !thin(p) || p.cut.is_none_or(|c| x > c.0 && y > c.1 && x < c.2 && y < c.3);
+        // an upright shape of its own, filled or stroked; a line's segments each have a quad of their own (`on_quad`)
+        let quad = p.primitive.as_ref().is_some_and(|s| matches!(s.shape, Shape::Box { .. }) && s.inverse[1] == 0.0 && s.inverse[2] == 0.0);
+        let painted = p.primitive.as_ref().filter(|s| merged.is_none() && quad && matches!(s.shape, Shape::Box { corner: None, .. })).zip(p.reach).map(|(s, b)| s.painted(b));
         let own = p.primitive.as_ref().filter(|_| merged.is_none()).map(|s| match p.reach {
             Some(b) if quad => s.snapped(b),
             _ => s.clone(),
@@ -906,10 +1113,10 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         let (bx, by, bw, bh) = bounds(shapes);
         let even = p.even && !p.softens(p.from.unwrap_or((ox, oy)));
         // a mitre's ramp goes past the bounds of its point
-        let mitred = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Lines { joint: Joint::Miter(_), ramp: true, .. }, .. }));
+        let mitred = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Lines { joint: Joint::Miter(_), ramp: Edge::Pixel, .. }, .. }));
         // and so does the edge of a round shape, where its 2x2 block's distances change by more than a pixel's worth
         let round = |p: &Polygon| matches!(&p.primitive, Some(Primitive { shape: Shape::Box { .. }, pen: None, .. })) && !p.plain_rectangle();
-        let far = i32::from(shapes.iter().any(|p| p.past || p.even && !even || mitred(p) || round(p)));
+        let far = i32::from(shapes.iter().any(|p| p.past || p.even && !even || mitred(p) || round(p) || thin(p)));
         let (bx, by, bw, bh) = (bx - far, by - far, bw + 2 * far as usize, bh + 2 * far as usize);
         let (fx, fy) = p.from.map_or((0, 0), |c| (c.0 - ox, c.1 - oy));
         let (x0, y0) = ((bx - ox).max(fx).max(0) as usize, (by - oy).max(fy).max(0) as usize);
@@ -918,11 +1125,20 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         for y in y0..y1 {
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
+                if painted.is_some_and(|b| px + 0.5 < b.0 || py + 0.5 < b.1 || px + 0.5 >= b.2 || py + 0.5 >= b.3) {
+                    continue;
+                }
+                if !within_canvas(px + 0.5, py + 0.5) {
+                    continue;
+                }
                 // a clip's coverage multiplies the path's
                 let mut a: f64 = own.iter().map(|s| s.coverage(x + l as usize, y + t as usize, (ox - l, oy - t), even)).product();
                 a *= within.iter().map(|s| s.coverage(x, y, (ox, oy), even)).product::<f64>();
                 // the canvas's own edge is as it was measured, however wide the shape's is
                 a *= cut.iter().filter(|_| merged.is_none()).map(|s| s.coverage(x, y, (ox, oy), false)).product::<f64>();
+                if merged.is_none() {
+                    a *= p.faint;
+                }
                 if let Some((m, wide, by, down)) = &merged {
                     a *= m[((y + down) * wide + x + by) * 4 + 3];
                 }
@@ -1083,7 +1299,76 @@ pub fn cut_to(shapes: Vec<Polygon>, to: Box4) -> Vec<Polygon> {
 pub fn start_at_bounds(shapes: &mut [Polygon], size: f64) {
     let corner = |v: f64| v.clamp(0.0, size).floor() as i32;
     let from = extent(shapes.iter()).map(pixels).map(|b| (corner(b.0), corner(b.1)));
-    shapes.iter_mut().for_each(|p| p.from = from);
+    for p in shapes {
+        p.from = from;
+    }
+}
+
+/// Has the strokes of a layer drawn as thin as its scale makes them. One of less than a pixel is one of a whole pixel and that much fainter, but a line that then covers
+/// whole pixels, which it fills. Single straight ones up to `THIN` have the edges of `Primitive::thin`, and in a layer that isn't `even`ly scaled every line has a ramp
+/// of a pixel. A circle's or a square's stroke is one of lines unless the layer is as wide as it is high to the last digit (`round`).
+pub fn thin_strokes(shapes: &mut [Polygon], even: bool, round: bool) {
+    let further = |b: Box4| (b.0 - 1.0, b.1 - 1.0, b.2 + 1.0, b.3 + 1.0);
+    for p in shapes {
+        let Some(stroke) = p.primitive.as_mut().filter(|s| s.pen.is_some()) else { continue };
+        let k = scale(&stroke.inverse);
+        if !round {
+            stroke.shape = ring(stroke, k).unwrap_or(stroke.shape.clone());
+        }
+        let Primitive { inverse, shape, pen: Some(pen) } = stroke else { continue };
+        let drawn = *pen * k;
+        if drawn < 1.0 {
+            *pen = 1.0 / k;
+            p.faint = drawn;
+            let by = (1.0 - drawn) / 2.0;
+            p.reach = p.reach.map(|b| (b.0 - by, b.1 - by, b.2 + by, b.3 + by));
+        }
+        let pen = *pen;
+        let Shape::Lines { lines, end, ramp, wider, .. } = shape else {
+            p.about = p.about.map(further);
+            continue;
+        };
+        *wider = (1.0 - drawn).max(0.0);
+        let upright = inverse[1] == 0.0 && inverse[2] == 0.0;
+        let single = match &lines[..] {
+            [l] if l.0.len() == 2 && upright => {
+                let canvas = |p: (f64, f64)| ((p.0 - inverse[4]) / inverse[0], (p.1 - inverse[5]) / inverse[3]);
+                Some((canvas(l.0[0]), canvas(l.0[1])))
+            }
+            _ => None,
+        };
+        if let Some((a, b)) = single {
+            let whole = |v: f64| (v - v.round()).abs() < PAST;
+            let half = pen * k / 2.0;
+            let past = if let End::Flat(p) = end { *p } else { 0.5 } * pen * k;
+            let (x, y) = if a.0 == b.0 { (half, past) } else { (past, half) };
+            let sides = |a: f64, b: f64, by: f64| whole(a.min(b) - by) && whole(a.max(b) + by);
+            if (a.0 == b.0 || a.1 == b.1) && sides(a.0, b.0, x) && sides(a.1, b.1, y) {
+                p.faint = 1.0;
+            }
+        }
+        *ramp = match single {
+            _ if !even => Edge::Pixel,
+            Some(_) if thinner(lines[0].0[0], lines[0].0[1], k, pen * k) => Edge::Thin,
+            _ => *ramp,
+        };
+        if *ramp == Edge::Thin {
+            p.about = p.about.map(further);
+        }
+    }
+}
+
+/// Whether a line from `a` to `b` in a layer scaled by `k` is drawn as thinner than `THIN`: one whose pen is just that is where its way's length, as worked out in single
+/// precision from its scaled points, comes to less than one (every upright line of our own, 46 of 52 with the slanted ones; `EdgeDoubt::Slant`).
+fn thinner(a: (f64, f64), b: (f64, f64), k: f64, pen: f64) -> bool {
+    if (pen as f32) < THIN as f32 {
+        return true;
+    }
+    let on = |v: f64| v as f32 * k as f32;
+    let (x, y) = (on(b.0) - on(a.0), on(b.1) - on(a.1));
+    let by = 1.0 / x.mul_add(x, y * y).sqrt();
+    let (x, y) = (x * by, y * by);
+    pen as f32 == THIN as f32 && x.mul_add(x, y * y) < 1.0
 }
 
 /// The rings of a clip path of one plain path, and whether its rule is even-odd.
@@ -1541,12 +1826,8 @@ fn primitive(path: &usvg::tiny_skia_path::Path, rect: bool, map: &Map) -> Option
         _ => Some((0.0, 0.0)),
     };
     // a rectangle too thin is drawn as a path, by area
-    if rect {
-        let at = |x: f32, y: f32| map(usvg::tiny_skia_path::Point::from_xy(x, y));
-        let (o, x, y) = (at(b.left(), b.top()), at(b.right(), b.top()), at(b.left(), b.bottom()));
-        if (x.0 - o.0).hypot(x.1 - o.1).min((y.0 - o.0).hypot(y.1 - o.1)) < THIN {
-            return None;
-        }
+    if rect && is_thin(b, map) {
+        return None;
     }
     let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
     // a rectangle turned off the axes is drawn as a path (Applications' cards: its edges are the paths' above)
@@ -1554,8 +1835,18 @@ fn primitive(path: &usvg::tiny_skia_path::Path, rect: bool, map: &Map) -> Option
     (!rect || !turned).then_some(Primitive { inverse, shape: Shape::Box { centre: (left + w / 2.0, top + h / 2.0), half: (w / 2.0, h / 2.0), corner }, pen: None })
 }
 
+/// The pixels a curve's end that isn't square to its last chord has to narrow the pen by for that to show (between 0.0086 and 0.0104).
+const BENT: f64 = 0.009;
+
 /// The drawn pixels a rectangle's thinner side needs for it to be an analytic shape (between 2.34 and 2.58).
 const THIN: f64 = 2.5;
+
+/// Whether a rectangle is thinner than `THIN` as drawn.
+fn is_thin(b: usvg::tiny_skia_path::Rect, map: &Map) -> bool {
+    let at = |x: f32, y: f32| map(usvg::tiny_skia_path::Point::from_xy(x, y));
+    let (o, x, y) = (at(b.left(), b.top()), at(b.right(), b.top()), at(b.left(), b.bottom()));
+    (x.0 - o.0).hypot(x.1 - o.1).min((y.0 - o.0).hypot(y.1 - o.1)) < THIN
+}
 
 /// Whether a path is one closed line.
 fn closed(path: &usvg::tiny_skia_path::Path) -> bool {
@@ -1581,17 +1872,34 @@ fn rectangle(path: &usvg::tiny_skia_path::Path) -> bool {
     (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) || (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
 }
 
+/// A path in its own space, its curves made chords as they are at a canvas's scale of `k` to one.
+fn flattened(path: &usvg::tiny_skia_path::Path, k: f64, split: Split) -> Vec<Vec<(f64, f64)>> {
+    let own = |(x, y)| (x / k, y / k);
+    chords(path, &|p| (p.x as f64 * k, p.y as f64 * k), split).into_iter().map(|l| l.into_iter().map(own).collect()).collect()
+}
+
+/// The lines a circle's or a square's stroke is drawn as where it isn't one of its own.
+fn ring(p: &Primitive, k: f64) -> Option<Shape> {
+    let Primitive { shape: Shape::Box { centre: (x, y), half: (w, h), corner }, pen: Some(pen), .. } = p else { return None };
+    let around = usvg::tiny_skia_path::Rect::from_ltrb((x - w) as f32, (y - h) as f32, (x + w) as f32, (y + h) as f32)?;
+    let (path, pointed) = match corner {
+        None => (oval(around)?, false),
+        Some((a, b)) if *a > 0.0 && *b > 0.0 => (rounded(p)?, false),
+        Some(_) => (usvg::tiny_skia_path::PathBuilder::from_rect(around), true),
+    };
+    let line = |l: Vec<(f64, f64)>| (l.clone(), extent_of(std::slice::from_ref(&l)), None, vec![pointed; l.len()]);
+    let lines = flattened(&path, k, Split::Stroke(stroke_tolerance(*pen))).into_iter().map(line).collect();
+    let joint = if pointed { Joint::Miter(4.0) } else { Joint::Round };
+    Some(Shape::Lines { lines, end: End::Flat(0.0), joint, ramp: Edge::Pixel, wider: 0.0 })
+}
+
 /// The primitive a path's stroke is: the distance to its centre line, or to each of its dashes. Its curves are flattened as Xcode does,
 /// and dashes are cut from the chords. A flat end is cut square to the curve
 /// at the path's own ends, dashed or not, and to its chord at a dash's others; a square one to its chord.
 fn line(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke, map: &Map) -> Option<Primitive> {
     let inverse = inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))?;
     // the path in its own space, its curves flattened at the canvas's scale but not turned
-    let flat = |split: Split| -> Vec<Vec<(f64, f64)>> {
-        let k = scale(&inverse);
-        let own = |(x, y)| (x / k, y / k);
-        chords(path, &|p| (p.x as f64 * k, p.y as f64 * k), split).into_iter().map(|l| l.into_iter().map(own).collect()).collect()
-    };
+    let flat = |split: Split| flattened(path, scale(&inverse), split);
     let split = Split::Stroke(stroke_tolerance(stroke.width().get() as f64));
     let dashes = match &stroke.to_tiny_skia().dash {
         Some(d) => {
@@ -1637,7 +1945,8 @@ fn line(path: &usvg::tiny_skia_path::Path, stroke: &usvg::Stroke, map: &Map) -> 
         let own = l.iter().map(|p| turns.iter().any(|c| near(*c, *p))).collect();
         (l, bounds, cut, own)
     }).collect();
-    let shape = Shape::Lines { lines, end, joint, ramp };
+    let ramp = if ramp { Edge::Pixel } else { Edge::Block };
+    let shape = Shape::Lines { lines, end, joint, ramp, wider: 0.0 };
     Some(Primitive { inverse, shape, pen: Some(stroke.width().get() as f64) })
 }
 
@@ -1780,7 +2089,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     let reach = curved(path, &map);
                     let points = extent_of(&[path.points().iter().map(|p| map(*p)).collect()]);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
-                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, from: None, wide: None, past: false, even: false }
+                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None }
                 };
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
@@ -1788,9 +2097,10 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     // a rounded rectangle's stroke is drawn along its curves, not from its corners' centres (one of 40 px about corners of
                     // 96: 867 pixels against 5,531)
                     let soft = |p: &Primitive| matches!(p.shape, Shape::Box { corner: Some((x, y)), .. } if x > 0.0 && y > 0.0);
-                    // nor is an ellipse's with two radii (58 of 58: 11,900 pixels up to 255 levels off as a shape of its own)
-                    let oblong = |p: &Primitive| matches!(p.shape, Shape::Box { corner: None, half: (a, b), .. } if (a - b).abs() > 1e-3);
-                    let own = shape.clone().filter(|p| s.dasharray().is_none() && !soft(p) && !oblong(p)).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
+                    // one as wide as it is high is drawn as the shape it is, an ellipse with two radii as its curves (58 of 58: 11,900 pixels up to
+                    // 255 levels off as a shape of its own), a rectangle as four lines and a rounded one along its curves
+                    let square = |p: &Primitive| matches!(p.shape, Shape::Box { half: (a, b), .. } if (a - b).abs() < 1e-3);
+                    let own = shape.clone().filter(|p| s.dasharray().is_none() && square(p)).map(|p| Primitive { pen: Some(s.width().get() as f64), ..p });
                     let round = shape.as_ref().and_then(|s| match s.shape {
                         Shape::Box { corner: None, .. } => oval(p.data().bounds()),
                         _ if soft(s) => rounded(s),
@@ -1799,7 +2109,6 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     // a path that is an upright rectangle, as filled ones are
                     let whole_path = || (shape.is_none() && s.dasharray().is_none() && s.linejoin() == usvg::LineJoin::Miter && closed(p.data()) && rectangle(p.data())).then(|| primitive(p.data(), true, &map)).flatten();
                     let drawn_path = whole_path().map(|r| Primitive { pen: Some(s.width().get() as f64), ..r });
-                    let path = drawn_path.is_some();
                     let ring = own.or(drawn_path).or_else(|| line(round.as_ref().unwrap_or(p.data()), s, &map));
                     let outline = stroke_outline(p, s)?;
                     let corners = ring.iter().flat_map(Primitive::square_corners).map(|(x, y)| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32))).collect::<Vec<_>>();
@@ -1817,12 +2126,19 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                         let c = extent_of(&[corners]);
                         *r = (r.0.min(c.0), r.1.min(c.1), r.2.max(c.2), r.3.max(c.3));
                     }
+                    drawn.about = drawn.reach.zip(inverse(&|x, y| map(usvg::tiny_skia_path::Point::from_xy(x as f32, y as f32)))).map(|(r, m)| {
+                        let (b, by) = (extent_of(&[p.data().points().iter().map(|q| map(*q)).collect()]), s.width().get() as f64 * scale(&m) / 2.0);
+                        let b = (b.0 - by, b.1 - by, b.2 + by, b.3 + by);
+                        // the outline is a rounding error off, and only points and square ends reach further
+                        let further = s.linecap() == usvg::LineCap::Square || s.linejoin() == usvg::LineJoin::Miter && !self::corners(p.data()).is_empty();
+                        if further { (r.0.min(b.0), r.1.min(b.1), r.2.max(b.2), r.3.max(b.3)) } else { b }
+                    });
                     let bounds = drawn.reach.map(pixels);
                     let whole = bounds.is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0));
                     let upright = |l: &Line| l.0.windows(2).all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1);
                     let even = match drawn.primitive.as_ref().map(|p| &p.shape) {
-                        Some(Shape::Box { corner: Some(_), half, .. }) => Some(!path && half.0 != half.1),
-                        Some(Shape::Lines { ramp: false, lines, .. }) => Some(whole && lines.iter().all(upright)),
+                        Some(Shape::Box { corner: Some(_), .. }) => Some(false),
+                        Some(Shape::Lines { ramp: Edge::Block, lines, .. }) => Some(whole && lines.iter().all(upright)),
                         _ => None,
                     };
                     drawn.even = even == Some(true);
@@ -1852,7 +2168,9 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                 if let Some(fill) = p.fill() {
                     let own = |f: Polygon| Polygon { reach: upright(0.0).or_else(|| reading.marks.outlines.get(p.id()).and_then(|b| place(*b, 0.0))).or(f.reach), ..f };
                     let (colour, gradient) = paint(fill.paint(), &reading.marks.wide, &about(p.data(), mark.is_some()))?;
-                    out.push(Polygon { colour, gradient, wide: reading.marks.wide_of(fill.paint()), opacity: opacity * fill.opacity().get() as f64, ..cornered(own(polygon(p.data(), even_odd(fill), filled()))) });
+                    // one that thin has no round corners (of 135 of our own, 120 are Xcode's to a level with square ones only, none with round ones only)
+                    let square = mark.filter(|m| m.0 && is_thin(p.data().bounds(), &map)).map(|_| usvg::tiny_skia_path::PathBuilder::from_rect(p.data().bounds()));
+                    out.push(Polygon { colour, gradient, wide: reading.marks.wide_of(fill.paint()), opacity: opacity * fill.opacity().get() as f64, ..cornered(own(polygon(square.as_ref().unwrap_or(p.data()), even_odd(fill), filled()))) });
                 }
                 if let Some(s) = p.stroke() {
                     let (colour, gradient) = paint(s.paint(), &reading.marks.wide, &about(&stroke_outline(p, s)?, false))?;
@@ -2204,7 +2522,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -2225,7 +2543,7 @@ mod tests {
     #[test]
     fn a_clipped_shape_s_blend() {
         let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]];
-        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false };
+        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None };
         let red = |clips, store| draw(&[shape(0.7, 1.0, vec![]), shape(0.1, 0.3, clips)], (0, 0, 4, 4), (0, 0), store)[(4 + 1) * 4];
         let clip = vec![(square.clone(), false)];
         assert_eq!((red(vec![], Store::Halves), red(clip.clone(), Store::Halves)), (0.5205078125, 0.52001953125));
@@ -2422,7 +2740,7 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false };
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None };
         let part = |back, even_odd| covered(&p(back, even_odd).rings, even_odd, 3.0, 5.0);
         assert_eq!([part(true, false), part(false, true), part(true, true), part(false, false)], [0.25, 0.25, 0.25, 1.0]);
         let out = raster(&[p(true, false)], (0, 0, 10, 10), (0, 0));
@@ -2537,7 +2855,7 @@ mod tests {
     #[test]
     fn degenerate_shapes() {
         let inverse = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        let dot = Primitive { inverse, shape: Shape::Lines { lines: vec![(vec![(8.0, 8.0), (8.0, 8.0)], (8.0, 8.0, 8.0, 8.0), None, vec![false; 2])], end: End::Round, joint: Joint::Round, ramp: false }, pen: Some(6.0) };
+        let dot = Primitive { inverse, shape: Shape::Lines { lines: vec![(vec![(8.0, 8.0), (8.0, 8.0)], (8.0, 8.0, 8.0, 8.0), None, vec![false; 2])], end: End::Round, joint: Joint::Round, ramp: Edge::Block, wider: 0.0 }, pen: Some(6.0) };
         assert_eq!((dot.distance(8.0, 8.0), dot.distance(8.0, 12.0)), (3.0, -1.0));
         assert_eq!((dot.coverage(8, 8, (0, 0), false), dot.coverage(14, 8, (0, 0), false)), (1.0, 0.0));
         let flat = Primitive { inverse, shape: Shape::Box { centre: (8.0, 8.0), half: (4.0, 0.0), corner: None }, pen: None };
@@ -2548,7 +2866,7 @@ mod tests {
     #[test]
     fn a_layer_fill_s_rectangle() {
         let square = vec![vec![(1.25, 1.0), (7.0, 1.0), (7.0, 9.0), (1.25, 9.0)]];
-        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false };
+        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None };
         let filled = Polygon { within: Some(Primitive::upright(plain.extent())), ..plain.clone() };
         let alpha = |p: &Polygon, x: usize| {
             let t = &raster(std::slice::from_ref(p), (0, 0, 10, 10), (0, 0))[(5 * 10 + x) * 8..];
@@ -2602,7 +2920,8 @@ mod tests {
         let t = raster(&read, (0, 0, 110, 110), (0, 0));
         let alpha = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([t[(y * 110 + x) * 8 + 6], t[(y * 110 + x) * 8 + 7]]));
         for x in [87, 96, 105] {
-            assert_eq!((alpha(x, 53), alpha(x, 54)), (0.0, 1.0), "{x}");
+            // a millionth of it is left where the quad's corners have moved, nothing of a level
+            assert!(alpha(x, 53) < 1e-5 && alpha(x, 54) == 1.0, "{x}");
         }
         let Some(Primitive { shape: Shape::Lines { lines, .. }, .. }) = &read[0].primitive else { panic!() };
         let (p, q) = (lines[0].0[0], lines[0].0[1]);
@@ -2678,7 +2997,7 @@ mod tests {
     fn small_paths() {
         let corner = |w: f64, h: f64| {
             let ring = vec![(0.0, 0.0), (w - 2.5, 0.0), (w, 2.5), (w, h), (0.0, h)];
-            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false };
+            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None };
             let w = w as usize;
             // the edge crosses the row's pixels half way: a corner of one, then a corner of the next left
             let out = draw(&[p], (0, 0, w, 4), (0, 0), Store::Halves);
@@ -2815,12 +3134,12 @@ mod tests {
         let line = |body: &str| drawn(body).unwrap()[0].primitive.clone().unwrap();
         let p = line(r##"<path d="M380 394L443 457" fill="none" stroke="#fff" stroke-width="28"/>"##);
         // across an exact diagonal all four corners move alike: 15 / 2^0.5 is 10.6066, which goes to 10.60547
-        let (x, y) = p.on_quad((400.5, 434.5), (380.0, 394.0), (443.0, 457.0));
+        let (x, y) = p.on_quad((400.5, 434.5), (380.0, 394.0), (443.0, 457.0), None);
         let across = |x: f64, y: f64| ((y - 394.0) - (x - 380.0)) / 2f64.sqrt();
         assert!((across(x, y) / across(400.5, 434.5) - 10.606601717798213 / 10.60546875).abs() < 1e-6, "{x} {y}");
         // a line of several segments isn't moved
         let p = line(r##"<path d="M380 394L443 457L500 420" fill="none" stroke="#fff" stroke-width="28"/>"##);
-        assert_eq!(p.on_quad((400.5, 434.5), (380.0, 394.0), (443.0, 457.0)), (400.5, 434.5));
+        assert_eq!(p.on_quad((400.5, 434.5), (380.0, 394.0), (443.0, 457.0), None), (400.5, 434.5));
     }
 
     /// Which whole-pixel lines have a soft edge in Xcode's images: by where they start and end.
@@ -2858,15 +3177,17 @@ mod tests {
         assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16" stroke-linecap="square"/>"#), []);
         let line = &drawn(r##"<path d="M90 421H157" fill="none" stroke="#fff" stroke-width="16"/>"##).unwrap()[0];
         assert_eq!((line.edge_doubts(OPEN, None), line.edge_doubts(OPEN, Some((64, 71)))), (vec![Whole], vec![Soft]));
-        assert_eq!(doubts(r#"<path d="M90 421H157V500" stroke-width="16"/>"#), [Edge]);
+        assert_eq!(doubts(r#"<path d="M90 421H157V500" stroke-width="16"/>"#), [Joined]);
         assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="20"/>"#), []);
-        assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="19"/>"#), [Edge]);
+        assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="19"/>"#), [Edge, Joined]);
         assert_eq!(doubts(r#"<path d="M815 670H875V710H815Z" stroke-width="20"/>"#), []);
         assert_eq!(doubts(r#"<path d="M815 670H875V710H815Z" stroke-width="19"/>"#), [Middle, Edge]);
         assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29" stroke-linecap="square"/>"#), [Middle, Edge]);
         assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29"/>"#), [Edge]);
-        assert_eq!(doubts(r#"<rect x="815.2" y="670" width="60" height="40" stroke-width="20"/>"#), [Edge]);
+        assert_eq!(doubts(r#"<rect x="815.2" y="670" width="60" height="40" stroke-width="20"/>"#), [Edge, Joined]);
         assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="29"/>"#), [Edge]);
+        assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="2.5"/>"#), [Edge, Slant]);
+        assert_eq!(doubts(r#"<path d="M846 101C900 101 900 150 950 150" stroke-width="16"/>"#), [Joined]);
         let fill = |body: &str, to: Box4| drawn(body).unwrap()[0].edge_doubts(to, Some((0, 0)));
         assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40"/>"#, OPEN), [Edge]);
         assert_eq!(fill(r#"<rect x="815" y="670" width="60" height="40"/>"#, OPEN), []);
@@ -2876,15 +3197,25 @@ mod tests {
         assert_eq!(fill(r#"<rect x="696" y="68" width="26.004" height="26.004"/>"#, OPEN), [Edge]);
         assert_eq!(fill(r#"<rect x="696" y="68" width="26.0045" height="26.004"/>"#, OPEN), [Near, Edge]);
         assert_eq!(fill(r#"<rect x="815" y="670" width="60" height="40"/>"#, (0.0, 0.0, 850.5, 4096.0)), [Cut]);
-        assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40" rx="4"/>"#, (0.0, 0.0, 850.5, 4096.0)), []);
+        assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40" rx="4"/>"#, (0.0, 0.0, 850.5, 4096.0)), [Round]);
+        assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="2.8" rx="1"/>"#, (0.0, 0.0, 850.5, 4096.0)), [Round, Cut]);
+        assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="2.8" rx="1"/>"#, OPEN), [Round]);
+        assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="2.5" rx="1"/>"#, OPEN), [Thin]);
+        assert_eq!(fill(r#"<rect x="815" y="670" width="60" height="2"/>"#, OPEN), [Thin]);
+        assert_eq!(fill(r#"<path d="M815 670H875L840 710Z"/>"#, OPEN), [Round]);
+        assert_eq!(doubts(r#"<circle cx="300" cy="300" r="10" stroke-width="2"/>"#), [Edge]);
+        assert_eq!(doubts(r#"<circle cx="300" cy="300" r="10" stroke-width="4"/>"#), []);
     }
 
-    /// A rounded rectangle's stroke is a line along its curves, and a stroke painted with a gradient is its outline, filled.
+    /// A rectangle's stroke is a line about it, along its curves where its corners are round, and a stroke painted with a gradient is its outline, filled.
     #[test]
     fn strokes_by_paint_and_shape() {
         let lines = |body: &str| matches!(drawn(body).unwrap()[0].primitive, Some(Primitive { shape: Shape::Lines { .. }, .. }));
         assert!(lines(r##"<rect x="100" y="100" width="300" height="200" rx="40" fill="none" stroke="#fff" stroke-width="20"/>"##));
-        assert!(!lines(r##"<rect x="100" y="100" width="300" height="200" fill="none" stroke="#fff" stroke-width="20"/>"##));
+        assert!(lines(r##"<rect x="100" y="100" width="300" height="200" fill="none" stroke="#fff" stroke-width="20"/>"##));
+        // but one of a square is the shape itself, as a circle's is
+        assert!(!lines(r##"<rect x="100" y="100" width="200" height="200" fill="none" stroke="#fff" stroke-width="20"/>"##));
+        assert!(!lines(r##"<rect x="100" y="100" width="200" height="200" rx="40" fill="none" stroke="#fff" stroke-width="20"/>"##));
         let painted = |paint: &str| drawn(&format!(r##"<path d="M100 200C100 100 300 100 300 200" fill="none" stroke="{paint}" stroke-width="20"/>"##)).unwrap()[0].primitive.is_some();
         assert_eq!((painted("#fff"), painted("url(#g)")), (true, false));
     }
@@ -2974,5 +3305,74 @@ mod tests {
         let mut layer: Vec<_> = ["M6 11H20", "M70 271H738", "M72 301H726"].iter().flat_map(|d| halved(d)).collect();
         start_at_bounds(&mut layer, 1024.0);
         assert_eq!([(290, 389), (625, 389), (290, 393), (625, 393), (291, 404), (619, 408)].map(|(x, y)| level_at(&layer, (258, 259), x, y)), [40, 40, 0, 0, 0, 40]);
+    }
+
+    /// Xcode's pixels of our own ellipse, 17 by 4.25 about (532.407, 168): it paints the row above, whose centres lie on its quad's side, and not the one below.
+    #[test]
+    fn an_ellipse_s_quad() {
+        let svg = drawn(r##"<ellipse cx="532.407" cy="168" rx="17" ry="4.25" fill="#fff"/>"##).unwrap();
+        let row = |y: i32| (527..538).map(|x| level_at(&svg, (67, 82), x, y)).collect::<Vec<_>>();
+        assert_eq!(row(172), [0; 11]);
+        assert!(row(163).iter().zip([5, 16, 26, 34, 38, 40, 39, 33, 25, 13, 6]).all(|(a, b)| (a - b).abs() <= 2), "{:?}", row(163));
+    }
+
+    /// Xcode's pixels of thin lines of our own, in a layer at a quarter of its size at (385, 377).
+    #[test]
+    fn thin_lines_of_a_scaled_layer() {
+        let thin = |d: &str, pen: f64| {
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect width="9" height="9" fill="#fff"/><path d="{d}" fill="none" stroke="#fff" stroke-width="{pen}"/></svg>"##);
+            let mut line = svg_polygons(svg.as_bytes(), &|x, y| (385.0 + x / 4.0, 377.0 + y / 4.0)).unwrap();
+            thin_strokes(&mut line, true, true);
+            start_at_bounds(&mut line, 1024.0);
+            line
+        };
+        let near = |line: &[Polygon], x: i32, y: i32, rows: &[&[i32]]| {
+            for (j, row) in (0..).zip(rows) {
+                let ours: Vec<_> = (0..row.len() as i32).map(|i| level_at(line, (384, 376), x + i, y + j)).collect();
+                assert!(ours.iter().zip(*row).all(|(a, b)| (a - b).abs() <= 1), "row {}: {ours:?}, Xcode {row:?}", y + j);
+            }
+        };
+        near(&thin("M523 98H541", 8.0), 515, 400, &[&[32, 128, 127, 127, 128, 31, 0], &[63, 255, 255, 255, 255, 64, 1], &[32, 128, 127, 128, 128, 32, 0]]);
+        // a pen of half a pixel is a whole one at half its opacity
+        near(&thin("M640 169H667", 2.0), 544, 418, &[&[0, 33, 32, 32, 32, 31, 32, 25, 0], &[0, 95, 96, 96, 95, 96, 95, 72, 0], &[0; 9]]);
+        near(&thin("M145.138 74.5L162.5 102.25", 7.0), 420, 395, &[&[21, 123, 77, 0], &[60, 238, 185, 28], &[1, 139, 255, 126], &[0, 42, 198, 225]]);
+        // a pen of 2.75 pixels isn't thin
+        assert!(matches!(&thin("M523 98H541", 11.0)[1].primitive, Some(Primitive { shape: Shape::Lines { ramp: Edge::Block, .. }, .. })));
+    }
+
+    /// Shapes of our own as Xcode drew them, one for each way of drawing seen in our icons.
+    #[test]
+    fn shapes_as_xcode_draws_them() {
+        let (mut off, mut shapes) = (Vec::new(), 0);
+        for line in include_str!("../data/layer_shapes.txt").lines().filter(|l| !l.starts_with('#')) {
+            let [what, layer, body, patch, pixels] = line.split('|').collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let n = |s: &str| s.split(' ').map(|v| v.parse::<f64>().unwrap()).collect::<Vec<_>>();
+            let (l, p) = (n(layer), n(patch));
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" fill="none">{body}</svg>"##);
+            let mut polys = svg_polygons(svg.as_bytes(), &|x, y| (l[1] + l[0] * x, l[2] + l[0] * y)).unwrap();
+            thin_strokes(&mut polys, l[5] == 1.0, l[6] == 1.0);
+            polys.iter_mut().for_each(|q| q.from = Some((l[3] as i32, l[4] as i32)));
+            let levels: Vec<_> = pixels.as_bytes().chunks(2).map(|h| i32::from_str_radix(std::str::from_utf8(h).unwrap(), 16).unwrap()).collect();
+            let (x, y, w) = (p[0] as i32, p[1] as i32, p[2] as usize);
+            let out = raster(&polys, (x, y, w, levels.len() / w), (0, 0));
+            let ours = out.chunks(8).map(|t| (crate::colour::half_to_f64(u16::from_le_bytes([t[6], t[7]])) * 255.0).round() as i32);
+            let worst = ours.zip(&levels).map(|(a, b)| (a - b).abs()).max().unwrap();
+            shapes += 1;
+            if worst > 2 {
+                off.push((what, worst));
+            }
+        }
+        assert_eq!((shapes, off), (114, vec![]));
+    }
+
+    /// Two shapes of a layer with a fill of its own, cut by its canvas: Xcode has 107 where that covers 0.6 of a pixel, its coverage taken twice.
+    #[test]
+    fn shapes_of_one_fill_cut_by_their_canvas() {
+        let two = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><path d="M900 70H1050V95H900Z" fill="#fff"/><path d="M100 70H150V95H100Z" fill="#fff"/></svg>"##;
+        let to = (13.0, 66.0, 934.6, 987.6);
+        let mut shapes = cut_to(svg_polygons(two.as_bytes(), &|x, y| (13.0 + 0.9 * x, 66.0 + 0.9 * y)).unwrap(), to);
+        shapes.iter_mut().for_each(|p| p.within = Some(Primitive::upright(to)));
+        start_at_bounds(&mut shapes, 1024.0);
+        assert!((level_at(&shapes, (100, 128), 934, 135) - 107).abs() <= 1);
     }
 }
