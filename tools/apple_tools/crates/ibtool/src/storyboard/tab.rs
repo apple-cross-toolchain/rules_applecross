@@ -24,17 +24,29 @@ pub(super) fn tab_children<'a>(tab: Node<'a, '_>) -> Result<Vec<&'a str>, String
         only_children(connections, &["segue"])?;
         for s in children(connections, "segue") {
             only_attributes(s, &[("destination", None), ("kind", Some("relationship")), ("relationship", Some("viewControllers")), ("id", None)])?;
+            relationship(s)?;
             ids.push(attr(s, "destination")?);
         }
     }
     Ok(ids)
 }
 
-/// A child's tab bar item: the document's, or the one Xcode implies (enabled
-/// and spring loaded), and whether it is the document's.
+/// A child's tab bar item: the document's, or the one Xcode implies (enabled,
+/// with its controller's title, and spring loaded but on tvOS), and whether it
+/// is the document's.
 pub(super) fn tab_bar_item(nib: &mut Nib, controller: Node, name: &str) -> Result<(Value, bool), String> {
     let Some(item) = child(controller, "tabBarItem", "tabBarItem") else {
-        return Ok((Value::New(Object::new("UITabBarItem", vec![("UIEnabled", Value::Bool(true)), ("UISpringLoaded", Value::Bool(true))]).named(name)), false));
+        let mut values = vec![("UIEnabled", Value::Bool(true))];
+        if let Some(title) = controller.attribute("title") {
+            if nib.localizable {
+                return fail("a titled controller without a tab bar item in a localizable storyboard's tab bar controller is not supported by this ibtool");
+            }
+            values.push(("UITitle", nib.string(title)));
+        }
+        if nib.platform != Platform::Tvos {
+            values.push(("UISpringLoaded", Value::Bool(true)));
+        }
+        return Ok((Value::New(Object::new("UITabBarItem", values).named(name)), false));
     };
     only_attributes(
         item,

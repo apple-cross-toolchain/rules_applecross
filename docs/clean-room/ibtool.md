@@ -220,8 +220,9 @@ any other (one probe).
   four more ways (corpus xibs at iOS 12, 16 and 18; probes at iOS 13 to
   18):
   - a constrained view not translating its autoresizing mask is archived
-    with flexible right and bottom margins (36), a web view's too, where
-    from 17.0 on it keeps the document's mask;
+    with flexible right and bottom margins (36), a web view's, table's,
+    collection view's and toolbar's too, where from 17.0 on it keeps the
+    document's mask ("What a document leaves out", below);
   - an attribute varied by size class (a label's font, a stack view's
     axis) is archived with the document device's value, its record
     sharing it, where from 17.0 on it is the default's;
@@ -1890,7 +1891,8 @@ rest are refused for other elements):
   and `UIParentViewController` the tab bar controller; a view controller
   child with no navigation item has none, while a navigation child's root
   keeps its implied one. A child with no `<tabBarItem>` gets one Xcode
-  implies: `UIEnabled` and `UISpringLoaded`, both true. A declared item has
+  implies: `UIEnabled`, its controller's title and, but on tvOS,
+  `UISpringLoaded`. A declared item has
   `UISystemItem` (UIKit's `UITabBarSystemItem` order), `UIEnabled`, `UITag`,
   `UITitle`, `UIImage` (a system symbol as an image view's, one probe),
   `UISelectedTemplateImage`, then `UIImageInsets`;
@@ -2609,8 +2611,8 @@ background colour before `UIDeepDrawRect` and a shadow colour
 highlighted, background and shadow are refused); without a `baselineAdjustment`
 (older documents) they have `UIBaselineAdjustment` 1 after the number of
 lines (one probe); a missing
-hugging priority is 250, and without either there is no
-`UIViewContentHuggingPriority` (three probes); their text
+hugging priority is 250, and without either, or with 250 for both, there is
+no `UIViewContentHuggingPriority`; their text
 may be a `<string key="text">` rather than an attribute. A minimum scale
 factor with a text style font scales the style's default size (Body and
 Headline 17, Callout 16, Subhead 15, Footnote 13, Caption1 12, Caption2 11,
@@ -2622,9 +2624,9 @@ controls (42 probes):
   `UIAutoresizeSubviews`, the mask (below), a stepper's `UIClipsToBounds`
   when it clips (one probe; beside an alpha it is refused), alpha, the
   constraint keys, then its
-  hugging (each priority 250 unless given; a switch's, stepper's or
-  activity indicator's left out when it is 750 both ways, a slider's
-  always written), its compression resistance if either is given (each
+  hugging (each priority 250 unless given; left out when it is the
+  control's own, 250 across and 750 down for a slider or progress view, 750
+  both ways for the others), its compression resistance if either is given (each
   750 unless given), `UIViewSemanticContentAttribute` and the large
   content properties, before its own values (nine probes). Their
   actions are event connections with their UIControlEvents mask, as a
@@ -2662,17 +2664,15 @@ controls (42 probes):
 - **A progress view** (`UIProgressView`, eight probes, one of the corpus's
   storyboards). Xcode lays it out at least 4 points tall, a bar style one
   point less than its frame (a frame 2 tall is 4, a bar 10 tall 9), from
-  the frame's top. Its hugging is left out when it is 250 across and 750
-  down, its default. Then `UIProgress` (a float) unless 0, the progress and
-  track tint colours (`UIProgressProgressTintColor`,
+  the frame's top. After its hugging come `UIProgress` (a float) unless 0,
+  the progress and track tint colours (`UIProgressProgressTintColor`,
   `UIProgressTrackTintColor`), and `UIProgressViewStyle` 1 for a bar; its
   tint colour is `UITintColor` after its mask, as a stepper's (a corpus
   storyboard).
   Opaque ones, a bar under 4 points or with colours, and actions are
   refused.
-- **A page control** (`UIPageControl`, five probes). Its hugging is always
-  written, as a slider's. Then `UINumberOfPages` (which the document must
-  give) and `UICurrentPage` (0 unless given), the current page's and the
+- **A page control** (`UIPageControl`, five probes). After its hugging come
+  `UINumberOfPages` (which the document must give) and `UICurrentPage` (0 unless given), the current page's and the
   other pages' indicator tints (`UICurrentPageIndicatorTintColor`,
   `UIPageIndicatorTintColor`), and `UIHideForSinglePage` when it hides for
   a single page. Its actions are event connections as other controls'.
@@ -3745,6 +3745,57 @@ This check, taking out one thing at a time, belongs to the steps for a new
 Xcode, and so does a count, before a rule is called done, of what each new
 combination was seen in: element, attribute, place and platform, in
 documents that came out byte-identical.
+
+## What a document leaves out
+
+The same check was repeated with other documents and more places: 8,371
+changes, each an attribute or element taken out of one of 1,166 documents of
+ours, compiled by both. What only Xcode noticed, and what more documents
+showed about it:
+
+- **Not opaque.** A slider, stepper or page control that doesn't say
+  `opaque="NO"` is `UIOpaque` after `UIDeepDrawRect`.
+- **Masks.** Every kind of view has the one rule of plain views: 36 without a
+  mask, or where a constraint places a view that doesn't translate it, in a
+  storyboard or a xib before iOS 17; else the document's, left out when empty
+  (a toolbar's is then 10). Until now a table, a collection view, a toolbar
+  and a web view kept the document's where constraints place them, an empty
+  one was written on tables and collection views, a collection view
+  controller's view without one had 0, and a visual effect view's content view
+  always had 18. Measured without a mask and with six masks on each of 158
+  kinds of view and place in xibs, at iOS 16 and 18, and in 525 of them made
+  storyboards.
+- **Hugging.** Priorities of 250 both ways, written out, are the default and
+  left out, as on labels, buttons, image, text, stack, scroll, table,
+  collection, container and effect views and plain ones. A control leaves out
+  its own (every combination of none, 250, 750 and 1000: 320 documents): 250
+  across and 750 down for a slider or progress view, 750 both ways for a page
+  control, stepper, switch or activity indicator.
+- **A tab bar controller's child without a `<tabBarItem>`** gives the item
+  Xcode implies its own title, as `UITitle` after `UIEnabled`; on tvOS the
+  item isn't spring loaded (58 documents: titled or not, view, table,
+  collection and navigation controllers, of which nine titled ones on tvOS
+  are refused). In a localizable storyboard a titled one is refused.
+
+Refused, since what Xcode makes of them was seen but isn't established:
+
+- sections in a table that isn't static (an empty `<sections/>` in one of
+  prototypes means nothing: four corpus storyboards), a static table without
+  them, and a section without its cells;
+- a navigation, tab bar or split view controller's relationship without its
+  `kind`, which Xcode takes for a segue;
+- a system symbol an element names that isn't among the document's
+  `<resources>` with `catalog="system"`: Xcode finds it in some runs and
+  archives an image without a symbol in others. 48 documents were compiled 8
+  times with the symbol listed and 8 times without, in a mixed order, 14 at a
+  time: unlisted, 27 of 384 runs gave another output, in 21 of the documents;
+  listed, none of 384. On an idle Mac six of them found it in every run either
+  way; the worst seen, unlisted, found it in 1 of 20 runs. A listed one came out
+  otherwise once as well, in the first compile on a newly started Mac, and as
+  expected in every run after it.
+
+Interface Builder writes all of these itself, so they come from files written
+by hand or by other tools.
 
 ## Views named from further up, and other silent differences
 

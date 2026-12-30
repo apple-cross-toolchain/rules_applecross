@@ -50,7 +50,7 @@ fn height(n: Node, name: &str, default: Option<f32>) -> Result<f32, String> {
 
 /// Checks a table's attributes and children, as the root view (`key`
 /// view) or a subview.
-fn check_table(table: Node) -> Result<(), String> {
+pub(super) fn check_table(table: Node) -> Result<(), String> {
     only_attributes(table, &[
         ("key", Some("view")), ("translatesAutoresizingMaskIntoConstraints", Some("NO")), ("opaque", Some("NO")), ("clipsSubviews", Some("YES")), ("clearsContextBeforeDrawing", Some("NO")),
         ("userInteractionEnabled", Some("NO")),
@@ -93,6 +93,19 @@ fn check_table(table: Node) -> Result<(), String> {
     // corpus xibs).
     if !matches!(table.attribute("dataMode"), None | Some("prototypes" | "static")) {
         return fail("a table's dataMode other than prototypes or static is not supported by this ibtool");
+    }
+    // Sections are a static table's, which has them, each with its cells; one
+    // of prototypes may have an empty list (four corpus storyboards). What
+    // Xcode makes of others was seen (over 40 probes) and isn't established.
+    let lists = children(table, "sections").count();
+    let sections: Vec<Node> = children(table, "sections").flat_map(|s| children(s, "tableViewSection")).collect();
+    let as_saved = match table.attribute("dataMode") {
+        Some("static") => lists == 1 && !sections.is_empty() && sections.iter().all(|s| children(*s, "cells").next().is_some()),
+        Some(_) => lists <= 1 && sections.is_empty(),
+        None => lists == 0,
+    };
+    if !as_saved {
+        return fail("sections in a table that isn't static, or a static table or section without its own, are not supported by this ibtool");
     }
     for c in children(table, "color") {
         if !matches!(c.attribute("key"), Some("backgroundColor" | "sectionIndexBackgroundColor" | "separatorColor")) {
@@ -138,12 +151,12 @@ fn prototypes<'a, 'i>(table: Node<'a, 'i>) -> Result<(Vec<(&'a str, Node<'a, 'i>
 }
 
 /// A table's values, from its geometry to its separator inset reference:
-/// `mask_default` when it gives no autoresizing mask, `layout` (a subview's
+/// `layout` (a subview's
 /// constraint values) after its clipping. Its header and footer views,
 /// named `name`'s subviews, join `scene`.
 #[allow(clippy::too_many_arguments)]
 fn table_values(
-    nib: &mut Nib, scene: &mut Scene, name: &str, table: Node, f: &Frame, cells: &[(&str, Node, Option<String>)], mask_default: i64,
+    nib: &mut Nib, scene: &mut Scene, name: &str, table: Node, f: &Frame, cells: &[(&str, Node, Option<String>)],
     layout: Vec<(&'static str, Value)>, refresh: Option<Value>,
 ) -> Result<Vec<(&'static str, Value)>, String> {
     // tvOS's table views: a clear background without one of their own, no
@@ -221,11 +234,7 @@ fn table_values(
         values.push(("UIUserInteractionDisabled", Value::Bool(true)));
     }
     values.push(("UIAutoresizeSubviews", Value::Bool(true)));
-    let mask = match children(table, "autoresizingMask").next() {
-        Some(m) => autoresizing_mask(m)?,
-        None => mask_default,
-    };
-    values.push(("UIAutoresizingMask", Value::Int(mask)));
+    values.extend(mask_key(nib, scene, table)?);
     if table.attribute("clearsContextBeforeDrawing").is_some() {
         values.push(("UIClearsContextBeforeDrawing", Value::Bool(false)));
     }
@@ -409,7 +418,7 @@ pub(super) fn subview_table(nib: &mut Nib, scene: &mut Scene, n: Node, name: &st
     if let Some(own) = own_constraints(nib, scene, n, name)? {
         layout.push(("UIViewAutolayoutConstraints", own));
     }
-    let values = table_values(nib, scene, name, n, f, &cells, 36, layout, None)?;
+    let values = table_values(nib, scene, name, n, f, &cells, layout, None)?;
     swapped_table(nib, n, scene.module, values)
 }
 
@@ -588,7 +597,7 @@ pub(super) fn table_view_nib(
     // Its header's and footer's views' size class variations, as a plain
     // controller's view's (a corpus storyboard's headers, two probes).
     nib.variations = Some(Vec::new());
-    let values = table_values(&mut nib, &mut scene, &root_name, table, f, &cells, 0, Vec::new(), refresh_value)?;
+    let values = table_values(&mut nib, &mut scene, &root_name, table, f, &cells, Vec::new(), refresh_value)?;
     let in_header_or_footer = |id: &String| {
         table.descendants().find(|d| d.attribute("id") == Some(id.as_str())).is_some_and(|d| {
             d.ancestors().any(|a| a.parent() == Some(table) && matches!(a.attribute("key"), Some("tableHeaderView" | "tableFooterView")))

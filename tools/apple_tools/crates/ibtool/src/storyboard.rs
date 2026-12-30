@@ -2417,6 +2417,14 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
         }
     }
     values.push(("UIDeepDrawRect", Value::Bool(true)));
+    // Opaque unless it says it isn't, which every one saved by Interface
+    // Builder does (sliders, steppers and page controls: 23 probes).
+    if n.attribute("opaque").is_none() {
+        if hidden_when_stopped || !matches!(tag, "slider" | "stepper" | "pageControl") {
+            return fail(format!("an opaque {tag} is not supported by this ibtool"));
+        }
+        values.push(("UIOpaque", Value::Bool(true)));
+    }
     if hidden_when_stopped {
         values.push(("UIHidden", Value::Bool(true)));
     }
@@ -2453,14 +2461,14 @@ fn simple_control(nib: &mut Nib, scene: &mut Scene, n: Node, name: &str, f: &Fra
     if let Some(own) = own_constraints(nib, scene, n, name)? {
         values.push(("UIViewAutolayoutConstraints", own));
     }
-    // Hugging (each 250 unless given) is written, but for a switch, stepper
-    // or activity indicator not when it is 750 both ways, nor for a
-    // progress view when it is 250 across and 750 down (three probes). Then
-    // compression resistance, each 750 unless given, if either is.
+    // Hugging (each 250 unless given) is written unless it is the control's
+    // own: 250 across and 750 down for a slider or progress view, 750 both
+    // ways for the others (sixteen combinations of each). Then compression
+    // resistance, each 750 unless given, if either is.
     let priority = |k: &str| n.attribute(k).unwrap_or("250");
     let (h, v) = (priority("horizontalHuggingPriority"), priority("verticalHuggingPriority"));
-    let default = if tag == "progressView" { ("250", "750") } else { ("750", "750") };
-    if tag == "slider" || tag == "pageControl" || (h, v) != default {
+    let default = if matches!(tag, "slider" | "progressView") { ("250", "750") } else { ("750", "750") };
+    if (h, v) != default {
         values.push(("UIViewContentHuggingPriority", nib.string(&format!("{{{h}, {v}}}"))));
     }
     compression_resistance(nib, &mut values, n);
@@ -3127,10 +3135,20 @@ fn scroll_values(values: &mut Vec<(&'static str, Value)>, n: Node) -> Result<(),
 }
 
 /// A view's content hugging priorities, each 250 unless given.
-fn hugging(nib: &mut Nib, n: Node) -> Result<Value, String> {
+fn hugging(nib: &mut Nib, n: Node) -> Value {
     let h = n.attribute("horizontalHuggingPriority").unwrap_or("250");
     let v = n.attribute("verticalHuggingPriority").unwrap_or("250");
-    Ok(nib.string(&format!("{{{h}, {v}}}")))
+    nib.string(&format!("{{{h}, {v}}}"))
+}
+
+/// A view's hugging where the document gives any: 250 both ways, the
+/// default, isn't written (219 probes, of twelve kinds of view on iOS and
+/// eleven on tvOS).
+fn given_hugging(nib: &mut Nib, values: &mut Vec<(&'static str, Value)>, n: Node) {
+    let given = ["horizontalHuggingPriority", "verticalHuggingPriority"].map(|k| n.attribute(k));
+    if given.iter().any(|p| p.is_some_and(|p| p != "250")) {
+        values.push(("UIViewContentHuggingPriority", hugging(nib, n)));
+    }
 }
 
 /// A label's or text field's `textAlignment`: NSTextAlignment, left when
@@ -3163,8 +3181,8 @@ fn document_mask(nib: &Nib, scene: &Scene, n: Node) -> Result<i64, String> {
 }
 
 /// `UIAutoresizingMask` for `document_mask`, left out when empty as UIKit
-/// leaves out defaults (fuzzed storyboards: labels, buttons, controls,
-/// image and plain views).
+/// leaves out defaults (1,631 probes, each kind of view and place without a
+/// mask and with six, in xibs and storyboards at iOS 16, xibs at 18 too).
 fn mask_key(nib: &Nib, scene: &Scene, n: Node) -> Result<Option<(&'static str, Value)>, String> {
     let mask = document_mask(nib, scene, n)?;
     Ok((mask != 0).then_some(("UIAutoresizingMask", Value::Int(mask))))
@@ -4472,10 +4490,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIViewAutolayoutConstraints", own));
             }
             // A label in a cell's style has no hugging priorities.
-            match (n.attribute("horizontalHuggingPriority"), n.attribute("verticalHuggingPriority")) {
-                (None, None) => {}
-                _ => values.push(("UIViewContentHuggingPriority", hugging(nib, n)?)),
-            }
+            given_hugging(nib, &mut values, n);
             // Compression resistance, each 750 unless given.
             let resistance = (n.attribute("horizontalCompressionResistancePriority"), n.attribute("verticalCompressionResistancePriority"));
             if resistance != (None, None) {
@@ -4716,7 +4731,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 if n.attribute("restorationIdentifier").is_some() {
                     return fail("a text field's hugging beside a restoration identifier is not supported by this ibtool");
                 }
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
+                given_hugging(nib, &mut values, n);
             }
             // Then its compression resistance (one probe); beside a
             // restoration identifier it isn't established.
@@ -4871,7 +4886,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 cv.push(("UISubviews", nib.array("NSMutableArray", inner)));
             }
             cv.extend([("UIDeepDrawRect", Value::Bool(true)), ("UIMultipleTouchEnabled", Value::Bool(true)), ("UIAutoresizeSubviews", Value::Bool(true))]);
-            cv.push(("UIAutoresizingMask", Value::Int(18)));
+            cv.push(("UIAutoresizingMask", Value::Int(document_mask(nib, scene, content)?)));
             // Not on tvOS, nor its effect view's (19 probes).
             if nib.platform != Platform::Tvos {
                 cv.push(("UIShouldNotAdaptToMaterials", Value::Bool(true)));
@@ -5164,7 +5179,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIViewAutolayoutConstraints", own));
             }
             // Its hugging, 250 each unless given (one probe).
-            values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
+            values.push(("UIViewContentHuggingPriority", hugging(nib, n)));
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
             nib.large_content(&mut values);
             values.extend([
@@ -5328,14 +5343,11 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             values.push(("UIDeepDrawRect", Value::Bool(true)));
             values.push(("UIAutoresizeSubviews", Value::Bool(true)));
-            // The document's mask, 36 without one; an empty one is
-            // UIToolbar's own, flexible width and top margin (three probes).
-            let mask = match children(n, "autoresizingMask").next() {
-                Some(m) => match autoresizing_mask(m)? {
-                    0 => 10,
-                    m => m,
-                },
-                None => 36,
+            // Its mask as any view's; an empty one is UIToolbar's own,
+            // flexible width and top margin (three probes).
+            let mask = match document_mask(nib, scene, n)? {
+                0 => 10,
+                m => m,
             };
             values.push(("UIAutoresizingMask", Value::Int(mask)));
             if n.attribute("clearsContextBeforeDrawing").is_some() {
@@ -5415,15 +5427,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 values.push(("UIUserInteractionDisabled", Value::Bool(true)));
             }
             values.push(("UIAutoresizeSubviews", Value::Bool(true)));
-            // The document's mask, 36 without one, as a UIWebView's (one
-            // probe).
-            let mask = match children(n, "autoresizingMask").next() {
-                Some(m) => autoresizing_mask(m)?,
-                None => 36,
-            };
-            if mask != 0 {
-                values.push(("UIAutoresizingMask", Value::Int(mask)));
-            }
+            values.extend(mask_key(nib, scene, n)?);
             if n.attribute("clipsSubviews").is_some() {
                 values.push(("UIClipsToBounds", Value::Bool(true)));
             }
@@ -5808,9 +5812,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             // Its hugging and compression resistance when given, after its
             // constraints (four probes).
-            if n.attribute("horizontalHuggingPriority").is_some() || n.attribute("verticalHuggingPriority").is_some() {
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
-            }
+            given_hugging(nib, &mut values, n);
             compression_resistance(nib, &mut values, n);
             margins(&mut values, n)?;
             values.push(("UIViewSemanticContentAttribute", Value::Int(0)));
@@ -6121,8 +6123,10 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             // A system image button's, unless 750 both ways (three probes).
             let image_type = matches!(button_type, Some(2..=5));
             let both_750 = n.attribute("horizontalHuggingPriority") == Some("750") && n.attribute("verticalHuggingPriority") == Some("750");
-            if (image_type && !both_750) || (!image_type && given("horizontalHuggingPriority", "verticalHuggingPriority")) {
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
+            if !image_type {
+                given_hugging(nib, &mut values, n);
+            } else if !both_750 {
+                values.push(("UIViewContentHuggingPriority", hugging(nib, n)));
             }
             if given("horizontalCompressionResistancePriority", "verticalCompressionResistancePriority") {
                 let p = |k: &str| n.attribute(k).unwrap_or("750");
@@ -6453,9 +6457,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             }
             // Its hugging, then its compression resistance, each when given
             // (nine probes).
-            if n.attribute("horizontalHuggingPriority").is_some() || n.attribute("verticalHuggingPriority").is_some() {
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
-            }
+            given_hugging(nib, &mut values, n);
             compression_resistance(nib, &mut values, n);
             // Its own safe-area guide in use, as a plain view's (20
             // probes, in root views and in cells, iOS and tvOS).
@@ -6653,9 +6655,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 if n.attribute("restorationIdentifier").is_some() || scroll {
                     return fail("a view's hugging or compression resistance beside a restoration identifier or scrolling is not supported by this ibtool");
                 }
-                if n.attribute("horizontalHuggingPriority").is_some() || n.attribute("verticalHuggingPriority").is_some() {
-                    values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
-                }
+                given_hugging(nib, &mut values, n);
                 compression_resistance(nib, &mut values, n);
             }
             margins(&mut values, n)?;
@@ -6774,9 +6774,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if let Some(own) = own_constraints(nib, scene, n, &name)? {
                 values.push(("UIViewAutolayoutConstraints", own));
             }
-            if n.attribute("horizontalHuggingPriority").is_some() || n.attribute("verticalHuggingPriority").is_some() {
-                values.push(("UIViewContentHuggingPriority", hugging(nib, n)?));
-            }
+            given_hugging(nib, &mut values, n);
             // Compression resistance, each 750 unless given (one probe).
             let resistance = (n.attribute("horizontalCompressionResistancePriority"), n.attribute("verticalCompressionResistancePriority"));
             if resistance != (None, None) {
@@ -7709,7 +7707,17 @@ fn navigation_root<'a>(nav: Node<'a, '_>) -> Result<Option<&'a str>, String> {
         return fail("navigation controllers with segues other than their root's are not supported by this ibtool");
     }
     only_attributes(segues[0], &[("destination", None), ("kind", Some("relationship")), ("relationship", Some("rootViewController")), ("id", None)])?;
+    relationship(segues[0])?;
     attr(segues[0], "destination").map(Some)
+}
+
+/// A relationship between controllers has to say it is one: without its
+/// kind Xcode takes it for a segue that shows its destination (20 probes).
+fn relationship(segue: Node) -> Result<(), String> {
+    if segue.attribute("kind").is_none() {
+        return fail("a controller's relationship without its kind is not supported by this ibtool");
+    }
+    Ok(())
 }
 
 /// A navigation controller without a root view controller, in its own
@@ -8811,6 +8819,7 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "collectionViewCell")).next().ok_or("a xib without a cell")?;
     check_places(root)?;
+    check_symbols(root)?;
     check_written(root, false, xib_platform(root))?;
     let target = target_major(minimum_deployment_target)?;
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target };
@@ -8823,6 +8832,7 @@ pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, modu
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;
     check_places(root)?;
+    check_symbols(root)?;
     check_written(root, false, xib_platform(root))?;
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target: target_major(minimum_deployment_target)? };
     table::cell_nib(settings, module, cell, false, Some(safe_area))
@@ -9049,6 +9059,21 @@ fn reference_shown(reference: Node) -> bool {
     }
 }
 
+/// Whether each system symbol an element names is among the document's
+/// resources as one, as Interface Builder always lists it: of one that isn't,
+/// Xcode finds the symbol in some runs and not in others (more than 30 documents, up to
+/// 16 runs of each).
+fn check_symbols(document: Node) -> Result<(), String> {
+    let images = children(document, "resources").flat_map(|r| children(r, "image"));
+    let listed: Vec<&str> = images.filter(|i| i.attribute("catalog") == Some("system")).filter_map(|i| i.attribute("name")).collect();
+    for n in document.descendants().filter(|n| n.attribute("catalog") == Some("system") && !n.has_tag_name("image")) {
+        if n.attribute("image").is_some_and(|i| !listed.contains(&i)) {
+            return fail("a system symbol that isn't among the document's resources is not supported by this ibtool");
+        }
+    }
+    Ok(())
+}
+
 /// Refuses what Xcode has shown, but not in this place (`CELL_PLACES`, how
 /// a controller's own view scrolls, and images with settings).
 fn check_places(root: Node) -> Result<(), String> {
@@ -9162,6 +9187,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         _ => return fail("not an iOS or tvOS storyboard"),
     };
     check_places(root)?;
+    check_symbols(root)?;
     check_written(root, !xib, platform)?;
     // A xib has been checked as it was (xib.rs).
     if platform == Platform::Tvos && !xib {
@@ -11686,6 +11712,43 @@ mod tests {
             let check = |platform| check_settings_place(Document::parse(&xml).unwrap().root_element(), platform, place).is_ok();
             assert_eq!((check(Platform::Ios), check(Platform::Tvos)), (ios, tvos), "{xml}");
         }
+    }
+
+    #[test]
+    fn incomplete_documents_refused() {
+        let doc = |xml: &str, f: &dyn Fn(Node) -> bool| f(Document::parse(xml).unwrap().root_element());
+        let table = |xml: &str| doc(xml, &|n| table::check_table(n).is_ok());
+        assert!(table("<tableView/>"));
+        assert!(table(r#"<tableView dataMode="prototypes"><sections/></tableView>"#));
+        assert!(table(r#"<tableView dataMode="static"><sections><tableViewSection><cells/></tableViewSection></sections></tableView>"#));
+        // Sections in a table that isn't static, a static one without any, a
+        // section without its cells.
+        assert!(!table("<tableView><sections><tableViewSection><cells/></tableViewSection></sections></tableView>"));
+        assert!(!table(r#"<tableView dataMode="static"/>"#));
+        assert!(!table(r#"<tableView dataMode="static"><sections/></tableView>"#));
+        assert!(!table(r#"<tableView dataMode="static"><sections><tableViewSection/></sections></tableView>"#));
+        // A controller's relationship without its kind.
+        let children = |kind: &str, xml: &str, f: &dyn Fn(Node) -> bool| doc(&xml.replace("KIND", kind), f);
+        for (xml, f) in [
+            (r#"<c><connections><segue destination="a" KIND relationship="viewControllers" id="s"/></connections></c>"#, &(|n: Node| tab::tab_children(n).is_ok()) as &dyn Fn(Node) -> bool),
+            (r#"<c><connections><segue destination="a" KIND relationship="masterViewController" id="s"/></connections></c>"#, &|n| split::split_children(n).is_ok()),
+            (r#"<c><connections><segue destination="a" KIND relationship="rootViewController" id="s"/></connections></c>"#, &|n| navigation_root(n).is_ok()),
+        ] {
+            assert!(children(r#"kind="relationship""#, xml, f), "{xml}");
+            assert!(!children("", xml, f), "{xml}");
+        }
+    }
+
+    #[test]
+    fn symbols_only_where_listed() {
+        let check = |resources: &str| {
+            let xml = format!(r#"<document><objects><imageView image="star" catalog="system" id="v"/></objects>{resources}</document>"#);
+            check_symbols(Document::parse(&xml).unwrap().root_element()).is_ok()
+        };
+        assert!(check(r#"<resources><image name="star" catalog="system" width="128" height="116"/></resources>"#));
+        assert!(!check(r#"<resources><image name="star" width="128" height="116"/></resources>"#));
+        assert!(!check("<resources/>"));
+        assert!(!check(""));
     }
 
     #[test]
