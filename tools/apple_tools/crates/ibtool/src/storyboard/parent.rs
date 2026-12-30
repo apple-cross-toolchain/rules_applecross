@@ -80,12 +80,8 @@ pub(super) fn parent_controller_nib(
         ("sceneMemberID", Some("viewController")),
     ];
     if kind == Kind::Tab {
-        allowed.extend([
-            ("title", None),
-            ("automaticallyAdjustsScrollViewInsets", Some("NO")),
-            ("definesPresentationContext", Some("YES")),
-            ("providesPresentationContextTransitionStyle", Some("YES")),
-        ]);
+        allowed.push(("title", None));
+        allowed.extend(CONTROLLER_SETTINGS);
     }
     only_attributes(node, &allowed)?;
     let id = attr(node, "id")?;
@@ -267,6 +263,9 @@ pub(super) fn parent_controller_nib(
                     }
                     Kind::Split => (None, false),
                 };
+                if kind == Kind::Split {
+                    check_settings_place(r.vc, nib.platform, SettingsPlace { embedded: true, deeper: true, ..SettingsPlace::default() })?;
+                }
                 let mut embedded = embedded_controller(&mut nib, r, &child_name, "controller", None, item, nib_names)?;
                 if !embedded.item_pairs.is_empty() || !embedded.gesture_delegates.is_empty() {
                     return fail("runtime attributes of a child's bar button items, or its gesture recognizers' delegates, are not supported by this ibtool");
@@ -304,6 +303,9 @@ pub(super) fn parent_controller_nib(
             }
             Child::Navigation(nav, r) => {
                 check_navigation_controller(*nav)?;
+                if kind == Kind::Split {
+                    check_container_settings(*nav, false)?;
+                }
                 let root_name = format!("child {i} root");
                 let title = navigation_title(&mut nib, *nav)?;
                 // An identified child is swapped in for its class, its
@@ -395,10 +397,10 @@ pub(super) fn parent_controller_nib(
         let alive = custom_names.iter().map(|n| reference(n.clone())).collect();
         values.push(("UITopLevelObjectsToKeepAliveFromStoryboard", nib.array("NSArray", alive)));
     }
-    presentation_context(node, &mut values);
-    if node.attribute("automaticallyAdjustsScrollViewInsets").is_some() {
-        values.push(("UIKeyAutomaticallyAdjustsScrollViewInsets", Value::Int(0)));
+    if kind == Kind::Tab {
+        check_container_settings(node, nib.platform == Platform::Ios && in_navigation.is_none() && custom_names.is_empty())?;
     }
+    values.extend(controller_settings(node, None)?);
     match kind {
         Kind::Tab => {
             values.push(("UITabBar", tab::tab_bar(&mut nib, node, items, "controller")?));

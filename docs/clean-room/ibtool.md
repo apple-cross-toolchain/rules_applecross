@@ -984,25 +984,10 @@ other values of the attributes these use, is refused. Observed:
   doesn't autoresize its subviews leaves `UIAutoresizeSubviews` out (one
   probe). A table view controller's `autoresizesArchivedViewToFullSize="NO"`
   is `UIAutoresizesArchivedViewToFullSize` false after its identifiers,
-  before its segues (two probes). A controller's size in a popover
-  (`<value key="contentSizeForViewInPopover" type="size">`) is
-  `UIPreferredContentSize`, a size, after its identifiers and segue
-  templates (three probes, AdaptivePopover); beside gesture recognizers,
-  presentation styles, extended edges, scroll view insets or table
-  selection settings, and in an embedded controller, it is refused.
-  Transition and presentation styles follow the segue templates (three
-  probes and a corpus storyboard). A navigation controller's
-  `extendedLayoutIncludesOpaqueBars` is `UIKeyExtendedLayoutIncludesOpaqueBars`
-  1 before `UIViewControllers` (one probe). A text view's custom class
+  before its segues (two probes). A controller's other settings have a
+  section of their own ("Controllers' settings"). A text view's custom class
   swaps in for it as a text field's does, and a segmented control's mask is
   a label's (below).
-- A scene controller's `modalTransitionStyle` (flip horizontal 1, cross
-  dissolve 2, partial curl 3; cover vertical left out) and
-  `modalPresentationStyle` (as a navigation controller's) are
-  `UIModalTransitionStyle` and `UIModalPresentationStyle` after its
-  identifiers, before its extended edges and scroll view insets (seven
-  probes); beside segues or gesture recognizers, or in an embedded
-  controller, they are refused.
 - A controller's `title` is its swapper's `UITitle`, first;
   `useStoryboardIdentifierAsRestorationIdentifier` adds
   `UIRestorationIdentifier` (the identifier's string) after
@@ -1215,6 +1200,68 @@ other values of the attributes these use, is refused. Observed:
   table, plain and grouped; the two table templates). One that doesn't
   bounce, hides its horizontal indicator or has etched separators is
   refused, as is a tvOS main window xib.
+
+## Controllers' settings
+
+A controller's settings have one order in the archive, whatever its kind
+(view, table view, collection view, navigation or tab bar controller) and
+wherever it is held (in its own nib, as a navigation controller's root or
+a tab bar controller's child). They follow its children, its segue
+templates and the objects it keeps alive, and only what the document sets
+is written:
+
+| Document | Key | Value |
+|---|---|---|
+| `definesPresentationContext="YES"` | `UIDefinesPresentationContext` | true |
+| `providesPresentationContextTransitionStyle="YES"` | `UIProvidesPresentationContextTransitionStyle` | true |
+| `modalTransitionStyle` | `UIModalTransitionStyle` | flip horizontal 1, cross dissolve 2, partial curl 3; none for cover vertical |
+| `modalPresentationStyle` | `UIModalPresentationStyle` | as under "Navigation controllers" |
+| `hidesBottomBarWhenPushed="YES"` | `UIHidesBottomBarWhenPushed` | true |
+| `<value key="contentSizeForViewInPopover" type="size">` | `UIPreferredContentSize` | a size |
+| `<extendedEdge key="edgesForExtendedLayout">` | `UIKeyEdgesForExtendedLayout` | a UIRectEdge, none for all four |
+| `extendedLayoutIncludesOpaqueBars="YES"` | `UIKeyExtendedLayoutIncludesOpaqueBars` | 1, an integer |
+| `automaticallyAdjustsScrollViewInsets="NO"` | `UIKeyAutomaticallyAdjustsScrollViewInsets` | 0, an integer |
+
+Then what its class adds: a navigation controller's controllers and bar, a
+tab bar controller's bar and controllers, a table view controller's
+`UIClearsSelectionOnViewWillAppear` false; then the class names.
+
+A view, table view or collection view controller's `restorationIdentifier`
+is `UIRestorationIdentifier` after its storyboard identifier.
+
+Measured with 192 storyboards of our own, compiled for iOS 16 by Xcode
+27.2: each setting alone, every pair of them on a view controller, and all
+together, on the five kinds of controller, in their own nib, with a segue,
+with a gesture recognizer, as a navigation controller's root and as a tab
+bar controller's child, with and without a storyboard identifier. The
+order was read from the nibs Xcode wrote. Then 300 more, drawn at random
+by a seed and compiled by Xcode but not looked at until the code was fixed
+and pushed, were compared once: all 300 are Xcode's byte for byte.
+`autoresizesArchivedViewToFullSize="NO"` beside a transition or
+presentation style is in 28 of the 492, 9 of them of a controller in a
+navigation or tab bar controller.
+
+Not in any of them, so refused, though the order probably holds there too:
+
+- these settings beside segues or gesture recognizers on a table or
+  collection view controller, or on a controller in a navigation or tab bar
+  controller; beside both at once on any controller; and beside other views
+  in the controller's scene;
+- on a split view controller's child, or on the root of a navigation
+  controller that is itself in a tab bar controller;
+- a popover size, or `autoresizesArchivedViewToFullSize="NO"`, beside
+  others on a table or collection view controller;
+- on a tab bar controller with objects of its own or in a navigation
+  controller;
+- on tvOS.
+
+What compiled in these places before still does: scroll view insets and
+layout edges beside segues, for one, and the styles on a table view
+controller beside segues.
+
+`tests/ibtool_xib/cases/*controller*settings*` and
+`controller-preferred-size-and-edges-ios16` are fifteen of ours, with
+`controller-opaque-bars-restored-segue-ios16`.
 
 ## Stack views, content modes, named colours and gesture recognizers
 
@@ -1579,7 +1626,8 @@ names last (ten probes, split and tab bar controllers, titled or not, and
 two corpus storyboards). An initial one is refused. An embedded
 controller's `autoresizesArchivedViewToFullSize="NO"` is
 `UIAutoresizesArchivedViewToFullSize` false after its parent (two probes
-and a corpus storyboard); beside gesture recognizers it is refused. Its bar's `multipleTouchEnabled` is
+and a corpus storyboard), before the recognizers it keeps alive (two
+corpus storyboards). Its bar's `multipleTouchEnabled` is
 `UIMultipleTouchEnabled` before the autoresizing keys and `clipsSubviews`
 `UIClipsToBounds` after them (two corpus storyboards, Swift and
 Objective-C). A navigation controller's tab bar item in its own nib (a
@@ -1899,8 +1947,8 @@ which has no `dataMode`, compiles as a prototypes table (one probe).
 
 A controller's `<extendedEdge key="edgesForExtendedLayout">` is
 `UIKeyEdgesForExtendedLayout`, a UIRectEdge (top 1, left 2, bottom 4,
-right 8), left out for all four; it follows `UIStoryboardSegueTemplates`
-and precedes `UIKeyAutomaticallyAdjustsScrollViewInsets` (eight probes).
+right 8), left out for all four (eight probes; its place is under
+"Controllers' settings").
 Simulated metrics change nothing on table and collection view
 controllers either.
 

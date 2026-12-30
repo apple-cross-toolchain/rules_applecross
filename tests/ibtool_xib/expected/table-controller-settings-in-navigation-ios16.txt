@@ -1,0 +1,3 @@
+table-controller-settings-in-navigation-ios16.storyboardc/Info.plist 50c33a844406f32dc4c6330954e1687ed676562e83f0192699af89ac8a72889c
+table-controller-settings-in-navigation-ios16.storyboardc/UINavigationController-ctl-n-vc0.nib a2c93a12e3fbec1c1be68bd04b269ed10f7fe5da499302f611e862a11b874ed2
+table-controller-settings-in-navigation-ios16.storyboardc/ctl-a-vc0-view-tbl-a-vw0.nib 1cada3f1a6853efe0997e7733e2457bc5b0cf476b24eaf1e9047183a3ba6ce64
