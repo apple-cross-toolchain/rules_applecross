@@ -2259,28 +2259,62 @@ that one had nothing to do with Display P3 (next section).
 
 ## Colours beside a step, the rims' angle, and which images are in halves (2026-12-30)
 
-**A document's colour** (a fill, a gradient's stop) goes from sRGB to Display P3 by the profiles' curve,
-its numbers in 65,536ths, its components read to three decimals, the matrix in single precision, and the
-curve's inverse, which is a curve of its own: `(r(a^-g)·y)^(1/g) - r(b/a)`, `r` rounding to 65,536ths, so 74,523 and
-3,605 of them. Before, the inverse had the curve's own numbers, whole.
+**A document's colour** (a fill, a gradient's stop, and what Tintable makes grey) goes from sRGB to Display P3 by sRGB's
+textbook formulas, not by the profiles' curve: its components read to three decimals, `((x + 0.055) / 1.055)^2.4`,
+the matrix in single precision, and `1.055·y^0.41667 - 0.055`, the exponent 1/2.4 cut to five digits, its result in single
+precision. Tintable's grey is the luma of that in halves, as before.
 
 *How it was found.* A colour's component picks one of the filter's 4,096 steps, so each colour measured says on which
-side of a step it lies. 1,055 are measured: stops read from the fill draw, and flat fills and backgrounds in images.
-Whole numbers give seven of them wrong, by up to two levels. 1/g in 65,536ths gives the first 501 and was
-thought to be the rule; of 410 more, not looked at before, it had one background a level off in 92,365 pixels
-(seed 52711), and one fill of 144 up to five levels off (seed 40917). Of 54 ways to round the inverse's
-numbers one gives all 1,055, some of which lie within a millionth of a step.
+side of a step it lies. Three earlier rules had the profiles' curve and rounded the numbers of its inverse in different
+ways. Each gave all colours seen so far and failed on the next ones:
 
-*Tintable's greys* of these colours keep the inverse with whole numbers: of 612 greys measured one tells the two apart,
-`srgb:0.86642,0.47344,0.43600`, whose grey is 143, and 142 by a fill's curve. That is thin.
+| Rule | Untouched colours it failed on |
+|---|---|
+| whole numbers (before December 30) | 7 of 1,055 values |
+| 1/g in 65,536ths | seed 52711: a background a level off in 92,365 pixels; seed 40917: a fill of 144, five levels |
+| the inverse a curve of its own, greys by whole numbers | seed 71503, below |
 
-*The way back,* a Display P3 colour to sRGB, is unchanged, with whole numbers. With 1/g in 65,536ths three glass
-shapes of seed 40917 that are a level off come out right (2,347, 2,274 and 2,096 differing pixels in Any become 627,
-549 and 589); with a fill's inverse two of them stay. So that isn't settled.
+Seed 71503 has 471 colours, 435 of them with a grey, two thirds of them picked where those three rules disagree
+([icon-colours/seed-71503.tsv](icon-colours/seed-71503.tsv) has what the third rule gave for each, written before Xcode
+compiled them). Whole images compared, the third rule had:
 
-*The next set* is picked by [icon-colours/pick.py](icon-colours/pick.py), two thirds of it where these curves disagree, and
-[icon-colours/seed-71503.tsv](icon-colours/seed-71503.tsv) says what this renderer gives for each colour, both written
-before Xcode compiled any of them.
+| Picked | Fills right | Greys right |
+|---|---|---|
+| at random | 144 of 144 | 144 of 144 |
+| where the rules disagree on the fill | 74 of 108 | 107 of 108 |
+| where they disagree on the grey | 172 of 180 | 78 of 180 |
+| known cases | 3 of 3 | 3 of 3 |
+
+and of 36 backgrounds 8 wrong, over up to 757,637 pixels. The largest difference was 5 levels.
+
+Then each colour's steps were read from its pixels: the renderer drew every triple of steps near the expected one, and
+the triple that gives Xcode's pixels is the colour's. That bounds the 1,413 components of the 471 colours from both sides. With
+the textbook decode and any curve after it, no two of them contradict each other, at 405 steps seen from both
+sides; with the profile's decode they do. Fitting the inverse's three numbers freely left a small region, with 0.055,
+1.055 and 0.41667 in it. What each change of one thing gets wrong:
+
+| Changed | Components of fills, of 1,413 | Greys, of 435 |
+|---|---|---|
+| nothing | 0 | 0 |
+| the exponent 1/2.4 | 59 | 103 |
+| 0.416667 | 56 | 96 |
+| 0.4167 | 100 | 76 |
+| 0.41666 | 70 | 103 |
+| 0.4166695 and 0.4166705 | 11 and 9 | |
+| the profile's decode | 61 | 103 |
+| powers in single precision too | 0 | 1 |
+| the result not rounded to single precision | 0 | 2 |
+| the straight part's end at 0.03928, not 0.04045 | 0 | 0 |
+
+So the last is open, and the two before it rest on one grey and two.
+
+**The rule is fitted to seed 71503, not tested by it.** The test is a new set, [icon-colours/pick.py](icon-colours/pick.py)'s
+with seed 90533: picked where the rule and each of these rivals disagree, on both sides of the straight part's end, at 0 and 1, and at
+random. [icon-colours/seed-90533.tsv](icon-colours/seed-90533.tsv) has what the rule gives, written before Xcode
+compiled any. (Seed 71503's file was written by the script as it was at 43195487.)
+
+*The way back,* a Display P3 colour of an SVG to sRGB, still has the profiles' curve with whole numbers. The same formulas
+seem to hold there; that is a change of its own.
 
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
