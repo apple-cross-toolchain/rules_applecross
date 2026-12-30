@@ -8567,6 +8567,7 @@ const CELL_PLACES: &[(&str, &str, &[&str])] = &[
     ("tableViewCell", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
     ("tableViewCell", "edgeInsets", &["xib", "prototype"]),
     ("tableViewCell", "directionalEdgeInsets", &["xib"]),
+    ("tableViewCell", "constraints", &["xib", "prototype"]),
     ("tableViewCellContentView", "layoutMarginsFollowReadableWidth", &["xib", "prototype", "static"]),
     ("tableViewCellContentView", "edgeInsets", &["xib", "prototype"]),
     ("tableViewCellContentView", "directionalEdgeInsets", &["xib"]),
@@ -8603,6 +8604,10 @@ fn check_places(root: Node) -> Result<(), String> {
             if let Some((_, what, _)) = CELL_PLACES.iter().find(|(t, what, places)| *t == tag && !places.contains(&place) && has_part(n, what)) {
                 let what = what.split('=').next().unwrap_or(what);
                 return fail(format!("{what} on <{tag}> of a {place} cell is not supported by this ibtool"));
+            }
+            // A layout guide of a view in it (three corpus xibs).
+            if tag == "viewLayoutGuide" && n.parent() != Some(cell) && place != "xib" {
+                return fail(format!("a layout guide in a {place} cell's views is not supported by this ibtool"));
             }
         }
     }
@@ -11076,6 +11081,8 @@ mod tests {
         assert!(!check(&format!("<objects><view/>{cell}</objects>")));
         assert!(check(&format!("<tableView><prototypes>{cell}</prototypes></tableView>")));
         assert!(!check(&format!("<tableViewSection><cells>{cell}</cells></tableViewSection>")));
+        let guide = r#"<tableViewCell><view><viewLayoutGuide key="safeArea"/></view></tableViewCell>"#;
+        assert!(check(&format!("<objects>{guide}</objects>")) && !check(&format!("<prototypes>{guide}</prototypes>")));
         assert!(!check(r#"<prototypes><tableViewCell insetsLayoutMarginsFromSafeArea="NO"/></prototypes>"#));
     }
 

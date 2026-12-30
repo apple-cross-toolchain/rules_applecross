@@ -1334,7 +1334,9 @@ the cell or its content view in a xib's own cell and a prototype,
 directional ones in a xib's own cell alone, the readable width in both
 and a static table's cell, the cell's own
 `insetsLayoutMarginsFromSafeArea` in a xib's own cell. Elsewhere, and in a
-cell beside a xib's other objects, they are refused.
+cell beside a xib's other objects, they are refused. So are a cell's own
+constraints but in a xib's own cell and a prototype, and the layout guides
+of a view inside a cell but in a xib's own.
 
 ## Stack views, content modes, named colours and gesture recognizers
 
