@@ -1305,6 +1305,12 @@ random by a seed and compiled by Xcode but not looked at until the code
 was fixed and pushed, were compared once: all 300 are Xcode's byte for
 byte.
 
+All of these are iOS documents, so on tvOS what they brought is refused:
+these attributes where a view's element didn't take them before, a margin
+of a stack or map view that has none of its own, and a centre within
+uneven margins. The order of ids is the same code on tvOS, where it wasn't
+measured.
+
 ## Stack views, content modes, named colours and gesture recognizers
 
 - The document's tint colour (a `<color key="tintColor">` after its

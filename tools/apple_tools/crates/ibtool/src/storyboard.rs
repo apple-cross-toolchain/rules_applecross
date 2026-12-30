@@ -8459,6 +8459,9 @@ pub fn compile_xib_collection_cell(xml: &str, minimum_deployment_target: Option<
     let doc = Document::parse(xml).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "collectionViewCell")).next().ok_or("a xib without a cell")?;
+    if xib_platform(root) == Platform::Tvos {
+        check_tvos(root)?;
+    }
     let target = target_major(minimum_deployment_target)?;
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target };
     let xib = collection::XibCell { safe_area, before_17: target.map(|t| t < 17) };
@@ -8469,8 +8472,64 @@ pub fn compile_xib_cell(xml: &str, minimum_deployment_target: Option<&str>, modu
     let doc = Document::parse(xml).map_err(|e| e.to_string())?;
     let root = doc.root_element();
     let cell = children(root, "objects").flat_map(|o| children(o, "tableViewCell")).next().ok_or("a xib without a cell")?;
+    if xib_platform(root) == Platform::Tvos {
+        check_tvos(root)?;
+    }
     let settings = Settings { platform: xib_platform(root), color_matched: root.attribute("colorMatched") == Some("YES"), localizable, target: target_major(minimum_deployment_target)? };
     table::cell_nib(settings, module, cell, false, Some(safe_area))
+}
+
+/// What of a view Xcode has shown for iOS alone, by element: attributes and
+/// children (`name`, or `name=value` for an attribute any value of which but
+/// that one is meant).
+const IOS_ONLY: &[(&str, &[&str])] = &[
+    ("label", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins"]),
+    ("textField", &MARGINS),
+    ("pickerView", &["insetsLayoutMarginsFromSafeArea", "layoutMarginsFollowReadableWidth"]),
+    ("textView", &MARGINS),
+    ("textView", &["edgeInsets", "directionalEdgeInsets"]),
+    ("button", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins", "edgeInsets", "directionalEdgeInsets"]),
+    ("imageView", &["layoutMarginsFollowReadableWidth", "preservesSuperviewLayoutMargins"]),
+    ("navigationBar", &["preservesSuperviewLayoutMargins"]),
+    ("tableView", &MARGINS),
+    ("tableView", &["contentViewInsetsToSafeArea"]),
+    ("refreshControl", &["insetsLayoutMarginsFromSafeArea"]),
+    ("tableViewCell", &["layoutMarginsFollowReadableWidth", "edgeInsets", "directionalEdgeInsets"]),
+    ("tableViewCellContentView", &["layoutMarginsFollowReadableWidth", "directionalEdgeInsets"]),
+];
+
+/// Refuses a tvOS document with what only iOS documents have shown
+/// (`IOS_ONLY`, and a few that need more than a name).
+fn check_tvos(root: Node) -> Result<(), String> {
+    for n in root.descendants().filter(|n| n.is_element()) {
+        let tag = n.tag_name().name();
+        let has = |what: &str| match what.split_once('=') {
+            Some((name, value)) => n.attribute(name).is_some_and(|v| v != value),
+            None => n.attribute(what).is_some() || children(n, what).next().is_some(),
+        };
+        let listed = IOS_ONLY.iter().filter(|(t, _)| *t == tag).flat_map(|(_, names)| names.iter()).find(|name| has(name));
+        let more = match tag {
+            "collectionView" if n.parent().is_some_and(|p| p.has_tag_name("subviews")) => MARGINS.iter().copied().find(|a| has(a)),
+            "stackView" if has("layoutMarginsFollowReadableWidth") && has("preservesSuperviewLayoutMargins") => Some("layoutMarginsFollowReadableWidth"),
+            // Margins of a stack or map view that has none, and centres
+            // within uneven ones.
+            "constraint" => [("firstItem", "firstAttribute"), ("secondItem", "secondAttribute")].into_iter().find_map(|(item, attribute)| {
+                let to = n.attribute(attribute).filter(|a| a.contains("Margin"))?;
+                let view = match n.attribute(item) {
+                    Some(id) => root.descendants().find(|d| d.is_element() && d.attribute("id") == Some(id))?,
+                    None => n.parent()?.parent()?,
+                };
+                let margins = layout_margins(view).ok().flatten().map(|m| m.0);
+                let uneven = margins.is_some_and(|m| m[0] != m[2] || m[1] != m[3]);
+                (margins.is_none() && matches!(view.tag_name().name(), "stackView" | "mapView") || (uneven && to.contains("Within"))).then_some(to)
+            }),
+            _ => None,
+        };
+        if let Some(what) = listed.map(|name| name.split('=').next().unwrap_or(name)).or(more) {
+            return fail(format!("{what} on <{tag}> for tvOS is not supported by this ibtool"));
+        }
+    }
+    Ok(())
 }
 
 /// A xib's platform, by its document type: tvOS's or iOS's.
@@ -8530,6 +8589,9 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         Some("com.apple.InterfaceBuilder.AppleTV.Storyboard") => Platform::Tvos,
         _ => return fail("not an iOS or tvOS storyboard"),
     };
+    if platform == Platform::Tvos {
+        check_tvos(root)?;
+    }
     // Without a <device>, Interface Builder lays an iOS scene out on its
     // generic canvas below iOS 17, and at the view's frame from iOS 17 on;
     // a tvOS one on the Apple TV, landscape, as if the document named it
@@ -10927,6 +10989,21 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tvos_only_as_shown() {
+        let check = |xml: &str| check_tvos(Document::parse(xml).unwrap().root_element()).is_ok();
+        assert!(!check(r#"<view><label preservesSuperviewLayoutMargins="YES"/></view>"#));
+        assert!(!check(r#"<view><button><edgeInsets key="layoutMargins"/></button></view>"#));
+        assert!(check(r#"<view preservesSuperviewLayoutMargins="YES"><label insetsLayoutMarginsFromSafeArea="NO"/></view>"#));
+        let margin = |view: &str, to: &str| check(&format!(r#"<view id="v"><subviews>{view}</subviews><constraints><constraint firstItem="w" firstAttribute="{to}"/></constraints></view>"#));
+        assert!(!margin(r#"<stackView id="w"/>"#, "leadingMargin"));
+        assert!(margin(r#"<stackView id="w"/>"#, "leading"));
+        assert!(margin(r#"<view id="w"/>"#, "leadingMargin"));
+        let uneven = r#"<view id="w"><edgeInsets key="layoutMargins" top="8" left="2" bottom="8" right="5"/></view>"#;
+        assert!(margin(uneven, "leadingMargin"));
+        assert!(!margin(uneven, "centerXWithinMargins"));
+    }
 
     #[test]
     fn settings_only_where_measured() {
