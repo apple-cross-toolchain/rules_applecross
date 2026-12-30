@@ -8793,6 +8793,13 @@ fn check_written(root: Node, storyboard: bool, platform: Platform) -> Result<(),
         if tag == "state" && n.attributes().all(|a| a.name() == "key") && !n.children().any(|c| c.is_element()) {
             return fail("a button state without anything in it is not supported by this ibtool");
         }
+        // Its one symbol configuration, under the one key it has there.
+        if matches!(tag, "state" | "imageView") {
+            let all = children(n, "preferredSymbolConfiguration").collect::<Vec<_>>();
+            if all.len() > 1 || all.iter().any(|c| c.attribute("key") != Some("preferredSymbolConfiguration")) {
+                return fail(format!("several symbol configurations in <{tag}>, or one with another key, are not supported by this ibtool"));
+            }
+        }
         // Xcode archives the content view's guide all the same.
         if tag == "collectionViewCell" && children(n, "viewLayoutGuide").next().is_some() && !children(n, "constraints").any(|c| c.has_children()) {
             if children(n, "view").any(|v| v.attribute("key") == Some("contentView") && children(v, "subviews").any(|s| s.children().any(|c| c.is_element()))) {
@@ -11463,6 +11470,10 @@ mod tests {
         assert!(check("<viewController/>", false));
         assert!(check(r#"<button><state key="normal" title=""/></button>"#, true));
         assert!(!check(r#"<button><state key="normal" title="A"/><state key="selected"/></button>"#, true));
+        let symbol = |key: &str| format!(r#"<preferredSymbolConfiguration key="{key}" scale="large"/>"#);
+        let (own, other) = (symbol("preferredSymbolConfiguration"), symbol("other"));
+        assert!(check(&format!(r#"<state key="normal">{own}</state>"#), true) && !check(&format!(r#"<state key="normal">{other}</state>"#), true));
+        assert!(check(&format!("<imageView>{own}</imageView>"), true) && !check(&format!("<imageView>{own}{own}</imageView>"), true));
         assert!(check(r#"<tableView translatesAutoresizingMaskIntoConstraints="NO"/>"#, true));
         assert!(!check("<tableView/>", true));
         let cell = |rest: &str| check(&format!(r#"<collectionViewCell><autoresizingMask key="autoresizingMask"/><view key="contentView"><subviews><view/></subviews></view><viewLayoutGuide key="safeArea" id="g"/>{rest}</collectionViewCell>"#), false);

@@ -3712,6 +3712,10 @@ ours or in the apps' storyboards and xibs, so all are refused:
 - an old-format collection view cell with a safe-area guide and subviews
   but no constraints of its own, whose content view's guide Xcode archives.
 
+Refused beside them: more than one symbol configuration in an image view or
+a button's state, or one with another key than `preferredSymbolConfiguration`,
+which this ibtool would drop.
+
 This check, taking out one thing at a time, belongs to the steps for a new
 Xcode, and so does a count, before a rule is called done, of what each new
 combination was seen in: element, attribute, place and platform, in
