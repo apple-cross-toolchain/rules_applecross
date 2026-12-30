@@ -78,11 +78,15 @@ pub struct Polygon {
     pub within: Option<Primitive>,
     /// The rectangle its layer's canvas cuts it at: its coverage is multiplied by the rectangle's.
     pub cut: Option<(f64, f64, f64, f64)>,
-    /// The corner of the bounds a layer has that its canvas cuts: the 2x2 blocks of its texels are counted from there, not from a pixel outside.
+    /// The corner of a scaled layer's bounds: the 2x2 blocks of its texels are counted from there, those of another from a pixel outside.
     pub from: Option<(i32, i32)>,
     /// Its plain colour in Display P3, where the SVG gives it so and it isn't replaced by its layer's fill.
     pub wide: Option<[f64; 3]>,
 }
+
+/// How far past a whole pixel a filled rectangle's side still counts as on it: 0.004 does and 0.005 doesn't, and one the least short of a whole
+/// pixel doesn't either (201 rectangles of our own).
+const PAST: f64 = 0.0045;
 
 /// The canvas to its own space, where they are the same (`Primitive::inverse`).
 const AS_IT_IS: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -362,18 +366,25 @@ impl Polygon {
 
     /// Whether it is a line on whole pixels that has a soft edge all the same in an image with this corner (`falls_short`).
     fn softens(&self, corner: (i32, i32)) -> bool {
-        let Some(Primitive { inverse: AS_IT_IS, shape: Shape::Lines { lines, end: End::Flat(past), .. }, pen: Some(pen) }) = &self.primitive else { return false };
-        let short = |a: f64, b: f64, from: i32| falls_short(a - from as f64, b - from as f64, past * pen);
-        self.even && lines.iter().any(|l| matches!(l.0[..], [a, b] if short(a.0, b.0, corner.0) || short(a.1, b.1, corner.1)))
+        let Some(Primitive { inverse: m, shape: Shape::Lines { lines, end: End::Flat(past), .. }, pen: Some(pen) }) = &self.primitive else { return false };
+        if m[1] != 0.0 || m[2] != 0.0 {
+            return false;
+        }
+        // in the canvas's pixels, whatever the layer's scale
+        let short = |a: f64, b: f64, axis: usize, from: i32| {
+            let at = |v: f64| (v - m[4 + axis]) / m[3 * axis] - from as f64;
+            falls_short(at(a), at(b), past * pen / m[3 * axis].abs())
+        };
+        self.even && lines.iter().any(|l| matches!(l.0[..], [a, b] if short(a.0, b.0, 0, corner.0) || short(a.1, b.1, 1, corner.1)))
     }
 
-    /// It with the edge a filled upright rectangle has: crisp where its sides all lie on whole pixels, else a pixel further, with a ramp as wide
+    /// It with the edge a filled upright rectangle has: crisp where its sides all lie on whole pixels or a hair past them (`PAST`), else a pixel further, with a ramp as wide
     /// as the distance changes over 2x2 pixels, as a line's is. Another shape is as it was.
     pub fn cornered(self) -> Polygon {
         if !self.plain_rectangle() {
             return self;
         }
-        let whole = self.reach.map(pixels).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0));
+        let whole = self.reach.map(pixels).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v - v.floor() < PAST));
         Polygon { even: whole, past: !whole, ..self }
     }
 
@@ -459,7 +470,7 @@ impl Polygon {
         [
             (EdgeDoubt::Whole, line && !measured),
             (EdgeDoubt::Soft, line && measured && soft),
-            (EdgeDoubt::Near, pen.is_none() && self.past && [x0, y0, x1, y1].into_iter().any(|v| off(v) > 0.0 && off(v) < 0.01)),
+            (EdgeDoubt::Near, pen.is_none() && [x0, y0, x1, y1].into_iter().any(|v| (0.004..0.005).contains(&(v - v.floor() - 1e-6)))),
             (EdgeDoubt::Middle, self.past && [0.0, inside].iter().any(corner)),
             (EdgeDoubt::Edge, !self.even && !self.past || [x0, y0, x1, y1, x0 + inside, y0 + inside].into_iter().any(part)),
             (EdgeDoubt::Cut, x0 < to.0 || y0 < to.1 || x1 > to.2 || y1 > to.3),
@@ -897,7 +908,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         let (bx, by, bw, bh) = (bx - far, by - far, bw + 2 * far as usize, bh + 2 * far as usize);
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
-        // the blocks of a cut layer's shapes are counted from its own image's corner
+        // the blocks of a scaled layer are counted from its bounds' corner
         let (l, t) = p.from.map_or((0, 0), |c| ((c.0 - ox).rem_euclid(2), (c.1 - oy).rem_euclid(2)));
         for y in y0..y1 {
             for x in x0..x1 {
@@ -1061,9 +1072,13 @@ pub fn cut_to(shapes: Vec<Polygon>, to: Box4) -> Vec<Polygon> {
         return shapes;
     }
     let cut = |p: Polygon| Some(Polygon { cut: Some(to), ..p }).filter(|p| Some(p.extent()).is_some_and(|b| b.0 < b.2 && b.1 < b.3));
-    let left: Vec<_> = shapes.into_iter().filter_map(cut).collect();
-    let from = extent(left.iter()).map(|b| (b.0.floor() as i32, b.1.floor() as i32));
-    left.into_iter().map(|p| Polygon { from, ..p }).collect()
+    shapes.into_iter().filter_map(cut).collect()
+}
+
+/// A scaled layer's shapes, their blocks of texels counted from their own bounds' corner (`Polygon::from`).
+pub fn scaled(shapes: Vec<Polygon>) -> Vec<Polygon> {
+    let from = extent(shapes.iter()).map(|b| (b.0.floor() as i32, b.1.floor() as i32));
+    shapes.into_iter().map(|p| Polygon { from, ..p }).collect()
 }
 
 /// The rings of a clip path of one plain path, and whether its rule is even-odd.
@@ -2622,7 +2637,7 @@ mod tests {
             (mask(&polys, (0, 0, 40, 40)), raster(&polys, (0, 0, 40, 40), (0, 0)))
         };
         // the part of the tip in the texel right of its point
-        let part = |tip: f64| pixel_area(&[(24.0, 4.0), (tip, 20.0), (24.0, 36.0), (38.0, 20.0)], tip.floor(), 20.0);
+        let part = |tip: f64| pixel_area(&[(24.0, 4.0), (tip, 20.0), (24.0, 36.0), (38.0, 20.0)], tip.floor(), 20.0).abs();
         let (thin, thick) = (21.98, 21.95);
         assert!(part(thin) < CLEAR && part(thick) > CLEAR, "{} {}", part(thin), part(thick));
         let at = |m: &[f64]| m[20 * 40 + 21];

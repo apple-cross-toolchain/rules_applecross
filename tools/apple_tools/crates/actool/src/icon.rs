@@ -1851,6 +1851,9 @@ impl Document {
             // the layer's polygons laid out by a map from the SVG's units
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool, shadow: bool| -> Option<Vec<crate::pathraster::Polygon>> {
                 let mut layer = within_canvas(crate::pathraster::svg_polygons(svg, at).ok()?, shadow);
+                if by != 1.0 {
+                    layer = crate::pathraster::scaled(layer);
+                }
                 if let Some(fill) = own_fill.map(|f| f.glass_stops(ink)) {
                     let (top, gradient, alphas) = fill;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
