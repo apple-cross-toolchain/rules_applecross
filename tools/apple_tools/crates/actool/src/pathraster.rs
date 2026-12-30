@@ -82,10 +82,14 @@ pub struct Polygon {
     pub wide: Option<[f64; 3]>,
 }
 
+/// The canvas to its own space, where they are the same (`Primitive::inverse`).
+const AS_IT_IS: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
 /// Where a stroke or a filled rectangle may differ from Xcode's (`Polygon::edge_doubts`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EdgeDoubt {
     Whole,
+    Soft,
     Near,
     Middle,
     Edge,
@@ -308,6 +312,13 @@ impl Polygon {
         matches!(&self.primitive, Some(Primitive { shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None, .. }) if *rx == 0.0 && *ry == 0.0)
     }
 
+    /// Whether it is a line on whole pixels that has a soft edge all the same in an image with this corner (`falls_short`).
+    fn softens(&self, corner: (i32, i32)) -> bool {
+        let Some(Primitive { inverse: AS_IT_IS, shape: Shape::Lines { lines, end: End::Flat(past), .. }, pen: Some(pen) }) = &self.primitive else { return false };
+        let short = |a: f64, b: f64, from: i32| falls_short(a - from as f64, b - from as f64, past * pen);
+        self.even && lines.iter().any(|l| matches!(l.0[..], [a, b] if short(a.0, b.0, corner.0) || short(a.1, b.1, corner.1)))
+    }
+
     /// It with the edge a filled upright rectangle has: crisp where its sides all lie on whole pixels, else a pixel further, with a ramp as wide
     /// as the distance changes over 2x2 pixels, as a line's is. Another shape is as it was.
     pub fn cornered(self) -> Polygon {
@@ -377,11 +388,12 @@ impl Polygon {
     }
 
     /// Where it, a stroke or a filled upright rectangle, may be off Xcode's image: at the corners of a line whose sides all lie on whole
-    /// pixels, which Xcode sometimes gives a line's soft edge all the same; at those of a filled rectangle with a side next to a whole pixel,
+    /// pixels, which Xcode sometimes gives a line's soft edge all the same (`falls_short` tells which of one segment with flat ends, in a layer that
+    /// isn't scaled and is its group's only one, others weren't measured, and those have a level off there now and then); at those of a filled rectangle with a side next to a whole pixel,
     /// which Xcode sometimes takes for one on it (0.004 off did, 0.006 didn't); at a corner in the very middle of a pixel, where that edge has
     /// no width and the last place of a distance decides; along an edge that isn't on a whole pixel; and at the corners where its
-    /// layer's canvas, `to`, cuts it, which wasn't measured.
-    pub fn edge_doubts(&self, to: Box4) -> Vec<EdgeDoubt> {
+    /// layer's canvas, `to`, cuts it, which wasn't measured. `corner` is that of its layer's image, where the layer is alone in its group.
+    pub fn edge_doubts(&self, to: Box4, corner: Option<(i32, i32)>) -> Vec<EdgeDoubt> {
         let Some(Primitive { inverse, shape, pen }) = &self.primitive else { return Vec::new() };
         if pen.is_none() && !self.even && !self.past {
             return Vec::new();
@@ -392,9 +404,13 @@ impl Polygon {
         let middle = |v: f64| (v - v.floor() - 0.5).abs() < 1e-4;
         let (x0, y0, x1, y1) = self.reach.unwrap_or_else(|| extent_of(&self.rings));
         let inside = pen.filter(|_| matches!(shape, Shape::Box { .. })).map_or(0.0, |pen| pen * scale(inverse));
+        let line = self.even && matches!(shape, Shape::Lines { .. });
+        let measured = corner.is_some() && *inverse == AS_IT_IS && matches!(shape, Shape::Lines { lines, end: End::Flat(_), .. } if matches!(&lines[..], [l] if l.0.len() == 2));
+        let soft = corner.is_some_and(|c| self.softens(c));
         let corner = |i: &f64| (middle(x0 + i) || middle(x1 - i)) && (middle(y0 + i) || middle(y1 - i));
         [
-            (EdgeDoubt::Whole, pen.is_some() && self.even && matches!(shape, Shape::Lines { .. })),
+            (EdgeDoubt::Whole, line && !measured),
+            (EdgeDoubt::Soft, line && measured && soft),
             (EdgeDoubt::Near, pen.is_none() && self.past && [x0, y0, x1, y1].into_iter().any(|v| off(v) > 0.0 && off(v) < 0.01)),
             (EdgeDoubt::Middle, self.past && [0.0, inside].iter().any(corner)),
             (EdgeDoubt::Edge, !self.even && !self.past || [x0, y0, x1, y1, x0 + inside, y0 + inside].into_iter().any(part)),
@@ -431,6 +447,32 @@ fn on_256ths(lo: f64, hi: f64) -> (f64, f64) {
     let to = |v: f64| (v * 256.0 + 0.5).floor() / 256.0;
     let by = (hi - lo) / (to(hi) - to(lo));
     (lo - to(lo) * by, by)
+}
+
+/// Whether an upright line on whole pixels, drawn from `a` to `b` along one axis and `past` further at each end, has an end worked out short of
+/// its pixel, `a` and `b` counted from the corner of its layer's image. The line's direction is what it spans over its length in single precision, by the
+/// processor's estimate of a reciprocal and two steps, and its end the start and the length along that. Such a line has a soft edge (all of 1,795
+/// lines of 318 lengths come out, and 324 older ones; eighteen other ways to divide don't give them).
+fn falls_short(a: f64, b: f64, past: f64) -> bool {
+    let (from, to, past) = (a as f32, b as f32, past as f32);
+    let l = (to - from).abs();
+    if l == 0.0 {
+        return false;
+    }
+    let unit = (to - from) * reciprocal(l);
+    let further = past.copysign(unit);
+    unit.mul_add(-past, from) < from - further || unit.mul_add(past, unit.mul_add(l, from)) < to + further
+}
+
+/// 1 / v as an ARM processor's vector instructions give it, from FRECPE's estimate and two FRECPS steps, each step rounded once.
+fn reciprocal(v: f32) -> f32 {
+    // the architecture's estimate: 8 bits, from the first 8 behind the point
+    let (bits, exponent) = (v.to_bits(), (v.to_bits() >> 23 & 0xff) as i32 - 127);
+    let part = (bits >> 15 & 0xff) + 256;
+    let near = ((1 << 19) / (part * 2 + 1)).div_ceil(2);
+    let estimate = (near as f64 / 256.0 * 2f64.powi(-exponent - 1)) as f32;
+    let step = |r: f32| r * (2.0 - v as f64 * r as f64) as f32;
+    step(step(estimate))
 }
 
 /// Whether a pixel's centre, seen from a line's end, is past it in the direction `to`. One right on the seam goes to the piece to its right or, where the
@@ -800,7 +842,8 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
             _ => s.clone(),
         });
         let (bx, by, bw, bh) = bounds(shapes);
-        let far = i32::from(shapes.iter().any(|p| p.past));
+        let even = p.even && !p.softens((ox, oy));
+        let far = i32::from(shapes.iter().any(|p| p.past || p.even && !even));
         let (bx, by, bw, bh) = (bx - far, by - far, bw + 2 * far as usize, bh + 2 * far as usize);
         let (x0, y0) = ((bx - ox).max(0) as usize, (by - oy).max(0) as usize);
         let (x1, y1) = (((bx - ox) as i64 + bw as i64).clamp(0, w as i64) as usize, ((by - oy) as i64 + bh as i64).clamp(0, hh as i64) as usize);
@@ -808,7 +851,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
-                let mut a: f64 = own.iter().chain(&within).map(|s| s.coverage(x, y, (ox, oy), p.even)).product();
+                let mut a: f64 = own.iter().chain(&within).map(|s| s.coverage(x, y, (ox, oy), even)).product();
                 // the canvas's own edge is as it was measured, however wide the shape's is
                 a *= cut.iter().filter(|_| merged.is_none()).map(|s| s.coverage(x, y, (ox, oy), false)).product::<f64>();
                 if let Some((m, wide, l, t)) = &merged {
@@ -2540,6 +2583,21 @@ mod tests {
     }
 
     /// A filled rectangle's sides go to the nearest 256th of a pixel: 0.341 to 87 of them, 0.342 to 88.
+    /// Which whole-pixel lines have a soft edge in Xcode's images: by where they start and end.
+    #[test]
+    fn lines_that_fall_short() {
+        for (a, b) in [(2.0, 69.0), (61.0, 128.0), (72.0, 188.0), (95.0, 270.0), (193.0, 799.0), (256.0, 914.0), (98.0, 33.0), (221.0, 22.0), (381.0, 121.0)] {
+            assert!(falls_short(a, b, 0.0), "{a} to {b}");
+        }
+        for (a, b) in [(62.0, 129.0), (127.0, 194.0), (72.0, 189.0), (95.0, 247.5), (128.0, 61.0), (69.0, 2.0), (33.0, 98.0), (5.0, 5.0)] {
+            assert!(!falls_short(a, b, 0.0), "{a} to {b}");
+        }
+        // from a layer's corner at 64, 73 and 63, the last with square ends of a pen of 32
+        assert!(falls_short(90.0 - 64.0, 157.0 - 64.0, 0.0) && falls_short(84.0 - 73.0, 129.0 - 73.0, 0.0) && falls_short(95.0 - 63.0, 160.0 - 63.0, 16.0));
+        assert!(!falls_short(90.0, 157.0, 0.0) && !falls_short(84.0, 129.0, 0.0) && !falls_short(95.0, 160.0, 16.0));
+        assert_eq!([1.0, 2.0, 67.0, 65.0].map(|v| v * reciprocal(v) - 1.0), [0.0, 0.0, -f32::EPSILON / 2.0, f32::EPSILON]);
+    }
+
     #[test]
     fn sides_on_256ths() {
         let level = |body: &str, x: usize, y: usize| draw(&drawn(body).unwrap(), (0, 0, 1024, 1024), (0, 0), Store::Mask)[(y * 1024 + x) * 4 + 3];
@@ -2553,8 +2611,13 @@ mod tests {
     fn edges_in_doubt() {
         use EdgeDoubt::*;
         const OPEN: Box4 = (-4096.0, -4096.0, 4096.0, 4096.0);
-        let doubts = |body: &str| drawn(&body.replace("/>", " fill=\"none\" stroke=\"#fff\"/>")).unwrap()[0].edge_doubts(OPEN);
-        assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16"/>"#), [Whole]);
+        let doubts = |body: &str| drawn(&body.replace("/>", " fill=\"none\" stroke=\"#fff\"/>")).unwrap()[0].edge_doubts(OPEN, Some((0, 0)));
+        assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16"/>"#), []);
+        assert_eq!(doubts(r#"<path d="M12 421H79" stroke-width="16"/>"#), [Soft]);
+        assert_eq!(doubts(r#"<path d="M90 421H157" stroke-width="16" stroke-linecap="square"/>"#), []);
+        let line = &drawn(r##"<path d="M90 421H157" fill="none" stroke="#fff" stroke-width="16"/>"##).unwrap()[0];
+        assert_eq!((line.edge_doubts(OPEN, None), line.edge_doubts(OPEN, Some((64, 71)))), (vec![Whole], vec![Soft]));
+        assert_eq!(doubts(r#"<path d="M90 421H157V500" stroke-width="16"/>"#), [Edge]);
         assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="20"/>"#), []);
         assert_eq!(doubts(r#"<rect x="815" y="670" width="60" height="40" stroke-width="19"/>"#), [Edge]);
         assert_eq!(doubts(r#"<path d="M815 670H875V710H815Z" stroke-width="20"/>"#), []);
@@ -2563,7 +2626,7 @@ mod tests {
         assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29"/>"#), [Edge]);
         assert_eq!(doubts(r#"<rect x="815.2" y="670" width="60" height="40" stroke-width="20"/>"#), [Edge]);
         assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="29"/>"#), [Edge]);
-        let fill = |body: &str, to: Box4| drawn(body).unwrap()[0].edge_doubts(to);
+        let fill = |body: &str, to: Box4| drawn(body).unwrap()[0].edge_doubts(to, Some((0, 0)));
         assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40"/>"#, OPEN), [Edge]);
         assert_eq!(fill(r#"<rect x="815" y="670" width="60" height="40"/>"#, OPEN), []);
         assert_eq!(fill(r#"<rect x="815.25" y="670.0625" width="60" height="40"/>"#, OPEN), [Edge]);

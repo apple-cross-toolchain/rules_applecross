@@ -2061,11 +2061,14 @@ impl Document {
         let of = |(g, l): (&Group, &Layer)| {
             let to = self.canvas_of(&g.looks[k], l, k)?;
             let shapes = self.shapes_of(&g.looks[k], l, k, <[u8]>::to_vec)?;
-            Some(shapes.iter().flat_map(|p| p.edge_doubts(to).into_iter().map(|d| (d, p.primitive.as_ref().is_some_and(|p| p.pen.is_none())))).collect::<Vec<_>>())
+            // the image's corner, where it is the layer's alone
+            let corner = (g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1).then(|| crate::pathraster::bounds(&crate::pathraster::cut_to(shapes.clone(), to))).map(|b| (b.0.max(0), b.1.max(0)));
+            Some(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_some_and(|p| p.pen.is_none())))).collect::<Vec<_>>())
         };
         let found: Vec<_> = shown.filter_map(of).flatten().collect();
         let text = [
             (Whole, false, "in the pixel at each corner of a stroked line whose sides all lie on whole pixels, by up to 42 of 255 levels as far as measured"),
+            (Soft, false, "in the pixel at each corner of a straight line on whole pixels that Xcode draws with a soft edge, by up to 2 of 255 levels as far as measured"),
             (Middle, false, "in the pixel at a corner of a stroke that lies in the middle of it, by up to all 255 levels"),
             (Edge, false, "along the edges of a stroke that aren't on whole pixels, by up to 3 of 255 levels as far as measured"),
             (Cut, false, "in the pixels at the corners where a layer's canvas cuts a stroke, by up to all 255 levels"),

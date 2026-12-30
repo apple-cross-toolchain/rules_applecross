@@ -2593,7 +2593,7 @@ RF0 and RF1; Xcode 27.2, macOS 27.0.1 26A434). Three rules came out of Xcode's i
 | corners and 256ths | 444 | 47 | 6 |
 
 Not settled, each with a warning: a corner in the very middle of a pixel, where the edge has no width and the last place decides (2 of the 6 pixels);
-a side a few thousandths off a whole pixel (Xcode draws 696 to 722.004 as if on whole pixels, 259.994 to 285.994 not: the other 4); a side that isn't on whole pixels, along which a few pixels
+a side a few thousandths past a whole pixel (Xcode draws 696 to 722.004 as if on whole pixels: the other 4; how far past still counts as whole wasn't measured); a side that isn't on whole pixels, along which a few pixels
 are off by a level, more of them in Any and Dark than in Tintable (one side is off along its whole length, by up to 2). And one not measured: a stroke or filled rectangle cut where its layer's canvas ends inside the icon.
 The cut's own edge keeps the ramp it was measured with.
 
@@ -2647,3 +2647,28 @@ a few pixels are off by up to 3 levels, more of them in Any and Dark, on half pi
 | pixels off, Any and Dark together | 14,533 | 1,411 |
 
 The largest difference is 3 levels, once. Every line that has one is named by the warning about edges.
+
+## Lines on whole pixels with a soft edge (2026-12-30)
+
+"A stroke's corners" left open why a few lines whose sides all lie on whole pixels have a soft edge all the same. Ten sheets of 185 lines (`icon-strokes/rows.py`,
+R0 to R9: every length from one place, one length from every place, both axes, both ways, two pens; 1,795 lines, 251 of them soft) gave the answer:
+
+- It is the line as a whole: where one end is soft, the other is. Pen and axis don't matter, the way it is drawn does.
+- 67 long, every line that ends at 128 or before is soft and none that ends further on. A last place in single precision is worth twice as much from 128 on: the end is **worked
+  out short by less than that**.
+- For each of the 318 lengths the direction (length times one over the length) was given every error of a few last places. "Soft where the end comes out short of its pixel"
+  leaves at least one for every length; "past it" leaves none for 17, "off it" none for 22.
+- **Which error a length has** was compared with 19 ways to divide by it. One gives all of them: one over the length from an ARM processor's estimate (`FRECPE`, as the
+  architecture's manual defines it) and two of its refining steps (`FRECPS`). The next best is wrong for 21 of 169 lengths, counting twice another as one. The end is the start and the length times
+  that, rounded once.
+- **Places count from the corner of the layer's image.** The sheets couldn't show that, all of theirs being next to 0. In the older icons the three soft lines that were left
+  come out that way (corners at 64, 73 and 63) and not from the canvas's. The third has square ends, which are worked out from the same direction. Of 324 older lines
+  none is wrong; seven more would be soft where their corner pixels can't show it.
+
+| | pixels off | by more than 3 levels | images the same |
+|---|---|---|---|
+| R0 to R9, 30 images: before | 1,506 | 1,501 | 0 |
+| now | 22 | 0 | 20 |
+
+What is left is a level, once two, in the corner pixels of soft lines, with a warning. Lines of more than one segment, in a scaled layer or in a group of several keep the
+warning of up to 42 levels: they weren't measured.
