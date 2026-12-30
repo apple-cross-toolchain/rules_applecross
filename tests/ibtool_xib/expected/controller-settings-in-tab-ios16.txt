@@ -1,0 +1,3 @@
+controller-settings-in-tab-ios16.storyboardc/Info.plist 0dd13b00830e19b98ee6cdaebf34735014f1c7a977286143dea4dc75ae52f9e2
+controller-settings-in-tab-ios16.storyboardc/UITabBarController-ctl-t-vc0.nib f2a8758285556d459b92d74cd73382d72d61afc67e8129534174d9aa897c7ae6
+controller-settings-in-tab-ios16.storyboardc/ctl-a-vc0-view-vew-a-vw0.nib 6c9b0a8703d2d80b34e663138e9958e3801d0399883c5dba773bd9b65f6b8562
