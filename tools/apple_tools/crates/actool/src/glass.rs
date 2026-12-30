@@ -235,7 +235,7 @@ fn q3(s: &str) -> f64 {
     f(if neg { -v } else { v })
 }
 
-/// The parametric curve of the Display P3 ICC profile (sRGB's too), with its s15Fixed16 parameters: g, a, b, c and d.
+/// The parametric curve of the sRGB and Display P3 ICC profiles, with its s15Fixed16 parameters: g, a, b, c and d.
 fn icc_curve() -> [f64; 5] {
     [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045].map(|v: f64| (v * 65536.0).round() / 65536.0)
 }
@@ -251,12 +251,18 @@ fn p3_encode(y: f64) -> f64 {
     if y < c * dd { y / c } else { (y.powf(1.0 / g) - b) / a }
 }
 
-/// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from. sRGB's curve is the exact one here and
-/// P3's the profile's: with the profile's numbers both ways, colours next to a step of the filter's tables came out a level off.
+/// The curve's inverse as a document's colours go through it, its exponent, 1/g, in 65536ths too: with that exponent whole, three
+/// colours next to a step of the filter's tables came out a level off; with it, all 502 measured are Xcode's.
+fn document_encode(y: f64) -> f64 {
+    let [g, a, b, c, dd] = icc_curve();
+    if y < c * dd { y / c } else { (y.powf((65536.0 / g).round() / 65536.0) - b) / a }
+}
+
+/// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
 fn doc_p3(doc_rgb: [&str; 3]) -> [f64; 3] {
     // a component over 1 counts as 1 (1.05 thrice is drawn as white is)
-    let lin = doc_rgb.map(|s| linear(q3(s).min(1.0)));
-    [0, 1, 2].map(|k| p3_encode(fdot(d::M1[k], lin)))
+    let lin = doc_rgb.map(|s| srgb_decode(q3(s).min(1.0)));
+    [0, 1, 2].map(|k| document_encode(fdot(d::M1[k], lin)))
 }
 
 /// A Display P3 colour to the stop the fill draw reads: A[M2 . B[p3]].

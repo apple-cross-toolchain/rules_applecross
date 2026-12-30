@@ -2259,10 +2259,12 @@ that one had nothing to do with Display P3 (next section).
 
 ## Colours beside a step, the rims' angle, and which images are in halves (2026-12-30)
 
-**A document's colour** (a fill, a gradient's stop) goes from sRGB to Display P3 by sRGB's exact curve,
-its components read to three decimals, the matrix in single precision, and the profile's own curve in
-65,536ths back. The profile's curve both ways, as before, gave 500 of 503 measured colours; this gives all
-503, and the green background above.
+**A document's colour** (a fill, a gradient's stop) goes from sRGB to Display P3 by the profiles' curve,
+its numbers in 65,536ths, its components read to three decimals, the matrix in single precision, and the
+curve's inverse, whose exponent (1/2.4) is in 65,536ths as well: 27,307 of them. With the exponent whole,
+as before, three of 502 measured colours came out a level off; with this none does, and the green
+background above is Xcode's. sRGB's exact curve in place of the profiles' for the first step fits the images
+too, but not the stops read from the fill draw.
 
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
