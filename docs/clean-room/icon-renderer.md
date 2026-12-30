@@ -2225,6 +2225,11 @@ and above 1 in sRGB), 18 gradients, and shapes drawn with glass beside twins of 
 - **A gradient's stop** is clipped to Generic RGB as an sRGB one is.
 - **A layer-colour shadow's tile** takes the P3 colour as it is.
 
+Only this spelling was measured: `color(display-p3 r g b)`, in small letters, with three numbers. What Xcode makes of
+an opacity after a slash, percentages, `none`, capitals or a space after the bracket isn't known, nor of CSS's other
+colour functions (`color(srgb …)`, `lab()`, `oklch()`, `var()` and so on). usvg fills all of them black and leaves a
+stroke out, so a document whose shown layers have one is refused, and the error names the colour.
+
 ### Thirty-seven more documents, untouched (seed 202)
 
 22 documents with Display P3 colours, 66 images, and 15 twins in plain sRGB. The rules were pushed

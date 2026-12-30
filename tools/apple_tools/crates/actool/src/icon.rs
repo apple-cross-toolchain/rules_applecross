@@ -933,6 +933,9 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
     let facet = format!("{name}_Assets/{}", sanitized(stem)?);
     match ext.to_ascii_lowercase().as_str() {
         "svg" => {
+            if let Some(colour) = crate::pathraster::unread_colour(&data) {
+                return fail(format!("{file}: the colour {colour:?} is not supported by this actool, which reads sRGB's and color(display-p3 r g b) with three numbers"));
+            }
             let (width, height) = svg_size(&data).map_err(|e| format!("{file}: {e}"))?;
             let light = svg_is_light(&data).map_err(|e| format!("{file}: {e}"))?;
             Ok(Image { file: file.to_string(), facet, width, height, data, svg: true, light })
@@ -1663,7 +1666,7 @@ fn draw_image(image: &Image, r: (i32, i32, u32, u32)) -> Result<tiny_skia::Pixma
     let (sx, sy) = (r.2 as f32 / image.width.max(1.0) as f32, r.3 as f32 / image.height.max(1.0) as f32);
     let placement = tiny_skia::Transform::from_row(sx, 0.0, 0.0, sy, r.0 as f32, r.1 as f32);
     if image.svg {
-        let tree = usvg::Tree::from_data(&crate::pathraster::in_srgb(&image.data), &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
+        let tree = usvg::Tree::from_data(&crate::pathraster::in_srgb(&image.data).map_err(|e| format!("{}: {e}", image.file))?, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
         let fit = tiny_skia::Transform::from_scale(image.width as f32 / tree.size().width(), image.height as f32 / tree.size().height());
         resvg::render(&tree, placement.pre_concat(fit), &mut layer.as_mut());
     } else {
@@ -2349,6 +2352,29 @@ mod tests {
         assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["16,298"], vec!["63,525"]]);
         assert_eq!(doubts(ramp, false, "neutral", "ramp"), [vec!["14,351"], vec!["14,351"]]);
         assert_eq!(doubts(r##"<rect width="9" height="9" fill="#3366CC"/>"##, true, "layer-color", "srgb"), [vec![], Vec::<&str>::new()]);
+    }
+
+    /// A document with a colour that isn't read is refused by its name, also where a layer's own fill would cover it: usvg would
+    /// fill its shapes black, and leave its strokes out.
+    #[test]
+    fn unread_colours_refused() {
+        let doc = std::env::temp_dir().join(format!("unread-{}.icon", std::process::id()));
+        std::fs::create_dir_all(doc.join("Assets")).unwrap();
+        let refused = |colour: &str, layer: serde_json::Value| {
+            std::fs::write(doc.join("Assets/a.svg"), format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect width="9" height="9" stroke="{colour}"/></svg>"#)).unwrap();
+            std::fs::write(doc.join("icon.json"), serde_json::json!({"fill": {"solid": "srgb:0.2,0.4,0.6,1"}, "groups": [{"layers": [layer]}], "supported-platforms": {"squares": "shared"}}).to_string()).unwrap();
+            read(&doc, "Icon", Platform { mac: false }).err()
+        };
+        let plain = serde_json::json!({"image-name": "a.svg", "name": "a"});
+        let filled = serde_json::json!({"image-name": "a.svg", "name": "a", "fill": {"solid": "srgb:1,0,0,1"}});
+        for colour in ["color(display-p3 1 0 0 / 0.5)", "color( display-p3 1 0 0)", "lab(50% 40 59.5)"] {
+            for layer in [&plain, &filled] {
+                let error = refused(colour, layer.clone()).unwrap();
+                assert!(error.contains("a.svg") && error.contains(colour), "{error}");
+            }
+        }
+        assert_eq!(refused("color(display-p3 1 0 0)", plain), None);
+        std::fs::remove_dir_all(&doc).unwrap();
     }
 
     /// When a Tintable image is stored in grey: at none off, unsettled to the most any grey probe was (143), never from 162.

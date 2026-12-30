@@ -892,27 +892,50 @@ impl Marks {
     }
 }
 
+/// CSS's functions that give a colour and that usvg doesn't read: it fills black, and leaves a stroke out.
+const UNREAD: [&str; 11] = ["color", "color-mix", "device-cmyk", "env", "hwb", "lab", "lch", "light-dark", "oklab", "oklch", "var"];
+
+/// The components of `color(display-p3 r g b)`: three numbers, in the one spelling that was measured.
+fn p3_components(colour: &str) -> Option<[f64; 3]> {
+    let inner = colour.strip_prefix("color(display-p3")?.strip_suffix(')')?;
+    let c: Vec<f64> = inner.split_whitespace().map(|v| v.parse().ok().filter(|v: &f64| v.is_finite())).collect::<Option<_>>()?;
+    <[f64; 3]>::try_from(c).ok().filter(|_| inner.starts_with(|c: char| c.is_ascii_whitespace()))
+}
+
+/// The first colour an SVG's text gives by a function that isn't read, whatever its capitals: any of `UNREAD` but a Display P3
+/// one of three numbers. Drawn, it would be black.
+pub fn unread_colour(data: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(data).ok()?;
+    let lower = text.to_ascii_lowercase();
+    lower.match_indices('(').find_map(|(open, _)| {
+        let name = lower.as_bytes()[..open].iter().rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))).map_or(0, |k| k + 1);
+        let end = lower[open..].find(')').map_or(text.len(), |e| open + e + 1);
+        let colour = &text[name..end];
+        (UNREAD.contains(&&lower[name..open]) && p3_components(colour).is_none()).then_some(colour)
+    })
+}
+
 /// An SVG's text with each `color(display-p3 r g b)` in it replaced by what `with` makes of its components.
 fn without_p3(text: &str, mut with: impl FnMut([f64; 3]) -> [u8; 3]) -> Option<String> {
-    const COLOUR: &str = "color(display-p3";
     let (mut out, mut rest) = (String::with_capacity(text.len()), text);
-    while let Some(i) = rest.find(COLOUR) {
-        let after = &rest[i + COLOUR.len()..];
-        let (inner, end) = after.split_once(')')?;
-        let c: Vec<f64> = inner.split_whitespace().map(|v| v.parse().ok()).collect::<Option<_>>()?;
-        let [r, g, b] = with(<[f64; 3]>::try_from(c).ok()?);
+    while let Some(i) = rest.find("color(display-p3") {
+        let end = i + rest[i..].find(')')? + 1;
+        let [r, g, b] = with(p3_components(&rest[i..end])?);
         out.push_str(&rest[..i]);
         out.push_str(&format!("#{r:02x}{g:02x}{b:02x}"));
-        rest = end;
+        rest = &rest[end..];
     }
     out.push_str(rest);
     Some(out)
 }
 
 /// An SVG with its Display P3 colours made sRGB's nearest, for a drawing in sRGB.
-pub fn in_srgb(data: &[u8]) -> Vec<u8> {
+pub fn in_srgb(data: &[u8]) -> Result<Vec<u8>, String> {
+    if let Some(colour) = unread_colour(data) {
+        return Err(format!("the colour {colour:?} is not supported by this actool"));
+    }
     let near = |c| crate::glass::p3_in_srgb(c).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-    std::str::from_utf8(data).ok().and_then(|t| without_p3(t, near)).map_or_else(|| data.to_vec(), String::into_bytes)
+    Ok(std::str::from_utf8(data).ok().and_then(|t| without_p3(t, near)).map_or_else(|| data.to_vec(), String::into_bytes))
 }
 
 /// Whether a gradient of an SVG has a stop in Display P3: drawn close to Xcode's, not exactly.
@@ -1748,11 +1771,35 @@ mod tests {
         assert!(blue[0] < 0.0);
         assert_eq!(grey.colour, [crate::glass::solid_grey(blue); 3]);
         assert!(has_p3(svg) && !has_p3_stops(svg));
-        let flat = String::from_utf8(in_srgb(svg)).unwrap();
+        let flat = String::from_utf8(in_srgb(svg).unwrap()).unwrap();
         assert!(!flat.contains("display-p3") && flat.contains("ff\"/></svg>"), "{flat}");
         let ramp = br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><linearGradient id="g"><stop stop-color="color(display-p3 1 0 0)"/><stop offset="1"/></linearGradient><path d="M0 0H9V9H0Z" fill="url(#g)"/></svg>"##;
         assert!(has_p3(ramp) && has_p3_stops(ramp));
         assert!(svg_polygons(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V9H0Z" fill="color(display-p3 1 0 0 / 0.5)"/></svg>"#, &|x, y| (x, y)).is_err());
+    }
+
+    /// Every other spelling of a colour usvg doesn't read is found, and named as the SVG has it: none is painted black.
+    #[test]
+    fn unread_colours() {
+        let unread = |colour: &str| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V9H0Z" style="fill:#123456;fill:{colour}"/></svg>"#).into_bytes();
+            let found = unread_colour(&svg).map(String::from);
+            assert_eq!(in_srgb(&svg).is_err(), found.is_some(), "{colour}");
+            found
+        };
+        for colour in [
+            "color(display-p3 1 0 0 / 0.5)", "color(display-p3 100% 0% 0%)", "color(display-p3 none 0 1)", "color(display-p3 1 0)", "color(display-p3 1 0 nan)",
+            "color(display-p3 1, 0, 0)", "color( display-p3 1 0 0)", "color(\ndisplay-p3 1 0 0)", "color(\tdisplay-p3 1 0 0)", "Color(display-p3 1 0 0)",
+            "color(Display-P3 1 0 0)", "COLOR(DISPLAY-P3 1 0 0)", "color(display-p3-linear 1 0 0)", "color(srgb 1 0 0)", "color(rec2020 1 0 0)", "lab(50% 40 59.5)",
+            "LCH(52% 72 50)", "oklab(40% 0.1 0.1)", "oklch(40% 0.2 30)", "hwb(194 0% 0%)", "color-mix(in srgb, red, blue)", "light-dark(red, blue)", "var(--accent)",
+            "device-cmyk(0 1 1 0)", "env(accent)",
+        ] {
+            assert_eq!(unread(colour).as_deref(), Some(colour));
+        }
+        for colour in ["color(display-p3 1 0 0)", "color(display-p3\n 1.0  -0.25 0 )", "rgb(255, 0, 0)", "RGB(255, 0, 0)", "hsl(120, 100%, 50%)", "url(#lab)", "#abc", "red"] {
+            assert_eq!(unread(colour), None, "{colour}");
+        }
+        assert_eq!(unread("#CD853F icc-color(acmecmyk, 0.11, 0.48)"), None);
     }
 
     /// A 45 degree edge through pixel corners: every edge pixel exactly half, and a shallow edge's integer crossing goes below
