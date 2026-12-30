@@ -3785,9 +3785,11 @@ Refused, since what Xcode makes of them was seen but isn't established:
 - a navigation, tab bar or split view controller's relationship without its
   `kind`, which Xcode takes for a segue;
 - a system symbol an element names that isn't among the document's
-  `<resources>` with `catalog="system"`: Xcode found it in some runs and not
-  in others. Every document whose output had seemed to vary at random had
-  this.
+  `<resources>` with `catalog="system"`: Xcode finds it in some runs and
+  archives an image without a symbol in others. Seven such documents compiled
+  again and again found it in 8 of 8 runs, 7 of 8, 5 of 8, 2 of 8, 12 of 16, 11
+  of 16 and 1 of 20; with the symbol listed, the last found it in 4 of 4. Every
+  document whose output had seemed to vary at random had this.
 
 Interface Builder writes all of these itself, so they come from files written
 by hand or by other tools.
