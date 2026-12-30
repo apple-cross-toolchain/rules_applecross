@@ -81,8 +81,8 @@ pub(super) fn segue_destinations<'a>(controllers: &[Node<'a, '_>], initial: Opti
         // An unwind segue loads nothing: it leads to its scene's exit.
         for s in outgoing(c).filter(|s| s.attribute("kind") != Some("unwind")) {
             let destination = attr(s, "destination")?;
-            if find(destination).is_none_or(|d| d.has_tag_name("pageViewController")) {
-                return fail("a segue to anything but a view, table view, collection view, navigation, tab bar or split view controller or a storyboard reference is not supported by this ibtool");
+            if find(destination).is_none() {
+                return fail("a segue to anything but a view, table view, collection view, navigation, tab bar, split view or page view controller or a storyboard reference is not supported by this ibtool");
             }
             // Reached even if loaded already as a parent's child: a
             // split view's detail, which its master's segue shows, has a
@@ -150,7 +150,7 @@ fn template(nib: &mut Nib, module: Option<&str>, s: Node, names: &HashMap<String
     if creation.is_some() && (s.attribute("kind") != Some("show") || s.attribute("animates").is_some()) {
         return fail("a segue action on other than an animated show segue is not supported by this ibtool");
     }
-    let destination = names.get(attr(s, "destination")?).ok_or("a segue to anything but a view, table view, collection view, navigation, tab bar or split view controller or a storyboard reference is not supported by this ibtool")?;
+    let destination = names.get(attr(s, "destination")?).ok_or("a segue to anything but a view, table view, collection view, navigation, tab bar, split view or page view controller or a storyboard reference is not supported by this ibtool")?;
     let mut values = Vec::new();
     if let Some(identifier) = s.attribute("identifier") {
         values.push(("UIIdentifier", nib.string(identifier)));

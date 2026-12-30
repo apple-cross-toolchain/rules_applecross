@@ -3314,7 +3314,7 @@ fn attribute_variation(v: Node) -> bool {
     let attributes: Vec<&str> = v.attributes().map(|a| a.name()).collect();
     let elements: Vec<Node> = v.children().filter(|c| c.is_element()).collect();
     match v.parent().map(|p| p.tag_name().name()) {
-        Some("stackView") => attributes == ["key", "axis"] && elements.is_empty(),
+        Some("stackView") => attributes.len() > 1 && attributes.iter().all(|a| matches!(*a, "key" | "axis" | "spacing")) && elements.is_empty(),
         Some("label") => attributes == ["key"] && elements.len() == 1 && elements[0].has_tag_name("fontDescription"),
         _ => false,
     }
@@ -6390,7 +6390,24 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             // when the device has it.
             let mut records = Vec::new();
             let mut archived = vertical;
+            // Its spacing likewise (three corpus xibs and storyboards). One
+            // with masks alone is its constraints' and subviews'.
+            let mut spaced = Vec::new();
+            let mut archived_spacing = None;
             for v in children(n, "variation").filter(|v| v.attribute("key") != Some("default")) {
+                if v.attributes().any(|a| !matches!(a.name(), "key" | "axis" | "spacing")) {
+                    return fail("a stack view's variation other than its axis or spacing is not supported by this ibtool");
+                }
+                if let Some(s) = v.attribute("spacing") {
+                    let traits = size_class_traits(attr(v, "key")?)?;
+                    if traits_hold(&traits, device_size_classes(nib, n)?) {
+                        archived_spacing = Some(number(s)?);
+                    }
+                    spaced.push((traits, nib.double_number(number(s)?)));
+                }
+                if v.attribute("axis").is_none() {
+                    continue;
+                }
                 let axis = match v.attribute("axis") {
                     Some("vertical") => true,
                     Some("horizontal") => false,
@@ -6405,6 +6422,13 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             if !records.is_empty() {
                 let default = nib.int_number(i64::from(vertical));
                 record_attribute_variation(nib, attr(n, "id")?, &name, "axis", records, default)?;
+            }
+            if !spaced.is_empty() {
+                if n.attribute("spacingType").is_some() {
+                    return fail("a stack view's varied spacing beside a standard one is not supported by this ibtool");
+                }
+                let default = nib.double_number(number(n.attribute("spacing").unwrap_or("0"))?);
+                record_attribute_variation(nib, attr(n, "id")?, &name, "spacing", spaced, default)?;
             }
             let vertical = archived;
             let distribution = match n.attribute("distribution") {
@@ -6511,7 +6535,7 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
             // probes, from iOS 11).
             let spacing = match n.attribute("spacingType") {
                 Some("standard") => f32::MIN_POSITIVE as f64,
-                None => n.attribute("spacing").map(number).transpose()?.unwrap_or(0.0),
+                None => archived_spacing.map_or_else(|| n.attribute("spacing").map_or(Ok(0.0), number), Ok)?,
                 Some(other) => return fail(format!("spacingType=\"{other}\" on <stackView> is not supported by this ibtool")),
             };
             values.push(("UIStackViewSpacing", Value::Double(spacing)));
@@ -6547,8 +6571,13 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                     ("insetsLayoutMarginsFromSafeArea", Some("NO")), ("placeholderIntrinsicWidth", None), ("placeholderIntrinsicHeight", None),
                     ("customClass", None), ("customModule", None), ("customModuleProvider", None), ("id", None), ("hidden", Some("YES")),
                     ("horizontalCompressionResistancePriority", None), ("verticalCompressionResistancePriority", None),
+                    // As a plain view's (corpus storyboards').
+                    ("horizontalHuggingPriority", None), ("verticalHuggingPriority", None), ("clearsContextBeforeDrawing", Some("NO")),
+                    ("layoutMarginsFollowReadableWidth", Some("YES")), ("userInteractionEnabled", Some("NO")), ("clipsSubviews", Some("YES")),
                 ])?;
-                only_children(n, &["rect", "autoresizingMask", "color", "constraints", "connections"])?;
+                only_children(n, &["rect", "autoresizingMask", "color", "constraints", "connections", "userDefinedRuntimeAttributes"])?;
+                let pairs = runtime_attributes(nib, n, &name)?;
+                scene.pairs.extend(pairs.into_iter().map(|p| (name.clone(), p)));
                 let segues: Vec<Node> = children(n, "connections").flat_map(|c| c.children().filter(|c| c.is_element())).collect();
                 // Without an embed segue, it is a plain view (a corpus
                 // storyboard's two, one of a custom class).
@@ -9280,9 +9309,9 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
     for container in root.descendants().filter(|d| d.has_tag_name("containerView")) {
         for sg in container.descendants().filter(|d| d.has_tag_name("segue")) {
             let destination = attr(sg, "destination")?;
-            let kinds = ["viewController", "tableViewController", "collectionViewController", "viewControllerPlaceholder"];
+            let kinds = ["viewController", "tableViewController", "collectionViewController", "viewControllerPlaceholder", "pageViewController"];
             if !controllers.iter().any(|c| c.attribute("id") == Some(destination) && kinds.contains(&c.tag_name().name())) {
-                return fail("an embed segue to anything but a view or table view controller is not supported by this ibtool");
+                return fail("an embed segue to anything but a view, table view, collection view or page view controller is not supported by this ibtool");
             }
             let f = frame(container)?;
             if embedded.insert(destination, (f.w, f.h)).is_some() {
@@ -9399,14 +9428,15 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                 ("id", None), ("sceneMemberID", Some("viewController")),
             ])?;
             for c in page.children().filter(|c| c.is_element()) {
-                if !matches!(c.tag_name().name(), "navigationItem" | "connections" | "simulatedNavigationBarMetrics") {
+                if !matches!(c.tag_name().name(), "navigationItem" | "connections" | "simulatedNavigationBarMetrics" | "freeformSimulatedSizeMetrics") {
                     return fail(format!("<{}> inside <pageViewController> is not supported by this ibtool", c.tag_name().name()));
                 }
             }
             let id = attr(page, "id")?;
-            let Some(identifier) = page.attribute("storyboardIdentifier") else {
-                return fail("a page view controller without a storyboard identifier is not supported by this ibtool");
-            };
+            let identifier = page.attribute("storyboardIdentifier");
+            if identifier.is_none() && !reached.contains(id) {
+                return fail("a page view controller without a storyboard identifier or a segue to it is not supported by this ibtool");
+            }
             if initial == Some(id) {
                 return fail("an initial page view controller is not supported by this ibtool");
             }
@@ -9460,7 +9490,9 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             } else if children(page, "connections").next().is_some() {
                 return fail("a page view controller's connections without a navigation item are not supported by this ibtool");
             }
-            values.push(("UIStoryboardIdentifier", nib.string(identifier)));
+            if let Some(identifier) = identifier {
+                values.push(("UIStoryboardIdentifier", nib.string(identifier)));
+            }
             if page.attribute("autoresizesArchivedViewToFullSize").is_some() {
                 values.push(("UIAutoresizesArchivedViewToFullSize", Value::Bool(false)));
             }
@@ -9470,10 +9502,16 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                 ("UISpineLocation", Value::Int(spine)),
                 ("UIPageSpacing", Value::Int(spacing as i64)),
             ]);
-            let class = runtime_class_name(page, module, "UIPageViewController")?;
-            values.push(("UIClassName", nib.string(&class)));
-            values.push(("UIOriginalClassName", nib.string("UIPageViewController")));
-            let controller = Value::New(Object::new("UIClassSwapper", values).named("controller"));
+            // Swapped in for a custom class.
+            let class = if identifier.is_some() || page.attribute("customClass").is_some() {
+                let class = runtime_class_name(page, module, "UIPageViewController")?;
+                values.push(("UIClassName", nib.string(&class)));
+                values.push(("UIOriginalClassName", nib.string("UIPageViewController")));
+                "UIClassSwapper"
+            } else {
+                "UIPageViewController"
+            };
+            let controller = Value::New(Object::new(class, values).named("controller"));
             let mut objects = vec![reference("owner"), reference("responder"), reference("storyboard"), reference("controller")];
             objects.extend(page_objects);
             let mut connections = vec![outlet(&mut nib, "storyboard", "controller", "storyboard")];
@@ -9483,7 +9521,8 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             connections.push(outlet(&mut nib, "sceneViewController", "owner", "controller"));
             connections.extend(page_events);
             let root = root_object(&mut nib, vec![owner, responder, storyboard, controller], objects, connections);
-            outputs.push((index, vec![(format!("{identifier}.nib"), nib::archive(root)?)], Some((identifier.to_string(), false, true))));
+            let name = nib_names.get(id).ok_or("a page view controller's nib")?;
+            outputs.push((index, vec![(format!("{name}.nib"), nib::archive(root)?)], Some(identifier.map_or((name.clone(), false, false), |i| (i.to_string(), false, true)))));
             continue;
         }
         // A SwiftUI hosting controller a segue leads to: a nib named
@@ -10808,9 +10847,13 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             // Then, between views of one class, in the order Xcode visits
             // them, as actions with one selector (two of the corpus's).
             let visit_of = |source: &str| visit.iter().position(|v| v == source);
-            // A container's segue placeholder's before the controller's own
-            // of one name (a corpus storyboard).
-            outlets.sort_by_cached_key(|o| (o.0, class_of(o.1).unwrap_or_default(), o.1 == "upstream", visit_of(o.1)));
+            // A container's segue placeholder's outlet and the controller's
+            // own of that name come in either order (a corpus storyboard
+            // each), by what isn't established.
+            if !scene.containers.is_empty() && vc_outlets.iter().any(|(l, _)| l == "containerView") {
+                return fail("a controller's own containerView outlet beside a container view's embed segue is not supported by this ibtool");
+            }
+            outlets.sort_by_cached_key(|o| (o.0, class_of(o.1).unwrap_or_default(), visit_of(o.1)));
             // A view's gesture recognizers are an outlet collection, before
             // the outlets.
             // The root view's first, as the objects list it (one probe).
