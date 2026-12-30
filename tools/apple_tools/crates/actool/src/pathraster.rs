@@ -952,6 +952,11 @@ pub fn has_p3(data: &[u8]) -> bool {
     })
 }
 
+/// The Display P3 colours an SVG's shapes are painted in, but for its gradients' stops.
+pub fn p3_plain(data: &[u8]) -> Vec<[f64; 3]> {
+    parse(data).map_or_else(|_| Vec::new(), |(tree, marks)| colours(tree.root()).0.iter().filter_map(|c| marks.wide.get(c).copied()).collect())
+}
+
 /// The plain colours a tree's paths are painted in, and those of its gradients' stops.
 fn colours(group: &usvg::Group) -> (HashSet<[u8; 3]>, HashSet<[u8; 3]>) {
     let own = |c: usvg::Color| [c.red, c.green, c.blue];

@@ -2355,7 +2355,9 @@ Until the rounding is found, a colour within four times that of a step gives a w
 colours of ours, 324 looked at before and the 180 of seed 61757, picked by [icon-colours/pick_p3.py](icon-colours/pick_p3.py): each square's
 mean is Xcode's to 0.4 of a level (channels under 1.2 levels left out, where the way to 8 bits adds up to 0.6). By the profile's
 curve 36 of the 324 are off by more than 0.3. [icon-colours/seed-61757.tsv](icon-colours/seed-61757.tsv) has what the rule gave with its decode
-in double precision, written before Xcode compiled any.
+in double precision, written before Xcode compiled any. Beside a step it is no more certain than the other way: of 150 colours picked there
+(seed 33143, below), drawn after the rule was fixed, 26 are a level or two off in one channel. Such a colour gives the same warning
+(`p3_beside_a_step`): it names all 26, the 124 that are right, and by calculation 66 of 100,000 random colours.
 
 **The rims.** Each step of the angle and of the falling off inside the edge is rounded to a half, in the
 order found by trying the orders on 460,000 pixels whose inputs we know: the dot product of the edge's
@@ -2433,3 +2435,37 @@ The two best are different sequences, and neither is close to right, so neither 
   0.5 for encoded values above 0.5, and is one or two places low and scatters by one or two between 0.09 and 0.25, where taking 0.055 away
   leaves fewer places.
 - No single step is always missed: the most is three of three at 25.14 of 255, always with Xcode below; both rules miss it.
+
+## The edge's line (2026-12-30)
+
+Xcode draws a thin line along the icon's outer edge: white in Dark and over a dark background in Any, black over a white one. In Dark, 27
+of its pixels were a level off in every flat icon; over a dark background 18 to 42 were a level or two off, over a white one 18 to 32.
+
+*The rule.* The line's alpha is a number with more places than the half we had captured. What is under it is kept by one minus the whole
+alpha, rounded to a half once: `h(1 - a) * c + h(a)` in white, and in black `h(1 - a * h(0.8)) * c`, where the product isn't rounded on
+its own. The missing part of `a` shows only where it changes what that rounds to. `HAIRLINE_REST` in `src/glass.rs` has it for 40 groups of
+up to eight mirrored places, in 32nds of the half's last place; everywhere else the captured half does.
+
+*How it was measured.* Only from Xcode's images of our own icons: ten white backgrounds (seed 23733) and 39 with one of 15 dark ones
+(seeds 71503 and 90533) in Any, and the system's in Dark. For each place we asked which alphas within the rounding of its half (32nds from -15 to 15)
+give Xcode's pixel in all 50 images. All 255 places that were wrong somewhere have such alphas, a range without gaps for each group
+of places with the same half, and the table has the middle of it. White and dark backgrounds ask for the same alpha: at (35, 105) both
+need one and the ranges overlap. The values are measured, not calculated from the line's shape; nothing in the table lies outside the half
+that was captured before.
+
+| wrong pixels of the line's 10,516 | ten white images | 39 dark | the system's dark |
+|---|---|---|---|
+| the captured half | 212 | 891 | 27 |
+| with the missing part | 0 | 0 | 0 |
+
+(The first row has the product by `h(0.8)` too. As it was, with 0.8 rounded after the product, the white ones had 242.)
+
+*Ruled out.* That mirrored places have the same alpha: in 93 groups the captured halves differ by a place or more, and for 35 of those no
+single alpha fits. That the last places could be left out over white: `h(1 - h(0.8 * a))` leaves 12 groups wrong. Not rounding one minus
+the alpha at all: nearly every place is wrong then.
+
+**On untouched icons all of it is right.** Seed 72170 is 30 icons with 20 dark, six white and four other backgrounds, picked by
+[icon-colours/edges.py](icon-colours/edges.py) before Xcode drew them ([icon-colours/edges-72170.tsv](icon-colours/edges-72170.tsv)). The rule was
+frozen at 23484c8b and the hashes of our 90 images pushed ([icon-colours/edges-72170-drawn.tsv](icon-colours/edges-72170-drawn.tsv)) before
+Xcode's were opened, once: every image is the same in every pixel, Any, Dark and Tintable. These icons are one background colour and one grey
+square without glass, at 1024 on iOS; they say nothing about glass, gradients or colours beside a step.

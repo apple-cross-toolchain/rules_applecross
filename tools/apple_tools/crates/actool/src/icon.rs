@@ -2071,8 +2071,8 @@ impl Document {
         doubts
     }
 
-    /// The document's colours whose place beside a step isn't certain in an appearance (`Fill::beside_a_step`): its background's
-    /// and its layers' own fills', for the warning that says so.
+    /// The document's colours whose place beside a step isn't certain in an appearance (`Fill::beside_a_step`): its background's,
+    /// its layers' own fills' and, where a layer has none, its SVG's in Display P3, for the warning that says so.
     pub fn colours_beside_a_step(&self, appearance: Appearance) -> Vec<String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let tinted = appearance == Appearance::Tinted;
@@ -2082,8 +2082,14 @@ impl Document {
             Appearance::Dark => &[&self.fill, &self.dark_fill],
             Appearance::Tinted => &[],
         };
-        let shown = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| &g.layers).filter(|l| !l.looks[k].hidden);
-        let mut colours: Vec<String> = ground.iter().copied().chain(shown.filter_map(|l| l.looks[k].fill.as_ref())).flat_map(|f| f.beside_a_step(tinted)).collect();
+        let shown: Vec<_> = self.groups.iter().filter(|g| g.shown(appearance)).flat_map(|g| &g.layers).filter(|l| !l.looks[k].hidden).collect();
+        let fills = ground.iter().copied().chain(shown.iter().filter_map(|l| l.looks[k].fill.as_ref()));
+        let mut colours: Vec<String> = fills.flat_map(|f| f.beside_a_step(tinted)).collect();
+        for l in shown.iter().filter(|l| l.looks[k].fill.is_none()) {
+            let Some(image) = self.images.iter().find(|i| i.file == l.image && i.svg) else { continue };
+            let near = crate::pathraster::p3_plain(&image.data).into_iter().filter(|c| crate::glass::p3_beside_a_step(*c, tinted));
+            colours.extend(near.map(|c| format!("color(display-p3 {} {} {})", c[0], c[1], c[2])));
+        }
         colours.sort_unstable();
         colours.dedup();
         colours
@@ -2388,12 +2394,12 @@ mod tests {
         }
     }
 
-    /// The warnings a document's Display P3 colours give, by appearance: none for flat shapes of plain colours, whose are Xcode's.
+    /// The warnings a document's Display P3 colours give, by appearance: none for flat shapes of plain colours, but for one beside a step.
     #[test]
     fn wide_colours_in_doubt() {
         let plain = r#"<rect width="9" height="9" fill="color(display-p3 0.2 0.7 0.4)"/>"#;
         let ramp = r##"<linearGradient id="g"><stop stop-color="color(display-p3 1 0 0)"/><stop offset="1" stop-color="#0000FF"/></linearGradient><rect width="9" height="9" fill="url(#g)"/>"##;
-        let doubts = |body: &str, glass: bool, shadow: &str, case: &str| {
+        let document = |body: &str, glass: bool, shadow: &str, case: &str| {
             let doc = std::env::temp_dir().join(format!("wide-{case}-{}.icon", std::process::id()));
             std::fs::create_dir_all(doc.join("Assets")).unwrap();
             std::fs::write(doc.join("Assets/a.svg"), format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">{body}</svg>"#)).unwrap();
@@ -2402,8 +2408,16 @@ mod tests {
             std::fs::write(doc.join("icon.json"), serde_json::json!({"fill": {"solid": "srgb:0.2,0.4,0.6,1"}, "groups": [group], "supported-platforms": {"squares": "shared"}}).to_string()).unwrap();
             let document = read(&doc, "Icon", Platform { mac: false }).unwrap();
             std::fs::remove_dir_all(&doc).unwrap();
+            document
+        };
+        let doubts = |body: &str, glass: bool, shadow: &str, case: &str| {
+            let document = document(body, glass, shadow, case);
             [Appearance::Light, Appearance::Tinted].map(|a| document.wide_doubts(a).iter().map(|(_, pixels)| *pixels).collect::<Vec<_>>())
         };
+        // one that wasn't Xcode's
+        let near = plain.replace("0.2 0.7 0.4", "0.9467 0.2827 0.332");
+        assert_eq!(document(&near, false, "neutral", "near").colours_beside_a_step(Appearance::Light), ["color(display-p3 0.9467 0.2827 0.332)"]);
+        assert!(document(plain, false, "neutral", "far").colours_beside_a_step(Appearance::Light).is_empty());
         assert_eq!(doubts(plain, false, "neutral", "flat"), [vec![], Vec::<&str>::new()]);
         assert_eq!(doubts(plain, true, "neutral", "glass"), [vec!["7,951"], vec!["3,480"]]);
         assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["7,951", "16,298"], vec!["3,480"]]);

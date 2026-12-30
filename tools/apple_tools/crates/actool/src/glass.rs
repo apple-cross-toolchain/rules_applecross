@@ -270,11 +270,29 @@ pub fn beside_a_step<T: PartialEq>(rgb: [&str; 3], draw: impl Fn([f64; 3]) -> T)
     if rgb.iter().all(|s| [0.0, 1.0].contains(&q3(s).min(1.0))) {
         return false;
     }
-    let p = doc_p3(rgb);
+    near_a_step(doc_p3(rgb), draw)
+}
+
+/// The same of an SVG's Display P3 colour drawn flat, in Tintable or not. It names all 26 of the 150 colours picked beside a step that
+/// weren't Xcode's (seed 33143, docs/clean-room/icon-renderer.md), the 124 that were, and by calculation 66 of 100,000 random ones.
+pub fn p3_beside_a_step(p3: [f64; 3], tinted: bool) -> bool {
+    let halves = beyond_8_bits(p3);
+    near_a_step(p3_in_srgb(p3), |c| {
+        if !tinted {
+            return filter_any(c.map(h));
+        }
+        let g = clamp01(solid_grey(c));
+        let byte = (g * 255.0).round() as u8;
+        [if halves { look(&d::FILTER_B, grey_in_halves([g, g, g, 1.0])) } else { grey([byte, byte, byte, 255]) as f64 }; 3]
+    })
+}
+
+/// Whether what `draw` makes of a converted colour is another one where a component is off by its last places.
+fn near_a_step<T: PartialEq>(c: [f64; 3], draw: impl Fn([f64; 3]) -> T) -> bool {
     // the curve's 0.055 is taken off a rounded number, so what is left of it is as far off as that was
-    let off = p.map(|v| LAST_PLACES * if v > 0.04045 { v + 0.055 } else { v });
-    let drawn = draw(p);
-    (1..27).any(|i| draw([0, 1, 2].map(|k| p[k] + [0.0, 1.0, -1.0][i / [1, 3, 9][k] % 3] * off[k])) != drawn)
+    let off = c.map(|v| LAST_PLACES * if v.abs() > 0.04045 { v.abs() + 0.055 } else { v.abs() });
+    let drawn = draw(c);
+    (1..27).any(|i| draw([0, 1, 2].map(|k| c[k] + [0.0, 1.0, -1.0][i / [1, 3, 9][k] % 3] * off[k])) != drawn)
 }
 
 /// The document's colour in Display P3 (gamma encoded), as the CPU stop colours start from.
@@ -580,7 +598,31 @@ impl RimParams {
     }
 }
 
-/// How much of its alpha the hairline has in black, over a white fill (0.12 of 0.15 on the edge's row).
+/// The part of the hairline's alpha that the captured half doesn't have, where a pixel shows it: the pixel's distances from the nearest two
+/// edges, the smaller first, its captured alpha, and what is missing, in 32nds of that half's last place. One minus the alpha is rounded to a
+/// half from the whole alpha, so at these places the missing part decides. A place whose captured alpha is another has none. The values are
+/// measured, not calculated: each is the middle of the range that gives Xcode's pixels in 39 icons over 15 dark backgrounds, over ten
+/// white ones and over the system's dark (docs/clean-room/icon-renderer.md, "The edge's line").
+const HAIRLINE_REST: [(usize, usize, u16, i8); 40] = [
+    (0, 242, 0x2DF5, 13), (1, 274, 0x2FFC, -8), (1, 275, 0x2F9C, -8), (1, 282, 0x2CD4, 8), (1, 284, 0x2C24, 8),
+    (2, 211, 0x2C51, 12), (3, 202, 0x2CFC, -8), (3, 228, 0x3076, -8), (4, 197, 0x30AE, -4), (4, 213, 0x30C2, 8),
+    (4, 215, 0x303B, -12), (4, 216, 0x2F9C, -8), (7, 176, 0x2C1C, -8), (7, 179, 0x30C2, 8), (8, 173, 0x301E, -8),
+    (11, 170, 0x2D23, 13), (12, 155, 0x28A8, 8), (13, 161, 0x2FAC, -8), (15, 154, 0x2FAC, -8), (24, 125, 0x304E, -8),
+    (24, 129, 0x30BE, -8), (32, 114, 0x2E8B, 14), (33, 108, 0x3012, 8), (35, 105, 0x3086, -11), (36, 107, 0x2F74, 8),
+    (41, 96, 0x308E, -8), (41, 99, 0x3062, 8), (44, 96, 0x2808, 8), (47, 88, 0x30A2, 8), (48, 90, 0x2DD7, 13),
+    (49, 89, 0x2C15, 12), (54, 79, 0x2EC7, 14), (54, 82, 0x308A, 8), (55, 82, 0x28A8, 8), (59, 74, 0x30AE, -4),
+    (63, 72, 0x30A6, -8), (64, 68, 0x2D41, 13), (65, 70, 0x308A, 8), (66, 66, 0x2D64, 8), (67, 68, 0x307E, -8),
+];
+
+/// The hairline's alpha at a pixel of the 1024 canvas, None where it draws nothing. Its colour is white, times the alpha.
+fn hairline_strength(line: &RimField, x: usize, y: usize) -> Option<f64> {
+    let alpha = line.at(x, y)?[3];
+    let (u, v) = (x.min(1023 - x), y.min(1023 - y));
+    let rest = HAIRLINE_REST.iter().find(|t| (t.0, t.1) == (u.min(v), u.max(v)) && half_to_f64(t.2) == alpha);
+    Some(rest.map_or(alpha, |t| alpha + t.3 as f64 / 32.0 * (half_to_f64(t.2 + 1) - alpha)))
+}
+
+/// How much of its alpha the hairline has in black, over a white fill (0.12 of 0.15 on the edge's row), as a half.
 const WHITE_HAIRLINE: f64 = 0.8;
 
 /// How the canvas rims are drawn.
@@ -821,16 +863,15 @@ impl Glass<'_> {
         // the hairline comes before the filter in Dark too: Xcode's images are exact with it there, and off by one on half of the
         // hairline's pixels with it after
         if let (true, CanvasRims::Fields(IosFields { hairline: Some(line), .. })) = (self.white_fill, &self.canvas_rims) {
-            if let Some(src) = line.at(x, y) {
-                c = c.map(|v| h(h(1.0 - h(src[3] * WHITE_HAIRLINE)) * v));
+            if let Some(alpha) = hairline_strength(line, x, y) {
+                c = c.map(|v| h(h(1.0 - alpha * h(WHITE_HAIRLINE)) * v));
             }
         }
         if self.dark_fill {
             match &self.canvas_rims {
                 CanvasRims::Fields(f) if f.hairline.is_some() => {
-                    if let Some(src) = f.hairline.as_ref().unwrap().at(x, y) {
-                        let one = h(1.0 - src[3]);
-                        c = [0, 1, 2].map(|j| h(one * c[j] + src[j]));
+                    if let Some(alpha) = hairline_strength(f.hairline.as_ref().unwrap(), x, y) {
+                        c = c.map(|v| h(h(1.0 - alpha) * v + h(alpha)));
                     }
                 }
                 _ => {
@@ -1192,6 +1233,17 @@ mod tests {
         }
     }
 
+    /// Colours picked beside a step that weren't Xcode's, and some that are nowhere near one.
+    #[test]
+    fn display_p3_colours_beside_steps() {
+        for c in [[0.9467, 0.2827, 0.332], [0.8045, 0.296, 0.5353], [0.2486, 0.3949, 0.3605], [0.3252, 0.8608, 0.0235], [0.0002, 0.4194, 0.0371], [0.2775, 0.6497, 0.4326]] {
+            assert!(p3_beside_a_step(c, false), "{c:?}");
+        }
+        for c in [[0.2, 0.7, 0.4], [0.3836, 0.0227, 0.7364], [1.0, 0.5, 0.0]] {
+            assert!(!p3_beside_a_step(c, false), "{c:?}");
+        }
+    }
+
     /// Colours a step to either side of where Xcode turns to halves.
     #[test]
     fn colours_beyond_8_bits() {
@@ -1204,6 +1256,30 @@ mod tests {
         ] {
             assert!(!beyond_8_bits(inside) && beyond_8_bits(outside), "{inside:?} {outside:?}");
         }
+    }
+
+    /// What the table adds stays within the captured half, and changes what one minus the alpha rounds to; the line's colour is its alpha.
+    #[test]
+    fn hairline_rests_are_within_the_half() {
+        let fields = IosFields::load();
+        let line = fields.hairline.as_ref().unwrap();
+        for (a, b, half, _) in HAIRLINE_REST {
+            let half = half_to_f64(half);
+            let mut places = 0;
+            for (x, y) in [(a, b), (1023 - a, b), (a, 1023 - b), (1023 - a, 1023 - b)].into_iter().flat_map(|(x, y)| [(x, y), (y, x)]) {
+                let (src, alpha) = (line.at(x, y).unwrap(), hairline_strength(line, x, y).unwrap());
+                if src[3] != half {
+                    assert_eq!(alpha, src[3], "{x} {y}");
+                    continue;
+                }
+                places += 1;
+                assert_eq!(src, [half; 4]);
+                assert_eq!(h(alpha), half, "{x} {y}");
+                assert!([1.0, h(WHITE_HAIRLINE)].iter().any(|k| h(1.0 - alpha * k) != h(1.0 - half * k)), "{x} {y}");
+            }
+            assert!(places > 0, "{a} {b}");
+        }
+        assert_eq!(hairline_strength(line, 500, 0), Some(line.at(500, 0).unwrap()[3]));
     }
 
     #[test]
