@@ -2572,3 +2572,29 @@ order, fused or not; any change of the green's three numbers up to 1e-7, added u
 textbook's primaries or the ones profiles hold. So every product within 4 parts of a step is named, with "by one or two levels", as the other
 colours beside a step are. By calculation that is 176 more of 100,000 random colours in a fill, and none in the greys Tintable draws.
 Beyond 4 parts nothing was drawn for this question; the colours of seeds 71503 and 90533 there are Xcode's.
+
+## Filled rectangles: corners and sides (2026-12-30)
+
+Measured on two sheets of 225 filled rectangles each, `<rect>`s and paths, white on black, on whole pixels and at fractions (`icon-strokes/rows.py`,
+RF0 and RF1; Xcode 27.2, macOS 27.0.1 26A434). Three rules came out of Xcode's images:
+
+- **On whole pixels a rectangle is crisp:** its corner pixels are full. Ours had 214 of 255 levels in those whose 2x2 block shows the outside.
+- **With a side anywhere else it has the edge of a soft stroke** ("A stroke's corners"): the ramp is as wide as the distance changes over the
+  2x2 block, and it is drawn a pixel further, so the pixel diagonally outside a corner shows faintly (11 to 40 levels). Ours was empty there.
+- **Its sides go to the nearest 256th of a pixel.** The sheets were drawn 36 times with the distance moved by 0.0005 at a time, and for each of 763
+  sides at a fraction the moves noted that give Xcode's pixels all along it. Every side has some; none is needed for 692. The side at 0.341 has to
+  move down and the one at 0.342 up, as the nearest 256th does. With that 760 come out (1/128: 668, 1/250: 625, 1/512: 707, always down: 662). It is what a graphics
+  processor does with the corners of what it draws. Ours are the corners of the rectangle and a pixel around it; what lies between moves in proportion.
+
+| 450 rectangles of the learning sheets | the same in every pixel | pixels off | by more than 3 levels |
+|---|---|---|---|
+| before | 160 | 2,383 | 393 |
+| corners | 365 | 1,982 | 7 |
+| corners and 256ths | 444 | 46 | 6 |
+
+Not settled, each with a warning: a corner in the very middle of a pixel, where the edge has no width and the last place decides (2 of the 6 pixels);
+a side a few thousandths off a whole pixel (Xcode draws 696 to 722.004 as if on whole pixels, 259.994 to 285.994 not: the other 4); a side that isn't on a 256th, one of which
+is off along its whole length, by up to 2 levels. And one not measured: a stroke or filled rectangle cut where its layer's canvas ends inside the icon.
+The cut's own edge keeps the ramp it was measured with.
+
+In 99 older icons with a rectangle, 297 images, none is worse; 1,064,489 pixels off before, 1,064,321 with the corners, and two more images exact.

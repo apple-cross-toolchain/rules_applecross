@@ -139,6 +139,24 @@ impl Primitive {
         Primitive { inverse: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], shape, pen: None }
     }
 
+    /// It drawn through a quad about its bounds, a pixel further on each side, whose corners go to the nearest 256th of a pixel: what lies between
+    /// them moves with them (763 sides of filled rectangles, 692 of which come out without it, 760 with). A turned one is as it was.
+    fn snapped(&self, b: Box4) -> Primitive {
+        use crate::glass::f;
+        let m = self.inverse;
+        if m[1] != 0.0 || m[2] != 0.0 {
+            return self.clone();
+        }
+        let axis = |lo: f64, hi: f64| {
+            let (lo, hi) = (f(lo - 1.0), f(hi + 1.0));
+            let to = |v: f64| (v * 256.0 + 0.5).floor() / 256.0;
+            let by = (hi - lo) / (to(hi) - to(lo));
+            (lo - to(lo) * by, by)
+        };
+        let ((x, sx), (y, sy)) = (axis(b.0, b.2), axis(b.1, b.3));
+        Primitive { inverse: [m[0] * sx, 0.0, 0.0, m[3] * sy, m[4] + m[0] * x, m[5] + m[3] * y], ..self.clone() }
+    }
+
     /// The corners of a stroke's square ends, in its own space: on a curve they lie along its last chord, off its outline's.
     fn square_corners(&self) -> Vec<(f64, f64)> {
         let (Shape::Lines { lines, end: End::Flat(past), .. }, Some(pen)) = (&self.shape, self.pen) else { return Vec::new() };
@@ -347,7 +365,7 @@ impl Polygon {
     /// Where it, a stroke or a filled upright rectangle, may be off Xcode's image: at the corners of a line whose sides all lie on whole
     /// pixels, which Xcode sometimes gives a line's soft edge all the same; at those of a filled rectangle with a side next to a whole pixel,
     /// which Xcode sometimes takes for one on it (0.004 off did, 0.006 didn't); at a corner in the very middle of a pixel, where that edge has
-    /// no width and the last place of a distance decides; along an edge at any other fraction of a pixel; and at the corners where its
+    /// no width and the last place of a distance decides; along an edge at any other fraction of a pixel, for a filled rectangle's a 256th; and at the corners where its
     /// layer's canvas, `to`, cuts it, which wasn't measured.
     pub fn edge_doubts(&self, to: Box4) -> Vec<EdgeDoubt> {
         let Some(Primitive { inverse, shape, pen }) = &self.primitive else { return Vec::new() };
@@ -355,7 +373,8 @@ impl Polygon {
             return Vec::new();
         }
         let off = |v: f64| (v - v.round()).abs();
-        let part = |v: f64| off(2.0 * v) > 1e-4;
+        // a filled one's edge is Xcode's on 256ths, where its quad's corners lie
+        let part = |v: f64| if pen.is_none() { off(256.0 * v) > 1e-3 } else { off(2.0 * v) > 1e-4 };
         let middle = |v: f64| (v - v.floor() - 0.5).abs() < 1e-4;
         let (x0, y0, x1, y1) = self.reach.unwrap_or_else(|| extent_of(&self.rings));
         let inside = pen.filter(|_| matches!(shape, Shape::Box { .. })).map_or(0.0, |pen| pen * scale(inverse));
@@ -739,6 +758,15 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
         let bytes = p.primitive.is_some() || small(p.points.unwrap_or_else(|| extent_of(&p.rings)));
         let c = p.colour.map(h);
         let cut = p.cut.map(Primitive::upright);
+        let filled = p.plain_rectangle() && (p.even || p.past);
+        let own = p.primitive.as_ref().filter(|_| merged.is_none()).map(|s| match p.reach {
+            Some(b) if filled => s.snapped(b),
+            _ => s.clone(),
+        });
+        let within = p.within.as_ref().map(|s| match &s.shape {
+            Shape::Box { centre: c, half: h, .. } if filled => s.snapped((c.0 - h.0, c.1 - h.1, c.0 + h.0, c.1 + h.1)),
+            _ => s.clone(),
+        });
         let (bx, by, bw, bh) = bounds(shapes);
         let far = i32::from(shapes.iter().any(|p| p.past));
         let (bx, by, bw, bh) = (bx - far, by - far, bw + 2 * far as usize, bh + 2 * far as usize);
@@ -748,7 +776,7 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
             for x in x0..x1 {
                 let (px, py) = ((x as i32 + ox) as f64, (y as i32 + oy) as f64);
                 // a clip's coverage multiplies the path's
-                let mut a: f64 = p.primitive.iter().filter(|_| merged.is_none()).chain(&p.within).map(|s| s.coverage(x, y, (ox, oy), p.even)).product();
+                let mut a: f64 = own.iter().chain(&within).map(|s| s.coverage(x, y, (ox, oy), p.even)).product();
                 // the canvas's own edge is as it was measured, however wide the shape's is
                 a *= cut.iter().filter(|_| merged.is_none()).map(|s| s.coverage(x, y, (ox, oy), false)).product::<f64>();
                 if let Some((m, wide, l, t)) = &merged {
@@ -2461,6 +2489,15 @@ mod tests {
         near(r#"<rect x="193.5" y="256" width="43" height="43"/>"#, &[(193, 255, 19), (236, 255, 19)]);
     }
 
+    /// A filled rectangle's sides go to the nearest 256th of a pixel: 0.341 to 87 of them, 0.342 to 88.
+    #[test]
+    fn sides_on_256ths() {
+        let level = |body: &str, x: usize, y: usize| draw(&drawn(body).unwrap(), (0, 0, 1024, 1024), (0, 0), Store::Mask)[(y * 1024 + x) * 4 + 3];
+        let same = |a: &str, b: &str| (level(a, 107, 110) - level(b, 107, 110)).abs() < 0.002;
+        let to = |v: &str| format!(r#"<rect x="100" y="100" width="{v}" height="20"/>"#);
+        assert!(same(&to("7.341"), &to("7.33984375")) && same(&to("7.342"), &to("7.34375")) && !same(&to("7.341"), &to("7.342")));
+    }
+
     /// What of a stroke or a filled rectangle a warning names.
     #[test]
     fn edges_in_doubt() {
@@ -2479,6 +2516,7 @@ mod tests {
         let fill = |body: &str, to: Box4| drawn(body).unwrap()[0].edge_doubts(to);
         assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40"/>"#, OPEN), [Edge]);
         assert_eq!(fill(r#"<rect x="815" y="670" width="60" height="40"/>"#, OPEN), []);
+        assert_eq!(fill(r#"<rect x="815.25" y="670.0625" width="60" height="40"/>"#, OPEN), []);
         assert_eq!(fill(r#"<rect x="815.5" y="670" width="60" height="40"/>"#, OPEN), []);
         assert_eq!(fill(r#"<path d="M815.5 670H875V710.5H815.5Z"/>"#, OPEN), [Middle]);
         assert_eq!(fill(r#"<rect x="696" y="68" width="26.004" height="26.004"/>"#, OPEN), [Near, Edge]);
