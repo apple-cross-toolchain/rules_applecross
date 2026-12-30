@@ -240,7 +240,9 @@ the view, its colour and safe-area guide, the owner's `view` outlet).
   `initialViewController` there is no entry point (12 probes of one to
   twelve scenes). Identifiers equal ignoring case, which Xcode renames
   (`1__#$!@%!#__B.nib`) or merges, are refused, as are ones with a slash
-  (Xcode fails) or non-ASCII ones (written decomposed).
+  (Xcode fails) or non-ASCII ones (written decomposed). The version is
+  added to the table last, which its order shows only without an entry
+  point beside references to other storyboards.
 - A custom class in a module is named as the Swift runtime names it:
   `_TtC`, the module and the class, each after its length in UTF-8 bytes
   (`_TtC3Bär3Foo`), with `s` for the module `Swift`; a dotted class name
@@ -623,7 +625,8 @@ other values of the attributes these use, is refused. Observed:
   margins its document gives it (leading as left and trailing as right,
   plain or directional) or else 8: plus for a leading, left or top margin
   as the second item, minus as the first, the other way for trailing,
-  right and bottom, nothing for centres (ten probes: root and nested
+  right and bottom, nothing for centres; a stack or map view without
+  margins of its own has 0, not 8 (ten probes: root and nested
   views, either kind of margins, either attribute naming, margins on the
   subview). A centre within uneven margins is refused: Xcode moved one
   by 2 where half the difference was 1.5. `relation` is
@@ -1263,6 +1266,29 @@ controller beside segues.
 `controller-preferred-size-and-edges-ios16` are fifteen of ours, with
 `controller-opaque-bars-restored-segue-ios16`.
 
+## Layout margins
+
+What a document says of a view's layout margins has one place and one order
+in the archive, in every kind of view: after its constraints, its layout
+guides and its priorities, before its restoration identifier and
+`UIViewSemanticContentAttribute`. Only what is set is written:
+
+| Document | Key | Value |
+|---|---|---|
+| `<edgeInsets key="layoutMargins">`, `<directionalEdgeInsets key="directionalLayoutMargins">` | `UIViewLayoutMargins` | top, left or leading, bottom, right or trailing |
+| `layoutMarginsFollowReadableWidth="YES"` | `UIViewLayoutMarginsFollowReadableWidth` | true |
+| `preservesSuperviewLayoutMargins="YES"` | `UIViewPreservesSuperviewMargins`, `UIViewPreservesSpecificSuperviewMargins` | true, 15 |
+| the directional ones | `UIViewLayoutMarginsAreDirectional` | true |
+| `insetsLayoutMarginsFromSafeArea="NO"` | `UIViewInsetsLayoutMarginsFromSafeArea` | 0, an integer |
+
+A stack view without margins of its own has zero ones, and a navigation bar
+zero directional ones (not on tvOS). A table view that follows the readable
+width has its cells do so too: `UICellLayoutMarginsFollowReadableWidth` true
+before `UIInsetsContentViewsToSafeArea`, which is false with
+`contentViewInsetsToSafeArea="NO"`.
+
+@PROBES@
+
 ## Stack views, content modes, named colours and gesture recognizers
 
 - The document's tint colour (a `<color key="tintColor">` after its
@@ -1298,16 +1324,9 @@ controller beside segues.
   `layoutMarginsRelativeArrangement` does, which without them changes
   nothing; a hidden one has `UIHidden` after `UIDeepDrawRect` (one probe);
   an empty one has neither `UISubviews` nor `UIStackViewArrangedSubviews`
-  (one probe and a corpus storyboard); a custom class is swapped in last
-  and `insetsLayoutMarginsFromSafeArea="NO"` follows the margin flags (two
-  probes);
-  directional margins add `UIViewLayoutMarginsAreDirectional`
-  after them and after `UIViewLayoutMarginsFollowReadableWidth`;
-  preserving its superview's margins adds
-  `UIViewPreservesSuperviewMargins` and
-  `UIViewPreservesSpecificSuperviewMargins` 15 after the margins, before
-  the directional flag (two probes and one of the corpus's; beside a
-  readable width it is refused). A
+  (one probe and a corpus storyboard); a custom class is swapped in last;
+  its margins are zero when it gives none, the rest of them as any view's
+  ("Layout margins"). A
   background colour comes after its subviews, its own constraints after
   the not-translating key (26 probes), then its hugging and its
   compression resistance, each `{h, v}` when either is given (250 and 750
