@@ -3923,4 +3923,8 @@ an output left from an earlier run of the generator; all are made afresh now.) W
 - a stack view's spacing of 0 in a size class counts as none, and where the stack view has no spacing its default is recorded as the whole number 0.
 
 With these 169 of the 192 are Xcode's byte for byte, none differs and 23 are refused: 12 constraints held elsewhere, and 11 spacings, where one
-size class changes the axis as well or two change the spacing. Of the kept half 15 are refused.
+size class changes the axis as well or two change the spacing. Both stay refused: what Xcode writes for them we don't have a rule for.
+
+**The kept half**, opened once after these were written down and pushed (3278186c, `more.tsv` has our outputs' hashes): 177 of the 192 are Xcode's
+byte for byte, 15 are refused, 8 constraints held elsewhere and 7 such spacings, and none differs. Eleven documents of the first half are golden
+cases, expected from Xcode's output (`tests/ibtool_xib`, `-ios16`); the version before refuses each.
