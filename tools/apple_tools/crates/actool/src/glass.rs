@@ -847,8 +847,8 @@ pub struct Glass<'a> {
     pub specular: bool,
     /// How far the fill's noise is moved, up and to the left: a pixel where a group's glass blurs what is below it.
     pub margin: usize,
-    /// What lies below it, blurred: what its glass lets through.
-    pub backdrop: Option<std::rc::Rc<Vec<[f64; 3]>>>,
+    /// What lies below it, blurred: what its glass lets through, and whether the 2x2 blocks of its mask begin at an odd pixel, across and down.
+    pub backdrop: Option<(std::rc::Rc<Vec<[f64; 3]>>, [bool; 2])>,
     /// The layer or group under this one, whose result this one draws over in place of the fill; its canvas rims are not drawn.
     pub below: Option<Box<Glass<'a>>>,
     pub rim: RimParams,
@@ -1159,12 +1159,13 @@ impl Glass<'_> {
         let [rf, _, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let (lx, ly) = self.layer_origin;
         let on_layer = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
-        if let Some(b) = &self.backdrop {
+        if let Some((b, odd)) = &self.backdrop {
             let b = b[y * s + x];
             // the mask is the outline's own: a pixel's distance from it, over how much that changes to the next ones
-            let far = |x: usize, y: usize| h(f(self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1))[0] - 0.5) * FIELD_SCALE);
-            let d = far(x, y);
-            let wide = (far(x ^ 1, y) - d).abs() + (far(x, y ^ 1) - d).abs();
+            let far = |x: usize, y: usize| h(f(self.field.rgb(x.min(fw - 1), y.min(fw - 1))[0] - 0.5) * FIELD_SCALE);
+            let other = |v: usize, odd: bool| if odd { (v + 1) ^ 1 } else { (v ^ 1) + 1 };
+            let d = far(x + 1, y + 1);
+            let wide = (far(other(x, odd[0]), y + 1) - d).abs() + (far(x + 1, other(y, odd[1])) - d).abs();
             let m = if wide > 0.0 { h(clamp01(0.5 + d / wide)) } else if d >= 0.0 { 1.0 } else { 0.0 };
             if m > 0.0 { c = [0, 1, 2].map(|j| mix(c[j], b[j], m)); }
         }

@@ -676,6 +676,9 @@ struct GlassGroup {
     blend: u32,
     /// How much its glass blurs what is below it.
     blur: Option<f64>,
+    /// Whether the 2x2 blocks its glass's mask is smoothed by begin at an odd pixel, across and down: at the corner of the glass, or at the
+    /// margin around the icon, one pixel out, where the glass reaches the icon's edge.
+    odd: [bool; 2],
     flat: bool,
     specular: bool,
 }
@@ -2115,6 +2118,7 @@ impl Document {
             blend: look.blend,
             // no more than 1 is measured
             blur: (look.blur > 0.0 && !flat).then_some(look.blur.min(1.0) as f64),
+            odd: [boxes.iter().map(|b| b.0).min(), boxes.iter().map(|b| b.1).min()].map(|v| v.is_none_or(|v| v <= 0 || v % 2 == 1)),
             flat,
             specular: look.specular,
         }))
@@ -2286,6 +2290,7 @@ impl Document {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         let mut tables = mac.map(glass::MacTables::of);
         let size = tables.as_ref().map_or(CANVAS as usize, |t| t.mask.canvas.unwrap().2);
+        let corner = tables.as_ref().map_or(0, |t| t.mask.canvas.unwrap().0);
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
         // background is the system-dark gradient, its tintable one black
         let own_dark = appearance == Appearance::Dark && !matches!(self.dark_fill, Fill::SystemDark);
@@ -2354,11 +2359,11 @@ impl Document {
                 backdrop: None,
                 margin: margin as usize,
             });
-            if let (Some(blur), Some(g)) = (g.blur, &mut glass) {
+            if let (Some(blur), odd, Some(g)) = (g.blur, g.odd, &mut glass) {
                 // the margin is the edge's own pixels again
                 let on = |v: usize| v.clamp(1, size) - 1;
                 let below: Vec<[f64; 3]> = (0..(size + 2) * (size + 2)).map(|i| g.under(on(i % (size + 2)), on(i / (size + 2)))).collect();
-                g.backdrop = Some(std::rc::Rc::new(crate::derived::blurred_below(&below, size, blur)));
+                g.backdrop = Some((std::rc::Rc::new(crate::derived::blurred_below(&below, size, corner, blur)), odd));
             }
         }
         let glass = glass.unwrap();
