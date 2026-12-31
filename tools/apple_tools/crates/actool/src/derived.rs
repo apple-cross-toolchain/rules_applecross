@@ -423,13 +423,31 @@ fn red(t: &[u8]) -> f64 {
     half_to_f64(u16::from_le_bytes([t[0], t[1]]))
 }
 
+/// How many pixels out from its raster the field of a group's lowest layer goes.
+const REACH: i32 = 8;
+
 /// The distance field of a group of glass layers' shapes (`pathraster::svg_shapes`; the lowest first): the lowest layer's
 /// own (`origins` the corners of their rasters), and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
 /// lower one's.
-pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], margin: bool) -> Vec<u8> {
+pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], boxes: &[(i32, i32, usize, usize)], margin: bool) -> Vec<u8> {
     let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o, shapes.len() == 1, margin));
     let mut out = fields.next().expect("a group has layers");
+    // there is none of it further out than that in the pixels the group takes, and the last texels step to none
+    let w = size + 2;
+    let far = |b: &[(i32, i32, usize, usize)], i: usize| {
+        let out = |v: usize, from: i32, to: i32| (from - (v as i32 - 1)).max(v as i32 - to).max(0);
+        (
+            out(i % w, b.iter().map(|b| b.0).min().unwrap(), b.iter().map(|b| b.0 + b.2 as i32).max().unwrap()),
+            out(i / w, b.iter().map(|b| b.1).min().unwrap(), b.iter().map(|b| b.1 + b.3 as i32).max().unwrap()),
+        )
+    };
+    let within = |i: usize| far(boxes, i) == (0, 0);
+    let own = |i: usize| { let (x, y) = far(&boxes[..1], i); x.max(y) <= REACH };
+    if boxes.len() > 1 {
+        (0..w * w).filter(|i| within(*i) && !own(*i)).for_each(|i| out[i * 8..i * 8 + 8].fill(0));
+        steps(&mut out, w, margin, own);
+    }
     for own in fields {
         let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1024.0 / size as f64 / FIELD_SCALE;
         for i in (0..out.len() / 8).filter(|i| upper(*i)) {
@@ -753,7 +771,7 @@ mod tests {
         assert!(corner[1] > 0.52 && corner[2] > 0.9, "{corner:?}");
         let straight = at(&one, 27, 22);
         assert!((straight[1] - 0.5).abs() < 0.001 && straight[2] == 1.0, "{straight:?}");
-        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], false);
+        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], &[(16, 16, 64, 64), (40, 40, 16, 16)], false);
         assert!((distance(at(&two, 48, 39)) + 0.5).abs() < 0.11, "the pixel outside the upper square");
         assert_eq!(at(&two, 48, 38), at(&one, 48, 38));
     }
