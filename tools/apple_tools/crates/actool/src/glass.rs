@@ -440,11 +440,23 @@ fn rim_light(t: f64, step: f64, ang: f64, amp: f64, p: RimParams) -> f64 {
     h(h(h(inner * outer) * h(fall * ang)) * h(amp))
 }
 
+/// How far down the fill's band a row is, a half: the band is a canvas's eight tenths from a tenth down, and the row's place in it is worked out
+/// in 32 bits from the bottom up. Every other order of the steps we tried puts rows half-way between two halves on the wrong one: this gives
+/// 819 rows of a 1,024-pixel canvas and 1,157 of the five macOS canvases down to 52 as Xcode's images have them.
+fn band(y: usize, canvas: usize) -> f64 {
+    let up = f(1.0 - (y as f64 + 0.5) / canvas as f64);
+    h(f(f(f(0.9) - up) / f(0.8)))
+}
+
 /// The other texel of a field texel's quad on one axis: the quads are the canvas's, and the field starts a texel before it.
 /// Where the picture has a margin (`Glass::margin`) they are the field's own.
 pub fn partner(i: usize, margin: bool) -> usize {
     if margin { i ^ 1 } else if i % 2 == 1 { i + 1 } else { i.saturating_sub(1) }
 }
+
+/// The widest step a rim's ends are smoothed over, in pixels. (Of 1.5, 2, 2.5, 3, 4, 5, 6, 8 and 12, 2 leaves the fewest pixels of two sheets of squares in
+/// several layers more than a level off on each of the canvases of 208, 104, 52 and 28, where a rim starts at the edge or next to it.)
+const STEP: f64 = 2.0;
 
 /// The layer's distance field: RGBA16F (iOS, and macOS canvases of 412 and 824) or RGB10A2 (smaller macOS canvases).
 #[derive(Clone)]
@@ -466,9 +478,13 @@ impl Field<'_> {
     /// (R, G, B) at a texel.
     fn rgb(&self, x: usize, y: usize) -> [f64; 3] {
         match self {
-            Field::Half(i) | Field::Derived(i) => {
+            Field::Half(i) => {
                 let p = i.px(x, y);
                 [p[0], p[1], p[2]]
+            }
+            Field::Derived(i) => {
+                let p = i.px(x, y);
+                [0, 1, 2].map(|k| crate::derived::stored(p[k], i.width))
             }
             Field::Rgb10 { width, data } => {
                 let o = (y * width + x) * 4;
@@ -490,14 +506,25 @@ impl Field<'_> {
         }
     }
 
-    /// How far `of` R steps to the same two texels, each step and their sum a half; none for a lower layer's texel beside an upper one's,
-    /// whose own layer's steps (A) the texels here don't give any more.
+    /// `across` in the field of the texel's own layer, where the texels here have another's beside it.
+    fn across_alone(&self, x: usize, y: usize) -> f64 {
+        match self {
+            Field::Derived(i) => {
+                let at = (i.width * i.height * 4 + y * i.width + x) * 2;
+                i.data.get(at..at + 2).map_or_else(|| self.across(x, y), |b| half_to_f64(u16::from_le_bytes([b[0], b[1]])))
+            }
+            _ => self.across(x, y),
+        }
+    }
+
+    /// How far `of` R steps to the same two texels, each step and their sum a half: `STEP` at most, as beside a lower layer's texel; none for a
+    /// lower layer's own beside an upper one's, whose layer's steps (A) the texels here don't give any more.
     fn steps(&self, x: usize, y: usize, margin: bool, of: impl Fn(f64) -> f64) -> Option<f64> {
         let last = self.width() - 1;
         let r = |x: usize, y: usize| self.rgb(x.min(last), y.min(last))[0];
         let (here, right, below) = (r(x, y), r(partner(x, margin), y), r(x, partner(y, margin)));
         let own = h((right - here).abs() + (below - here).abs()) == h(self.across(x, y));
-        own.then(|| h(h((of(right) - of(here)).abs()) + h((of(below) - of(here)).abs())))
+        own.then(|| h(h((of(right) - of(here)).abs()) + h((of(below) - of(here)).abs())).min(STEP))
     }
 }
 
@@ -542,7 +569,11 @@ impl Table {
             return half_to_f64(v);
         }
         let (ox, oy, s) = self.canvas.expect("a mask table");
-        if x >= ox && x < ox + s && y >= oy && y < oy + s { 1.0 } else { 0.0 }
+        let on = x >= ox && x < ox + s && y >= oy && y < oy + s;
+        // beyond the partly covered pixels of its row, towards the nearer side, lies what the corner leaves out
+        let row = &self.values[y * self.width..][..self.width];
+        let beyond = if 2 * x < 2 * ox + s { row[x..ox + s / 2].iter().any(|v| *v != 0) } else { row[ox + s / 2..=x].iter().any(|v| *v != 0) };
+        if on && !beyond { 1.0 } else { 0.0 }
     }
 }
 
@@ -561,9 +592,27 @@ pub struct MacTables {
     pub shadow: Table,
 }
 
+/// Half the line's width in pixels at 1024.
+const LINE_HALF: f64 = 1.33458;
+
+fn mask_size(b: &[u8]) -> usize {
+    Table::parse(b, true).canvas.unwrap().2
+}
+
 impl MacTables {
-    /// The tables of the macOS output size `out` (64 to 1024).
+    /// The tables of the macOS output size `out` (32 to 1024). Those of 32 are not captures: they are worked out from Xcode's images of six icons of our
+    /// own of one plain fill each (docs/clean-room/icon-renderer.md, "macOS"), its three rounds as one.
     pub fn of(out: usize) -> MacTables {
+        if out == 32 {
+            let none = || RimField { width: 28, values: vec![[0; 4]; 28 * 28] };
+            let empty = || Table { width: 28, height: 28, values: vec![0; 28 * 28], canvas: None };
+            return MacTables {
+                rims: [empty(), empty(), empty()],
+                fields: Some(IosFields { rounds: [RimField::parse(table!("mac-rim-32-fields")), none(), none()], hairline: None, line: Some(edge_line(28, LINE_HALF, 0.15)), mac_weights: Some([1.0; 3]) }),
+                mask: Table::parse(table!("mac-mask-32"), true),
+                shadow: Table::parse(table!("mac-shadow-32"), false),
+            };
+        }
         let (rims, mask, shadow): (&[&[u8]; 3], &[u8], &[u8]) = match out {
             64 => (&[table!("mac-rim-64-r1"), table!("mac-rim-64-r2"), table!("mac-rim-64-r3")], table!("mac-mask-64"), table!("mac-shadow-64")),
             128 => (&[table!("mac-rim-128-r1"), table!("mac-rim-128-r2"), table!("mac-rim-128-r3")], table!("mac-mask-128"), table!("mac-shadow-128")),
@@ -581,7 +630,7 @@ impl MacTables {
             _ => None,
         };
         let weights = if out <= 128 { [0.5, 0.3, 0.06] } else { [0.6, 0.4, 0.08] };
-        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])], hairline: None, mac_weights: Some(weights.map(h)) });
+        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])], hairline: None, line: Some(edge_line(mask_size(mask), LINE_HALF * match out { 512 => 2.0, 256 => 1.5, _ => 1.0 }, 0.15)), mac_weights: Some(weights.map(h)) });
         MacTables {
             rims: [Table::parse(rims[0], false), Table::parse(rims[1], false), Table::parse(rims[2], false)],
             fields,
@@ -632,6 +681,8 @@ pub struct IosFields {
     /// pass after the rounds: a white source with alpha 0.15 on the edge row, 0.0392 on the next, a ramp round the corners, blended at
     /// weight 1 like a round (every straight-edge pixel of Visor's capture exact; 201 corner pixels of 329k a half ulp off).
     pub hairline: Option<RimField>,
+    /// macOS: the same line's alpha at each pixel of the canvas.
+    pub line: Option<Vec<f64>>,
     /// macOS: the rounds' weights K per size (0.5, 0.3, 0.06 at the 64 and 128 textures; 0.6, 0.4, 0.08 above): the first two
     /// fitted exactly on the replay pairs of each round, the third at 64 likewise and above by the composite score (0.06 loses
     /// 4,000 pixels there); None on iOS, where they follow the appearance.
@@ -640,7 +691,7 @@ pub struct IosFields {
 
 impl IosFields {
     pub fn load() -> IosFields {
-        IosFields { rounds: [RimField::parse(table!("ios-rim-1024-r1")), RimField::parse(table!("ios-rim-1024-r2")), RimField::parse(table!("ios-rim-1024-r3"))], hairline: Some(RimField::parse(table!("ios-hairline-1024"))), mac_weights: None }
+        IosFields { rounds: [RimField::parse(table!("ios-rim-1024-r1")), RimField::parse(table!("ios-rim-1024-r2")), RimField::parse(table!("ios-rim-1024-r3"))], hairline: Some(RimField::parse(table!("ios-hairline-1024"))), line: None, mac_weights: None }
     }
 
     /// The rounds' weights K: Any 0.6, 0.4, 0.08; Dark 0.4, 0.25, 0.05 (as halves).
@@ -807,8 +858,8 @@ pub struct Glass<'a> {
     pub specular: bool,
     /// How far the fill's noise is moved, up and to the left: a pixel where a group's glass blurs what is below it.
     pub margin: usize,
-    /// What lies below it, blurred: what its glass lets through.
-    pub backdrop: Option<std::rc::Rc<Vec<[f64; 3]>>>,
+    /// What lies below it, blurred: what its glass lets through, and whether the 2x2 blocks of its mask begin at an odd pixel, across and down.
+    pub backdrop: Option<(std::rc::Rc<Vec<[f64; 3]>>, [bool; 2])>,
     /// The layer or group under this one, whose result this one draws over in place of the fill; its canvas rims are not drawn.
     pub below: Option<Box<Glass<'a>>>,
     pub rim: RimParams,
@@ -887,6 +938,104 @@ fn ring_band(xx: f64, yy: f64) -> f64 {
     clamp01(din / 21.75)
 }
 
+/// The icon's outline near a corner, in 1024ths of the canvas: how far its point lies from the corner along both sides together (x + y),
+/// at every ninth of x - y from 0, the last at 300, a natural cubic spline between. Fitted to the edges of the macOS masks of three sizes and
+/// to the iPhone's line, which agree on it to a thousandth of a pixel's cover (docs/clean-room/icon-renderer.md, "macOS").
+const OUTLINE: [f64; 34] = [
+    134.8028, 134.8981, 135.2048, 135.7496, 136.5549, 137.6380, 139.0138, 140.6952, 142.6930, 145.0165, 147.6743, 150.6744, 154.0236,
+    157.7282, 161.7942, 166.2264, 171.0288, 176.2033, 181.7502, 187.6667, 193.9467, 200.5781, 207.5444, 214.8203, 222.3739, 230.1654,
+    238.1477, 246.2720, 254.4907, 262.7717, 271.1044, 279.5157, 288.0969, 299.9545,
+];
+
+/// How much larger than it is the distance to that outline comes out in Xcode's line, by |x - y| in 15ths of 300.
+const OUTLINE_STRETCH: [f64; 15] = [
+    0.00088, 0.00098, 0.00131, 0.00289, 0.00557, 0.00910, 0.01329, 0.01723, 0.01975, 0.01995, 0.01653, 0.01060, 0.00255, -0.00062,
+    0.00000,
+];
+
+/// The outline of `OUTLINE` as points half a 1024th apart, from the diagonal to where it meets the side, then the side's middle: (x, y) with x >= y.
+fn outline() -> Vec<[f64; 2]> {
+    // the spline over the values mirrored at 0, by its second derivatives (Thomas's algorithm)
+    let at = |i: usize| if i + 1 == OUTLINE.len() { 300.0 } else { 9.0 * i as f64 };
+    let n = OUTLINE.len();
+    let (mut diagonal, mut right) = (vec![1.0; n], vec![0.0; n]);
+    // at 0 both neighbours are the next value
+    diagonal[0] = 4.0 * at(1);
+    right[0] = 12.0 * (OUTLINE[1] - OUTLINE[0]) / at(1);
+    let above = |i: usize| if i == 0 { 2.0 * at(1) } else if i + 1 < n { at(i + 1) - at(i) } else { 0.0 };
+    for i in 1..n {
+        let below = if i + 1 < n { at(i) - at(i - 1) } else { 0.0 };
+        if i + 1 < n {
+            diagonal[i] = 2.0 * (at(i + 1) - at(i - 1));
+            right[i] = 6.0 * ((OUTLINE[i + 1] - OUTLINE[i]) / above(i) - (OUTLINE[i] - OUTLINE[i - 1]) / below);
+        }
+        let k = below / diagonal[i - 1];
+        diagonal[i] -= k * above(i - 1);
+        right[i] -= k * right[i - 1];
+    }
+    let mut second = vec![0.0; n];
+    for i in (0..n).rev() {
+        second[i] = (right[i] - if i + 1 < n { above(i) * second[i + 1] } else { 0.0 }) / diagonal[i];
+    }
+    (0..=600)
+        .map(|k| {
+            let u = k as f64 / 2.0;
+            let i = ((u / 9.0) as usize).min(n - 2);
+            let (step, a, b) = (at(i + 1) - at(i), at(i + 1) - u, u - at(i));
+            let v = (second[i] * a * a * a + second[i + 1] * b * b * b) / (6.0 * step) + (OUTLINE[i] / step - second[i] * step / 6.0) * a + (OUTLINE[i + 1] / step - second[i + 1] * step / 6.0) * b;
+            let v = v.max(u);
+            [(v + u) / 2.0, (v - u) / 2.0]
+        })
+        // and on along the side, which is nearer than where it starts to a pixel of a small canvas past there
+        .chain([[512.0, 0.0]])
+        .collect()
+}
+
+/// The line along the outline of a canvas of `size`, `half` pixels to each side of it: each pixel's alpha, 0.15 where it is covered. The edge
+/// is soft over what the distance changes by over the pixel's 2 x 2 block, as a stroke's is.
+fn edge_line(size: usize, half: f64, strength: f64) -> Vec<f64> {
+    let outline = outline();
+    let unit = 1024.0 / size as f64;
+    let away = |x: usize, y: usize| {
+        let side = |v: usize| (v.min(size - 1 - v) as f64 + 0.5) * unit;
+        let (x, y) = (side(x), side(y));
+        let (x, y) = (x.max(y), x.min(y));
+        if x - y >= 300.0 {
+            return y / unit;
+        }
+        let near = outline
+            .windows(2)
+            .map(|w| {
+                let (e, q) = ([w[1][0] - w[0][0], w[1][1] - w[0][1]], [x - w[0][0], y - w[0][1]]);
+                let t = clamp01((q[0] * e[0] + q[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]));
+                (q[0] - t * e[0]).hypot(q[1] - t * e[1])
+            })
+            .fold(f64::INFINITY, f64::min);
+        let at = (x - y) / 20.0;
+        let (i, t) = (at as usize, at.fract());
+        let stretch = |i: usize| OUTLINE_STRETCH.get(i).copied().unwrap_or(0.0);
+        near / unit * (1.0 + stretch(i) * (1.0 - t) + stretch(i + 1) * t)
+    };
+    let mut out = vec![0.0; size * size];
+    for y in 0..size {
+        for x in 0..size {
+            let fold = |v: usize| (v.min(size - 1 - v) as f64 + 0.5) * unit;
+            let (a, b) = (fold(x).max(fold(y)), fold(x).min(fold(y)));
+            // far from the outline by its height above or below the pixel
+            let u = a - b;
+            let far = if u >= 300.0 { b } else { let p = outline[(2.0 * u).round() as usize]; (a + b - p[0] - p[1]).abs() / std::f64::consts::SQRT_2 };
+            if far > 5.0 * unit {
+                continue;
+            }
+            let here = away(x, y);
+            let soft = (away(x ^ 1, y) - here).abs() + (away(x, y ^ 1) - here).abs();
+            let t = clamp01(0.5 + (half - here) / soft);
+            out[y * size + x] = strength * t * t * (3.0 - 2.0 * t);
+        }
+    }
+    out
+}
+
 /// Dark's white hairline along the icon mask: the measured top-left corner, mirrored; 0.1508 / 0.0392 on the straight edges.
 fn hairline_alpha(u: f64, v: f64) -> f64 {
     let (cx, cy, _, _) = corner(u, v);
@@ -909,7 +1058,7 @@ fn body_weight(translucency: f64, t: f64, rf: f64) -> f64 {
     // the edge fades over 25.8 units: a mix from the rim's to the inside's, never the other way about, which
     // rounds differently: rows of Visor's 250 to 490 pixels off are exact with this
     let d = h(h(rf - 0.5) * FIELD_SCALE);
-    let y = mix(rim, inside, clamp01(h(d / 25.8)));
+    let y = clamp01(mix(rim, inside, clamp01(h(d / 25.8))));
     h(h(y * y) * h(3.0 - 2.0 * y))
 }
 
@@ -927,17 +1076,16 @@ impl Glass<'_> {
 
     /// The fill, dithered.
     fn fill(&self, x: usize, y: usize) -> [f64; 3] {
-        let scale = 1024.0 / self.canvas as f64;
         let n = noise(x + self.margin, y + self.margin);
         match self.appearance {
             Appearance::Any | Appearance::Dark if self.appearance == Appearance::Any || self.own_dark => match self.gradient {
                 None => [0, 1, 2].map(|j| dith(self.stops[j], n[j], 1.0)),
-                // the uniforms map the band (102.4 over 819.3 units, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
+                // the uniforms map the band (`band`, as Dark's ramp) to 1.4287 u, or 1.4287 u - 0.4285 for a
                 // light colour: the top stop to 70% down, or from 30% down to the bottom. With u and t halves and
                 // `mix`, the fill beside the glyph is Xcode's at every pixel of eleven of our twelve documents
                 // two colours run over the band as Dark's do, whichever way the document turns them (nine directions of one)
                 Some((bottom, ramp)) => {
-                    let u = h(((y as f64 + 0.5) * scale - 102.4) / 819.3);
+                    let u = band(y, self.canvas);
                     let t = clamp01(match ramp {
                         Ramp::Automatic { light } => h(h(1.4287109375) * u - if light { h(0.428466796875) } else { 0.0 }),
                         Ramp::Even => u,
@@ -945,10 +1093,10 @@ impl Glass<'_> {
                     [0, 1, 2].map(|j| dith(mix(h(self.stops[j]), h(bottom[j]), t), n[j], 1.0))
                 }
             },
-            // Dark: a vertical grey gradient 0.1921 -> 0.078 from 102.4 over 819.3 units of the canvas, then the dither (the
+            // Dark: a vertical grey gradient 0.1921 -> 0.078 down the `band`, then the dither (the
             // ramp pinned on the disc's Dark replay: 628 of its 686 pinned rows, against 587 with 102.5 and 819.1)
             Appearance::Any | Appearance::Dark => {
-                let t = clamp01(h(((y as f64 + 0.5) * scale - 102.4) / 819.3));
+                let t = clamp01(band(y, self.canvas));
                 let g = mix(h(0.1921), h(0.078), t);
                 [0, 1, 2].map(|j| dith(g, n[j], 1.0))
             }
@@ -977,6 +1125,12 @@ impl Glass<'_> {
             match &self.canvas_rims {
                 CanvasRims::Fields(f) if f.hairline.is_some() => {
                     if let Some(alpha) = hairline_strength(f.hairline.as_ref().unwrap(), x, y) {
+                        c = c.map(|v| h(h(1.0 - alpha) * v + h(alpha)));
+                    }
+                }
+                CanvasRims::Fields(IosFields { line: Some(line), .. }) => {
+                    let alpha = line[y * self.canvas + x];
+                    if alpha > 0.0 {
                         c = c.map(|v| h(h(1.0 - alpha) * v + h(alpha)));
                     }
                 }
@@ -1018,12 +1172,13 @@ impl Glass<'_> {
         let [rf, _, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let (lx, ly) = self.layer_origin;
         let on_layer = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
-        if let Some(b) = &self.backdrop {
+        if let Some((b, odd)) = &self.backdrop {
             let b = b[y * s + x];
             // the mask is the outline's own: a pixel's distance from it, over how much that changes to the next ones
-            let far = |x: usize, y: usize| h(f(self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1))[0] - 0.5) * FIELD_SCALE);
-            let d = far(x, y);
-            let wide = (far(x ^ 1, y) - d).abs() + (far(x, y ^ 1) - d).abs();
+            let far = |x: usize, y: usize| h(f(self.field.rgb(x.min(fw - 1), y.min(fw - 1))[0] - 0.5) * FIELD_SCALE);
+            let other = |v: usize, odd: bool| if odd { (v + 1) ^ 1 } else { (v ^ 1) + 1 };
+            let d = far(x + 1, y + 1);
+            let wide = (far(other(x, odd[0]), y + 1) - d).abs() + (far(x + 1, other(y, odd[1])) - d).abs();
             let m = if wide > 0.0 { h(clamp01(0.5 + d / wide)) } else if d >= 0.0 { 1.0 } else { 0.0 };
             if m > 0.0 { c = [0, 1, 2].map(|j| mix(c[j], b[j], m)); }
         }
@@ -1049,10 +1204,10 @@ impl Glass<'_> {
                         let fw = (s + 2) as f64 / 1024.0;
                         let t = h(f((y as f64 + 1.5 - f(y0_doc * fw)) / f(h_doc * fw)));
                         let k = body_weight(translucency, t, rf);
-                        // outside the edge the body turns opaque again over one pixel: k + (1 - k) |d|. The factor once fitted
+                        // outside the edge the body turns opaque again over one pixel of the canvas: k + (1 - k) |d|. The factor once fitted
                         // on a disc (1.17, 1.31 and 1.51 at its top, middle and bottom, a pixel out) is 1/k there, and a dark
                         // dot over a white card, where the factor fails by 12 levels, is exact on nearly every pixel with this
-                        h(k + (1.0 - k) * (-dd).clamp(0.0, 1.0))
+                        h(k + (1.0 - k) * (-dd * s as f64 / 1024.0).clamp(0.0, 1.0))
                     }
                 };
                 // the raster's texel, premultiplied, is weighted whole, its colour as its alpha; in Dark a light layer takes the
@@ -1103,7 +1258,7 @@ impl Glass<'_> {
             let glow = h(h(h(0.03) * e) * aa);
             out[0] = glow;
         }
-        if rf > 0.5 && rf < 0.95 {
+        if rf > 0.0 && rf < 0.95 {
             let (nx, ny) = (1.0 - 2.0 * gf, 1.0 - 2.0 * bf);
             // the light's direction, its x first, each step in halves
             let k = -h(0.7071);
@@ -1112,7 +1267,7 @@ impl Glass<'_> {
             // how far into the band, a half, which all that follows is worked out from
             let into = |r: f64| h(f(f(r - 0.5) * FIELD_SCALE) / scale - p.start);
             let t = into(rf);
-            let wr = field.steps((x + 1).min(fw - 1), (y + 1).min(fw - 1), self.margin > 0, into).unwrap_or_else(|| h(f(across * FIELD_SCALE) / scale));
+            let wr = field.steps((x + 1).min(fw - 1), (y + 1).min(fw - 1), self.margin > 0, into).unwrap_or_else(|| h(f(field.across_alone((x + 1).min(fw - 1), (y + 1).min(fw - 1)) * FIELD_SCALE) / scale));
             for (i, (amp, cut)) in [(0.3 * p.light, 0.309_017), (0.08 * p.rim, 1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 // From the normals' own pixels in the four closest of our own icons: those with one normal share an angle, and the
                 // ranges their pixels allow meet in this one, not rounded again. The first rim faces the light to 108 degrees
@@ -1186,6 +1341,13 @@ impl Glass<'_> {
 
     /// The flattened canvas pixel: the composite through the colour filter (and, on iOS, the post-pass white rim).
     pub fn pixel(&self, x: usize, y: usize) -> Option<[f64; 3]> {
+        // what the filter gives below 0 or above 1 is cut: with that, all 3,072 values of Tintable's dithered black (32x32 texels of
+        // noise, three channels) are Xcode's, each measured to a unit or two of 65,535 from its thousand places in the image
+        Some(self.filtered(x, y)?.map(clamp01))
+    }
+
+    /// The pixel as the filter gives it, which can go below 0 and above 1.
+    fn filtered(&self, x: usize, y: usize) -> Option<[f64; 3]> {
         let mut m = filter_any(self.composite(x, y)?);
         if let (CanvasRims::Ios, Appearance::Any) = (&self.canvas_rims, self.appearance) {
             let band = ring_band(x as f64 + 0.5, y as f64 + 0.5);
@@ -1194,19 +1356,18 @@ impl Glass<'_> {
                 m = m.map(|v| h(v + al * (1.0 - v)));
             }
         }
-        // what the filter gives below 0 or above 1 is cut: with that, all 3,072 values of Tintable's dithered black (32x32 texels of
-        // noise, three channels) are Xcode's, each measured to a unit or two of 65,535 from its thousand places in the image
-        Some(m.map(clamp01))
+        Some(m)
     }
 }
 
 /// macOS: the canvas placed in the output with the squircle mask and the drop shadow, premultiplied:
-/// (comp * m, m + s * (1 - m)).
+/// (comp * m, m + s * (1 - m)). What the filter gives below 0 is cut before that, what it gives above
+/// 1 only after: where the mask is partly clear and the shadow shows below it, a bright channel keeps it.
 pub fn mac_final(glass: &Glass, tables: &MacTables, x: usize, y: usize) -> [f64; 4] {
     let (ox, oy, s) = tables.mask.canvas.expect("a mask table");
     let m = tables.mask.mask_at(x, y);
     let sh = tables.shadow.at(x, y);
-    let comp = if x >= ox && x < ox + s && y >= oy && y < oy + s { glass.pixel(x - ox, y - oy) } else { None };
+    let comp = if x >= ox && x < ox + s && y >= oy && y < oy + s { glass.filtered(x - ox, y - oy).map(|c| c.map(|v| v.max(0.0))) } else { None };
     let c = comp.unwrap_or([0.0; 3]);
     [h(c[0] * m), h(c[1] * m), h(c[2] * m), h(m + sh * (1.0 - m))]
 }
@@ -1337,6 +1498,18 @@ mod tests {
         let over = |colour: [f64; 3], a: f64| cast([grey; 3], [colour[0], colour[1], colour[2], h(a / 255.0)], 0.4).map(|v| (v - grey) * 8192.0);
         assert_eq!([40.0, 41.0, 42.0].map(|a| over([1.0; 3], a)[0]), [0.0, -1.0, -2.0]);
         assert_eq!(over([1.0, 0.0, 0.0], 40.0), [0.0, -256.0, -256.0]);
+    }
+
+    /// The line a dark fill gets on the smallest macOS canvas: 38 and 10 of 255 on the rows along a side, as Xcode's image of a black icon has it, and
+    /// from the corner on, where a pixel's nearest point of the outline is on the side and not where the corner ends.
+    #[test]
+    fn the_line_of_the_smallest_canvas() {
+        let t = MacTables::of(32);
+        assert_eq!((t.mask.width, t.mask.canvas), (32, Some((2, 2, 28))));
+        let line = t.fields.unwrap().line.unwrap();
+        for x in 9..19 {
+            assert!((line[x] * 255.0 - 38.0).abs() < 0.5 && (line[28 + x] * 255.0 - 10.0).abs() < 0.5 && line[56 + x] == 0.0, "{x}: {} {}", line[x], line[28 + x]);
+        }
     }
 
     #[test]
@@ -1614,7 +1787,7 @@ mod tests {
         assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
-        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204), false, false), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))).map(|l| (l, 1.0, 0)), 1024));
+        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204), false, false), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y), 1024)).map(|l| (l, 1.0, 0)), 1024));
         let g = Glass { field: Field::Derived(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");

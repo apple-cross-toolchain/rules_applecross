@@ -250,6 +250,16 @@ fn taps(sigma: f64) -> Vec<(usize, f64, f64)> {
     taps_of(sigma, (1.5 * sigma).ceil().min(4.0) as usize)
 }
 
+/// How many taps a Gaussian is given on each side: twice as many for twice the width, but for the widest.
+fn pairs(sigma: f64) -> usize {
+    match sigma {
+        s if s <= 0.875 => 2,
+        s if s <= 1.75 => 3,
+        s if s <= 3.5 => 4,
+        _ => 6,
+    }
+}
+
 /// `taps`, so many of them.
 fn taps_of(sigma: f64, pairs: usize) -> Vec<(usize, f64, f64)> {
     let g = |k: usize| (-((k * k) as f64) / (2.0 * sigma * sigma)).exp() / (sigma * (2.0 * std::f64::consts::PI).sqrt());
@@ -369,9 +379,9 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
     };
     let mask = if picture { (0..w * w).map(sharp).collect() } else { mask };
     let far = |i: usize| if picture { if mask[i] >= 0.5 { FIELD_SCALE } else { -FIELD_SCALE } } else { exact(i) };
-    let distance: Vec<f64> = flood(&mask, w).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| far(i))).collect();
+    let distance: Vec<f64> = flood(&mask, w).into_iter().enumerate().map(|(i, d)| d.map_or_else(|| far(i), |d| stepped(d, w))).collect();
     // the normals are the gradient of a blurred distance
-    let red = |d: f64| f(0.5 + f(d / FIELD_SCALE)).clamp(0.0, 1.0);
+    let red = |d: f64| f(0.5 + f(d * (1024.0 / size as f64) / FIELD_SCALE)).clamp(0.0, 1.0);
     let smooth = relax(distance.iter().map(|d| h(red(*d) - 0.5)).collect(), w, NORMAL_SIGMA * size as f64);
     let mut out = Vec::with_capacity(w * w * 8);
     for ty in 0..w {
@@ -380,8 +390,8 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
             let (gx, gy) = (h(at(tx + 1, ty) - at(tx.saturating_sub(1), ty)), h(at(tx, ty + 1) - at(tx, ty.saturating_sub(1))));
             let g = gx.hypot(gy);
             let part = |v: f64| if g > 0.0 { h(f(0.5 + 0.5 * f(v * f(1.0 / g)))) } else { 0.5 };
-            for c in [h(red(distance[ty * w + tx])), part(gx), part(gy), 0.0] {
-                out.extend_from_slice(&to_half(c).to_le_bytes());
+            for (k, c) in [h(red(distance[ty * w + tx])), part(gx), part(gy), 0.0].into_iter().enumerate() {
+                out.extend_from_slice(&to_half(if k == 3 { c } else { stored(c, w) }).to_le_bytes());
             }
         }
     }
@@ -391,7 +401,7 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
 
 /// Fills in A of the field's texels that are `own`: the steps of R to the other texels of the quad.
 fn steps(field: &mut [u8], w: usize, margin: bool, own: impl Fn(usize) -> bool) {
-    let red: Vec<f64> = field.chunks_exact(8).map(red).collect();
+    let red: Vec<f64> = field.chunks_exact(8).map(|t| stored(red(t), w)).collect();
     for i in (0..w * w).filter(|i| own(*i)) {
         let (x, y) = (i % w, i / w);
         let step = |x: usize, y: usize| (red[y.min(w - 1) * w + x.min(w - 1)] - red[i]).abs();
@@ -399,56 +409,95 @@ fn steps(field: &mut [u8], w: usize, margin: bool, own: impl Fn(usize) -> bool) 
     }
 }
 
+/// The widest field, in texels, that Xcode keeps in 10 bits a channel and not in halves: those of the macOS canvases of up to 208 pixels.
+const TEN_BITS: usize = 210;
+
+/// How many steps the flood's distances have in such a field to the most a field holds: a 10-bit format of values below 0 and above 1
+/// has 510 to 1. (511.5 is worse in 34 of the 36 squares' phases together, and so are half steps; vectors stored in steps between the
+/// flood's jumps are too.)
+const FLOOD_STEPS: f64 = 510.0;
+
+/// What a field of `w` texels a side keeps of a distance the flood found, in pixels: a small one steps from none.
+fn stepped(d: f64, w: usize) -> f64 {
+    let step = FIELD_SCALE * (w - 2) as f64 / 1024.0 / FLOOD_STEPS;
+    if w > TEN_BITS { d } else { (d / step).round() * step }
+}
+
+/// What a field of `w` texels a side keeps of a value.
+pub fn stored(v: f64, w: usize) -> f64 {
+    if w > TEN_BITS { v } else { (v * 1023.0).round() / 1023.0 }
+}
+
 /// A field texel's R.
 fn red(t: &[u8]) -> f64 {
     half_to_f64(u16::from_le_bytes([t[0], t[1]]))
 }
 
+/// How many pixels out from its raster the field of a group's lowest layer goes.
+const REACH: i32 = 8;
+
 /// The distance field of a group of glass layers' shapes (`pathraster::svg_shapes`; the lowest first): the lowest layer's
 /// own (`origins` the corners of their rasters), and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
 /// lower one's.
-pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], margin: bool) -> Vec<u8> {
+pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], boxes: &[(i32, i32, usize, usize)], margin: bool) -> Vec<u8> {
     let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o, shapes.len() == 1, margin));
     let mut out = fields.next().expect("a group has layers");
+    let steps_of = |f: &[u8]| f.chunks_exact(8).map(|t| [t[6], t[7]]).collect::<Vec<_>>();
+    let mut alone = steps_of(&out);
+    // there is none of it further out than that in the pixels the group takes, and the last texels step to none
+    let w = size + 2;
+    let far = |b: &[(i32, i32, usize, usize)], i: usize| {
+        let out = |v: usize, from: i32, to: i32| (from - (v as i32 - 1)).max(v as i32 - to).max(0);
+        (
+            out(i % w, b.iter().map(|b| b.0).min().unwrap(), b.iter().map(|b| b.0 + b.2 as i32).max().unwrap()),
+            out(i / w, b.iter().map(|b| b.1).min().unwrap(), b.iter().map(|b| b.1 + b.3 as i32).max().unwrap()),
+        )
+    };
+    let within = |i: usize| far(boxes, i) == (0, 0);
+    let own = |i: usize| { let (x, y) = far(&boxes[..1], i); x.max(y) <= REACH };
+    if boxes.len() > 1 {
+        (0..w * w).filter(|i| within(*i) && !own(*i)).for_each(|i| out[i * 8..i * 8 + 8].fill(0));
+        steps(&mut out, w, margin, own);
+    }
     for own in fields {
-        let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1.0 / FIELD_SCALE;
+        let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1024.0 / size as f64 / FIELD_SCALE;
         for i in (0..out.len() / 8).filter(|i| upper(*i)) {
             out[i * 8..i * 8 + 8].copy_from_slice(&own[i * 8..i * 8 + 8]);
+            alone[i] = [own[i * 8 + 6], own[i * 8 + 7]];
         }
         steps(&mut out, size + 2, margin, upper);
     }
+    // after the texels, each one's steps in its own layer's field
+    out.extend(alone.concat());
     out
 }
 
-/// How wide a group's glass blurs what is below it, in pixels of a 1,024-pixel canvas for a blur of 1, and the widest Gaussian its passes
+/// How wide a group's glass blurs what is below it, as a part of its canvas, for a blur of 1, and the widest Gaussian its passes
 /// take, in texels: a wider one is of a smaller copy.
-const BACKDROP_SIGMA: f64 = 64.0;
+const BACKDROP_SIGMA: f64 = 0.0625;
 const BACKDROP_PASS: f64 = 5.25;
 /// The most a copy is made smaller by in one step: one of 7.3 times was, those of 9.8 and 12.2 were made in two, by a half in the second.
 const BACKDROP_STEP: f64 = 8.0;
 
-/// What a group's glass lets through of the image below it (`size` pixels a side, a pixel's margin of it on each): drawn into a whole number of
-/// texels where the blur is wider than a pass, blurred across, then down, and read back through a quadratic B-spline.
-pub fn blurred_below(image: &[[f64; 3]], size: usize, blur: f64) -> Vec<[f64; 3]> {
+/// What a group's glass lets through of the image below it (`size` pixels a side, a pixel's margin of it on each): drawn into a smaller copy
+/// where the blur is wider than a pass, blurred across, then down, and read back through a quadratic B-spline. The copy's texels are counted
+/// from the corner of the whole image, `corner` pixels before the canvas's own.
+pub fn blurred_below(image: &[[f64; 3]], size: usize, corner: usize, blur: f64) -> Vec<[f64; 3]> {
     let w = size + 2;
-    let sigma = BACKDROP_SIGMA * blur;
-    let small = sigma > BACKDROP_PASS;
-    let n = if small { (size as f64 * BACKDROP_PASS / sigma).round() as usize } else { w };
+    let sigma = BACKDROP_SIGMA * size as f64 * blur;
+    let wide = sigma / BACKDROP_PASS;
+    let small = wide > 1.0;
+    let n = if small { ((size + 2 * corner) as f64 / wide).ceil() as usize } else { w };
     let mut tile = image.to_vec();
-    let mut from = w;
-    if small {
-        let wide = size as f64 / n as f64;
-        if wide > BACKDROP_STEP {
-            let m = 2 * n;
-            tile = through_spline(&tile, w, m, m, size as f64 / m as f64);
-            (tile, from) = (through_spline(&tile, m, n, n, m as f64 / n as f64), n);
-        } else {
-            (tile, from) = (through_spline(&tile, w, n, n, wide), n);
-        }
+    let margin = 1.0 - corner as f64;
+    if small && wide > BACKDROP_STEP {
+        tile = through_spline(&through_spline(&tile, w, 2 * n, margin, wide / 2.0), 2 * n, n, 0.0, 2.0);
+    } else if small {
+        tile = through_spline(&tile, w, n, margin, wide);
     }
     let sigma = sigma.min(BACKDROP_PASS);
-    let taps = taps_of(sigma, (sigma * 8.0 / 7.0).ceil() as usize);
+    let taps = taps_of(sigma, pairs(sigma));
     for step in [1, n] {
         tile = (0..n * n).map(|o| {
             let i = if step == 1 { o % n } else { o / n };
@@ -460,16 +509,16 @@ pub fn blurred_below(image: &[[f64; 3]], size: usize, blur: f64) -> Vec<[f64; 3]
         }).collect();
     }
     if small {
-        return through_spline(&tile, from, size, size, n as f64 / size as f64);
+        return through_spline(&tile, n, size, corner as f64 / wide, 1.0 / wide);
     }
     (0..size * size).map(|i| tile[(i / size + 1) * w + i % size + 1]).collect()
 }
 
-/// A square image of `n` texels a side drawn into one of `m`, its texels `by` of the first's apart about the middle, through a quadratic B-spline:
-/// three texels in two reads, as the shadow's.
-fn through_spline(tile: &[[f64; 3]], n: usize, m: usize, wide: usize, by: f64) -> Vec<[f64; 3]> {
+/// A square image of `n` texels a side drawn into one of `m`, whose corner lies at the first's `from` and whose texels are `by` of the first's
+/// apart, through a quadratic B-spline: three texels in two reads, as the shadow's.
+fn through_spline(tile: &[[f64; 3]], n: usize, m: usize, from: f64, by: f64) -> Vec<[f64; 3]> {
     let place = |p: usize| {
-        let t = n as f64 / 2.0 + (p as f64 + 0.5 - wide as f64 / 2.0) * by;
+        let t = from + (p as f64 + 0.5) * by;
         let u = t - t.floor();
         let pair = h(1.0 - h(0.5 * u * u));
         (t.floor() as i64 - 1, ((0.75 - (u - 0.5) * (u - 0.5)) / pair * 256.0).round() / 256.0, pair)
@@ -491,7 +540,10 @@ fn through_spline(tile: &[[f64; 3]], n: usize, m: usize, wide: usize, by: f64) -
 }
 
 /// The tile's texels to a canvas pixel, and how far down and right of its layer a shadow falls, in pixels.
-const SHADOW_SCALE: f64 = 15.0 / 64.0;
+const SHADOW_TEXELS: f64 = 240.0;
+fn shadow_scale(size: usize) -> f64 {
+    SHADOW_TEXELS / size as f64
+}
 const SHADOW_OFFSET: f64 = 16.0;
 /// The blur's taps on each side of a texel: their distance in texels and weight, each read bilinearly. They are a Gaussian of
 /// 5.25 texels two texels a tap, but for the first, which both sides take of the texel itself and its neighbour.
@@ -500,8 +552,9 @@ const SHADOW_REACH: usize = 11;
 
 /// Where a canvas point's shadow lies in the tile its layer is drawn into, small, to be blurred: the tile's texels sit on one
 /// grid whatever the layer.
-pub fn shadow_point((x, y): (f64, f64)) -> (f64, f64) {
-    ((x + SHADOW_OFFSET) * SHADOW_SCALE, (y + SHADOW_OFFSET) * SHADOW_SCALE)
+pub fn shadow_point((x, y): (f64, f64), size: usize) -> (f64, f64) {
+    let (by, off) = (shadow_scale(size), SHADOW_OFFSET * size as f64 / 1024.0);
+    ((x + off) * by, (y + off) * by)
 }
 
 /// The drop shadow on a `size` canvas, as R8 texels, of layers whose polygons are laid out by `shadow_point`. A layer's mask is
@@ -527,7 +580,7 @@ fn blurred<const N: usize>(layers: &[(Vec<Polygon>, f64, u32)], size: usize, tak
     const R: usize = SHADOW_REACH;
     // the tile's texel (0, 0) with room for the blur about it, an even number: edges are smoothed by quads of the tile
     const EDGE: usize = R + 3;
-    let n = (size as f64 * SHADOW_SCALE).ceil() as usize + 2 * EDGE;
+    let n = (size as f64 * shadow_scale(size)).ceil() as usize + 2 * EDGE;
     let round = |v: f64| v.round().clamp(0.0, 255.0) as u8;
     let blur = |t: &[[u8; N]], step: usize| -> Vec<[u8; N]> {
         let mut out = vec![[0; N]; n * n];
@@ -560,7 +613,7 @@ fn blurred<const N: usize>(layers: &[(Vec<Polygon>, f64, u32)], size: usize, tak
         // the spline's three texels in two reads: the one before the nearest and the nearest at once, by 256ths between them, and
         // the one after. For a pixel, the first texel, how far on to the next, and the weight of the two.
         let place = |p: usize| {
-            let t = (p as f64 + 0.5) * SHADOW_SCALE + EDGE as f64;
+            let t = (p as f64 + 0.5) * shadow_scale(size) + EDGE as f64;
             let f = t.fract();
             let pair = h(1.0 - h(0.5 * f * f));
             let on = (0.75 - (f - 0.5) * (f - 0.5)) / pair;
@@ -719,7 +772,8 @@ mod tests {
             let o = ((y + 1) * 98 + x + 1) * 8;
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))
         };
-        let distance = |t: [f64; 3]| (t[0] - 0.5) * FIELD_SCALE;
+        // the field's distances are in 1024ths of the canvas
+        let distance = |t: [f64; 3]| (t[0] - 0.5) * FIELD_SCALE * 96.0 / 1024.0;
         let one = field(&sq(16.0, 64.0), 96, (16, 16), false, false);
         let side = at(&one, 48, 20);
         assert!((distance(side) - 4.5).abs() < 0.15, "{side:?}");
@@ -727,8 +781,9 @@ mod tests {
         // beside the corner's diagonal the exact normal is the top side's; the blurred one leans, by a texel's reach at this size
         let corner = at(&one, 24, 23);
         assert!(corner[1] > 0.52 && corner[2] > 0.9, "{corner:?}");
-        assert_eq!(at(&one, 27, 22)[1..], [0.5, 1.0]);
-        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], false);
+        let straight = at(&one, 27, 22);
+        assert!((straight[1] - 0.5).abs() < 0.001 && straight[2] == 1.0, "{straight:?}");
+        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], &[(16, 16, 64, 64), (40, 40, 16, 16)], false);
         assert!((distance(at(&two, 48, 39)) + 0.5).abs() < 0.11, "the pixel outside the upper square");
         assert_eq!(at(&two, 48, 38), at(&one, 48, 38));
     }
@@ -744,14 +799,28 @@ mod tests {
         assert_eq!([middle(lit), middle(dark)], [0.322998046875, 0.8563790181173454]);
     }
 
+    /// Two sides whose texels are 0.0471 and 0.894 covered, on a canvas of 208: how many steps inside the texels from there on are in Xcode's images.
+    /// Distances rounded at the seeds, or between the flood's jumps, come to 15 in the fourth of the one and 14 in the third of the other.
+    #[test]
+    fn small_canvases_keep_distances_in_steps() {
+        let steps = |alpha: f64| {
+            let mask: Vec<f64> = (0..81).map(|i| [0.0, 0.0, alpha, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0][i % 9]).collect();
+            let d = flood(&mask, 9);
+            [2, 3, 4, 5].map(|x| (stepped(d[4 * 9 + x].unwrap(), 210) / (FIELD_SCALE * 208.0 / 1024.0) * FLOOD_STEPS).round() as i32)
+        };
+        assert_eq!([steps(12.0 / 255.0), steps(0.894)], [[-3, 3, 9, 16], [2, 9, 15, 21]]);
+        assert_eq!(stepped(0.3, 414), 0.3);
+    }
+
     /// Two shapes that meet along a slanted line are lit as one: what their edges leave uncovered between them is no outline.
     #[test]
     fn a_seam_is_no_outline() {
         let of = |a: f64, b: f64, c: f64, d: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(a, 16.0), (b, 16.0), (c, 80.0), (d, 80.0)]], ..crate::pathraster::filled(vec![]) };
-        let one = |shapes: &[Polygon]| field(shapes, 96, (16, 16), false, false);
+        let one = |shapes: &[Polygon]| field(shapes, 256, (16, 16), false, false);
         let (whole, two) = (one(&[of(16.0, 80.0, 80.0, 16.0)]), one(&[of(16.0, 44.3, 51.9, 16.0), of(44.3, 80.0, 80.0, 51.9)]));
-        let off = whole.chunks_exact(8).zip(two.chunks_exact(8)).map(|(a, b)| (red(a) - red(b)).abs() * FIELD_SCALE).fold(0.0, f64::max);
-        assert!(off < 0.25, "{off} pixels");
+        let off = whole.chunks_exact(8).zip(two.chunks_exact(8)).map(|(a, b)| (red(a) - red(b)).abs() * FIELD_SCALE * 256.0 / 1024.0).fold(0.0, f64::max);
+        // (red is a half, whose steps are 0.05 pixels here)
+        assert!(off <= 0.25, "{off} pixels");
     }
 
     /// What a group's glass blurs: a plain image stays as it is, one white on its left half is a middling grey where the halves meet, and the blur
@@ -760,14 +829,16 @@ mod tests {
     fn blurs_below() {
         let size = 256;
         let image = |of: &dyn Fn(usize) -> f64| (0..(size + 2) * (size + 2)).map(|i| [of(i % (size + 2)); 3]).collect::<Vec<_>>();
-        for (blur, want) in [(0.05, [0.79345703125, 0.5654296875, 0.4345703125, 0.126708984375]), (0.3, [0.845703125, 0.51171875, 0.488525390625, 0.1414794921875]), (1.0, [0.8515625, 0.50341796875, 0.496826171875, 0.14453125])] {
-            let plain = blurred_below(&image(&|_| 0.5), size, blur);
-            let half = blurred_below(&image(&|x| if x < size / 2 + 1 { 1.0 } else { 0.0 }), size, blur);
+        for (blur, want) in [(0.2, [0.79345703125, 0.5654296875, 0.4345703125, 0.126708984375]), (0.3, [0.77587890625, 0.54443359375, 0.45556640625, 0.165771484375]), (1.0, [0.84716796875, 0.513671875, 0.486328125, 0.1378173828125])] {
+            let plain = blurred_below(&image(&|_| 0.5), size, 0, blur);
+            let half = blurred_below(&image(&|x| if x < size / 2 + 1 { 1.0 } else { 0.0 }), size, 0, blur);
             let row = |x: usize| half[size / 2 * size + x][0];
             assert!(plain.iter().all(|p| *p == [0.5; 3]));
-            let wide = (64.0 * blur) as usize;
+            let wide = (size as f64 / 16.0 * blur) as usize;
             assert_eq!([size / 2 - wide, size / 2 - 1, size / 2, size / 2 + wide].map(row), want);
         }
+        // how far a pass reaches, as Xcode's images show it: the texel each side's last tap ends in
+        assert_eq!([0.65, 1.2875, 1.625, 1.95, 2.575, 3.25, 3.8625, 5.25].map(|sigma| 2 * pairs(sigma) - 1), [3, 5, 5, 7, 7, 7, 11, 11]);
     }
 
     /// The strength of a neutral shadow, in 1024ths of the canvas's white, beside a square of 600 pixels, as Xcode's image
@@ -776,7 +847,7 @@ mod tests {
     fn shadows() {
         let cast = |d: &str| {
             let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><path d="{d}"/></svg>"##);
-            let tile = crate::pathraster::svg_polygons(svg.as_bytes(), &|x, y| shadow_point((x, y))).unwrap();
+            let tile = crate::pathraster::svg_polygons(svg.as_bytes(), &|x, y| shadow_point((x, y), 1024)).unwrap();
             let s = shadow(&[(tile, 1.0, 0)], 1024);
             move |x: usize| (s[526 * 1024 + x] as f64 / 255.0 * 102.4).round() as i32
         };
@@ -789,7 +860,7 @@ mod tests {
     #[test]
     fn shadow_read_in_two() {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><path d="M300 300H700V600H300Z"/></svg>"##;
-        let tile = crate::pathraster::svg_polygons(svg, &|x, y| shadow_point((x, y))).unwrap();
+        let tile = crate::pathraster::svg_polygons(svg, &|x, y| shadow_point((x, y), 1024)).unwrap();
         let s = shadow(&[(tile, 1.0, 0)], 1024);
         assert_eq!([s[450 * 1024 + 743], s[662 * 1024 + 500]], [26, 2]);
     }
@@ -816,7 +887,7 @@ mod tests {
         }
         eprintln!("Visor field R inside: exact {exact}/{inside_n}, within one half ulp {within1}/{inside_n}");
         assert!(exact * 100 >= inside_n * 90 && within1 * 1000 >= inside_n * 995);
-        let sh = shadow(&crate::pathraster::probe::visor_layers(&|x, y| shadow_point((x, y))).map(|l| (l, 1.0, 0)), 1024);
+        let sh = shadow(&crate::pathraster::probe::visor_layers(&|x, y| shadow_point((x, y), 1024)).map(|l| (l, 1.0, 0)), 1024);
         assert_eq!(sh.len(), shadow_cap.len());
         let (mut n, mut e0, mut e1, mut e2) = (0, 0, 0, 0);
         for (a, b) in sh.iter().zip(&shadow_cap) {

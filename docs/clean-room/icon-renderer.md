@@ -248,7 +248,8 @@ bounds a tolerance mode.
    anti-aliased edges, 92% of the band's replay pixels are exact; what is
    left is sub-percent in the amplitude and decay with no clean structure.
 4. The glow's last four field levels of 917, and Dark's background ramp on
-   58 of 686 pinned rows (its start 102.4 over 819.3 fits the rest).
+   58 of 686 pinned rows (its start 102.4 over 819.3 fits the rest; the
+   band is eight tenths since, see `band` in glass.rs).
 5. Derived inputs: the jump flood's seeds are now pinned for partial pixels
    (direction the Sobel gradient of the alphas, length the straight-edge
    area inversion at that angle, capped at 15/32), but the field built from
@@ -657,7 +658,7 @@ the last place before the filter can come out as two levels. An image within
 one level everywhere needs values before the filter right to the last bit.
 
 **mix(a, b, t)** in half is H(H(a - a t) + b t), two fused steps. With it, the
-band's height 819.3 and the gradient's two constants as halves
+band's height and the gradient's two constants as halves
 (1.4287109375 and 0.428466796875), Any's automatic gradient beside the glyph
 is exact at every pixel of 11 of 12 documents (columns 26 to 58, rows 300 to
 720). The twelfth, Storybook, is 95.9% exact: one channel of one stop is a
@@ -3244,3 +3245,122 @@ Pixels off by more than a level in all images of the 78 documents: 71,161,024 be
 | in Dark, a light layer whose fill there is `automatic`, in a group that blurs | 1 | 74,849 |
 | in Tintable, a picture with a gradient as its fill, nearly all by up to 2 levels | 1 | 20,443 |
 | all others | 57 | 144,027 |
+
+## macOS (2026-12-31)
+
+The macOS images were drawn without glass until here, and scaled from one of 1,024 pixels. Now each size is drawn by itself, with the glass, as Xcode draws it.
+
+**How it was measured.** Images Xcode 27.2 (27B52) made of icons of our own on macOS 27.0.1 (26A434), an M5 Ultra (virtual); nothing else. First 87 of the icons of the section before, compiled for macOS: 52 to learn from, 35 kept (`icon-strokes/material.tsv`). Then sheets
+made for the small sizes (`icon-strokes/macedge.py`; `macedge.tsv` has each one's hash): 87 to learn from, 87 of the same kinds to keep, and 84 random ones, 24 and 60. **Of the 87 to keep 50 are the same design as one learned from**, those that need no other value; only 37 say anything new. The lists were pushed before
+Xcode drew anything, and the kept images sealed. `mac-drawn.tsv` has the hashes of our images of the kept ones, pushed before those were opened. The images go in seven sizes, 1024 twice among them; the comparisons here are of 1024, 512, 256, 128, 64 and 32.
+
+### The canvas
+
+- An image of 1024, 512, 256, 128 or 64 pixels has a canvas of 824, 412, 208, 104 or 52, at (100, 100), (50, 50), (24, 24), (12, 12), (6, 6). **One of 32 has a canvas of 28 at (2, 2)**, a mask and a shadow of its own, and one round of light instead of three. Those three tables (`mac-mask-32`, `mac-shadow-32`, `mac-rim-32-fields`) are
+  worked out from the images of six icons of ours of one plain fill each, N0 to N5: the mask from the white one's edge, the shadow from what lies outside it, the light from the four dark and coloured ones, averaged across the diagonal it comes along. All eight blank icons have Xcode's alpha in every pixel with them.
+- **The icon family's image of 16 pixels is the one of 1,024 scaled**, by the resampling of an icon set's (docs/clean-room/actool.md, "Resampling"). Fitted freely, a cubic's scale came to 0.9384 of 1/64; that resampling's is 1023/15, which is that. Given Xcode's own image of 1,024 it gives alpha as Xcode's in all but 5 pixels of an icon
+  (31 for 32: with a hair less than a half added in the first pass 3 are left in 83 icons, with the colours worse), and the colours where the icon is opaque but for one level in one value of fifteen. We don't know what that level is.
+- *The fill's band*, the slow gradient over a fill, is eight tenths of the canvas high from a tenth down, and a row's place is worked out from the bottom up in 32 bits: `band` in glass.rs. Of the orders of the steps we tried only this one puts every row on Xcode's half.
+- *What the filter gives above 1 is kept until the mask*, where a bright channel can so show through; below 0 it is cut before.
+
+### The icon's outline
+
+The line along the edge of a dark icon follows an outline. It is the same for every size: `OUTLINE`, 34 values of x + y by x - y with a natural spline between, was fitted to the edges of three masks and the iPhone's line, which agree on it to a thousandth of a pixel's cover. The line is 1.33458 pixels to each side, twice that at 512 and one and a
+half times at 256, by 0.15, soft over what the distance changes by in the 2x2 block. **It goes on along the sides**, which matters where a pixel is as big as the corner.
+
+### Shapes
+
+- *A layer's image takes the pixels its far sides reach, cut down to 1,024ths* and not 256ths: 101.00137 ends at 102. Between 1.00007 and 1.00137 it isn't measured where that changes.
+- *A plain rectangle that an upright rectangle clips is the rectangle they share.* **One thinner than 2.5 pixels, before it is cut or after, is drawn as a path**, as an unclipped one is: all 24 of an icon of ours on the canvases of 104 pixels and less.
+- *A rounded rectangle alone in a layer with a fill of its own* covers once, like a plain one, where its sides and size are numbers single precision has, and else twice, as drawn through its bounds. 18 of 18 of the iPhone's that are such numbers and the 10 of macOS cover once; of 17 others 13 cover twice, and **4 don't**. (Of the five kept ones, which are of that kind too, three cover twice and two don't; see below.) No arithmetic we tried tells
+  those apart. It is up to about 1,000 pixels of an image by up to 41 levels.
+
+### The field on small canvases
+
+- **On canvases of 208 pixels and less the field is kept in 10 bits a channel**, and the distance the flood found, before that, in 510 steps to the most a field holds, which is what a 10-bit format for values below 0 and above 1 has. With it 32 of the 36 squares of `E00`, each at another part of a pixel, are Xcode's in every pixel of the slope at 256.
+  Rounding the seeds, or the vectors between the flood's jumps, is wrong in most of them, and so are 511.5 steps and half steps.
+- *The field of a group's lowest layer ends 8 pixels out* of the pixels the layer takes, within those the group takes.
+- *A rim's ends are smoothed over what the field changes by* to the pixels of the block. Beside a lower layer's pixel that is a jump, and **it is 2 pixels at the most**. Of nine bounds from 1.5 to 12, 2 leaves the fewest pixels more than a level off on each of the canvases of 208, 104, 52 and 28; at 824 and 412 none matters.
+- *The body turns opaque again over a pixel of its own canvas* outside an edge, not of one of 1,024.
+
+### Blur, pictures and settings out of range
+
+- A blur's sigma is a sixteenth of the canvas times the setting. The smaller copy's texels are sigma / 5.25 of the canvas's pixels apart and counted from the corner of the whole image, not the canvas's. A pass has 2, 3, 4 or 6 taps to each side, by a sigma of up to 0.875, 1.75, 3.5 and more, which gives the reach Xcode's have (3, 5, 5, 7, 7, 7, 11 and
+  11 texels at 0.65, 1.2875, 1.625, 1.95, 2.575, 3.25, 3.8625 and 5.25). Where between those the number changes isn't measured.
+- The 2x2 blocks of a blurred group's mask begin at the corner of its glass.
+- **A PNG layer is first resampled to the pixels it has in the image Xcode makes**, a 1,024-pixel one to 256 in the image of 256, whatever its layer's scale, by the resampling of an icon set's images; then that is drawn into the canvas, always through the cubic. In its shadow's tile it is that image again, halved as before. Seven sheets of steps and discs
+  gave it: free fits of one filter left 18 levels at every size, two in a row fell to 256, 128, 64 and 32 for the size between. Without glass (`P1`) that is Xcode's within two levels at every size. On the iPhone a lone flat picture's shadow, 1,021 of 1,024 pixels of its size in the notes of the section before "for no reason known", is one resampled to
+  256 at once: 1023/255 of a texel apart, not 4. `P07` has 1,129 pixels off for 3,161, `P02` 757 for 580. On macOS it isn't so, its shadow is as large as it is.
+- An opacity outside 0 to 1 is an error, in Xcode's words. A blur outside 0 to 1 is drawn as the nearest of them, a translucency below 0 as 0. A shadow's opacity below 0 lightens, by a rule we don't have; there is a warning.
+
+### What each rule does
+
+Pixels off by more than a level in the images of 71 of the 159 icons learned from, with every rule and without the one named, at four sizes; none is there that no image asks for. `data/mac_icons.txt` has up to six pixels of Xcode's for each, which the unit test `mac_pixels` draws.
+
+| without | 256 | 128 | 64 | 32 |
+|---|---|---|---|---|
+| (all rules) | 14,614 | 12,919 | 4,510 | 2,561 |
+| the line along the outline | 41,881 | 24,441 | 10,140 | 5,478 |
+| the outline going on along the sides | 14,854 | 13,159 | 4,830 | 2,857 |
+| the band by its own steps | 15,474 | 13,419 | 4,598 | 2,569 |
+| above 1 kept until the mask | 14,812 | 12,957 | 4,526 | 2,567 |
+| the rims' soft edge outside a shape | 26,716 | 18,250 | 7,104 | 3,766 |
+| fields in 10 bits | 33,997 | 15,437 | 4,876 | 2,604 |
+| distances in steps | 30,915 | 14,291 | 5,066 | 2,644 |
+| the body opaque over a pixel of its canvas | 16,720 | 14,408 | 5,036 | 2,974 |
+| the body's weight cut to 0 and 1 (a translucency of 1.5) | 16,269 | 13,333 | 4,620 | 2,587 |
+| a rim's end over 2 pixels at the most | 17,204 | 15,043 | 5,443 | 2,884 |
+| the lowest layer's field 8 pixels out | 14,646 | 12,919 | 4,510 | 2,561 |
+| a lower layer's own steps | 14,616 | 12,919 | 4,510 | 2,573 |
+| a layer's far sides cut to 1,024ths | 15,293 | 13,186 | 4,667 | 2,561 |
+| a clipped rectangle as the one they share | 14,924 | 13,153 | 4,617 | 2,575 |
+| a thin one as a path | 14,622 | 13,140 | 4,617 | 2,575 |
+| rounded rectangles: all once | 14,683 | 13,033 | 4,555 | 2,662 |
+| rounded rectangles: all twice | 14,725 | 12,969 | 4,532 | 2,583 |
+| the blur's copy from the image's corner | 17,524 | 12,987 | 4,510 | 2,561 |
+| the blur's taps | 14,614 | 13,344 | 4,512 | 2,662 |
+| a blurred group's blocks from its glass's corner | 14,787 | 13,178 | 4,670 | **2,521** |
+
+The last is worse with the rule at 32, where nothing blurred is close yet.
+
+The pictures' rule came after this table: the five sheets with pictures have 763 such pixels with it at 512, 1,752 at 256, 538 at 128, 200 at 64 and 156 at 32, and 8,732, 3,899, 1,743, 769 and 393 without.
+
+### What the kept icons show
+
+The rules above were frozen and our images' hashes pushed (0d391e60) before the kept images were opened, once. Pixels off by more than a level, with main and with these rules:
+
+| image | 35 of the section before, designs known from the iPhone | 37 for the small sizes, new designs | 60 random |
+|---|---|---|---|
+| 1024, for 512 points | 12,803,021 → 72,023 | 12,888,003 → 204,068 | 25,698,025 → 28,464 |
+| 1024 | 12,803,013 → 4,865 | 12,888,003 → 11,572 | 25,698,025 → 22,258 |
+| 512 | 3,238,103 → 5,292 | 3,287,051 → 11,517 | 6,446,152 → 26,445 |
+| 256 | 896,462 → 6,297 | 919,411 → 9,378 | 1,730,760 → 22,677 |
+| 128 | 280,221 → 4,667 | 294,925 → 14,764 | 517,185 → 14,859 |
+| 64 | 76,249 → 2,124 | 83,763 → 4,940 | 134,955 → 4,910 |
+| 32 | 27,087 → 1,611 | 30,721 → 2,803 | 47,497 → 3,410 |
+| 16 | 4,724 → 205 | 6,242 → 178 | 8,970 → 434 |
+
+**All 132 are closer at every size, none is further off, and none is exact at any.** The opacity is Xcode's in every pixel from 1,024 to 32; at 16 it is off by one level in 663 pixels, and where an icon is opaque no colour is more than one level off. The other 50 kept icons are the same designs as learned ones: 46 have the same images as those from Xcode, pixel for pixel, and four, with an opacity outside 0 to 1, are errors with Xcode and here.
+
+On the iPhone, where these rules change little, the 60 random icons go from 73,433 pixels off by more than a level to 65,889 in their 180 images: 52 images are closer, and 3 are further off, by one pixel each. **Of six kept rounded rectangles, one design at three scales, two got worse.** Five of them have a fill of their own, and sides that aren't numbers of single precision, so each covers its edge twice now, where it covered once before. At scales of 1 and 1.2 Xcode's do (3,133, 3,468 and 3,124 pixels off before, 18, 117 and 10 now), at 0.8 they don't (50 and 16 before, 2,532 and 2,496 now, up to 41 levels). It stays as it was frozen, and there is a warning now for every such rectangle.
+
+**One thing we had left out.** There are two images of 1,024 pixels, one for 1,024 points and one for 512 points at twice the scale, and until the kept icons were open we had only looked at the first; that is what 1024 stands for wherever these notes don't say otherwise. Xcode's two are the same for 249 of 337 icons of ours, repeated ones counted. In the others, the dark ones, the line along the edge is twice as wide in the second, as it is at 512, and ours isn't: some 6,200 pixels off by up to 36 levels. That is known now, but not in these rules, since the kept icons were already open; it needs icons of its own.
+
+What changed after that is the warning about rounded rectangles, and the numbers in the ones about macOS and soft light.
+
+### What is still far from Xcode, by size
+
+Pixels off by more than a level in the macOS images of 290 icons of ours, learned and kept, by what the icon has (one with a shadow of a negative opacity is left out: 31,114 pixels at 1,024):
+
+| | icons | 1024 | 512 | 256 | 128 | 64 | 32 |
+|---|---|---|---|---|---|---|---|
+| shapes only | 228 | 44,977 | 52,461 | 54,709 | 56,521 | 20,288 | 12,212 |
+| a PNG layer | 20 | 13,028 | 11,970 | 11,437 | 4,010 | 1,050 | 1,071 |
+| glass that blurs | 31 | 24,890 | 8,998 | 9,460 | 7,848 | 2,243 | 1,199 |
+| both | 11 | 8,419 | 10,028 | 4,975 | 3,042 | 941 | 735 |
+
+- *The line along the edge of dark icons*, in the image for 512 points: about 6,200 pixels an icon, not in the table. The rule is known, see above.
+- *Shapes*, the largest group: a layer of many shapes has rows along their edges whose cover we don't have; thin curved strokes; single pixels at corners, by up to all 255 levels. An icon has some 200 such pixels at each size from 1,024 to 128.
+- *Pictures*: 600 to 900 pixels an icon at 1,024 and 512. Along their edges and in their shadows; the rule for the edge's cover isn't known.
+- *Blurs*: 800 an icon at 1,024. Where the number of taps changes isn't known between the widths measured, and at 32 nothing blurred is close.
+- *The last level at 16*, in one opaque value of fifteen.
