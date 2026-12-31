@@ -58,9 +58,10 @@ pub fn places(sizes: &[(i32, i32)]) -> Vec<Option<(usize, i32, i32)>> {
     out
 }
 
-/// The whole pixels (x0, y0, x1, y1) an image with these bounds takes: its far sides are cut down to 256ths first (739.00007 ends at 739, 739.004 at 740).
+/// The whole pixels (x0, y0, x1, y1) an image with these bounds takes: its far sides are cut down to 1024ths first: 739.00007 ends at 739, 101.00137 at 102.
+/// Where between those two it changes isn't measured.
 pub fn taken(b: (f64, f64, f64, f64)) -> (i32, i32, i32, i32) {
-    let up = |v: f64| ((v * 256.0).floor() / 256.0).ceil() as i32;
+    let up = |v: f64| ((v * 1024.0).floor() / 1024.0).ceil() as i32;
     (b.0.floor() as i32, b.1.floor() as i32, up(b.2), up(b.3))
 }
 
@@ -95,8 +96,9 @@ mod tests {
     }
 
     #[test]
-    fn far_sides_are_cut_to_256ths() {
+    fn far_sides_are_cut_to_1024ths() {
         assert_eq!(taken((143.999978, 17.000005, 739.00007, 867.005)), (143, 17, 739, 868));
         assert_eq!(taken((0.5, 1.0, 2.004, 3.0)), (0, 1, 3, 3));
+        assert_eq!(taken((94.0, 43.0, 101.00136, 50.0)), (94, 43, 102, 50));
     }
 }
