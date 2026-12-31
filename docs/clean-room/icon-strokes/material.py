@@ -82,11 +82,11 @@ def left(out):
     for i,l in enumerate([box(312.125,400.625,350,273.625,17.125),box(312.125,400.625,350,273.625,17.125,**to(.8)),box(312.125,400.625,350,273.625,17.125,**to(.8,35.31,6.28)),box(312,402,350,270,20,**to(.8)),box(312.125,400.625,350,273.625,0,**to(.8)),box(312.125,400.625,350,273.625,17.125,**to(.8),**FLAT),box(312.125,400.625,350,273.625,17.125,**to(.93,.6,-14.4)),box(312.125,400.625,350,273.625,17.125,**to(1,.3,.7)),box(312.125,400.625,350,273.625,17.125,**to(1.25))]): icon(f'{out}/S{i:02}',[(LIT,l)],GROUND)
 
 def kept(path,R,kind):
-    """one of the four open cases with random numbers"""
+    """one of the four open cases with random numbers; D is O with an opacity for Dark"""
     u=lambda a,b:R.randrange(int(a*8),int(b*8))/8; q=lambda f,d='':d+R.choice([f'<rect x="{num(u(150,400))}" y="{num(u(150,400))}" width="{num(u(150,420))}" height="{num(u(150,420))}" rx="{num(u(0,60))}" {f}/>',f'<circle cx="{num(u(350,650))}" cy="{num(u(350,650))}" r="{num(u(80,230))}" {f}/>'])
     g=dict(R.choice([LIT,ONE,CLEAR,TINT])); fill=GROUND; pale=lambda:{'fill':{'solid':colour(*(R.uniform(.72,1) for _ in range(3)))}}; deep=lambda:{'fill':{'solid':colour(*(R.uniform(0,.6) for _ in range(3)))}}
-    if kind=='O':
-        fill=colour(R.uniform(0,.3),R.uniform(0,.4),R.uniform(.7,1)); k=R.choice(['opacity','opacity','specular','shadow']); v={'opacity':[round(R.uniform(.3,1),2) for _ in(0,1)],'specular':[True,False],'shadow':[LIT['shadow'],{'kind':'neutral','opacity':.9}]}[k]; g.pop(k,0); g[k+'-specializations']=[{'value':v[0]},{'appearance':'dark','value':v[1]}]
+    if kind in 'OD':
+        fill=colour(R.uniform(0,.3),R.uniform(0,.4),R.uniform(.7,1)); k='opacity' if kind=='D' else R.choice(['opacity','opacity','specular','shadow']); v={'opacity':[round(R.uniform(.3,1),2) for _ in(0,1)],'specular':[True,False],'shadow':[LIT['shadow'],{'kind':'neutral','opacity':.9}]}[k]; g.pop(k,0); g[k+'-specializations']=[{'value':v[0]},{'appearance':'dark','value':v[1]}]
         L=[(q('fill="#808080"'),pale()),(q('fill="#808080"'),R.choice([pale,deep])())]
     if kind=='G':
         d=f'<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="{hexa(R)}"/><stop offset="1" stop-color="{hexa(R)}" stop-opacity="{num(R.choice([1,u(.25,.9)]))}"/></linearGradient>'
@@ -129,6 +129,6 @@ if __name__=='__main__':
         # some with one of the three only, and as many again with any of them
         R=random.Random(str(seed)); kinds=['V']*n+['B']*n+['P']*n+['VBP']*(3*n)
         for i,has in enumerate(kinds): anything(f'{o}/{where}/U{seed}x{i:02}',R,has)
-    for kind in 'OGKS':
+    for kind in 'OGKSD':
         R=random.Random(f'94723{kind}')
-        for i in range(3): kept(f'{o}/check/{kind}94723x{i:02}',R,kind)
+        for i in range(4 if kind=='D' else 3): kept(f'{o}/check/{kind}94723x{i:02}',R,kind)
