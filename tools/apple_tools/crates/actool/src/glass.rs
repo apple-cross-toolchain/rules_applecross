@@ -454,7 +454,7 @@ pub fn partner(i: usize, margin: bool) -> usize {
     if margin { i ^ 1 } else if i % 2 == 1 { i + 1 } else { i.saturating_sub(1) }
 }
 
-/// The widest step a rim's ends are smoothed over, in pixels. (Of 1.5, 2, 2.5, 3, 4, 5, 6, 8 and 12, 2 leaves the fewest pixels of two sheets of squares in
+/// The widest step a rim's ends are smoothed over, in pixels. (Of 1.5, 2, 2.5, 3, 4, 5, 6, 8 and 12, 2 leaves by far the fewest pixels of two sheets of squares in
 /// several layers more than a level off on each of the canvases of 208, 104, 52 and 28, where a rim starts at the edge or next to it.)
 const STEP: f64 = 2.0;
 
@@ -734,9 +734,9 @@ impl RimParams {
         match canvas {
             824 | 412 => RimParams::standard(canvas),
             208 => RimParams { width: 2.4375, start: 0.0, decay: 0.0, light: 0.6, rim: 0.625 },
-            104 => RimParams { width: 1.0156, start: 0.20312, decay: 0.0, light: 0.6, rim: 0.625 },
-            52 => RimParams { width: 0.50781, start: 0.10156, decay: 0.0, light: 0.6, rim: 0.625 },
-            28 => RimParams { width: 0.27344, start: 0.082031, decay: 0.0, light: 0.6, rim: 0.625 },
+            104 => RimParams { width: 1.0156, start: 0.20312, decay: 0.0, light: 0.2 / 0.3, rim: 0.625 },
+            52 => RimParams { width: 0.50781, start: 0.10156, decay: 0.0, light: 0.2 / 0.3, rim: 0.625 },
+            28 => RimParams { width: 0.27344, start: 0.082031, decay: 0.0, light: 0.2 / 0.3, rim: 0.375 },
             _ => panic!("no macOS rim parameters for a {canvas} canvas"),
         }
     }
