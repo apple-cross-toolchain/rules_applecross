@@ -909,7 +909,7 @@ fn body_weight(translucency: f64, t: f64, rf: f64) -> f64 {
     // the edge fades over 25.8 units: a mix from the rim's to the inside's, never the other way about, which
     // rounds differently: rows of Visor's 250 to 490 pixels off are exact with this
     let d = h(h(rf - 0.5) * FIELD_SCALE);
-    let y = mix(rim, inside, clamp01(h(d / 25.8)));
+    let y = clamp01(mix(rim, inside, clamp01(h(d / 25.8))));
     h(h(y * y) * h(3.0 - 2.0 * y))
 }
 

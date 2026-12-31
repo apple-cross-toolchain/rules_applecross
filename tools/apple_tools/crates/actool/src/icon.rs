@@ -858,12 +858,21 @@ fn read_json(doc: &Path, name: &str, platform: Platform, json: &Value) -> Result
     Ok(Document { name: name.to_string(), platform, fill: fill_light, dark_fill, dark_automatic, svg_p3, groups, images })
 }
 
+/// The opacity of a group or a layer; Xcode's actool ends with an error on one outside 0 to 1.
+fn share(v: &Value) -> Result<f32, String> {
+    match as_f32(v, "opacity")? {
+        v if v > 1.0 => Err("opacity is too large.".into()),
+        v if v < 0.0 => Err("opacity is too small.".into()),
+        v => Ok(v),
+    }
+}
+
 fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<GroupLook, String> {
     let r = |k: &str| resolve(g, k, a, p).map(|r| r.value);
     let hidden = r("hidden")?.map(|v| as_bool(v, "hidden")).transpose()?.unwrap_or(false);
     let opacity = resolve(g, "opacity", a, p)?;
     let opacity_for_appearance = opacity.for_appearance;
-    let opacity = opacity.value.map(|v| as_f32(v, "opacity")).transpose()?.unwrap_or(1.0);
+    let opacity = opacity.value.map(share).transpose()?.unwrap_or(1.0);
     let lighting = match r("lighting")?.map(|v| v.as_str().ok_or("lighting should be a string")).transpose()? {
         None | Some("individual") => 2,
         Some("combined") => 0,
@@ -947,7 +956,7 @@ fn layer_look(l: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Laye
     Ok(LayerLook {
         blend: blend_mode(l, a, p)?,
         hidden: r("hidden")?.map(|v| as_bool(v, "hidden")).transpose()?.unwrap_or(false),
-        opacity: opacity.value.map(|v| as_f32(v, "opacity")).transpose()?.unwrap_or(1.0),
+        opacity: opacity.value.map(share).transpose()?.unwrap_or(1.0),
         opacity_for_appearance: opacity.for_appearance,
         glass: r("glass")?.map(|v| as_bool(v, "glass")).transpose()?.unwrap_or(true),
         fill,
@@ -2095,11 +2104,12 @@ impl Document {
             shadow: crate::derived::shadow(&tiles, size),
             // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
             colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&tiles, size)),
-            translucency: look.translucency as f64,
+            translucency: look.translucency.max(0.0) as f64,
             shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
             opacity: look.opacity as f64,
             blend: look.blend,
-            blur: (look.blur > 0.0 && !flat).then_some(look.blur as f64),
+            // no more than 1 is measured
+            blur: (look.blur > 0.0 && !flat).then_some(look.blur.min(1.0) as f64),
             flat,
             specular: look.specular,
         }))
@@ -2154,6 +2164,7 @@ impl Document {
             let shown: Vec<_> = g.layers.iter().filter(|l| !l.looks[k].hidden).collect();
             let lit = shown.iter().any(|l| l.looks[k].glass);
             let tests = [
+                (look.shadow_kind != 0 && look.shadow_opacity < 0.0, "where a shadow's opacity is less than 0, by more than a level in up to 53,563 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
                 (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,355 of its 1,048,576 pixels and by up to 99 of 255 levels as far as measured"),
                 (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 35,079 of its 1,048,576 pixels and by up to 138 of 255 levels as far as measured"),
                 (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,497 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
@@ -2629,6 +2640,13 @@ mod tests {
         assert_eq!(doubts("", r#", "blend-mode": "soft-light""#, "a.svg"), [soft]);
         assert_eq!(doubts("", r#", "blend-mode": "soft-light", "glass": false"#, "a.svg"), none);
         assert_eq!(doubts("", r#", "blend-mode": "hard-light""#, "a.svg"), none);
+        // Xcode's draws a blur beyond 0 to 1 as the nearest of the two, a translucency below 0 as none and one above 1 as it is
+        assert_eq!(doubts(r#", "blur-material": 1000"#, "", "a.svg"), ["where a group's glass blurs what lies below it"]);
+        assert_eq!(doubts(r#", "blur-material": -0.5"#, "", "a.svg"), none);
+        assert_eq!(doubts(r#", "translucency": {"enabled": true, "value": 1.5}"#, "", "a.svg"), none);
+        assert_eq!(doubts(r#", "shadow": {"kind": "neutral", "opacity": 1.5}"#, "", "a.svg"), none);
+        assert_eq!(doubts(r#", "shadow": {"kind": "neutral", "opacity": -0.5}"#, "", "a.svg"), ["where a shadow's opacity is less than 0"]);
+        assert_eq!(doubts(r#", "opacity": 1.0"#, r#", "opacity": 0.0"#, "a.svg"), none);
     }
 
     /// A document with a colour that isn't read is refused by its name, also where a layer's own fill would cover it: usvg would
