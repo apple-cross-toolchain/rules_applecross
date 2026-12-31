@@ -1829,6 +1829,8 @@ impl Document {
         let (mut layers, mut tiles, mut shapes, mut outlines) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut flat: Option<bool> = None;
         let mut scaled = false;
+        // the box of each layer's image on the sheet those of several shapes with a fill of their own share
+        let mut taken = Vec::new();
         // drawn as Icon Composer stacks them: the last listed first
         for l in g.layers.iter().rev().filter(|l| !l.looks[k].hidden) {
             let ll = &l.looks[k];
@@ -1869,7 +1871,7 @@ impl Document {
             };
             // the layer's polygons laid out by a map from the SVG's units
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool, shadow: bool| -> Option<Vec<crate::pathraster::Polygon>> {
-                let mut layer = within_canvas(crate::pathraster::svg_polygons(svg, at).ok()?, shadow);
+                let mut layer = within_canvas(if own_fill.is_some() && !shadow { crate::pathraster::svg_in_a_fill } else { crate::pathraster::svg_polygons }(svg, at).ok()?, shadow);
                 if let Some(fill) = own_fill.map(|f| f.glass_stops(ink)) {
                     let (top, gradient, alphas) = fill;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
@@ -1895,7 +1897,9 @@ impl Document {
             let plain = matches!(&layer[..], [p] if p.filled_pixels().is_some());
             let alone = plain || matches!(&layer[..], [p] if p.is_rounded_rectangle());
             if !alone && own_fill.is_some() {
-                let Some(bounds) = crate::pathraster::extent(layer.iter()).map(crate::pathraster::pixels) else { return Ok(None) };
+                // a shape that lies wholly off the icon is no part of it
+                let on = |p: &&crate::pathraster::Polygon| p.shows(CANVAS as f64);
+                let Some(bounds) = crate::pathraster::extent(layer.iter().filter(on)).map(crate::pathraster::pixels) else { return Ok(None) };
                 layer.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(bounds)));
             }
             let Some(mut tile) = polygons(&|x, y| crate::derived::shadow_point(at(x, y)), Ink::P3, !plain, true) else { return Ok(None) };
@@ -1916,6 +1920,7 @@ impl Document {
                 return Ok(None);
             }
             let size = extents(image.width, image.height, look.position, ll.position);
+            taken.push(Some(&layer).filter(|l| own_fill.is_some() && l.len() > 1).and_then(|l| crate::pathraster::taken(l, CANVAS as f64)));
             crate::pathraster::thin_strokes(&mut layer, evenly(size, (image.width, image.height)), size.0 / image.width == size.1 / image.height);
             layers.push(layer);
             tiles.push(tile);
@@ -1926,6 +1931,14 @@ impl Document {
                 Ok(all) => within_canvas(all, false),
                 Err(_) => return Ok(None),
             });
+        }
+        // they are given their places in the order they are listed
+        let sharing: Vec<_> = (0..layers.len()).rev().filter_map(|i| Some((i, taken[i]?))).collect();
+        let places = crate::sheet::places(&sharing.iter().map(|(_, b)| (b.2 - b.0, b.3 - b.1)).collect::<Vec<_>>());
+        for ((i, b), place) in sharing.iter().zip(places) {
+            // one too large for the sheet starts where an image of its own does
+            let (sheet, x, y) = place.unwrap_or((usize::MAX - i, 0, 0));
+            layers[*i].iter_mut().for_each(|p| p.place = Some((sheet, x - b.0, y - b.1)));
         }
         let mut polys: Vec<_> = layers.iter().flatten().cloned().collect();
         // a rectangle on whole pixels fills them to its corners in the field's mask, where others have the ramp's
@@ -2092,7 +2105,9 @@ impl Document {
             // the image's corner, where it is the layer's alone
             let corner = (g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1).then(|| crate::pathraster::bounds(&crate::pathraster::cut_to(shapes.clone(), to))).map(|b| (b.0.max(0), b.1.max(0)));
             let filled = l.looks[k].fill.is_some() && shapes.len() > 1 && g.looks[k].position.scale * l.looks[k].position.scale != 1.0;
-            Some(filled.then_some((Filled, true)).into_iter().chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
+            // in Dark a layer without a fill of its own can take the background's
+            let shared = (l.looks[k].fill.is_some() || appearance == Appearance::Dark) && shapes.len() > 1 && shapes.iter().any(|p| !p.clips.is_empty() || p.leaves(CANVAS as f64));
+            Some(filled.then_some((Filled, true)).into_iter().chain(shared.then_some((Shared, true))).chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
         };
         let found: Vec<_> = shown.filter_map(of).flatten().collect();
         let text = [
@@ -2110,6 +2125,7 @@ impl Document {
             (Middle, true, "in the pixel at a corner of a filled rectangle that lies in the middle of it, by up to all 255 levels"),
             (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 4 of 255 levels as far as measured"),
             (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, and along the edges of all shapes of such a layer, by up to all 255 levels"),
+            (Shared, true, "along the edges of the shapes of a layer with a fill of its own where the icon's edge or a clip path cuts one of them, and of its group's other layers, by up to 106 of 255 levels as far as measured"),
             (Filled, true, "along the edges of the shapes of a scaled layer with a fill of its own, by up to 106 of 255 levels as far as measured"),
         ];
         text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()

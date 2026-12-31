@@ -36,6 +36,7 @@ mod pdfimage;
 mod photo;
 mod qsort;
 mod shading;
+mod sheet;
 mod stack;
 mod svgfills;
 mod symbol;

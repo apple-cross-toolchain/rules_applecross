@@ -2776,9 +2776,8 @@ to T5).
 **Thin strokes.** A straight line of less than 2.5 pixels is drawn another way, whatever its layer's scale. Its two sides each go up straight, not eased, over as much as the distance changes one pixel across and one down
 together, and so do its two ends; the line covers the sum of its sides less one, times that of its ends. A round end is a square one there. The canvas cuts such a line at whole pixels.
 
-- *Of 2.5 pixels exactly* it is drawn one way or the other, line by line. All upright ones, and 46 of 52 altogether, are drawn as thin where the length of the line's direction, worked out in single precision
-  from its scaled points, comes to less than one. No other order of the same steps does better, and six slanted ones stay wrong, by up to 78 levels (108 without the rule). On the untouched icons below 5 of 53 upright ones
-  and 27 of 80 slanted ones are wrong, so this isn't Xcode's rule yet. A warning says so.
+- *Of 2.5 pixels exactly* it is drawn one way or the other, line by line. The rule used here at first, the length of the line's direction from its scaled points, was wrong for 6 of 52 and, on the untouched icons below, for 32 of 133;
+  "Layers that share a sheet" ends with the one that gives them all.
 - *A pen under a pixel* is drawn a pixel wide and that much fainter, for lines, circles and ellipses alike. An upright line that then lies on whole pixels is full.
 - *The joints* of a pen of half a pixel or less are round, whatever the document asks for.
 
@@ -2793,9 +2792,8 @@ together, and so do its two ends; the line covers the sum of its sides less one,
 **Layers scaled more one way than the other**, or as good as: where width by layer width and height by layer height differ in the last digits of single precision every line has a ramp a pixel wide, thin ones too, and a circle or a square is drawn
 along its line, not as a shape.
 
-**Where several shapes in a fill of their own start.** The 2x2 blocks of their image are counted from the box about the shapes' points, a curve's control points among them, and half a pen; what a square end or a mitre
-adds to that counts, what a flat end takes away doesn't. A circle's or a square's stroke and a thin line reach a pixel further. On 18 of 18 axes where the canvas cuts nothing this is Xcode's start, but
-on the untouched icons below it isn't always.
+**Where several shapes in a fill of their own start.** At first the 2x2 blocks of their image were counted from the box about the shapes, which is right for a layer that is alone. "Layers that share a sheet" below has the rule
+for all of them.
 
 **Thin filled shapes.** A rounded rectangle less than 2.5 pixels wide or high has square corners: of 135, 120 are Xcode's to a level with those only, 5 either way, 10 neither way, and none with round ones only.
 
@@ -2919,3 +2917,61 @@ left in them is mostly not the rims'. (macOS 27.0.1 26A434 on an M5 Ultra, virtu
 
 **What is left in the band** isn't the rim's: of the 903 pixels of the first rim between the ends, 736 are Xcode's if they take the direction of a texel no more than two away: another point of the edge is about as
 near there, and Xcode's field has that one. Why isn't known; an edge's pixels are a level off here and there, which moves its points. The second rim, which hardly depends on the direction, has 53.
+
+## Layers that share a sheet (2026-12-31)
+
+A layer with a fill of its own and several shapes is drawn as an image first, and its edges are smoothed over 2x2 blocks of that image's texels. Counted from the image's own corner the blocks were wrong for half of such layers in
+groups with more than one, and then every soft edge of the layer is off, by up to 106 levels.
+
+**How it was measured.** An icon of ours has 64 layers, each with a few marks in a cell of its own and two dots far out in the corners of a box, so that the box alone changes. It is drawn with each of the four ways the blocks can lie on
+two axes; in every cell one of them is Xcode's to within a few pixels and the other three are off by 100 or more. That gives two bits a layer. 12 sheets of random strokes came first (`icon-strokes/blocks.py`; 765 of 768 layers can be
+told), then, as those alone didn't give the rule, 20 sheets of boxes with one thing varied at a time (`packs.py`), then ten with wide boxes among narrow ones (`mixed.py`). The lists were pushed before Xcode drew them.
+(macOS 27.0.1 26A434 on an M5 Ultra, virtual; Xcode 27.2 27B52.)
+
+**The rule.** The images lie side by side on sheets of 1024 x 1024 texels, and the blocks are the sheet's. If a layer's image has its left side at L on the canvas and at X on the sheet, the blocks start at odd L + X, and the same downwards.
+
+- *Who shares.* The layers of one group that have a fill of their own and more than one shape. One with a single shape or in its SVG's colours takes no place, and another group has sheets of its own.
+- *Size.* The box about the layer's shapes in whole pixels, its far sides first cut down to 256ths (739.00007 ends at 739, 739.004 at 740). A stroke counts as far as it is drawn, a dashed one as if it had no dashes; a curved one
+  half a pen further than the curve on every side, at flat ends too; a corner whose point is cut off half a pen about it. A shape without paint or opacity counts, one that lies wholly off the icon doesn't.
+- *Room.* Two texels are left free to the right of each image and below it, and count in every limit.
+- *Order.* Images wider than half a sheet come first, one under another in the order their layers are listed. The rest go by height, the highest first, equal ones as listed.
+- *Rows.* The first row of those goes across the whole sheet, under the wide ones, or on a new sheet if its first image has no room there. After it rows are half a sheet wide, each in the half that ends higher, the left one if both end
+  alike. What doesn't fit starts a new sheet, and earlier ones aren't gone back to.
+- *Too large.* An image with less than two texels to spare in 1024 isn't on the sheet: 1,022 fit, 1,023 don't. Its blocks start where they do for a layer that is alone.
+
+All 765 layers of the 12 sheets, the 20 sheets' and the ten sheets' 367 come out. On the ten, whose sizes and order were chosen to tell such rules apart, with one thing changed at a time (layers of 367 that start elsewhere):
+
+| | wrong |
+|---|---|
+| the rule | 0 |
+| the wide ones last | 154 |
+| the wide ones on sheets of their own | 146 |
+| the wide ones by height | 4 |
+| no row across | 80 |
+| a row across only at the top of a sheet | 57 |
+| a row across only on the first sheet | 6 |
+| equal heights the other way round | 160 |
+| always the left half | 156 |
+| no room to the right | 72 |
+| no room below | 26 |
+| the room not counted in the sheet's size | 16 |
+| halves of 511, of 514 | 141, 31 |
+| shapes off the icon count | 30 |
+
+The sizes were tried in the same way on the 12 sheets: without any one of the statements about strokes some layers there start elsewhere.
+
+**Two things the ten sheets showed besides.** In a layer with a fill of its own a stroke painted with a gradient is drawn as any other stroke, not as its outline's fill (9 layers, 58 pixels each more than 3 levels off before, 9 now). And the
+box whose own soft edge the image is drawn through is that of the shapes on the icon, without those that lie wholly off it.
+
+**Not measured**, and warned of: a shape that the icon's edge or a clip path cuts through, in such a layer. Whether what is cut off counts for the size isn't known; in the icons we have both ways give the same.
+
+**Lines of just 2.5 pixels.** Which of them are drawn as thin was open, with 38 of 185 wrong. The 150 different ones of the sheets opened so far were drawn both ways: three lie under other shapes, and for each of the other 147 one of the
+two is Xcode's to within a few levels in all its pixels together, or the other is far worse. 47 are thin, 41 of the 83 slanted ones and six upright ones, 4.8, 13, 22.5 and 26 units long. An upright line's direction has a length of just one
+unless its reciprocal is estimated: with that of "Lines on whole pixels with a soft edge", the processor's estimate and two steps, it comes out a hair short for those lengths. The rule is
+
+    d = b - a                                   from the coordinates as written, rounded to single precision after the subtraction
+    u = d · reciprocal(sqrt(x² + y²))           single precision
+    thin where |u| < 1                          not rounded
+
+and gives all 147. With the coordinates rounded first 8 are wrong, with the points of the canvas 18, with a correctly rounded division 32 or more, by the quad's corners on 256ths 37, and drawn all wide 47. Curved, dashed and joined lines
+aren't of this kind.
