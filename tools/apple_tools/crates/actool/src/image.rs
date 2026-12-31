@@ -807,3 +807,27 @@ mod depth_tests {
         assert!(super::check_depth(&png16(png::ColorType::Grayscale, &[0x2020]), false).is_err());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An image resized to its own size stays as it is, pixel for pixel: one tap of full weight each way.
+    #[test]
+    fn resized_to_its_own_size() {
+        for size in [16, 100, 1024] {
+            let mut n = 7u32;
+            let mut byte = |most: u8| {
+                n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                ((n >> 16) % (most as u32 + 1)) as u8
+            };
+            let mut data = Vec::new();
+            for _ in 0..size * size {
+                let a = byte(255);
+                data.extend([byte(a), byte(a), byte(a), a]);
+            }
+            let image = Bgra { width: size, height: size, data };
+            assert!(resize(&image, size, size).data == image.data, "{size}");
+        }
+    }
+}

@@ -1596,7 +1596,8 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                     say_mac_doubts(o, doc, &document)?;
                 } else {
                     drawn_flat(o, doc, "macOS images", &format!("for {}", document.unmeasured(icon::Appearance::Light).unwrap_or("the shapes of its layers")))?;
-                    drawn = [((1024, 1024), document.render_mac_flat()?.to_bgra())].into();
+                    let flat = document.render_mac_flat()?.to_bgra();
+                    drawn = [((1024, 512), flat.clone()), ((1024, 1024), flat)].into();
                 }
                 Some(drawn)
             }
