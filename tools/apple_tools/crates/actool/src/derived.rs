@@ -157,14 +157,19 @@ fn sobel(at: impl Fn(i64, i64) -> f64) -> (f64, f64) {
     )
 }
 
+/// The square of the Sobel gradient that a partly covered texel needs to be on an outline. Xcode's images have light at one of 0.706 and none
+/// at one of 0.468.
+const SEAM: f64 = 0.5;
+
 /// The jump flood's distance to the edge at each texel of a w x w mask of alphas, None where it found no seed. A partly
 /// covered texel's seed is the point of a straight edge that would leave its alpha, along the Sobel gradient of the
-/// alphas; a full or an empty texel has one where the square of that gradient is over 15 of the 16 a straight side can have.
-/// The vectors are halves at every step. `exact` gives the vector to the outline for a texel whose gradient is zero.
+/// alphas, if the square of that gradient is over `SEAM`: what two shapes that meet leave open between them has less, and is no
+/// outline. A full or an empty texel has one where the square of that gradient is over 15 of the 16 a straight side can have.
+/// The vectors are halves at every step.
 ///
 /// The distances are signed, + where at least half of the texel is covered. One of less than `NEAR` is to the seed's edge,
 /// along its normal, not to the seed's point.
-fn flood(alpha: &[f64], w: usize, exact: &dyn Fn(usize) -> (f64, f64)) -> Vec<Option<f64>> {
+fn flood(alpha: &[f64], w: usize) -> Vec<Option<f64>> {
     let n = w as i64;
     let within = |x: i64, y: i64| (0..n).contains(&x) && (0..n).contains(&y);
     let at = |x: i64, y: i64| alpha[(y.clamp(0, n - 1) * n + x.clamp(0, n - 1)) as usize];
@@ -177,23 +182,18 @@ fn flood(alpha: &[f64], w: usize, exact: &dyn Fn(usize) -> (f64, f64)) -> Vec<Op
             let a = alpha[i];
             let (gx, gy) = sobel(|dx, dy| at(x + dx, y + dy));
             let square = h(h(gx * gx) + gy * gy);
-            if !(a > 0.0 && a < 1.0 || square > 15.0) {
+            if square <= if a > 0.0 && a < 1.0 { SEAM } else { 15.0 } {
                 continue;
             }
-            seeds[i] = Some(if square > 0.0 {
-                let over = h(1.0 / square.sqrt());
-                let normal = (h(gx * over), h(gy * over));
-                let (u, v) = (normal.0.abs().max(normal.1.abs()), normal.0.abs().min(normal.1.abs()));
-                let d = seed_distance(h(v / u), a);
-                // the distance's own normal isn't rounded; a seed at its texel's centre has none
-                if !(0.0..=CENTRE).contains(&d) {
-                    normals[i] = (gx / gx.hypot(gy), gy / gx.hypot(gy));
-                }
-                (h(-d * normal.0), h(-d * normal.1), i)
-            } else {
-                let v = exact(i);
-                (v.0, v.1, i)
-            });
+            let over = h(1.0 / square.sqrt());
+            let normal = (h(gx * over), h(gy * over));
+            let (u, v) = (normal.0.abs().max(normal.1.abs()), normal.0.abs().min(normal.1.abs()));
+            let d = seed_distance(h(v / u), a);
+            // the distance's own normal isn't rounded; a seed at its texel's centre has none
+            if !(0.0..=CENTRE).contains(&d) {
+                normals[i] = (gx / gx.hypot(gy), gy / gx.hypot(gy));
+            }
+            seeds[i] = Some((h(-d * normal.0), h(-d * normal.1), i));
         }
     }
     for step in [128, 64, 32, 16, 8, 4, 2, 1] {
@@ -341,12 +341,12 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
     let boxes: Vec<_> = polys.iter().map(|p| extent_of(&p.rings)).collect();
     // a picture has no outline: what is further from its seeds than the flood reaches is as far as can be
     let picture = polys.iter().any(|p| p.picture.is_some());
-    // the signed distance (+ inside) of a texel to the union's outline, and the vector to the nearest point on it
+    // the signed distance (+ inside) of a texel to the union's outline
     let exact = |i: usize| {
         let (u, v) = ((i % w) as f64 - 0.5, (i / w) as f64 - 0.5);
-        let (l, q) = about[i / w / BLOCK * blocks + i % w / BLOCK].iter().map(|e| nearest((u, v), e.0, e.1)).fold((f64::INFINITY, (0.0, 0.0)), |m, c| if c.0 < m.0 { c } else { m });
+        let l = about[i / w / BLOCK * blocks + i % w / BLOCK].iter().map(|e| nearest((u, v), e.0, e.1).0).fold(f64::INFINITY, f64::min);
         let (iu, iv) = (u.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5), v.clamp(BORDER + 0.5, size as f64 - BORDER - 0.5));
-        (if polys.iter().zip(&boxes).any(|(p, b)| iu >= b.0 && iu <= b.2 && iv >= b.1 && iv <= b.3 && inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }, (q.0 - u, q.1 - v))
+        if polys.iter().zip(&boxes).any(|(p, b)| iu >= b.0 && iu <= b.2 && iv >= b.1 && iv <= b.3 && inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }
     };
     // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
     // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner
@@ -368,8 +368,8 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
         if step > 0.0 { (0.5 + (a - 0.5) / step).clamp(0.0, 1.0) } else { a.round() }
     };
     let mask = if picture { (0..w * w).map(sharp).collect() } else { mask };
-    let far = |i: usize| if picture { if mask[i] >= 0.5 { FIELD_SCALE } else { -FIELD_SCALE } } else { exact(i).0 };
-    let distance: Vec<f64> = flood(&mask, w, &|i| if picture { (0.0, 0.0) } else { exact(i).1 }).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| far(i))).collect();
+    let far = |i: usize| if picture { if mask[i] >= 0.5 { FIELD_SCALE } else { -FIELD_SCALE } } else { exact(i) };
+    let distance: Vec<f64> = flood(&mask, w).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| far(i))).collect();
     // the normals are the gradient of a blurred distance
     let red = |d: f64| f(0.5 + f(d / FIELD_SCALE)).clamp(0.0, 1.0);
     let smooth = relax(distance.iter().map(|d| h(red(*d) - 0.5)).collect(), w, NORMAL_SIGMA * size as f64);
@@ -667,7 +667,7 @@ mod tests {
     fn whole_texels_seeds() {
         let inside = |alpha: f64| {
             let mask: Vec<f64> = (0..64).map(|i| [0.0, 0.0, 0.0, alpha, 1.0, 1.0, 1.0, 1.0][i % 8]).collect();
-            flood(&mask, 8, &|_| (0.0, 0.0))[3 * 8 + 4].unwrap()
+            flood(&mask, 8)[3 * 8 + 4].unwrap()
         };
         assert_eq!(inside(0.0075), 0.468505859375);
         assert!((inside(0.043) - (1.0 - 0.4568)).abs() < 1e-3, "{}", inside(0.043));
@@ -679,7 +679,7 @@ mod tests {
     fn half_covered_seeds() {
         let next = |alpha: f64| {
             let mask: Vec<f64> = (0..400i32).map(|i| match i % 20 + i / 20 - 20 { 0 => h(alpha / 255.0), d if d > 0 => 1.0, _ => 0.0 }).collect();
-            flood(&mask, 20, &|_| (0.0, 0.0))[10 * 20 + 9].unwrap()
+            flood(&mask, 20)[10 * 20 + 9].unwrap()
         };
         assert!((next(128.0) + 1.0).abs() < 3e-3, "{}", next(128.0));
         assert!((next(127.0) + 0.7071).abs() < 5e-3, "{}", next(127.0));
@@ -690,7 +690,7 @@ mod tests {
     #[test]
     fn distances_to_a_diagonal() {
         let mask: Vec<f64> = (0..400i32).map(|i| match i % 20 + i / 20 - 20 { 0 => 0.8047, d if d > 0 => 1.0, _ => 0.0 }).collect();
-        let distances = flood(&mask, 20, &|_| (0.0, 0.0));
+        let distances = flood(&mask, 20);
         for (row, want) in [(-1, -0.441), (0, 0.267), (1, 0.973), (2, 1.680), (3, 2.490)] {
             let d = distances[(10 * 20 + 10 + row) as usize].unwrap();
             assert!((d - want).abs() < 2e-3, "{row}: {d}");
@@ -731,6 +731,27 @@ mod tests {
         let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], false);
         assert!((distance(at(&two, 48, 39)) + 0.5).abs() < 0.11, "the pixel outside the upper square");
         assert_eq!(at(&two, 48, 38), at(&one, 48, 38));
+    }
+
+    /// The end of a wedge between two shapes, as two of our icons have it: Xcode's image of the first is lit from the texel in the middle, that of
+    /// the second isn't.
+    #[test]
+    fn ends_of_wedges() {
+        let middle = |alphas: [f64; 25]| flood(&alphas.map(h), 5)[12].unwrap();
+        let lit = [1.0, 1.0, 0.518, 0.58, 1.0, 1.0, 1.0, 0.58, 1.0, 1.0, 1.0, 1.0, 0.823, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let dark = [1.0, 1.0, 0.82, 0.62, 1.0, 1.0, 1.0, 0.82, 0.89, 1.0, 1.0, 1.0, 0.839, 1.0, 1.0, 1.0, 1.0, 0.886, 1.0, 1.0, 1.0, 1.0, 0.941, 1.0, 1.0];
+        // 0.323 inside its own edge; and its distance from the edge of the texel over it
+        assert_eq!([middle(lit), middle(dark)], [0.322998046875, 0.8563790181173454]);
+    }
+
+    /// Two shapes that meet along a slanted line are lit as one: what their edges leave uncovered between them is no outline.
+    #[test]
+    fn a_seam_is_no_outline() {
+        let of = |a: f64, b: f64, c: f64, d: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(a, 16.0), (b, 16.0), (c, 80.0), (d, 80.0)]], ..crate::pathraster::filled(vec![]) };
+        let one = |shapes: &[Polygon]| field(shapes, 96, (16, 16), false, false);
+        let (whole, two) = (one(&[of(16.0, 80.0, 80.0, 16.0)]), one(&[of(16.0, 44.3, 51.9, 16.0), of(44.3, 80.0, 80.0, 51.9)]));
+        let off = whole.chunks_exact(8).zip(two.chunks_exact(8)).map(|(a, b)| (red(a) - red(b)).abs() * FIELD_SCALE).fold(0.0, f64::max);
+        assert!(off < 0.25, "{off} pixels");
     }
 
     /// What a group's glass blurs: a plain image stays as it is, one white on its left half is a middling grey where the halves meet, and the blur
