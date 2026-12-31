@@ -3908,4 +3908,19 @@ settings of views in table and collection cells; a stack view's spacing by size 
 without; a container view's priorities, flags and runtime attributes; a page view controller in a container view.
 
 `storyboards/more.py` makes random documents of ours for each: 24 to learn from (seed 61409) and 24 to keep (seed 27953). `more.tsv` has the hash
-of each and of our output for it, written before Xcode compiles any; 11 of the 384 are refused, stack views with two variations.
+of each and of our output for it.
+
+**The first half.** As frozen before Xcode compiled any (62b1e397), 147 of the 192 were Xcode's byte for byte, 8 were refused and 37 differed: 14 with
+deeper constraints, 4 with actions, 9 with accessibility settings, 10 with spacings. (The list pushed then gives three of the refused ones the hash of
+an output left from an earlier run of the generator; all are made afresh now.) What they showed:
+
+- a constraint held by another view than the nearest one both its items are in, which Interface Builder doesn't write, is moved there by Xcode. It is
+  refused; a table cell's own between views of its content view stay with the cell;
+- one from a deeper view to a view beside the one it is in goes before those among siblings, as one to a deeper view (two documents);
+- of actions with one event and selector a button's come before those of a plain view of a custom class;
+- in a storyboard's cell the accessibility settings go by each view's subviews last to first; in a xib in the document's order. With one three levels
+  deep they are refused;
+- a stack view's spacing of 0 in a size class counts as none, and where the stack view has no spacing its default is recorded as the whole number 0.
+
+With these 169 of the 192 are Xcode's byte for byte, none differs and 23 are refused: 12 constraints held elsewhere, and 11 spacings, where one
+size class changes the axis as well or two change the spacing. Of the kept half 15 are refused.

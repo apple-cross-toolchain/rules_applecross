@@ -882,7 +882,7 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
     }
     let traits = super::trait_storage_list(&mut nib, &cell_name, &order, &keys, &[], if old { std::slice::from_ref(&content_name) } else { &[] })?;
     let visit = match cell.children().find(|c| c.attribute("key") == Some("contentView")) {
-        Some(content) => super::visited_views(content, nib.xib)?,
+        Some(content) => super::cell_visit(content, nib.xib, &scene)?,
         None => Vec::new(),
     };
     scene.accessibility.sort_by_key(|a| visit.iter().position(|v| *v == a.0));

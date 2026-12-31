@@ -2861,7 +2861,10 @@ fn view_name(id: &str) -> String {
 /// storyboard its subviews in document order and then, from the last
 /// visited, each one's own the same way; in a xib in document order, each
 /// view before its subviews.
-fn visited_views(view: Node, xib: bool) -> Result<Vec<String>, String> {
+///
+/// In a storyboard's cell each view's subviews come last to first (nine
+/// documents of our own, two levels deep).
+fn visited_views(view: Node, xib: bool, cell: bool) -> Result<Vec<String>, String> {
     let mut visit = Vec::new();
     if xib {
         for d in view.descendants().filter(|d| d.is_element() && d != &view && d.parent().is_some_and(|p| p.has_tag_name("subviews"))) {
@@ -2871,12 +2874,26 @@ fn visited_views(view: Node, xib: bool) -> Result<Vec<String>, String> {
     }
     let mut stack = vec![view];
     while let Some(v) = stack.pop() {
-        for s in children(v, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())) {
+        let mut inside: Vec<Node> = children(v, "subviews").flat_map(|s| s.children().filter(|c| c.is_element())).collect();
+        if cell {
+            inside.reverse();
+        }
+        for s in inside {
             visit.push(view_name(attr(s, "id")?));
             stack.push(s);
         }
     }
     Ok(visit)
+}
+
+/// The order of the views in a cell's `content` for its accessibility
+/// configurations. Three levels deep in a storyboard it isn't established.
+fn cell_visit(content: Node, xib: bool, scene: &Scene) -> Result<Vec<String>, String> {
+    let deep = |name: &str| name.strip_prefix("view ").is_some_and(|id| view_depth(content, id) > 2);
+    if !xib && scene.accessibility.len() > 1 && scene.accessibility.iter().any(|a| deep(&a.0)) {
+        return fail("accessibility settings of several views in a cell, one three levels deep, are not supported by this ibtool");
+    }
+    visited_views(content, xib, true)
 }
 
 /// Whether `name` is a view's, as `view_name` makes them.
@@ -4253,7 +4270,8 @@ fn held_constraints(nib: &mut Nib, scene: &mut Scene, n: Node, container: Node, 
         // (an old-format collection view's: five probes and a corpus xib; a
         // table's: 12 probes); as the first, as a sibling.
         let cell_guide = (n != container || table_cell) && scene.safe_areas.iter().any(|g| g.0 == second && g.1 == name);
-        let nested = (second != id && (deeper(second) || cell_guide)).then(|| view_depth(container, second));
+        // So is one from a deeper view to a view beside the one it is in (two documents of our own).
+        let nested = (second != id && (deeper(second) || cell_guide || (first != id && deeper(first)))).then(|| view_depth(container, second));
         // An item deeper than its subviews with the view itself, as the root
         // view's: grouped by its place in the view (a corpus storyboard and
         // eight probes).
@@ -6398,7 +6416,8 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 if v.attributes().any(|a| !matches!(a.name(), "key" | "axis" | "spacing")) {
                     return fail("a stack view's variation other than its axis or spacing is not supported by this ibtool");
                 }
-                if let Some(s) = v.attribute("spacing") {
+                // One of 0, the attribute's own default, counts as none (seven documents of our own).
+                if let Some(s) = v.attribute("spacing").filter(|s| number(s) != Ok(0.0)) {
                     let traits = size_class_traits(attr(v, "key")?)?;
                     if traits_hold(&traits, device_size_classes(nib, n)?) {
                         archived_spacing = Some(number(s)?);
@@ -6427,7 +6446,11 @@ fn placed_subview(nib: &mut Nib, scene: &mut Scene, n: Node, f: Frame) -> Result
                 if n.attribute("spacingType").is_some() {
                     return fail("a stack view's varied spacing beside a standard one is not supported by this ibtool");
                 }
-                let default = nib.double_number(number(n.attribute("spacing").unwrap_or("0"))?);
+                let default = match n.attribute("spacing").map(number).transpose()? {
+                    Some(0.0) => return fail("a stack view's varied spacing beside one of 0 is not supported by this ibtool"),
+                    Some(s) => nib.double_number(s),
+                    None => nib.int_number(0),
+                };
                 record_attribute_variation(nib, attr(n, "id")?, &name, "spacing", spaced, default)?;
             }
             let vertical = archived;
@@ -9117,6 +9140,36 @@ fn reference_shown(reference: Node) -> bool {
     }
 }
 
+/// Whether each constraint is held where Interface Builder puts it, by the
+/// nearest view both its items are in: Xcode moves one that isn't to that view
+/// (12 documents of our own), which this ibtool doesn't.
+fn check_holders(document: Node) -> Result<(), String> {
+    let view_of = |id: &str| {
+        let item = document.descendants().find(|d| d.is_element() && d.attribute("id") == Some(id))?;
+        match item.tag_name().name() {
+            "viewLayoutGuide" => item.parent(),
+            "viewControllerLayoutGuide" => None,
+            _ => Some(item),
+        }
+    };
+    for held in document.descendants().filter(|d| d.has_tag_name("constraints")) {
+        let Some(holder) = held.parent() else { continue };
+        for c in children(held, "constraint") {
+            let (Some(first), Some(second)) = (c.attribute("firstItem").map_or(Some(holder), view_of), c.attribute("secondItem").and_then(view_of)) else { continue };
+            if first == holder || second == holder || first == second {
+                continue;
+            }
+            let nearest = first.ancestors().filter(|a| !a.has_tag_name("subviews")).find(|a| second.ancestors().any(|b| b == *a));
+            // A table cell's own stay with it (docs, a table cell's own constraints).
+            let in_cell = holder.has_tag_name("tableViewCell") && nearest.is_some_and(|n| n.has_tag_name("tableViewCellContentView") && n.parent() == Some(holder));
+            if nearest != Some(holder) && !in_cell {
+                return fail(format!("the constraint {}, held by another view than the nearest one its items are in, is not supported by this ibtool", c.attribute("id").unwrap_or("")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether each system symbol an element names is among the document's
 /// resources as one, as Interface Builder always lists it: of one that isn't,
 /// Xcode finds the symbol in some runs and not in others (48 documents, each
@@ -9246,6 +9299,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
         _ => return fail("not an iOS or tvOS storyboard"),
     };
     check_places(root)?;
+    check_holders(root)?;
     check_symbols(root)?;
     check_written(root, !xib, platform)?;
     // A xib has been checked as it was (xib.rs).
@@ -10808,7 +10862,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
             // from the last visited, each one's own the same way (a stack);
             // a xib's in document order, each view before its subviews
             // (three probes, containers nested and not).
-            let visit = visited_views(view, xib)?;
+            let visit = visited_views(view, xib, false)?;
             // Accessibility configurations go in that order too, the root
             // view's first (twelve probes and corpus storyboards, and nine
             // of views constraints pull up the objects list, whose order
@@ -10911,7 +10965,8 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                     return fail("actions with one selector from controls outside the root view are not supported by this ibtool");
                 }
             }
-            scene.actions.sort_by(|a, b| (a.2, &a.0, visited(&a.1)).cmp(&(b.2, &b.0, visited(&b.1))));
+            // Of one selector a button's come before a plain view's of a custom class (four documents of our own).
+            scene.actions.sort_by_cached_key(|a| (a.2, a.0.clone(), class_of(&a.1).unwrap_or_default(), visited(&a.1)));
             if !xib_gesture_actions.is_empty() && !scene.actions.is_empty() {
                 return fail("a xib's gesture recognizers' actions beside its controls' are not supported by this ibtool");
             }

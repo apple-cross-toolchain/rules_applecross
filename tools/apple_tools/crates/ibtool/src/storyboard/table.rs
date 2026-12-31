@@ -1060,7 +1060,7 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     if theirs > 0 && scene.accessibility.len() > theirs {
         return fail("accessibility settings of a cell and of views in it are not supported by this ibtool");
     }
-    let visit = super::visited_views(content, nib.xib)?;
+    let visit = super::cell_visit(content, nib.xib, &scene)?;
     scene.accessibility.sort_by_key(|a| visit.iter().position(|v| *v == a.0));
     if !subviews.is_empty() {
         cv.push(("UISubviews", nib.array("NSMutableArray", subviews)));
