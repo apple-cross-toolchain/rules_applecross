@@ -349,6 +349,11 @@ fn near_blocks(edges: &[Segment], (x, y): (usize, usize), side: usize, out: &mut
 /// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
 /// raster they are drawn in.
 pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool, margin: bool) -> Vec<u8> {
+    field_on(polys, size, origin, (0, 0), alone, margin)
+}
+
+/// `field`, of a layer whose coverage lies at `place` on the sheet it shares with others.
+fn field_on(polys: &[Polygon], size: usize, origin: (usize, usize), place: (i32, i32), alone: bool, margin: bool) -> Vec<u8> {
     let w = size + 2;
     let edges: Vec<Segment> = outline(&polys.iter().filter(|p| p.picture.is_none()).cloned().collect::<Vec<_>>()).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
     let blocks = w.div_ceil(BLOCK);
@@ -365,8 +370,8 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
         if polys.iter().zip(&boxes).any(|(p, b)| iu >= b.0 && iu <= b.2 && iv >= b.1 && iv <= b.3 && inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }
     };
     // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
-    // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner
-    let (a, b) = (origin.0 & 1, origin.1 & 1);
+    // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner, on the sheet
+    let (a, b) = ((origin.0 + place.0 as usize) & 1, (origin.1 + place.1 as usize) & 1);
     let mask: Vec<f64> = mask(polys, (-1 - a as i32, -1 - b as i32, w + a, w + b))
         .into_iter()
         .enumerate()
@@ -458,12 +463,27 @@ fn at_limit(size: usize) -> f64 {
     }
 }
 
+/// Where the coverage of each of a group's layers (the lowest first, `boxes` their rasters) lies on the sheet they share, a layer's as
+/// `sheet::places` has the images of layers with a fill of their own, in the order the layers are listed. The lowest layer's is one of them
+/// where it is wider than half the sheet; where it isn't, the others lie as if it weren't there, and it as if alone (measured at 717 texels and at
+/// 359 and less, not between). One of the layers put together `apart`, those of several shapes that fade as one, isn't on it, nor is a picture's,
+/// though whether that takes room isn't measured.
+fn coverage_places(shapes: &[Vec<Polygon>], boxes: &[(i32, i32, usize, usize)], apart: &[bool]) -> Vec<(i32, i32)> {
+    let on = |i: usize| !apart[i] && (i > 0 || crate::sheet::is_wide(boxes[i].2 as i32)) && shapes[i].iter().all(|p| p.picture.is_none());
+    let order: Vec<usize> = (0..boxes.len()).rev().filter(|i| on(*i)).collect();
+    let places = crate::sheet::places(&order.iter().map(|i| (boxes[*i].2 as i32, boxes[*i].3 as i32)).collect::<Vec<_>>());
+    let mut out = vec![(0, 0); boxes.len()];
+    order.iter().zip(places).for_each(|(i, p)| out[*i] = p.map_or((0, 0), |p| (p.1, p.2)));
+    out
+}
+
 /// The distance field of a group of glass layers' shapes (`pathraster::svg_shapes`; the lowest first): the lowest layer's
 /// own (`origins` the corners of their rasters), and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
 /// lower one's.
-pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], boxes: &[(i32, i32, usize, usize)], margin: bool) -> Vec<u8> {
-    let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o, shapes.len() == 1, margin));
+pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], boxes: &[(i32, i32, usize, usize)], apart: &[bool], margin: bool) -> Vec<u8> {
+    let places = coverage_places(shapes, boxes, apart);
+    let mut fields = shapes.iter().zip(origins).zip(places).map(|((s, o), p)| field_on(s, size, *o, p, shapes.len() == 1, margin));
     let mut out = fields.next().expect("a group has layers");
     let steps_of = |f: &[u8]| f.chunks_exact(8).map(|t| [t[6], t[7]]).collect::<Vec<_>>();
     let mut alone = steps_of(&out);
@@ -769,6 +789,22 @@ mod tests {
         assert!((next(127.0) + 0.7071).abs() < 5e-3, "{}", next(127.0));
     }
 
+    /// A large layer under 36 squares, each a layer: the odd columns and rows the squares' coverage starts on are those at which Xcode's corners come
+    /// out right, on a canvas of 824 pixels, where the large one is on the sheet and the squares are in two rows, and on one of 412, where it isn't.
+    #[test]
+    fn coverage_on_its_sheet() {
+        let odd = |large: usize, small: usize| {
+            let boxes: Vec<_> = (0..37).map(|i| if i == 0 { (60, 60, large, large) } else { (100, 100, small, small) }).collect();
+            let places = coverage_places(&vec![vec![]; 37], &boxes, &[false; 37]);
+            places[1..].iter().rev().map(|p| (p.0 % 2 + 2 * (p.1 % 2)).to_string()).collect::<String>()
+        };
+        assert_eq!(odd(717, 47), "232323232323232323230101010101010101");
+        assert_eq!([odd(717, 48), odd(359, 24)], ["2".repeat(36), "0".repeat(36)]);
+        // a circle 307 texels wide moves the layer listed before it, but not where that one's two shapes fade as one
+        let moved = |fades: bool| coverage_places(&vec![vec![]; 3], &[(615, 245, 178, 178), (253, 285, 307, 307), (446, 406, 242, 282)], &[false, false, fades])[2];
+        assert_eq!([moved(false), moved(true)], [(309, 0), (0, 0)]);
+    }
+
     /// Beside a side at 45 degrees the distances are to the side: an odd row out from the seeds, theirs less a row's 0.7071,
     /// where the nearest seed is 0.83 away. Three rows in, where it is 2.49 away, they are to the seed.
     #[test]
@@ -814,7 +850,7 @@ mod tests {
         assert!(corner[1] > 0.52 && corner[2] > 0.9, "{corner:?}");
         let straight = at(&one, 27, 22);
         assert!((straight[1] - 0.5).abs() < 0.001 && straight[2] == 1.0, "{straight:?}");
-        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], &[(16, 16, 64, 64), (40, 40, 16, 16)], false);
+        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], &[(16, 16, 64, 64), (40, 40, 16, 16)], &[false; 2], false);
         assert!((distance(at(&two, 48, 39)) + 0.5).abs() < 0.11, "the pixel outside the upper square");
         assert_eq!(at(&two, 48, 38), at(&one, 48, 38));
     }

@@ -18,7 +18,7 @@ pub fn places(sizes: &[(i32, i32)]) -> Vec<Option<(usize, i32, i32)>> {
     let mut out = vec![None; sizes.len()];
     let room = |i: usize| (sizes[i].0 + GAP, sizes[i].1 + GAP);
     let shared = (0..sizes.len()).filter(|&i| room(i).0 <= SHEET && room(i).1 <= SHEET);
-    let (wide, mut narrow): (Vec<usize>, Vec<usize>) = shared.partition(|&i| room(i).0 > COLUMN);
+    let (wide, mut narrow): (Vec<usize>, Vec<usize>) = shared.partition(|&i| is_wide(sizes[i].0));
     narrow.sort_by_key(|&i| -sizes[i].1);
     // the sheet, how far down its two columns are used, and the row that takes more: where it starts, how far it is used and where it ends
     let (mut sheet, mut used) = (0, [0; 2]);
@@ -56,6 +56,11 @@ pub fn places(sizes: &[(i32, i32)]) -> Vec<Option<(usize, i32, i32)>> {
         row = (x + w, top, end);
     }
     out
+}
+
+/// Whether an image of this width is wider than a column.
+pub fn is_wide(width: i32) -> bool {
+    width + GAP > COLUMN
 }
 
 /// The whole pixels (x0, y0, x1, y1) an image with these bounds takes: its far sides are cut down to 1024ths first: 739.00007 ends at 739, 101.00137 at 102.
