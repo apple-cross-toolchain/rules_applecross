@@ -3344,9 +3344,27 @@ The rules above were frozen and our images' hashes pushed (0d391e60) before the 
 
 On the iPhone, where these rules change little, the 60 random icons go from 73,433 pixels off by more than a level to 65,889 in their 180 images: 52 images are closer, and 3 are further off, by one pixel each. **Of six kept rounded rectangles, one design at three scales, two got worse.** Five of them have a fill of their own, and sides that aren't numbers of single precision, so each covers its edge twice now, where it covered once before. At scales of 1 and 1.2 Xcode's do (3,133, 3,468 and 3,124 pixels off before, 18, 117 and 10 now), at 0.8 they don't (50 and 16 before, 2,532 and 2,496 now, up to 41 levels). It stays as it was frozen, and there is a warning now for every such rectangle.
 
-**One thing we had left out.** There are two images of 1,024 pixels, one for 1,024 points and one for 512 points at twice the scale, and until the kept icons were open we had only looked at the first; that is what 1024 stands for wherever these notes don't say otherwise. Xcode's two are the same for 249 of 337 icons of ours, repeated ones counted. In the others, the dark ones, the line along the edge is twice as wide in the second, as it is at 512, and ours isn't: some 6,200 pixels off by up to 36 levels. That is known now, but not in these rules, since the kept icons were already open; it needs icons of its own.
+**One thing we had left out.** There are two images of 1,024 pixels, one for 1,024 points and one for 512 points at twice the scale, and until the kept icons were open we had only looked at the first; that is what 1024 stands for wherever these notes don't say otherwise. Xcode's two are the same for 249 of 337 icons of ours, repeated ones counted. In the others, the dark ones, the line along the edge is twice as wide in the second, as it is at 512, and with the rules above ours wasn't: some 6,200 pixels off by up to 36 levels. Icons of their own settled it ("The line along a dark icon's edge", below).
 
 What changed after that is the warning about rounded rectangles, and the numbers in the ones about macOS and soft light.
+
+### The line along a dark icon's edge
+
+Two rules, each written down and pushed with the hashes of our images before Xcode drew the icons that test it (`macround.py`, `onechange.py`; Xcode 27.2, build 27B52, on macOS 27.0.1, build 26A434, Apple M5 Ultra).
+
+**The image of 1,024 pixels for 512 points has the line of 512 pixels**, twice as wide as the one for 1,024 points. Learned from the icons that showed it; tested on 20 icons drawn afterwards. Pixels of that image off by more than a level: 37,886 without the rule, 10,347 with it. Five icons are closer, from 6,219 to 6,261 pixels each to between 25 and 54; 14 are as they were; one was further off, 6,218 to 9,652, because it has no line at all in Xcode's image, in neither of the two. That one gave the second rule.
+
+**A gradient has the line only if both its colours are dark** (lightness in Display P3 below 0.2). Until then the average of the two decided, as it does for whether a light layer takes the background's colour in Dark. Of 93 backgrounds of two colours in the icons open at the time only that one, of 0.24 and 0.08, tells the two readings apart, so 32 icons with two colours close to 0.2 on either side were made, in two halves; the second was opened after the first had shown no difference. The line, or its absence, is Xcode's in all 32, in 24 macOS drawings and 32 for the iPhone; the average is wrong in 19 of them. Pixels off by more than a level:
+
+| | average | both dark |
+|---|---|---|
+| macOS, 1,024 for 512 points, 24 images | 149,705 | 708 |
+| macOS, 1,024 for 1,024 points, 24 images | 93,933 | 687 |
+| iPhone, Any, 32 images | 149,974 | 1,347 |
+| iPhone, Dark, 32 images | 41,088 | 1,200 |
+| iPhone, Tintable, 32 images | 1,373 | 1,373 |
+
+None of these images is further off than before, and none is exact. Of the 1,347 pixels in the iPhone's Any, 1,213 lie inside the grey circle each icon has, within 20 pixels of its edge, and 922 are two levels off.
 
 ### What is still far from Xcode, by size
 
