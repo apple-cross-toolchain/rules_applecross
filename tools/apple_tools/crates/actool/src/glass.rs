@@ -600,8 +600,19 @@ fn mask_size(b: &[u8]) -> usize {
 }
 
 impl MacTables {
-    /// The tables of the macOS output size `out` (64 to 1024).
+    /// The tables of the macOS output size `out` (32 to 1024). Those of 32 are not captures: they are worked out from Xcode's images of six icons of our
+    /// own of one plain fill each (docs/clean-room/icon-renderer.md, "macOS"), its three rounds as one.
     pub fn of(out: usize) -> MacTables {
+        if out == 32 {
+            let none = || RimField { width: 28, values: vec![[0; 4]; 28 * 28] };
+            let empty = || Table { width: 28, height: 28, values: vec![0; 28 * 28], canvas: None };
+            return MacTables {
+                rims: [empty(), empty(), empty()],
+                fields: Some(IosFields { rounds: [RimField::parse(table!("mac-rim-32-fields")), none(), none()], hairline: None, line: Some(edge_line(28, LINE_HALF, 0.15)), mac_weights: Some([1.0; 3]) }),
+                mask: Table::parse(table!("mac-mask-32"), true),
+                shadow: Table::parse(table!("mac-shadow-32"), false),
+            };
+        }
         let (rims, mask, shadow): (&[&[u8]; 3], &[u8], &[u8]) = match out {
             64 => (&[table!("mac-rim-64-r1"), table!("mac-rim-64-r2"), table!("mac-rim-64-r3")], table!("mac-mask-64"), table!("mac-shadow-64")),
             128 => (&[table!("mac-rim-128-r1"), table!("mac-rim-128-r2"), table!("mac-rim-128-r3")], table!("mac-mask-128"), table!("mac-shadow-128")),
@@ -942,7 +953,7 @@ const OUTLINE_STRETCH: [f64; 15] = [
     0.00000,
 ];
 
-/// The outline of `OUTLINE` as points half a 1024th apart, from the diagonal to where it meets the side: (x, y) with x >= y.
+/// The outline of `OUTLINE` as points half a 1024th apart, from the diagonal to where it meets the side, then the side's middle: (x, y) with x >= y.
 fn outline() -> Vec<[f64; 2]> {
     // the spline over the values mirrored at 0, by its second derivatives (Thomas's algorithm)
     let at = |i: usize| if i + 1 == OUTLINE.len() { 300.0 } else { 9.0 * i as f64 };
@@ -975,6 +986,8 @@ fn outline() -> Vec<[f64; 2]> {
             let v = v.max(u);
             [(v + u) / 2.0, (v - u) / 2.0]
         })
+        // and on along the side, which is nearer than where it starts to a pixel of a small canvas past there
+        .chain([[512.0, 0.0]])
         .collect()
 }
 
@@ -1485,6 +1498,18 @@ mod tests {
         let over = |colour: [f64; 3], a: f64| cast([grey; 3], [colour[0], colour[1], colour[2], h(a / 255.0)], 0.4).map(|v| (v - grey) * 8192.0);
         assert_eq!([40.0, 41.0, 42.0].map(|a| over([1.0; 3], a)[0]), [0.0, -1.0, -2.0]);
         assert_eq!(over([1.0, 0.0, 0.0], 40.0), [0.0, -256.0, -256.0]);
+    }
+
+    /// The line a dark fill gets on the smallest macOS canvas: 38 and 10 of 255 on the rows along a side, as Xcode's image of a black icon has it, and
+    /// from the corner on, where a pixel's nearest point of the outline is on the side and not where the corner ends.
+    #[test]
+    fn the_line_of_the_smallest_canvas() {
+        let t = MacTables::of(32);
+        assert_eq!((t.mask.width, t.mask.canvas), (32, Some((2, 2, 28))));
+        let line = t.fields.unwrap().line.unwrap();
+        for x in 9..19 {
+            assert!((line[x] * 255.0 - 38.0).abs() < 0.5 && (line[28 + x] * 255.0 - 10.0).abs() < 0.5 && line[56 + x] == 0.0, "{x}: {} {}", line[x], line[28 + x]);
+        }
     }
 
     #[test]

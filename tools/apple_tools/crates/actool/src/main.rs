@@ -1562,7 +1562,7 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
             None => {
                 drawn_flat(o, doc, "macOS images", "for macOS")?;
                 let mut drawn = std::collections::BTreeMap::new();
-                for px in [64, 128, 256, 512, 1024] {
+                for px in [32, 64, 128, 256, 512, 1024] {
                     if let Some(image) = document.render_mac(px)? {
                         drawn.insert(px, image.to_bgra());
                     }
