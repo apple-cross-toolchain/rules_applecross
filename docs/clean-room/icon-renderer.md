@@ -2408,7 +2408,7 @@ images are Xcode's in every pixel: **icons aren't exact yet.** The largest diffe
 document whose twin reaches 52.
 
 Two forms are drawn flat, as before, and off by more: a group part glass and part flat, and a layer with an
-opacity. In Any and Dark some colours outside sRGB (linear -0.05, 0.36, 0.13, say) are a level off over a
+opacity (both measured since: "Opacity, and glass on some layers only"). In Any and Dark some colours outside sRGB (linear -0.05, 0.36, 0.13, say) are a level off over a
 whole shape: the 15 documents' largest image has 7,951 differing pixels, its twin 1,321. That gives a
 warning too, which these shapes hadn't had.
 
@@ -2963,7 +2963,7 @@ The sizes were tried in the same way on the 12 sheets: without any one of the st
 **Two things the ten sheets showed besides.** In a layer with a fill of its own a stroke painted with a gradient is drawn as any other stroke, not as its outline's fill (9 layers, 58 pixels each more than 3 levels off before, 9 now). And the
 box whose own soft edge the image is drawn through is that of the shapes on the icon, without those that lie wholly off it.
 
-**Not measured**, and warned of: a shape that the icon's edge or a clip path cuts through, in such a layer. Whether what is cut off counts for the size isn't known; in the icons we have both ways give the same.
+**Not measured here**: a shape that the icon's edge or a clip path cuts through, in such a layer. Later sheets had both ("Opacity, and glass on some layers only"): the edge makes no difference, a clip path is warned of.
 
 **Lines of just 2.5 pixels.** Which of them are drawn as thin was open, with 38 of 185 wrong. The 150 different ones of the sheets opened so far were drawn both ways: three lie under other shapes, and for each of the other 147 one of the
 two is Xcode's to within a few levels in all its pixels together, or the other is far worse. 47 are thin, 41 of the 83 slanted ones and six upright ones, 4.8, 13, 22.5 and 26 units long. An upright line's direction has a length of just one
@@ -2993,3 +2993,93 @@ Listed and drawn before the plain sheets above and kept sealed; the rules were f
   as above, a curve's half a pen further on every side, begins at 37 where the drawn bounds begin at 38, and with that corner 779 are left. On the 111 icons of ours with such layers the two corners are an odd number of pixels
   apart twice; the other one, seed 90417's J, looks the same with either. It isn't in the rule, as it was found on these icons; a warning says where the two differ, by up to 114 levels.
 - Of the 2,772 shapes on the eight sheets of the first kind 102 have a pixel more than three levels off in the Any image, five circles on one of them the most, 49 to 111 each by up to 72 levels.
+
+## Opacity, and glass on some layers only (2026-12-31)
+
+The opacity of a layer and of a group, and groups with glass on some of their layers only, were drawn without any glass, a warning naming the setting: 13 of the 78 documents of the survey were drawn so in all their images for nothing else, and two in some.
+
+**How it was measured.** 87 icons of our own (`icon-strokes/opacity.py`; `opacity.tsv` has each one's hash), listed and pushed before Xcode drew them once: 52 to learn from and 35, of other seeds, kept sealed. Four of the 52 are sheets of
+cells with two overlapping rectangles on whole pixels in each, for the arithmetic; 31 are three shapes that stay as they are, with one or two settings changed in each; seven are for three things left open before (below), and ten
+are random. (macOS 27.0.1 26A434 on an M5 Ultra, virtual; Xcode 27.2 27B52.)
+
+**The rules.** Every product and sum is rounded to a half.
+
+- *A layer's image.* A layer with a fill of its own, or with a single shape, has its paint's opacity times the layer's. Another's shapes are drawn over one another at full strength in an image of their own, and that is laid over the layers below,
+  its colour and its alpha times the opacity: where two of its shapes overlap only the upper shows. Its 2x2 blocks stay the group's.
+- *A layer's shadow.* Its tile is drawn and blurred at full strength, in 8 bits as ever, and takes the opacity as it is read back.
+- *A layer of opacity 0* is no part of the group's image, which starts and ends without it (the noise of a gradient is read from there), but it is of the glass: it has its light and counts for the rows the body thins over.
+- *A group.* Its shadow's strength, its image and its light are each taken times its opacity and laid over what is below in turn. The body's weight is multiplied first and rounded, then the texel by it. The icon's dark hairline shows through
+  the image as far as it is transparent.
+- *Glass on some layers only.* All layers are in one image, and all cast shadows. The light, the distance field, the body's rows and which layer is the lowest know only the layers with glass. The body thins the whole image where it is inside the
+  glass, a layer without glass that lies there too; outside of it is opaque.
+
+On the 52 icons, with one statement at a time left out or changed (pixels off by more than a level in all three images):
+
+| | off | by more than a level | icons that change |
+|---|---|---|---|
+| main | 108,189,182 | 85,178,731 | |
+| the rules | 163,953 | 22,141 | |
+| each shape of a layer faded by itself | 609,262 | 390,576 | 7 |
+| a layer with a fill of its own faded as an image | 213,509 | 25,223 | 8 |
+| a single shape faded as an image | 169,555 | 22,459 | 15 |
+| the shadow's tile faded before its blur | 642,817 | 39,641 | 19 |
+| a layer of opacity 0 in the image | 264,839 | 25,616 | 1 |
+| a group's shadow at full strength | 7,426,640 | 5,286,702 | 16 |
+| a group's light at full strength | 5,227,380 | 3,487,112 | 15 |
+| a group's texel times the weight, then the opacity | 210,682 | 23,876 | 4 |
+| the hairline hidden by a group's image at full strength | 165,135 | 23,275 | 2 |
+| layers without glass part of the glass | 4,361,804 | 3,619,692 | 19 |
+| the body's rows those of all layers | 879,791 | 414,280 | 4 |
+
+A layer's image with blocks of its own would change 7 pixels; the icons hardly tell. What is left is what icons without these settings have.
+
+**What the 52 have.** 124 different opacities of layers between 0 and 1, and 0; 15 of groups; on layers with and without a fill of their own, of one shape and several, scaled ones, in groups of either lighting, with each kind of shadow, translucent and not; layers
+without glass at the bottom, between and on top; both settings by appearance. One layer with a gradient as its fill has an opacity between 0 and 1, in one appearance only; nine have in the kept ones.
+
+**Not measured**: a layer of an opacity whose SVG has a gradient or see-through paint that shows, a clipped layer with an opacity or beside layers with glass. These are drawn without glass as before, the reason named. None of the survey's documents
+has the first.
+
+**Three things left open before.**
+
+- *Where the image of layers without a fill of their own starts.* The blocks start at the corner of the box about the shapes' outlines, as for images that share a sheet, not at that of what is drawn; the untouched icon of the last section had shown
+  it. Six of the new sheets tell the two apart, two of them among the 52, and these go from 40,254 pixels off to 4,483. A stroke with a gradient is the fill of its outline in such a layer, and that outline's box counts: two older random icons, right before,
+  showed it (42 and 9 pixels). Nothing is cut off at that corner unless the layer is scaled (one older sheet).
+- *Lines of just 2.5 pixels that are a `<line>`*: as those of a `<path>`, from the differences of the numbers written. All 196 on a sheet come out, 82 of them thin.
+- *Shapes that the icon's edge cuts* in a layer that shares a sheet: two sheets with 48 such layers have as few pixels off as others, 157 by more than a level, so what is cut off doesn't count for the size, or doesn't matter. Clip paths do: along
+  the sides a clip path shares with the shape it cuts Xcode has twice what this actool draws, 64 of 255 levels and not 32. The three kept sheets of the first kind say the same, 234 pixels, and only
+  clip paths are warned of now.
+
+### Thirty-five more icons, untouched
+
+The rules above were frozen and the hashes of our 105 images of them pushed (`icon-strokes/opacity-drawn.tsv`) before these were opened, once. No setting is changed singly in them; the 24 random ones have opacities, layers without glass or both in every one.
+
+| | icons | closer, same, worse | pixels off before | now | by more than a level before | now |
+|---|---|---|---|---|---|---|
+| random (U) | 24 | 24, 0, 0 | 59,170,118 | 186,761 | 42,562,903 | 93,348 |
+| where the image starts (C) | 6 | 4, 2, 0 | 94,401 | 13,890 | 59,697 | 1,281 |
+| shapes the icon's edge cuts (E) | 3 | 0, 3, 0 | 2,238 | 2,238 | 234 | 234 |
+| clip paths (K) | 1 | 0, 1, 0 | 5,433 | 5,433 | 4,861 | 4,861 |
+| `<line>`s of just 2.5 pixels (N) | 1 | 1, 0, 0 | 22,608 | 994 | 21,575 | 63 |
+
+- **What they contradict**: `U86311x15` in Dark, 78,180 of the pixels now off by more than a level. The icon's light layers take its fill in Dark, one of them in a group whose opacity is given for Dark. The catalog says so for that layer too, in Xcode's and
+  in ours, but Xcode *draws* it in its own colour, up to 73 levels from the other. Drawn so, 458 pixels of its Dark image are left off, six of them by more than a level. No other of the 87 icons has such a layer and none of the survey's documents, so it isn't in the rule but warned of.
+- **Along scaled rectangles**: 718 of the 752 pixels of `U86311x16`'s Any image that are off by more than a level lie along the sides of one glass rectangle with round corners, scaled by 0.8, up to 30 levels off; in `U86311x21` 458 of 1,903 along one scaled by 0.93,
+  up to 11 off. Both have sides that aren't on whole pixels. No rule yet; it isn't about opacity. The other 1,445 of the latter lie along its other shapes and have no known cause.
+- **Clip paths**: the kept sheet is as the learned one, twice our level along shared sides.
+- The catalogs' other data, 964 entries on these and 1,404 on the 52, are Xcode's, all of them.
+- After they were opened only warnings, notes and tests changed: the new warning, and the one about shapes that the icon's edge cuts taken back. Our 105 images are the same ones.
+
+### What is still far from Xcode in the survey, by size
+
+Pixels off by more than a level in all images of the 78 documents of the survey: 101,328,359 before these rules, 71,161,024 now. Documents drawn with all their glass: 25 before, with 2,419 such pixels together; 38 now, with 7,459. The others by what they
+have that isn't drawn yet:
+
+| | documents | pixels off by more than a level |
+|---|---|---|
+| macOS icons | 16 | 20,977,653 |
+| a blurred group (`blur-material`) | 7 | 15,389,883 |
+| glass on a PNG layer | 7 | 14,572,856 |
+| both of these | 3 | 6,781,320 |
+| two or all of blur, PNG and a layer's `blend-mode` | 3 | 6,650,574 |
+| a layer's `blend-mode` | 3 | 6,155,206 |
+| a group's `blend-mode` | 1 | 626,073 |
