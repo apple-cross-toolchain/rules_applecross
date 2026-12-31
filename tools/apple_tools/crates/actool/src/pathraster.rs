@@ -654,6 +654,12 @@ impl Polygon {
         Polygon { rings: vec![vec![(b.0, b.1), (b.2, b.1), (b.2, b.3), (b.0, b.3)]], clips: vec![], reach: Some(b), points: Some(b), primitive: (!slim(b)).then(|| Primitive::upright(b)), ..self }
     }
 
+    /// Whether its bounds and their size are numbers of single precision.
+    pub fn is_single(&self) -> bool {
+        let b = self.extent();
+        [b.0, b.1, b.2, b.3, b.2 - b.0, b.3 - b.1].iter().all(|v| crate::glass::f(*v) == *v)
+    }
+
     /// Whether it is a plain rectangle on whole pixels: its sides' coordinates are whole numbers.
     pub fn on_pixels(&self) -> bool {
         self.plain_rectangle() && self.clips.is_empty() && self.reach.map(|_| pixels(self.extent())).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0))
