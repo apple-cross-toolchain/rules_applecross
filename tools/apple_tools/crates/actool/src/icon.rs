@@ -325,6 +325,20 @@ impl Fill {
         }
         Ok(l >= LIGHT_BACKGROUND)
     }
+
+    /// Whether the edge has the light line of a dark icon: every colour of the background is dark, where `is_light_background` goes by
+    /// their average (a gradient of 0.24 and 0.08 has none, one of 0.14 and 0.08 has).
+    fn is_dark_throughout(&self) -> Result<bool, String> {
+        let mut dark = true;
+        for c in self.stops() {
+            match at_least(&c, c.lightness(), LIGHT_BACKGROUND) {
+                Some(light) => dark &= !light,
+                None if matches!(self, Fill::SystemLight | Fill::SystemDark) => dark &= c.lightness() < LIGHT_BACKGROUND,
+                None => return fail("a background too close to Xcode's threshold of light to tell, which this actool doesn't"),
+            }
+        }
+        Ok(dark)
+    }
 }
 
 fn system_light() -> Vec<Color> {
@@ -2338,7 +2352,7 @@ impl Document {
             _ => None,
         };
         let dark_fill = match background {
-            Some(f) => !matches!(f, Fill::Automatic(..)) && !f.is_light_background()?,
+            Some(f) => !matches!(f, Fill::Automatic(..)) && f.is_dark_throughout()?,
             None => appearance == Appearance::Dark,
         };
         let white_fill = background.is_some_and(Fill::is_white);
