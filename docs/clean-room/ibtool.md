@@ -3899,3 +3899,13 @@ New in the golden cases: `*-tvos16`, `navigation-bar-without-items-ios16`,
 `navigation-controller-settings-in-split-ios16`,
 `static-cell-margin-settings-ios16`, `cell-beside-view-margin-settings-ios16`,
 `symbol-*-in-*-ios16` and `container-view-compression-resistance-ios16`.
+
+### Eight more things of storyboards and xibs (2026-12-31)
+
+Taken in since, from what documents of ours and of surveyed apps showed in Xcode's output: a scroll view's constraints on its own guides, the
+guide first or second; constraints held by a view on views deeper than its subviews; actions of a plain view of a control's class; accessibility
+settings of views in table and collection cells; a stack view's spacing by size class; segues to page view controllers, with an identifier or
+without; a container view's priorities, flags and runtime attributes; a page view controller in a container view.
+
+`storyboards/more.py` makes random documents of ours for each: 24 to learn from (seed 61409) and 24 to keep (seed 27953). `more.tsv` has the hash
+of each and of our output for it, written before Xcode compiles any; 11 of the 384 are refused, stack views with two variations.
