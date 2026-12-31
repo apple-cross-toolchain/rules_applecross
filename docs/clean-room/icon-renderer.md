@@ -3252,7 +3252,7 @@ The macOS images were drawn without glass until here, and scaled from one of 1,0
 
 **How it was measured.** Images Xcode 27.2 (27B52) made of icons of our own on macOS 27.0.1 (26A434), an M5 Ultra (virtual); nothing else. First 87 of the icons of the section before, compiled for macOS: 52 to learn from, 35 kept (`icon-strokes/material.tsv`). Then sheets
 made for the small sizes (`icon-strokes/macedge.py`; `macedge.tsv` has each one's hash): 87 to learn from, 87 of the same kinds to keep, and 84 random ones, 24 and 60. **Of the 87 to keep 50 are the same design as one learned from**, those that need no other value; only 37 say anything new. The lists were pushed before
-Xcode drew anything, and the kept images sealed. The images go in seven sizes, 1024 twice among them; the comparisons here are of 1024, 512, 256, 128, 64 and 32.
+Xcode drew anything, and the kept images sealed. `mac-drawn.tsv` has the hashes of our images of the kept ones, pushed before those were opened. The images go in seven sizes, 1024 twice among them; the comparisons here are of 1024, 512, 256, 128, 64 and 32.
 
 ### The canvas
 
