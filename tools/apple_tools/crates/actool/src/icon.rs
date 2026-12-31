@@ -609,6 +609,8 @@ struct GroupLook {
     hidden: bool,
     blend: u32,
     opacity: f32,
+    /// Whether its opacity was given for this appearance, whatever the value.
+    opacity_for_appearance: bool,
     lighting: u32,
     blur: f32,
     specular: bool,
@@ -851,7 +853,9 @@ fn read_json(doc: &Path, name: &str, platform: Platform, json: &Value) -> Result
 fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<GroupLook, String> {
     let r = |k: &str| resolve(g, k, a, p).map(|r| r.value);
     let hidden = r("hidden")?.map(|v| as_bool(v, "hidden")).transpose()?.unwrap_or(false);
-    let opacity = r("opacity")?.map(|v| as_f32(v, "opacity")).transpose()?.unwrap_or(1.0);
+    let opacity = resolve(g, "opacity", a, p)?;
+    let opacity_for_appearance = opacity.for_appearance;
+    let opacity = opacity.value.map(|v| as_f32(v, "opacity")).transpose()?.unwrap_or(1.0);
     let lighting = match r("lighting")?.map(|v| v.as_str().ok_or("lighting should be a string")).transpose()? {
         None | Some("individual") => 2,
         Some("combined") => 0,
@@ -912,7 +916,7 @@ fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Grou
             (kind, as_f32(o.get("opacity").ok_or("a shadow needs an opacity")?, "a shadow's opacity")?)
         }
     };
-    Ok(GroupLook { hidden, blend: blend_mode(g, a, p)?, opacity, lighting, blur, specular, specular_place, refractivity, translucency, shadow_kind, shadow_opacity, position: position(r("position")?)? })
+    Ok(GroupLook { hidden, blend: blend_mode(g, a, p)?, opacity, opacity_for_appearance, lighting, blur, specular, specular_place, refractivity, translucency, shadow_kind, shadow_opacity, position: position(r("position")?)? })
 }
 
 fn light_fill(l: &Map<String, Value>, p: Platform) -> Result<Option<Fill>, String> {
@@ -2113,6 +2117,24 @@ impl Document {
         shapes.is_some_and(|shapes| shapes.iter().any(|p| p.gradient.is_some() || p.opacity < 1.0))
     }
 
+    /// Whether a light layer takes the icon's fill in Dark (`layered`) in a group whose opacity is given for Dark: in the one untouched icon that
+    /// has such a layer Xcode draws it in its own colour, while the catalog says the icon's (docs/clean-room/icon-renderer.md).
+    pub fn swaps_in_faded_group(&self, appearance: Appearance) -> Result<bool, String> {
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        if appearance != Appearance::Dark || !self.swaps_light_layers()? {
+            return Ok(false);
+        }
+        for g in self.groups.iter().filter(|g| g.shown(appearance) && g.looks[k].opacity_for_appearance) {
+            for l in g.layers.iter().filter(|l| !l.looks[k].hidden && !l.looks[k].fill_for_appearance && !l.looks[k].opacity_for_appearance) {
+                let light = self.images.iter().any(|i| i.file == l.image && i.light);
+                if l.looks[k].fill.as_ref().map_or(Ok(light), Fill::is_light)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// What isn't settled yet at the corners and edges of the shown layers' shapes, for the warnings that say so.
     pub fn edge_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
         use crate::pathraster::EdgeDoubt::*;
@@ -2124,7 +2146,7 @@ impl Document {
             // the image's corner, where it is the layer's alone
             let corner = (g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1).then(|| crate::pathraster::bounds(&crate::pathraster::cut_to(shapes.clone(), to))).map(|b| (b.0.max(0), b.1.max(0)));
             // in Dark a layer without a fill of its own can take the background's
-            let shared = (l.looks[k].fill.is_some() || appearance == Appearance::Dark) && shapes.len() > 1 && shapes.iter().any(|p| !p.clips.is_empty() || p.leaves(CANVAS as f64));
+            let shared = (l.looks[k].fill.is_some() || appearance == Appearance::Dark) && shapes.len() > 1 && shapes.iter().any(|p| !p.clips.is_empty());
             Some(shared.then_some((Shared, true)).into_iter().chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
         };
         let found: Vec<_> = shown.filter_map(of).flatten().collect();
@@ -2143,7 +2165,7 @@ impl Document {
             (Middle, true, "in the pixel at a corner of a filled rectangle that lies in the middle of it, by up to all 255 levels"),
             (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 4 of 255 levels as far as measured"),
             (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, and along the edges of all shapes of such a layer, by up to all 255 levels"),
-            (Shared, true, "along the edges of the shapes of a layer with a fill of its own where the icon's edge or a clip path cuts one of them, and of its group's other layers, by up to 106 of 255 levels as far as measured"),
+            (Shared, true, "along the edges of the shapes of a layer with a fill of its own where a clip path cuts one of them, and of its group's other layers, by up to 106 of 255 levels as far as measured"),
         ];
         text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()
     }

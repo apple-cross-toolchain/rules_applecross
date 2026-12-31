@@ -124,8 +124,7 @@ pub enum EdgeDoubt {
     Round,
     /// A line on whole pixels whose soft or crisp ends `falls_short` tells, 412 of 414 of them right.
     Told,
-    /// One that the icon's edge or a clip path cuts, in a layer with a fill of its own: whether what is cut off counts for the layer's place on the
-    /// sheet it shares (`sheet::places`) isn't known.
+    /// One that a clip path cuts, in a layer with a fill of its own: Xcode's edges are others there (docs/clean-room/icon-renderer.md).
     Shared,
 }
 
@@ -608,12 +607,6 @@ impl Polygon {
     pub fn shows(&self, size: f64) -> bool {
         let b = self.extent();
         b.0 < size && b.1 < size && b.2 > 0.0 && b.3 > 0.0
-    }
-
-    /// Whether some of it lies past such a canvas's sides.
-    pub fn leaves(&self, size: f64) -> bool {
-        let b = self.outline.unwrap_or_else(|| self.extent());
-        b.0 < 0.0 || b.1 < 0.0 || b.2 > size || b.3 > size
     }
 
     /// `extent`, but `about` it, a pixel past the canvas too where that doesn't cut the shape itself.
@@ -3179,7 +3172,7 @@ mod tests {
     }
 
     /// The boxes of layers' images on the sheet they share: each is the one with which Xcode's 2x2 blocks start where they do on our own sheets of plain
-    /// shapes. The rule for a layer that a clip path or the icon's edge cuts through a shape isn't measured.
+    /// shapes. What the icon's edge cuts off changes nothing there (icon-strokes/opacity.py, E); what a clip path cuts isn't settled.
     #[test]
     fn a_layer_s_place_is_taken_from_its_strokes() {
         let read = |body: &str| svg_in_a_fill(&all_filled(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" fill="none"><linearGradient id="g"><stop stop-color="#fff"/><stop offset="1"/></linearGradient>{body}</svg>"##).as_bytes()), &|x, y| (x, y)).unwrap();
@@ -3187,7 +3180,7 @@ mod tests {
         // two of the shapes lie off the icon; a ring is filled too
         let off = r##"<circle cx="66.625" cy="834.75" r="5.7" stroke="#FFFFFF" stroke-width="1"/><rect x="-211.5" y="802.5" width="1.5" height="1.5" fill="#FFFFFF"/><rect x="172" y="1141" width="1.5" height="1.5" fill="#FFFFFF"/><rect x="86.375" y="854" width="14.4" height="12.7" rx="5" fill="#FFFFFF"/>"##;
         assert_eq!(taken(off), Some((60, 828, 101, 867)));
-        assert_eq!(read(off).iter().map(|p| (p.shows(1024.0), p.leaves(1024.0))).collect::<Vec<_>>(), [(true, false), (true, false), (false, true), (false, true), (true, false)]);
+        assert_eq!(read(off).iter().map(|p| p.shows(1024.0)).collect::<Vec<_>>(), [true, true, false, false, true]);
         // a dot without paint counts, and a curve's pen on all sides of it, painted with a gradient too, which is a stroke as any other here
         assert_eq!(taken(r##"<rect x="10.5" y="20.5" width="1.5" height="1.5" fill="#FFF"/><rect x="90.5" y="98" width="1.5" height="1.5" fill="none"/>"##), Some((10, 20, 92, 100)));
         let curve = r##"<path d="M14.5 24.5C14.5 36.5 17.5 44.5 34.5 46.5" stroke="url(#g)" stroke-width="8"/>"##;
