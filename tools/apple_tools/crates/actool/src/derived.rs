@@ -165,7 +165,8 @@ const SEAM: f64 = 0.5;
 /// covered texel's seed is the point of a straight edge that would leave its alpha, along the Sobel gradient of the
 /// alphas, if the square of that gradient is over `SEAM`: what two shapes that meet leave open between them has less, and is no
 /// outline. A full or an empty texel has one where the square of that gradient is over 15 of the 16 a straight side can have.
-/// The vectors are halves at every step.
+/// The vectors are halves at every step, and the first step is an eighth of the canvas, the next power of two: a seed that jumped further has
+/// lost more of its places.
 ///
 /// The distances are signed, + where at least half of the texel is covered. One of less than `NEAR` is to the seed's edge,
 /// along its normal, not to the seed's point.
@@ -196,7 +197,8 @@ fn flood(alpha: &[f64], w: usize) -> Vec<Option<f64>> {
             seeds[i] = Some((h(-d * normal.0), h(-d * normal.1), i));
         }
     }
-    for step in [128, 64, 32, 16, 8, 4, 2, 1] {
+    let first = w.saturating_sub(2).div_ceil(8).next_power_of_two() as i64;
+    for step in std::iter::successors(Some(first), |s| Some(s / 2)).take_while(|s| *s > 0) {
         let from = seeds.clone();
         for y in 0..n {
             for x in 0..n {
@@ -824,9 +826,9 @@ mod tests {
     #[test]
     fn small_canvases_keep_distances_in_steps() {
         let steps = |alpha: f64| {
-            let mask: Vec<f64> = (0..81).map(|i| [0.0, 0.0, alpha, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0][i % 9]).collect();
-            let d = flood(&mask, 9);
-            [2, 3, 4, 5].map(|x| (stepped(d[4 * 9 + x].unwrap(), 210) / (FIELD_SCALE * 208.0 / 1024.0) * FLOOD_STEPS).round() as i32)
+            let mask: Vec<f64> = (0..34 * 34).map(|i| match i % 34 { 0 | 1 => 0.0, 2 => alpha, _ => 1.0 }).collect();
+            let d = flood(&mask, 34);
+            [2, 3, 4, 5].map(|x| (stepped(d[4 * 34 + x].unwrap(), 210) / (FIELD_SCALE * 208.0 / 1024.0) * FLOOD_STEPS).round() as i32)
         };
         assert_eq!([steps(12.0 / 255.0), steps(0.894)], [[-3, 3, 9, 16], [2, 9, 15, 21]]);
         assert_eq!(stepped(0.3, 414), 0.3);
