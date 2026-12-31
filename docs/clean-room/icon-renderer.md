@@ -2975,3 +2975,21 @@ unless its reciprocal is estimated: with that of "Lines on whole pixels with a s
 
 and gives all 147. With the coordinates rounded first 8 are wrong, with the points of the canvas 18, with a correctly rounded division 32 or more, by the quad's corners on 256ths 37, and drawn all wide 47. Curved, dashed and joined lines
 aren't of this kind.
+
+### Twenty-nine more icons, untouched
+
+Listed and drawn before the plain sheets above and kept sealed; the rules were frozen and the hashes of our 87 images pushed (`icon-strokes/blocks-drawn.tsv`) before they were opened, once.
+
+| sheets | icons | images closer, same, worse | pixels off before | now | by more than a level before | now |
+|---|---|---|---|---|---|---|
+| layers with a fill of their own in one group (`blocks.py`; seeds 13591, 64037) | 8 | 24, 0, 0 | 263,566 | 25,415 | 213,551 | 7,832 |
+| thin strokes and shapes (`thin.py`; seeds 39089, 72253) | 12 | 24, 12, 0 | 96,434 | 75,686 | 40,711 | 23,009 |
+| moved and scaled layers (`moved.py`; seed 72253) | 9 | 3, 24, 0 | 6,460 | 6,289 | 603 | 432 |
+
+- **Layers that share a sheet**: none of the 512 layers of the first kind has more than two shapes off along their edges; before, 127 had most of theirs. Nor does any of the 32 scaled layers with a fill of their own, whose warning is
+  gone.
+- **Lines of just 2.5 pixels**: 108 of 108 (three more lie under others), 72 before. Their warning is left only for lines that aren't a `<path>`'s, whose numbers this actool has from usvg in single precision.
+- **What they contradict**: one icon, seed 72253's T3, has 18,114 of the pixels that are off by more than a level. Its layers have no fill of their own, and the blocks of their common image start a pixel too low. The box about its strokes
+  as above, a curve's half a pen further on every side, begins at 37 where the drawn bounds begin at 38, and with that corner 779 are left. On the 111 icons of ours with such layers the two corners are an odd number of pixels
+  apart twice; the other one, seed 90417's J, looks the same with either. It isn't in the rule, as it was found on these icons; a warning says where the two differ, by up to 114 levels.
+- Of the 2,772 shapes on the eight sheets of the first kind 102 have a pixel more than three levels off in the Any image, five circles on one of them the most, 49 to 111 each by up to 72 levels.

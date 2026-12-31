@@ -113,7 +113,7 @@ pub enum EdgeDoubt {
     Cut,
     /// One of several segments, or curved or dashed.
     Joined,
-    /// A line of just `THIN` pixels.
+    /// A line of just `THIN` pixels that isn't a path of its own, whose coordinates as written aren't known here (`thinner`).
     Just,
     /// A filled shape no wider than that, which is drawn by its area.
     Thin,
@@ -121,8 +121,6 @@ pub enum EdgeDoubt {
     Round,
     /// A line on whole pixels whose soft or crisp ends `falls_short` tells, 412 of 414 of them right.
     Told,
-    /// One of the shapes of a scaled layer with a fill of its own.
-    Filled,
     /// One that the icon's edge or a clip path cuts, in a layer with a fill of its own: whether what is cut off counts for the layer's place on the
     /// sheet it shares (`sheet::places`) isn't known.
     Shared,
@@ -644,7 +642,7 @@ impl Polygon {
     /// isn't scaled and is its group's only one, others weren't measured, and those have a level off there now and then); at those of a filled rectangle with a side next to a whole pixel,
     /// which Xcode sometimes takes for one on it (0.004 off did, 0.006 didn't); at a corner in the very middle of a pixel, where that edge has
     /// no width and the last place of a distance decides; along an edge that isn't on a whole pixel; at the ends and joints of a line of several
-    /// segments, dashes included; along a line exactly `THIN` wide, whose way of drawing the last place of a length decides; at the corners where its
+    /// segments, dashes included; along a line exactly `THIN` wide that isn't a `<path>`, whose way of drawing the last place of a length decides; at the corners where its
     /// layer's canvas, `to`, cuts it, or a filled round shape less than 3 pixels wide; along any edge of a filled shape that isn't an upright
     /// rectangle; and in a filled one of `THIN` or less. `corner` is that of its layer's image, where the layer is alone in its group.
     pub fn edge_doubts(&self, to: Box4, corner: Option<(i32, i32)>) -> Vec<EdgeDoubt> {
@@ -676,7 +674,7 @@ impl Polygon {
         let edge = [x0, y0, x1, y1].into_iter().chain([x0 + inside, y0 + inside].into_iter().filter(|_| framed || matches!(shape, Shape::Box { .. }))).any(part);
         let joined = matches!(shape, Shape::Lines { .. }) && single.is_none() && !(framed && !edge);
         let corner = |i: &f64| (middle(x0 + i) || middle(x1 - i)) && (middle(y0 + i) || middle(y1 - i));
-        let just = single.is_some() && (inside - THIN).abs() < 1e-4;
+        let just = single.is_some() && self.way.is_none() && (inside - THIN).abs() < 1e-4;
         [
             (EdgeDoubt::Whole, line && !measured),
             (EdgeDoubt::Soft, line && measured && soft),
@@ -1399,8 +1397,8 @@ pub fn thin_strokes(shapes: &mut [Polygon], even: bool, round: bool) {
 }
 
 /// Whether a line that goes this `way` in the SVG's units is drawn as thinner than `THIN` with a pen of `pen` pixels: one whose pen is just that is where its
-/// direction, in single precision and with the processor's estimate of a reciprocal and two steps as in `falls_short`, is shorter than one (all 147 of our own
-/// lines; `EdgeDoubt::Just`).
+/// direction, in single precision and with the processor's estimate of a reciprocal and two steps as in `falls_short`, is shorter than one (147 of 147
+/// lines of our own, then 108 of 108 untouched ones; `EdgeDoubt::Just`).
 fn thinner(way: (f64, f64), pen: f64) -> bool {
     if (pen as f32) < THIN as f32 {
         return true;
@@ -3360,8 +3358,8 @@ mod tests {
         assert_eq!(doubts(r#"<path d="M846 101V150" stroke-width="29"/>"#), [Edge]);
         assert_eq!(doubts(r#"<rect x="815.2" y="670" width="60" height="40" stroke-width="20"/>"#), [Edge, Joined]);
         assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="29"/>"#), [Edge]);
-        assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="2.5"/>"#), [Edge, Just]);
-        assert_eq!(doubts(r#"<path d="M846 101H900" stroke-width="2.5"/>"#), [Edge, Just]);
+        assert_eq!(doubts(r#"<path d="M846 101L900 150" stroke-width="2.5"/>"#), [Edge]);
+        assert_eq!(doubts(r#"<line x1="846" y1="101" x2="900" y2="150" stroke-width="2.5"/>"#), [Edge, Just]);
         assert_eq!(doubts(r#"<path d="M846 101C900 101 900 150 950 150" stroke-width="16"/>"#), [Joined]);
         let fill = |body: &str, to: Box4| drawn(body).unwrap()[0].edge_doubts(to, Some((0, 0)));
         assert_eq!(fill(r#"<rect x="815.2" y="670" width="60" height="40"/>"#, OPEN), [Edge]);

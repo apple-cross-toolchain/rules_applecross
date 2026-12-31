@@ -626,6 +626,8 @@ struct GroupLook {
 pub struct GlassImage {
     pub image: Rgba,
     pub grey: Option<Grey>,
+    /// Whether the 2x2 blocks its shapes' edges are smoothed over may start elsewhere in Xcode's (`GlassGroup::unsure`).
+    pub unsure: bool,
 }
 
 /// A Tintable image in grey, as Xcode stores one grey throughout.
@@ -663,6 +665,9 @@ struct GlassGroup {
     shadow_opacity: f64,
     flat: bool,
     specular: bool,
+    /// Whether its layers' image starts a pixel off the box about their strokes as `pathraster::taken` has it, with which the blocks started right in the one of
+    /// 111 sheets of our own where it matters (docs/clean-room/icon-renderer.md).
+    unsure: bool,
 }
 
 struct Group {
@@ -2012,6 +2017,10 @@ impl Document {
         if scaled {
             crate::pathraster::start_at_bounds(&mut polys, CANVAS as f64);
         }
+        let unsure = polys.iter().any(|p| p.within.is_none()) && crate::pathraster::taken(&polys, CANVAS as f64).is_some_and(|b| {
+            let from = polys[0].from.unwrap_or((x0, y0));
+            (b.0 - from.0) % 2 != 0 || (b.1 - from.1) % 2 != 0
+        });
         let raster = draw(&polys, (x0, y0, w, h), dither);
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
@@ -2030,6 +2039,7 @@ impl Document {
             shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
             flat,
             specular: look.specular,
+            unsure,
         }))
     }
 
@@ -2104,10 +2114,9 @@ impl Document {
             let shapes = self.shapes_of(&g.looks[k], l, k, <[u8]>::to_vec)?;
             // the image's corner, where it is the layer's alone
             let corner = (g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1).then(|| crate::pathraster::bounds(&crate::pathraster::cut_to(shapes.clone(), to))).map(|b| (b.0.max(0), b.1.max(0)));
-            let filled = l.looks[k].fill.is_some() && shapes.len() > 1 && g.looks[k].position.scale * l.looks[k].position.scale != 1.0;
             // in Dark a layer without a fill of its own can take the background's
             let shared = (l.looks[k].fill.is_some() || appearance == Appearance::Dark) && shapes.len() > 1 && shapes.iter().any(|p| !p.clips.is_empty() || p.leaves(CANVAS as f64));
-            Some(filled.then_some((Filled, true)).into_iter().chain(shared.then_some((Shared, true))).chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
+            Some(shared.then_some((Shared, true)).into_iter().chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
         };
         let found: Vec<_> = shown.filter_map(of).flatten().collect();
         let text = [
@@ -2126,7 +2135,6 @@ impl Document {
             (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 4 of 255 levels as far as measured"),
             (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, and along the edges of all shapes of such a layer, by up to all 255 levels"),
             (Shared, true, "along the edges of the shapes of a layer with a fill of its own where the icon's edge or a clip path cuts one of them, and of its group's other layers, by up to 106 of 255 levels as far as measured"),
-            (Filled, true, "along the edges of the shapes of a scaled layer with a fill of its own, by up to 106 of 255 levels as far as measured"),
         ];
         text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()
     }
@@ -2276,7 +2284,7 @@ impl Document {
             }
         }
         let image = Rgba { width: size, height: size, data };
-        Ok(Some(GlassImage { image, grey: (appearance == Appearance::Tinted).then_some(grey) }))
+        Ok(Some(GlassImage { image, grey: (appearance == Appearance::Tinted).then_some(grey), unsure: groups.iter().any(|g| g.unsure) }))
     }
 
     /// This actool's macOS rendering: the light one inside macOS's rounded
