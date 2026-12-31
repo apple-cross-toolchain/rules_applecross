@@ -510,6 +510,9 @@ const BLEND_MODES: [(&str, u32); 10] = [
     ("plus-lighter", 27),
 ];
 
+/// The one that no icon of ours had on glass before the rules were settled.
+const SOFT_LIGHT: u32 = 8;
+
 fn blend_mode(o: &Map<String, Value>, a: Appearance, p: Platform) -> Result<u32, String> {
     match resolve(o, "blend-mode", a, p)?.value {
         None => Ok(0),
@@ -2141,7 +2144,8 @@ impl Document {
         Some((if x > 0.0 { x } else { -far }, if y > 0.0 { y } else { -far }, if w < icon { w } else { far }, if h < icon { h } else { far }))
     }
 
-    /// What isn't exact yet of pictures, blurs and blended shadows, for the warnings that say so: the most seen in one image of 85 icons of our own.
+    /// What isn't exact yet of pictures, blurs and blended shadows, for the warnings that say so: the most seen in one image that has it,
+    /// of 173 icons of our own and the documents of the survey.
     pub fn material_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let mut found: Vec<&'static str> = Vec::new();
@@ -2150,9 +2154,10 @@ impl Document {
             let shown: Vec<_> = g.layers.iter().filter(|l| !l.looks[k].hidden).collect();
             let lit = shown.iter().any(|l| l.looks[k].glass);
             let tests = [
-                (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 5,148 of its 1,048,576 pixels and by up to 64 of 255 levels as far as measured"),
-                (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 1,137 of its 1,048,576 pixels and by up to 73 of 255 levels as far as measured"),
-                (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,510 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
+                (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,355 of its 1,048,576 pixels and by up to 99 of 255 levels as far as measured"),
+                (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 35,079 of its 1,048,576 pixels and by up to 138 of 255 levels as far as measured"),
+                (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,497 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
+                (lit && look.blend == SOFT_LIGHT || shown.iter().any(|l| l.looks[k].glass && l.looks[k].blend == SOFT_LIGHT), "where a layer with glass, or its group, has the blend mode soft light, by more than a level in up to 3,169 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
             ];
             found.extend(tests.into_iter().filter(|t| t.0).map(|t| t.1));
         }
@@ -2596,6 +2601,34 @@ mod tests {
         assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["7,951", "16,298"], vec!["3,480"]]);
         assert_eq!(doubts(ramp, false, "neutral", "ramp"), [vec!["14,351"], vec!["14,351"]]);
         assert_eq!(doubts(r##"<rect width="9" height="9" fill="#3366CC"/>"##, true, "layer-color", "srgb"), [vec![], Vec::<&str>::new()]);
+    }
+
+    /// Each doubt about pictures, blurs, blended shadows and soft light is said where its setting is, and only there.
+    #[test]
+    fn doubts_of_materials() {
+        let doubts = |group: &str, layer: &str, image: &str| {
+            let doc = std::env::temp_dir().join(format!("material-{}.icon", std::process::id()));
+            std::fs::create_dir_all(doc.join("Assets")).unwrap();
+            std::fs::write(doc.join("Assets/a.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect width="9" height="9" fill="#3366CC"/></svg>"##).unwrap();
+            let mut encoder = png::Encoder::new(std::fs::File::create(doc.join("Assets/a.png")).unwrap(), 512, 512);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.write_header().unwrap().write_image_data(&[128; 512 * 512 * 4]).unwrap();
+            std::fs::write(doc.join("icon.json"), format!(r#"{{"groups": [{{"layers": [{{"image-name": "{image}", "name": "a"{layer}}}]{group}}}], "supported-platforms": {{"squares": "shared"}}}}"#)).unwrap();
+            let document = read(&doc, "Icon", Platform { mac: false }).unwrap();
+            std::fs::remove_dir_all(&doc).unwrap();
+            document.material_doubts(Appearance::Light).iter().map(|d| d.split(", by more").next().unwrap()).collect::<Vec<_>>()
+        };
+        let none = Vec::<&str>::new();
+        let soft = "where a layer with glass, or its group, has the blend mode soft light";
+        assert_eq!(doubts("", "", "a.svg"), none);
+        assert_eq!(doubts("", "", "a.png"), ["along the edge and in the shadow of a PNG layer"]);
+        assert_eq!(doubts(r#", "blur-material": 0.5"#, "", "a.svg"), ["where a group's glass blurs what lies below it"]);
+        assert_eq!(doubts(r#", "blur-material": 0.5"#, r#", "glass": false"#, "a.svg"), none);
+        assert_eq!(doubts(r#", "shadow": {"kind": "layer-color", "opacity": 0.5}"#, r#", "blend-mode": "screen""#, "a.svg"), ["in the layer-colour shadow of a group with a blend mode on a layer"]);
+        assert_eq!(doubts(r#", "blend-mode": "soft-light""#, "", "a.svg"), [soft]);
+        assert_eq!(doubts("", r#", "blend-mode": "soft-light""#, "a.svg"), [soft]);
+        assert_eq!(doubts("", r#", "blend-mode": "soft-light", "glass": false"#, "a.svg"), none);
+        assert_eq!(doubts("", r#", "blend-mode": "hard-light""#, "a.svg"), none);
     }
 
     /// A document with a colour that isn't read is refused by its name, also where a layer's own fill would cover it: usvg would

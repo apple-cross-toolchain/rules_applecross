@@ -3199,16 +3199,48 @@ On the learned ones as a whole:
 
 The 240 random icons of the earlier sections have none of the four settings. Without the seven that taught the seam rule, 688 of their images can be compared: 96 are closer than on main, 588 as far, and four further by five pixels at most; 3,649,154 pixels off are 3,519,934 now, and 1,883,331 by more than a level 1,857,026.
 
-The 52 kept icons weren't opened for any of this. `icon-strokes/material-drawn.tsv` has the hashes of our images of them, 8 bits a channel, from the code as it is in this commit.
+**The 52 kept icons.** The rules and the hashes of our images of them (`icon-strokes/material-drawn.tsv`, 8 bits a channel) were pushed before they were opened, once; no drawing has changed since. Three images each:
+
+| | icons | pixels off, main | now | by more than a level, main | now |
+|---|---|---|---|---|---|
+| light layers in Dark (D) | 4 | 321,199 | 18,783 | 276,026 | 1,924 |
+| faded paints (G) | 3 | 7,643,521 | 20,475 | 6,658,437 | 1,900 |
+| clip paths (K) | 3 | 3,967 | 3,967 | 125 | 125 |
+| groups with an opacity for Dark (O) | 3 | 61,407 | 8,537 | 46,461 | 1,877 |
+| scaled rectangles (S) | 3 | 9,136 | 9,136 | 1,197 | 1,197 |
+| random (U) | 36 | 78,154,017 | 669,394 | 55,767,209 | 85,000 |
+| all | 52 | 86,193,247 | 730,292 | 62,749,455 | 92,023 |
+
+109 of the 156 images are closer than on main, 47 the same, none further. None is Xcode's in every pixel. What they contradict, or show for the first time:
+
+- `U94723x29`, 39,325 of the 92,023 pixels: a group with a blur of 1 that is laid on as plus lighter. Inside a triangle drawn as a line ours is up to 5 levels darker than Xcode's and along its sides lighter, as if Xcode's were spread further. `U94723x27`, multiply with a blur of 0.05, has 4,192. Each setting alone is right.
+- `U94723x06`, 5,743: soft light on a group with glass, which no learned icon has; up to 17 levels. It wasn't warned of.
+- `U94723x17` and `x18`, 3,645 and 3,670: the layer-colour shadow of pictures of which one is scaled, up to 6 and 23 levels, mostly in its blue.
+
+After they were opened only warnings, notes and tests changed: soft light on glass has a warning, and the numbers in the others are the most that any image with that setting is off, of the 173 icons and the survey.
+
 
 **What the 122 have.** Every mode on layers without glass five or six times, with glass one to seven (soft light on none), of groups once each and five of the nine with glass too; 11 values of the blur, in 26 pairs with a translucency; pictures of 512, 757, 1,024 and 2,048 pixels in nine scales, with and without glass, a fill of their
 own (never a gradient), an opacity (two), a mode (three), in blurred groups (four) and in groups lit as one (four).
 
 **Not measured, or not exact:**
 
-- a picture with a gradient as its fill; soft light on a layer with glass, and in a group with glass;
+- a group that blurs what is below it and has a blend mode of its own; soft light on a layer with glass, and in a group with glass (both above);
 - *the layer-colour shadow of a group with a mode on one of its layers*: up to 25 levels off, in 10,464 pixels by more than three. Neither leaving the mode out there nor blending in sRGB does better;
 - *the light along a scaled picture's edge*, and a picture 2,048 pixels wide: up to 73 levels, 2,655 pixels in all three images of the worst;
 - *a line of light eight rows below the lowest shape* of a group whose layers are lit each by itself: 2 or 3 levels, on one row. Icons without any of these settings have it too;
 - with a blur, a pixel along the icon's edge, by one level;
 - the grey of a grey PNG's catalog entry, warned of already.
+
+### What is still far from Xcode in the survey, by size (2026-12-31)
+
+Pixels off by more than a level in all images of the 78 documents: 71,161,024 before these rules, 23,453,632 now. Documents drawn with all their glass: 38 before, 61 now; 59 of them can be compared, 355,638 such pixels together, 42 of them with less than a thousand each.
+
+| | documents | pixels off by more than a level |
+|---|---|---|
+| macOS icons | 16 | 20,977,653 |
+| a layer whose shapes this actool can't take apart, so no glass | 1 | 2,120,341 |
+| pictures scaled past the canvas's sides, along these, by up to 6 levels | 2 | 116,319 |
+| in Dark, a light layer whose fill there is `automatic`, in a group that blurs | 1 | 74,849 |
+| in Tintable, a picture with a gradient as its fill, nearly all by up to 2 levels | 1 | 20,443 |
+| all others | 57 | 144,027 |
