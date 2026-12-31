@@ -640,6 +640,20 @@ impl Polygon {
         Polygon { even: whole, past: !whole, ..self }
     }
 
+    /// A plain rectangle cut by clip paths that are upright rectangles too: the rectangle they share, whose sides cover once. One thinner than
+    /// `THIN`, before or after, is drawn as a path (all 24 of an icon of ours, on canvases of 104 pixels and less).
+    fn clipped(self) -> Polygon {
+        let boxes: Option<Vec<_>> = self.clips.iter().map(|c| upright_box(&c.0)).collect();
+        let slim = |b: Box4| (b.2 - b.0).min(b.3 - b.1) < THIN;
+        let slim_path = self.primitive.is_none() && self.way.is_none() && upright_box(&self.rings).is_some_and(slim);
+        let Some(boxes) = boxes.filter(|b| !b.is_empty() && (self.plain_rectangle() || slim_path)) else { return self };
+        let b = boxes.into_iter().fold(self.reach.unwrap_or_else(|| self.extent()), |a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3)));
+        if b.0 >= b.2 || b.1 >= b.3 {
+            return self;
+        }
+        Polygon { rings: vec![vec![(b.0, b.1), (b.2, b.1), (b.2, b.3), (b.0, b.3)]], clips: vec![], reach: Some(b), points: Some(b), primitive: (!slim(b)).then(|| Primitive::upright(b)), ..self }
+    }
+
     /// Whether it is a plain rectangle on whole pixels: its sides' coordinates are whole numbers.
     pub fn on_pixels(&self) -> bool {
         self.plain_rectangle() && self.clips.is_empty() && self.reach.map(|_| pixels(self.extent())).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0))
@@ -2358,7 +2372,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                 };
                 // a path that is an upright rectangle is drawn as one, in the field's mask too
                 let filled = || shape.clone().or_else(|| rectangle(p.data()).then(|| primitive(p.data(), true, &map)).flatten());
-                let cornered = |f: Polygon| if t.kx == 0.0 && t.ky == 0.0 { f.cornered() } else { f };
+                let cornered = |f: Polygon| if t.kx == 0.0 && t.ky == 0.0 { f.clipped().cornered() } else { f };
                 if reading.shapes {
                     out.push(cornered(polygon(p.data(), p.fill().is_some_and(even_odd), filled())));
                     if let Some(s) = p.stroke() {
@@ -3678,6 +3692,28 @@ mod tests {
         let row = |y: i32| (527..538).map(|x| level_at(&svg, (67, 82), x, y)).collect::<Vec<_>>();
         assert_eq!(row(172), [0; 11]);
         assert!(row(163).iter().zip([5, 16, 26, 34, 38, 40, 39, 33, 25, 13, 6]).all(|(a, b)| (a - b).abs() <= 2), "{:?}", row(163));
+    }
+
+    /// Rectangles cut by a clip that is one too, on a macOS canvas of 104: 27.5 units high cut to 24.5, 2.49 pixels, and one that is 2.39 pixels before
+    /// it is cut to 1.27. Both are the rectangle they share, drawn as a path: Xcode's pixels, white on black, inside it and along the sides the light
+    /// leaves alone (the bottom, and the right of the first).
+    #[test]
+    fn a_thin_rectangle_a_clip_leaves() {
+        let of = |x: f64, y: f64, w: f64, h: f64, (cw, ch): (f64, f64)| {
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><clipPath id="c"><rect x="{x}" y="{y}" width="{cw}" height="{ch}"/></clipPath><g clip-path="url(#c)"><rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#FFFFFF"/></g></svg>"##);
+            let shapes = svg_in_a_fill(svg.as_bytes(), &|x, y| (x * 104.0 / 1024.0, y * 104.0 / 1024.0)).unwrap();
+            assert!(shapes.iter().all(|p| p.clips.is_empty() && p.primitive.is_none()));
+            shapes
+        };
+        let (first, second) = (of(670.5, 30.5, 67.5, 27.5, (54.5, 24.5)), of(30.5, 158.5, 84.5, 23.5, (79.5, 12.5)));
+        for (shapes, x, y, xcode) in [(&first, 69, 4, 255), (&first, 70, 4, 255), (&first, 73, 4, 162), (&first, 69, 5, 149), (&second, 4, 17, 94), (&second, 5, 17, 94), (&second, 5, 18, 0)] {
+            let ours = level_at(shapes, (0, 0), x, y);
+            assert!((ours - xcode).abs() <= 1, "({x}, {y}): {ours}, Xcode {xcode}");
+        }
+        // one that isn't thin keeps its formula
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><clipPath id="c"><rect x="100" y="100" width="200" height="300"/></clipPath><g clip-path="url(#c)"><rect x="150" y="50" width="400" height="200" fill="#FFFFFF"/></g></svg>"##;
+        let shapes = svg_in_a_fill(svg, &|x, y| (x, y)).unwrap();
+        assert!(shapes[0].plain_rectangle() && shapes[0].extent() == (150.0, 100.0, 300.0, 250.0));
     }
 
     /// Xcode's pixels of thin lines of our own, in a layer at a quarter of its size at (385, 377).
