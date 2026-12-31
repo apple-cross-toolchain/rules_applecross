@@ -2848,7 +2848,6 @@ mod tests {
         assert_eq!(at(512, 400), 1.0);
     }
 
-    /// A clipped shape's blend rounds twice over halves, an unclipped one's once; an image of 8 bits doesn't tell them apart.
     /// A clip path's upright rectangle covers as one drawn by its distances, not by its area.
     #[test]
     fn a_clip_s_rectangle() {
@@ -2870,6 +2869,7 @@ mod tests {
         }
     }
 
+    /// A clipped shape's blend rounds twice over halves, an unclipped one's once; an image of 8 bits doesn't tell them apart.
     #[test]
     fn a_clipped_shape_s_blend() {
         let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]];
