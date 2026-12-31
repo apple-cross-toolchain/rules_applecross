@@ -600,9 +600,9 @@ fn mask_size(b: &[u8]) -> usize {
 }
 
 impl MacTables {
-    /// The tables of the macOS output size `out` (32 to 1024). Those of 32 are not captures: they are worked out from Xcode's images of six icons of our
+    /// The tables of the macOS output size `out` (32 to 1024), an image for `points` points: that of 1024 pixels for 512 points has the line of 512 pixels. Those of 32 are not captures: they are worked out from Xcode's images of six icons of our
     /// own of one plain fill each (docs/clean-room/icon-renderer.md, "macOS"), its three rounds as one.
-    pub fn of(out: usize) -> MacTables {
+    pub fn of(out: usize, points: usize) -> MacTables {
         if out == 32 {
             let none = || RimField { width: 28, values: vec![[0; 4]; 28 * 28] };
             let empty = || Table { width: 28, height: 28, values: vec![0; 28 * 28], canvas: None };
@@ -630,7 +630,7 @@ impl MacTables {
             _ => None,
         };
         let weights = if out <= 128 { [0.5, 0.3, 0.06] } else { [0.6, 0.4, 0.08] };
-        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])], hairline: None, line: Some(edge_line(mask_size(mask), LINE_HALF * match out { 512 => 2.0, 256 => 1.5, _ => 1.0 }, 0.15)), mac_weights: Some(weights.map(h)) });
+        let fields = fields.map(|f| IosFields { rounds: [RimField::parse(f[0]), RimField::parse(f[1]), RimField::parse(f[2])], hairline: None, line: Some(edge_line(mask_size(mask), LINE_HALF * match (out, points) { (512, _) | (1024, 512) => 2.0, (256, _) => 1.5, _ => 1.0 }, 0.15)), mac_weights: Some(weights.map(h)) });
         MacTables {
             rims: [Table::parse(rims[0], false), Table::parse(rims[1], false), Table::parse(rims[2], false)],
             fields,
@@ -1504,7 +1504,7 @@ mod tests {
     /// from the corner on, where a pixel's nearest point of the outline is on the side and not where the corner ends.
     #[test]
     fn the_line_of_the_smallest_canvas() {
-        let t = MacTables::of(32);
+        let t = MacTables::of(32, 16);
         assert_eq!((t.mask.width, t.mask.canvas), (32, Some((2, 2, 28))));
         let line = t.fields.unwrap().line.unwrap();
         for x in 9..19 {
@@ -1658,7 +1658,7 @@ mod tests {
 
     #[test]
     fn mac_tables_parse() {
-        let t = MacTables::of(1024);
+        let t = MacTables::of(1024, 1024);
         assert_eq!((t.mask.width, t.mask.canvas), (1024, Some((100, 100, 824))));
         assert_eq!(t.mask.mask_at(512, 512), 1.0);
         assert_eq!(t.mask.mask_at(0, 0), 0.0);
@@ -1809,7 +1809,7 @@ mod tests {
         ];
         for (out, canvas, tex, lsz, lo, layer_p, field_p, rgb10, shadow_p, comp_p, out_p, step, min_exact, min_within) in cases {
             let (layer, field, shadow, target, output) = (read(&dir, layer_p), read(&dir, field_p), read(&dir, shadow_p), read(&dir, comp_p), read(&dir, out_p));
-            let tables = MacTables::of(out);
+            let tables = MacTables::of(out, out);
             let g = Glass {
                 canvas,
                 tex,

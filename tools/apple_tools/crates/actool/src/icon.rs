@@ -2302,10 +2302,10 @@ impl Document {
         self.glass_image(appearance, None)
     }
 
-    /// `render_glass`, or for macOS the image of a size.
-    fn glass_image(&self, appearance: Appearance, mac: Option<usize>) -> Result<Option<GlassImage>, String> {
+    /// `render_glass`, or for macOS the image of a size, in pixels and in points.
+    fn glass_image(&self, appearance: Appearance, mac: Option<(usize, usize)>) -> Result<Option<GlassImage>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
-        let mut tables = mac.map(glass::MacTables::of);
+        let mut tables = mac.map(|(out, points)| glass::MacTables::of(out, points));
         let size = tables.as_ref().map_or(CANVAS as usize, |t| t.mask.canvas.unwrap().2);
         let corner = tables.as_ref().map_or(0, |t| t.mask.canvas.unwrap().0);
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
@@ -2319,7 +2319,7 @@ impl Document {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let margin = self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].blur > 0.0 && g.layers.iter().any(|l| !l.looks[k].hidden && l.looks[k].glass));
         for g in self.groups.iter().rev().filter(|g| g.shown(appearance)) {
-            match self.glass_group(g, appearance, margin, mac.unwrap_or(size), size)? {
+            match self.glass_group(g, appearance, margin, mac.map_or(size, |m| m.0), size)? {
                 Some(g) => groups.push(g),
                 None => return Ok(None),
             }
@@ -2385,7 +2385,7 @@ impl Document {
         }
         let glass = glass.unwrap();
         if let Some(tables) = &tables {
-            let (out, output) = (mac.unwrap(), crate::output::Output::load());
+            let (out, output) = (mac.unwrap().0, crate::output::Output::load());
             let mut data = Vec::with_capacity(out * out * 4);
             for y in 0..out {
                 for x in 0..out {
@@ -2421,8 +2421,8 @@ impl Document {
 
     /// This actool's macOS rendering: the light one inside macOS's rounded
     /// square (824 pt on the 1024 pt canvas), transparent around it.
-    pub fn render_mac(&self, size: usize) -> Result<Option<Rgba>, String> {
-        Ok(self.glass_image(Appearance::Light, Some(size))?.map(|r| r.image))
+    pub fn render_mac(&self, size: usize, points: usize) -> Result<Option<Rgba>, String> {
+        Ok(self.glass_image(Appearance::Light, Some((size, points)))?.map(|r| r.image))
     }
 
     pub fn render_mac_flat(&self) -> Result<Rgba, String> {
@@ -2633,7 +2633,7 @@ mod tests {
                 "file" => std::fs::write(assets.join(first), rest).unwrap(),
                 _ => {
                     let size: usize = first.parse().unwrap();
-                    let image = read(&doc, "Icon", Platform { mac: true }).unwrap().render_mac(size).unwrap().unwrap().to_bgra();
+                    let image = read(&doc, "Icon", Platform { mac: true }).unwrap().render_mac(size, size).unwrap().unwrap().to_bgra();
                     let (rule, pixels) = rest.split_once(": ").unwrap();
                     for pixel in pixels.split(' ') {
                         let (at, xcode) = pixel.split_once(':').unwrap();
