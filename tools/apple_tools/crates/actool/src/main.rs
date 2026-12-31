@@ -1540,7 +1540,7 @@ fn say_mac_doubts(o: &Options, doc: &Path, document: &icon::Document) -> Result<
 }
 
 /// The most seen in one image of each size, of 291 icons of our own.
-const MAC_DOUBT: &str = "along the edges of the shapes, in the shadows, in PNG layers and below glass that blurs, by more than a level in up to 7,611 pixels of the image of 1024 pixels a side for 512 points, 4,141 of the one for 1024 points, 3,274 of 512, 1,525 of 256, 970 of 128, 373 of 64, 214 of 32 and 13 of 16, and by up to all 255 levels as far as measured";
+const MAC_DOUBT: &str = "along the edges of the shapes, in the shadows, in PNG layers and below glass that blurs, by more than a level in up to 4,141 pixels of the image of 1024 pixels a side, 3,274 of 512, 1,525 of 256, 970 of 128, 373 of 64, 214 of 32 and 13 of 16, and by up to all 255 levels as far as measured";
 
 /// An Icon Composer document, relaxed: its layers as Xcode compiles them,
 /// beside this actool's own renderings where Xcode writes its flattened
@@ -1586,31 +1586,32 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
             Some(_) => None,
             None => {
                 let mut drawn = std::collections::BTreeMap::new();
-                for px in [32, 64, 128, 256, 512, 1024] {
-                    if let Some(image) = document.render_mac(px)? {
-                        drawn.insert(px, image.to_bgra());
+                // the two of 1,024 pixels differ in the line along a dark icon's edge
+                for (px, points) in [(32, 16), (64, 32), (128, 64), (256, 128), (512, 256), (1024, 512), (1024, 1024)] {
+                    if let Some(image) = document.render_mac(px, points)? {
+                        drawn.insert((px, points), image.to_bgra());
                     }
                 }
-                if drawn.len() == 6 {
+                if drawn.len() == 7 {
                     say_mac_doubts(o, doc, &document)?;
                 } else {
                     drawn_flat(o, doc, "macOS images", &format!("for {}", document.unmeasured(icon::Appearance::Light).unwrap_or("the shapes of its layers")))?;
-                    drawn = [(1024, document.render_mac_flat()?.to_bgra())].into();
+                    drawn = [((1024, 1024), document.render_mac_flat()?.to_bgra())].into();
                 }
                 Some(drawn)
             }
         };
-        let at = |px: usize| own.as_ref().map(|own| match own.get(&px) {
+        let at = |px: usize, points: usize| own.as_ref().map(|own| match own.get(&(px, points)) {
             Some(own) => own.unpremultiplied_rgba(),
             // the icon family's image of 16 pixels is the largest one scaled, as an icon set's is
-            None => image::resize(&own[&1024], px, px).unpremultiplied_rgba(),
+            None => image::resize(&own[&(1024, 1024)], px, px).unpremultiplied_rgba(),
         });
         let mut slots = Vec::new();
         for (size, scale) in [(16, 2), (32, 2), (64, 2), (128, 2), (256, 2), (512, 2), (1024, 1)] {
             let filename = icon::raster_name(name, size, "NSAppearanceNameSystem");
             let image = match flat {
                 Some(f) => f.get(&format!("mac/{size}@{scale}x"))?.clone(),
-                None => at((size * scale) as usize).unwrap(),
+                None => at((size * scale) as usize, size as usize).unwrap(),
             };
             slots.push(iconset::Slot { idiom: "mac", subtype: 0, size: size as f64, scale, file: PathBuf::new(), filename, image: Some(image), universal: false });
         }
@@ -1618,7 +1619,7 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
         let member = |kind: &str, px: usize| -> Result<image::Rgba, String> {
             match flat {
                 Some(f) => Ok(f.get(&format!("mac/icns/{kind}"))?.clone()),
-                None => Ok(at(px).unwrap().premultiplied_round_trip()),
+                None => Ok(at(px, px / 2).unwrap().premultiplied_round_trip()),
             }
         };
         let icns = image::icns(&[
