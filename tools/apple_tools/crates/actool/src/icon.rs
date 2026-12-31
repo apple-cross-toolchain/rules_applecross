@@ -1848,7 +1848,7 @@ impl Document {
     }
 
     /// One group's inputs of the glass composite; None where the model doesn't cover the group.
-    fn glass_group(&self, g: &Group, appearance: Appearance, margin: bool, canvas: usize) -> Result<Option<GlassGroup>, String> {
+    fn glass_group(&self, g: &Group, appearance: Appearance, margin: bool, out: usize, canvas: usize) -> Result<Option<GlassGroup>, String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let look = &g.looks[k];
         let swaps = self.swaps_light_layers()?;
@@ -1870,24 +1870,32 @@ impl Document {
             } else {
                 (image.width, image.height)
             };
-            // a PNG's texels, premultiplied, RGBA
-            let texels = if image.svg {
+            // a PNG as it is drawn, and itself: one with more pixels than it has in the image drawn, whatever its layer's scale, is first resampled to those
+            let pixels = if image.svg {
                 None
             } else {
-                let img = crate::image::decode_png(&image.data)?;
-                Some((img.width, img.height, img.premultiplied_bgra().chunks_exact(4).map(|t| [t[2], t[1], t[0], t[3]].map(f32::from)).collect::<Vec<_>>()))
+                let whole = crate::image::decode_png(&image.data)?.to_bgra();
+                let [w, h] = [image.width, image.height].map(|v| ((v * out as f64 / 1024.0).round() as usize).max(1));
+                let drawn = if w < whole.width || h < whole.height { crate::image::resize(&whole, w, h) } else { whole.clone() };
+                Some((drawn, whole))
             };
             let scale = look.position.scale * ll.position.scale;
-            // the shadow of one that is alone without glass, as large as it is, is a little smaller, but in Tintable (1,021 of 1,024
-            // pixels, about its middle: two pictures of our own; the reason isn't known)
-            let small = if !ll.glass && scale == 1.0 && appearance != Appearance::Tinted && g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1 { 1021.0 / 1024.0 } else { 1.0 };
+            // on the iPhone the shadow of one that is alone without glass, as large as it is, is resampled to its smaller size in one go, but in
+            // Tintable, which makes it 1,021 of 1,024 pixels about its middle (two pictures of our own; the reason isn't known)
+            let once = canvas == CANVAS as usize && !ll.glass && scale == 1.0 && appearance != Appearance::Tinted && g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1;
             let picture = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: crate::pathraster::Ink, shadow: bool| {
-                texels.as_ref().map(|(width, height, texels)| {
-                    let (corner, by) = (at(0.0, 0.0), at(1.0, 0.0).0 - at(0.0, 0.0).0);
-                    let mut p = crate::pathraster::Picture { width: *width, height: *height, texels: texels.clone(), corner, by, cubic: scale != 1.0 };
+                pixels.as_ref().map(|(drawn, whole)| {
+                    let corner = at(0.0, 0.0);
+                    let of = |img: &crate::image::Bgra| {
+                        let texels = img.data.chunks_exact(4).map(|t| [t[2], t[1], t[0], t[3]].map(f32::from)).collect();
+                        crate::pathraster::Picture { width: img.width, height: img.height, texels, corner, by: (at(1.0, 0.0).0 - corner.0) * whole.width as f64 / img.width as f64, cubic: scale != 1.0 || canvas != 1024 }
+                    };
+                    let mut p = of(drawn);
                     if shadow {
-                        let less = |n: usize| n as f64 * by * (1.0 - small) / 2.0;
-                        p = crate::pathraster::Picture { corner: (corner.0 + less(*width), corner.1 + less(*height)), by: by * small, ..p }.halved();
+                        p = p.halved();
+                        if once && p.width < drawn.width {
+                            p = crate::pathraster::Picture { cubic: false, ..of(&crate::image::resize(whole, p.width, p.height)) };
+                        }
                     }
                     crate::pathraster::Polygon::of_picture(std::sync::Arc::new(p), ink)
                 })
@@ -2302,7 +2310,7 @@ impl Document {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let margin = self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].blur > 0.0 && g.layers.iter().any(|l| !l.looks[k].hidden && l.looks[k].glass));
         for g in self.groups.iter().rev().filter(|g| g.shown(appearance)) {
-            match self.glass_group(g, appearance, margin, size)? {
+            match self.glass_group(g, appearance, margin, mac.unwrap_or(size), size)? {
                 Some(g) => groups.push(g),
                 None => return Ok(None),
             }

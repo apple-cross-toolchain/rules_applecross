@@ -111,7 +111,7 @@ pub struct Picture {
     /// Its corner on the canvas (or a shadow's tile), and how many pixels one of its texels is.
     pub corner: (f64, f64),
     pub by: f64,
-    /// Whether it is read by a cubic through its texels (Catmull and Rom's), as a scaled one is, not between two of them.
+    /// Whether it is read by a cubic through its texels (Catmull and Rom's), as a scaled one is and all of a smaller canvas are, not between two of them.
     pub cubic: bool,
 }
 
