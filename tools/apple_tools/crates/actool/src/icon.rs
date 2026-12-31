@@ -1955,7 +1955,7 @@ impl Document {
             };
             let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false, false) else { return Ok(None) };
             // a layer with a fill of its own is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle, or one
-            // with round corners whose sides are what single precision has them as (18 of 18, but of five kept ones only 3; of the 17 others 13 are drawn through it)
+            // with round corners whose sides are what single precision has them as (18 of 18; of the 22 others 16 are drawn through it)
             let plain = !image.svg || matches!(&layer[..], [p] if p.filled_pixels().is_some());
             let alone = plain || matches!(&layer[..], [p] if p.is_rounded_rectangle() && p.is_single());
             if !alone && own_fill.is_some() {
