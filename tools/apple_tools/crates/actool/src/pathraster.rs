@@ -195,6 +195,8 @@ pub enum EdgeDoubt {
     Told,
     /// One that a clip path cuts, in a layer with a fill of its own: Xcode's edges are others there (docs/clean-room/icon-renderer.md).
     Shared,
+    /// A rounded rectangle alone in such a layer: whether it covers its edge once or twice isn't always as `is_single` says.
+    Alone,
 }
 
 /// An SVG circle, ellipse or rectangle, or the stroke of a line, drawn analytically.

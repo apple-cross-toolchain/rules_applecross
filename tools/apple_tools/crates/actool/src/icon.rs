@@ -1955,7 +1955,7 @@ impl Document {
             };
             let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false, false) else { return Ok(None) };
             // a layer with a fill of its own is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle, or one
-            // with round corners whose sides are what single precision has them as (18 of 18; of the 17 others 13 are drawn through it)
+            // with round corners whose sides are what single precision has them as (18 of 18, but of five kept ones only 3; of the 17 others 13 are drawn through it)
             let plain = !image.svg || matches!(&layer[..], [p] if p.filled_pixels().is_some());
             let alone = plain || matches!(&layer[..], [p] if p.is_rounded_rectangle() && p.is_single());
             if !alone && own_fill.is_some() {
@@ -2190,7 +2190,7 @@ impl Document {
                 (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,355 of its 1,048,576 pixels and by up to 99 of 255 levels as far as measured"),
                 (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 35,079 of its 1,048,576 pixels and by up to 138 of 255 levels as far as measured"),
                 (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,497 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
-                (lit && look.blend == SOFT_LIGHT || shown.iter().any(|l| l.looks[k].glass && l.looks[k].blend == SOFT_LIGHT), "where a layer with glass, or its group, has the blend mode soft light, by more than a level in up to 3,169 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
+                (lit && look.blend == SOFT_LIGHT || shown.iter().any(|l| l.looks[k].glass && l.looks[k].blend == SOFT_LIGHT), "where a layer with glass, or its group, has the blend mode soft light, by more than a level in up to 15,533 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
             ];
             found.extend(tests.into_iter().filter(|t| t.0).map(|t| t.1));
         }
@@ -2210,8 +2210,10 @@ impl Document {
             // the image's corner, where it is the layer's alone
             let corner = (g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1).then(|| crate::pathraster::bounds(&crate::pathraster::cut_to(shapes.clone(), to))).map(|b| (b.0.max(0), b.1.max(0)));
             // in Dark a layer without a fill of its own can take the background's
-            let shared = (l.looks[k].fill.is_some() || appearance == Appearance::Dark) && shapes.len() > 1 && shapes.iter().any(|p| !p.clips.is_empty());
-            Some(shared.then_some((Shared, true)).into_iter().chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
+            let own = l.looks[k].fill.is_some() || appearance == Appearance::Dark;
+            let shared = own && shapes.len() > 1 && shapes.iter().any(|p| !p.clips.is_empty());
+            let alone = own && matches!(&shapes[..], [p] if p.is_rounded_rectangle());
+            Some([shared.then_some((Shared, true)), alone.then_some((Alone, true))].into_iter().flatten().chain(shapes.iter().flat_map(|p| p.edge_doubts(to, corner).into_iter().map(|d| (d, p.primitive.as_ref().is_none_or(|p| p.pen.is_none()))))).collect::<Vec<_>>())
         };
         let found: Vec<_> = shown.filter_map(of).flatten().collect();
         let text = [
@@ -2230,6 +2232,7 @@ impl Document {
             (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 4 of 255 levels as far as measured"),
             (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, and along the edges of all shapes of such a layer, by up to all 255 levels"),
             (Shared, true, "along the edges of the shapes of a layer with a fill of its own where a clip path cuts one of them, and of its group's other layers, by up to 106 of 255 levels as far as measured"),
+            (Alone, true, "along the edges of a rounded rectangle alone in a layer with a fill of its own, by more than a level in up to 1,048 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
         ];
         text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()
     }
@@ -2734,6 +2737,26 @@ mod tests {
         assert_eq!(doubts(r#", "shadow": {"kind": "neutral", "opacity": 1.5}"#, "", "a.svg"), none);
         assert_eq!(doubts(r#", "shadow": {"kind": "neutral", "opacity": -0.5}"#, "", "a.svg"), ["where a shadow's opacity is less than 0"]);
         assert_eq!(doubts(r#", "opacity": 1.0"#, r#", "opacity": 0.0"#, "a.svg"), none);
+    }
+
+    /// A rounded rectangle is warned of where it is alone in a layer with a fill of its own, and only there.
+    #[test]
+    fn doubts_of_rounded_rectangles() {
+        let doc = std::env::temp_dir().join(format!("rounded-{}.icon", std::process::id()));
+        std::fs::create_dir_all(doc.join("Assets")).unwrap();
+        let doubted = |shapes: &str, layer: &str, appearance: Appearance| {
+            std::fs::write(doc.join("Assets/a.svg"), format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" fill="#3366CC">{shapes}</svg>"##)).unwrap();
+            std::fs::write(doc.join("icon.json"), format!(r#"{{"groups": [{{"layers": [{{"image-name": "a.svg", "name": "a"{layer}}}]}}], "supported-platforms": {{"squares": "shared"}}}}"#)).unwrap();
+            read(&doc, "Icon", Platform { mac: false }).unwrap().edge_doubts(appearance).iter().any(|d| d.starts_with("along the edges of a rounded rectangle alone in a layer with a fill"))
+        };
+        let (round, square) = (r#"<rect x="300.3" y="280.7" width="330.4" height="260.9" rx="22"/>"#, r#"<rect x="300.3" y="280.7" width="330.4" height="260.9"/>"#);
+        let fill = r#", "fill": {"solid": "srgb:1,0,0,1"}"#;
+        assert!(doubted(round, fill, Appearance::Light));
+        assert!(doubted(round, "", Appearance::Dark));
+        assert!(!doubted(round, "", Appearance::Light));
+        assert!(!doubted(square, fill, Appearance::Light));
+        assert!(!doubted(&format!("{round}{square}"), fill, Appearance::Light));
+        std::fs::remove_dir_all(&doc).unwrap();
     }
 
     /// A document with a colour that isn't read is refused by its name, also where a layer's own fill would cover it: usvg would

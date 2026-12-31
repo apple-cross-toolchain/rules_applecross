@@ -3272,7 +3272,7 @@ half times at 256, by 0.15, soft over what the distance changes by in the 2x2 bl
 
 - *A layer's image takes the pixels its far sides reach, cut down to 1,024ths* and not 256ths: 101.00137 ends at 102. Between 1.00007 and 1.00137 it isn't measured where that changes.
 - *A plain rectangle that an upright rectangle clips is the rectangle they share.* **One thinner than 2.5 pixels, before it is cut or after, is drawn as a path**, as an unclipped one is: all 24 of an icon of ours on the canvases of 104 pixels and less.
-- *A rounded rectangle alone in a layer with a fill of its own* covers once, like a plain one, where its sides and size are numbers single precision has, and else twice, as drawn through its bounds. 18 of 18 of the iPhone's that are such numbers and the 10 of macOS cover once; of 17 others 13 cover twice, and **4 don't**. No arithmetic we tried tells
+- *A rounded rectangle alone in a layer with a fill of its own* covers once, like a plain one, where its sides and size are numbers single precision has, and else twice, as drawn through its bounds. 18 of 18 of the iPhone's that are such numbers and the 10 of macOS cover once (but only 3 of 5 kept ones, see below); of 17 others 13 cover twice, and **4 don't**. No arithmetic we tried tells
   those apart. It is up to about 1,000 pixels of an image by up to 41 levels.
 
 ### The field on small canvases
@@ -3324,3 +3324,43 @@ Pixels off by more than a level in the images of 71 of the 159 icons learned fro
 The last is worse with the rule at 32, where nothing blurred is close yet.
 
 The pictures' rule came after this table: the five sheets with pictures have 763 such pixels with it at 512, 1,752 at 256, 538 at 128, 200 at 64 and 156 at 32, and 8,732, 3,899, 1,743, 769 and 393 without.
+
+### What the kept icons show
+
+The rules above were frozen and our images' hashes pushed (0d391e60) before the kept images were opened, once. Pixels off by more than a level, with main and with these rules:
+
+| image | 35 of the section before, designs known from the iPhone | 37 for the small sizes, new designs | 60 random |
+|---|---|---|---|
+| 1024, for 512 points | 12,803,021 → 72,023 | 12,888,003 → 204,068 | 25,698,025 → 28,464 |
+| 1024 | 12,803,013 → 4,865 | 12,888,003 → 11,572 | 25,698,025 → 22,258 |
+| 512 | 3,238,103 → 5,292 | 3,287,051 → 11,517 | 6,446,152 → 26,445 |
+| 256 | 896,462 → 6,297 | 919,411 → 9,378 | 1,730,760 → 22,677 |
+| 128 | 280,221 → 4,667 | 294,925 → 14,764 | 517,185 → 14,859 |
+| 64 | 76,249 → 2,124 | 83,763 → 4,940 | 134,955 → 4,910 |
+| 32 | 27,087 → 1,611 | 30,721 → 2,803 | 47,497 → 3,410 |
+| 16 | 4,724 → 205 | 6,242 → 178 | 8,970 → 434 |
+
+**All 132 are closer at every size, none is further off, and none is exact at any.** The opacity is Xcode's in every pixel from 1,024 to 32; at 16 it is off by one level in 663 pixels, and where an icon is opaque no colour is more than one level off. The other 50 kept icons are the same designs as learned ones: 46 have the same images as those from Xcode, pixel for pixel, and four, with an opacity outside 0 to 1, are errors with Xcode and here.
+
+On the iPhone, where these rules change little, the 60 random icons go from 73,433 pixels off by more than a level to 65,889 in their 180 images: 52 images are closer, and 3 are further off, by one pixel each. **Of six kept rounded rectangles, one design at three scales, two got worse**: at 1 and 1.2 the rule is right (3,133, 3,468 and 3,124 pixels before, 18, 117 and 10 now), at 0.8 it isn't (50 and 16 before, 2,532 and 2,496 now, up to 41 levels). So what single precision has isn't the whole of the rule for them. It stays as it was frozen, and there is a warning now for every such rectangle.
+
+**One thing we had left out.** There are two images of 1,024 pixels, one for 1,024 points and one for 512 points at twice the scale, and until the kept icons were open we had only looked at the first; that is what 1024 stands for wherever these notes don't say otherwise. Xcode's two are the same for 249 of 337 icons of ours, repeated ones counted. In the others, the dark ones, the line along the edge is twice as wide in the second, as it is at 512, and ours isn't: some 6,200 pixels off by up to 36 levels. That is known now, but not in these rules, since the kept icons were already open; it needs icons of its own.
+
+What changed after that is the warning about rounded rectangles, and the numbers in the ones about macOS and soft light.
+
+### What is still far from Xcode, by size
+
+Pixels off by more than a level in the macOS images of 290 icons of ours, learned and kept, by what the icon has (one with a shadow of a negative opacity is left out: 31,114 pixels at 1,024):
+
+| | icons | 1024 | 512 | 256 | 128 | 64 | 32 |
+|---|---|---|---|---|---|---|---|
+| shapes only | 228 | 44,977 | 52,461 | 54,709 | 56,521 | 20,288 | 12,212 |
+| a PNG layer | 20 | 13,028 | 11,970 | 11,437 | 4,010 | 1,050 | 1,071 |
+| glass that blurs | 31 | 24,890 | 8,998 | 9,460 | 7,848 | 2,243 | 1,199 |
+| both | 11 | 8,419 | 10,028 | 4,975 | 3,042 | 941 | 735 |
+
+- *The line along the edge of dark icons*, in the image for 512 points: about 6,200 pixels an icon, not in the table. The rule is known, see above.
+- *Shapes*, the largest group: a layer of many shapes has rows along their edges whose cover we don't have; thin curved strokes; single pixels at corners, by up to all 255 levels. An icon has some 200 such pixels at each size from 1,024 to 128.
+- *Pictures*: 600 to 900 pixels an icon at 1,024 and 512. Along their edges and in their shadows; the rule for the edge's cover isn't known.
+- *Blurs*: 800 an icon at 1,024. Where the number of taps changes isn't known between the widths measured, and at 32 nothing blurred is close.
+- *The last level at 16*, in one opaque value of fifteen.
