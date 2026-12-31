@@ -665,6 +665,7 @@ struct GlassGroup {
     shadow_opacity: f64,
     /// Its own opacity: of its shadow, its image and its light alike.
     opacity: f64,
+    blend: u32,
     flat: bool,
     specular: bool,
 }
@@ -1828,7 +1829,7 @@ impl Document {
     fn glass_group(&self, g: &Group, appearance: Appearance) -> Result<Option<GlassGroup>, String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let look = &g.looks[k];
-        if look.blur != 0.0 || look.blend != 0 {
+        if look.blur != 0.0 {
             return Ok(None);
         }
         let swaps = self.swaps_light_layers()?;
@@ -1842,7 +1843,7 @@ impl Document {
         for l in g.layers.iter().rev().filter(|l| !l.looks[k].hidden) {
             let ll = &l.looks[k];
             let image = self.images.iter().find(|i| i.file == l.image).unwrap();
-            if ll.blend != 0 || !image.svg || self.faded_paint(l, k) {
+            if !image.svg || self.faded_paint(l, k) {
                 return Ok(None);
             }
             let r = rect(image.width, image.height, look.position, ll.position)?;
@@ -1855,7 +1856,7 @@ impl Document {
             // a layer's own fill, or in dark for a light layer the icon's (`layered`), colours its shapes, opaque, an automatic
             // gradient eased over the layer's own rows; tintable draws the greys of a fill and of gradients' stops, and
             // `greys` makes the rest of the raster grey
-            let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
+            let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance && !look.opacity_for_appearance;
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             let borrowed = if light { self.light_fill_with_alpha(ll.fill.as_ref())? } else { None };
             let own_fill = if light { Some(borrowed.as_ref().unwrap_or(&self.fill)) } else { ll.fill.as_ref() };
@@ -1930,11 +1931,12 @@ impl Document {
             let opacity = ll.opacity as f64;
             if own_fill.is_some() || layer.len() == 1 {
                 layer.iter_mut().for_each(|p| p.opacity *= opacity);
-            } else if opacity != 1.0 {
+            } else if opacity != 1.0 || ll.blend != 0 {
                 layer.iter_mut().for_each(|p| p.veil = Some((layers.len(), opacity)));
             }
+            layer.iter_mut().for_each(|p| p.blend = ll.blend);
             layers.push(layer);
-            tiles.push((tile, opacity));
+            tiles.push((tile, opacity, ll.blend));
             unlit.push(!ll.glass);
             shapes.push(within_canvas(crate::pathraster::svg_shapes(&all_filled, &at)?, false));
             // the layer's outlines as drawn, shapes without paint among them: bounds are taken from these, as the field's shapes differ
@@ -2046,6 +2048,7 @@ impl Document {
             translucency: look.translucency as f64,
             shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
             opacity: look.opacity as f64,
+            blend: look.blend,
             flat,
             specular: look.specular,
         }))
@@ -2065,10 +2068,7 @@ impl Document {
         for g in self.groups.iter().filter(|g| g.shown(appearance)) {
             let look = &g.looks[k];
             say(look.blur != 0.0, "blur-material");
-            say(look.blend != 0, "a group's blend-mode");
             for l in g.layers.iter().filter(|l| !l.looks[k].hidden) {
-                let ll = &l.looks[k];
-                say(ll.blend != 0, "a layer's blend-mode");
                 say(self.images.iter().any(|i| i.file == l.image && !i.svg), "a PNG layer");
                 say(self.faded_paint(l, k), "the opacity of a layer with a gradient or see-through paint in its SVG");
             }
@@ -2117,22 +2117,21 @@ impl Document {
         shapes.is_some_and(|shapes| shapes.iter().any(|p| p.gradient.is_some() || p.opacity < 1.0))
     }
 
-    /// Whether a light layer takes the icon's fill in Dark (`layered`) in a group whose opacity is given for Dark: in the one untouched icon that
-    /// has such a layer Xcode draws it in its own colour, while the catalog says the icon's (docs/clean-room/icon-renderer.md).
-    pub fn swaps_in_faded_group(&self, appearance: Appearance) -> Result<bool, String> {
+    /// What isn't exact yet of blended shadows, for the warnings that say so: the most seen in one image of 22 icons of our own.
+    pub fn material_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
-        if appearance != Appearance::Dark || !self.swaps_light_layers()? {
-            return Ok(false);
+        let mut found: Vec<&'static str> = Vec::new();
+        for g in self.groups.iter().filter(|g| g.shown(appearance)) {
+            let look = &g.looks[k];
+            let shown: Vec<_> = g.layers.iter().filter(|l| !l.looks[k].hidden).collect();
+            let tests = [
+                (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,510 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
+            ];
+            found.extend(tests.into_iter().filter(|t| t.0).map(|t| t.1));
         }
-        for g in self.groups.iter().filter(|g| g.shown(appearance) && g.looks[k].opacity_for_appearance) {
-            for l in g.layers.iter().filter(|l| !l.looks[k].hidden && !l.looks[k].fill_for_appearance && !l.looks[k].opacity_for_appearance) {
-                let light = self.images.iter().any(|i| i.file == l.image && i.light);
-                if l.looks[k].fill.as_ref().map_or(Ok(light), Fill::is_light)? {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+        found.sort();
+        found.dedup();
+        found
     }
 
     /// What isn't settled yet at the corners and edges of the shown layers' shapes, for the warnings that say so.
@@ -2230,9 +2229,8 @@ impl Document {
     /// one over another, their inputs derived from the layers' polygons
     /// alone (`pathraster`, `derived`), its half values made 8-bit as
     /// Xcode's chain after the GPU does (`output`). None for a document
-    /// outside what the model covers (PNG layers, translucent layers and
-    /// groups, a background without layers, a group part glass and part
-    /// flat, blur, blend modes, a clipped SVG on a glass layer), which keeps the flat rendering.
+    /// outside what the model covers (a background without layers, PNG layers, blur, clipped or faded SVGs on
+    /// or beside glass in some forms), which keeps the flat rendering.
     pub fn render_glass(&self, appearance: Appearance) -> Result<Option<GlassImage>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
@@ -2278,6 +2276,7 @@ impl Document {
                 body: BodyWeight::Formula { translucency: g.translucency, y0_doc: g.rows.0, h_doc: g.rows.1 },
                 shadow_opacity: g.shadow_opacity,
                 opacity: g.opacity,
+                blend: g.blend,
                 dark_takes_fill: false,
                 dark_fill,
                 white_fill,

@@ -92,13 +92,12 @@ def sidecar_checks(tool, strict, failures):
                 failures.append("%s: compiled strict with a Flattened folder of another version of the document" % case)
 
 
-# What is said of each case's images: those drawn flat and why; nothing of that kind of the others, drawn by the glass renderer. All have
-# curved shapes too, whose edges have a warning of their own, so strict_actool_vector refuses each.
+# What is said of each case's images: those drawn flat and why; nothing of that kind of the others, drawn by the glass renderer.
 FLAT = {
     "C-Visor": {},
     "g-blur": {"any": "blur-material", "dark": "blur-material", "tintable": "blur-material"},
     "l-hidden-spec": {},
-    "blend-multiply": {"any": "blend-mode", "dark": "blend-mode", "tintable": "blend-mode"},
+    "blend-multiply": {},
 }
 
 
@@ -115,10 +114,11 @@ def flat_checks(tool, relaxed, failures):
                 said[found.group(1)] = found.group(2)
         if set(said) != set(want) or any(want[a] not in said[a] for a in want):
             failures.append("%s: said to be drawn flat: %s, not %s" % (case, said, want))
+        about = [line for line in log.splitlines() if "image may differ from Xcode's" in line]
         with tempfile.TemporaryDirectory() as out:
             status, _ = compile_icon(tool, documents[case], [], "sim", out, refusing)
-        if status == 0:
-            failures.append("%s: compiled with strict_actool_vector" % case)
+        if (status == 0) == bool(about):
+            failures.append("%s: %s with strict_actool_vector" % (case, "refused" if status else "compiled"))
     with tempfile.TemporaryDirectory() as out:
         _, log = compile_icon(tool, documents["C-Visor"], [], "mac", out, relaxed)
     if "the macOS images may differ" not in log:

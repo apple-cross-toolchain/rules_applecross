@@ -73,6 +73,48 @@ pub fn filter_any(x: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], p)))
 }
 
+/// A premultiplied colour laid over another in one of Icon Composer's blend modes (CGBlendMode's numbers), over what is
+/// transparent as it is. The sums of the last two aren't cut at 0 or 1: what goes past them is cut in Display P3, in the filter, and so reaches
+/// the other channels. The order of the steps is what leaves none of our sheets' boxes off (docs/clean-room/icon-renderer.md); `group` says that
+/// a group's image is laid over what is below it, which rounds once more in two modes.
+pub fn blended(mode: u32, under: [f64; 4], over: [f64; 4], group: bool) -> [f64; 4] {
+    let ([.., d], [.., s]) = (under, over);
+    let alpha = if mode == PLUS_DARKER || mode == PLUS_LIGHTER { h(s + d).min(1.0) } else if mode == SCREEN { h(s + h(d * h(1.0 - s))) } else { h(s + d * h(1.0 - s)) };
+    let channel = |b: f64, c: f64| {
+        // noise can take a black background below 0
+        let b = if mode == SOFT_LIGHT { b.max(0.0) } else { b };
+        // what shows of each past the other
+        let rest = |v: f64| if s == 1.0 && d == 1.0 { v } else { h(h(v + b * h(1.0 - s)) + c * h(1.0 - d)) };
+        match mode {
+            MULTIPLY => rest(h(b * c)),
+            SCREEN if group => h(c + h(b * h(1.0 - c))),
+            SCREEN => h(c + b * h(1.0 - c)),
+            OVERLAY if 2.0 * b <= d => rest(h(2.0 * b * c)),
+            OVERLAY if group => h(h(2.0 * b * h(s - c) + 2.0 * c) + h(b * h(1.0 - s)) - s),
+            OVERLAY => h(h(h(h(2.0 * b * h(s - c)) + c * h(1.0 + d)) + b * h(1.0 - s)) - s * d),
+            DARKEN => rest(h(b * s).min(h(c * d))),
+            LIGHTEN => rest(h(b * s).max(h(c * d))),
+            SOFT_LIGHT if d > 0.0 => h(h(2.0 * b * c + h(h(h(s - 2.0 * c) * h(b * h(b / d))) + b * h(1.0 - s))) + c * h(1.0 - d)),
+            HARD_LIGHT if 2.0 * c <= s => rest(h(2.0 * b * c)),
+            HARD_LIGHT => rest(h(h(s * d) - 2.0 * h(d - b) * h(s - c))),
+            PLUS_DARKER => h(h(b + c) + h(alpha - h(s + d))),
+            PLUS_LIGHTER => h(b + c),
+            _ => h(c + b * h(1.0 - s)),
+        }
+    };
+    [channel(under[0], over[0]), channel(under[1], over[1]), channel(under[2], over[2]), alpha]
+}
+
+const MULTIPLY: u32 = 1;
+const SCREEN: u32 = 2;
+const OVERLAY: u32 = 3;
+const DARKEN: u32 = 4;
+const LIGHTEN: u32 = 5;
+const SOFT_LIGHT: u32 = 8;
+const HARD_LIGHT: u32 = 9;
+const PLUS_DARKER: u32 = 26;
+const PLUS_LIGHTER: u32 = 27;
+
 /// An SVG's colour to encoded Display P3, as Xcode stores the 8-bit textures it draws from a layer: through the filter's tables, but the
 /// matrix between them in single precision, as a fill's stops have it. In halves the green of #2060E0 is 95 of 255, not Xcode's 94.
 pub fn to_p3(c: [f64; 3]) -> [f64; 3] {
@@ -714,6 +756,8 @@ pub struct Glass<'a> {
     pub shadow_opacity: f64,
     /// The group's opacity, by which its shadow, its image and its light are each taken before they are laid over what is below.
     pub opacity: f64,
+    /// The group's blend mode (`blended`), in which its image is laid over what is below.
+    pub blend: u32,
     /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
     pub dark_takes_fill: bool,
     /// Whether a fourth canvas-rim round draws the light hairline, before the filter: Dark's own, and over a dark fill of the
@@ -949,9 +993,14 @@ impl Glass<'_> {
         let on_layer = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
         if on_layer {
             let p = self.layer.px(x - lx, y - ly);
-            if p[3] > 0.0 && self.flat {
+            if (p[3] > 0.0 || self.blend != 0) && self.flat {
                 let one = h(1.0 - h(p[3] * op));
-                c = [0, 1, 2].map(|j| h(h(p[j] * op) + h(c[j] * one)));
+                c = if self.blend != 0 {
+                    let v = blended(self.blend, [c[0], c[1], c[2], 1.0], p.map(|v| h(v * op)), true);
+                    [v[0], v[1], v[2]]
+                } else {
+                    [0, 1, 2].map(|j| h(h(p[j] * op) + h(c[j] * one)))
+                };
             } else if p[3] > 0.0 {
                 let dd = (rf - 0.5) * FIELD_SCALE;
                 let weight = match self.body {
@@ -978,7 +1027,12 @@ impl Glass<'_> {
                 };
                 let weight = h(weight * op);
                 let one = h(1.0 - h(p[3] * weight));
-                c = [0, 1, 2].map(|j| h(h(colour[j] * weight) + h(c[j] * one)));
+                c = if self.blend != 0 {
+                    let v = blended(self.blend, [c[0], c[1], c[2], 1.0], [colour[0], colour[1], colour[2], p[3]].map(|v| h(v * weight)), true);
+                    [v[0], v[1], v[2]]
+                } else {
+                    [0, 1, 2].map(|j| h(h(colour[j] * weight) + h(c[j] * one)))
+                };
             }
         }
         if self.flat {
@@ -1112,6 +1166,28 @@ pub fn mac_final(glass: &Glass, tables: &MacTables, x: usize, y: usize) -> [f64;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first pair of colours of our sheets B00 and B02 in each mode, opaque and at a half: with these every box of both comes out as Xcode's.
+    #[test]
+    fn blend_modes() {
+        let of = |c: [u8; 3], a: f64| [c[0], c[1], c[2]].map(|v| h(h(v as f64 / 255.0) * a));
+        let (below, above) = (of([0xF7, 0xFA, 0x9D], 1.0), [1.0, 0.5].map(|a| of([0x2B, 0x2C, 0x9A], a)));
+        for (mode, want) in [
+            (MULTIPLY, [[0.163330078125, 0.371826171875], [0.56591796875, 0.49365234375]]),
+            (SCREEN, [[0.97412109375, 0.84765625], [0.97119140625, 0.73193359375]]),
+            (OVERLAY, [[0.9482421875, 0.6953125], [0.958984375, 0.6552734375]]),
+            (DARKEN, [[0.1685791015625, 0.60400390625], [0.56884765625, 0.60986328125]]),
+            (LIGHTEN, [[0.96875, 0.61572265625], [0.96875, 0.61572265625]]),
+            (SOFT_LIGHT, [[0.94873046875, 0.6650390625], [0.95849609375, 0.640625]]),
+            (HARD_LIGHT, [[0.32666015625, 0.69580078125], [0.6474609375, 0.65576171875]]),
+            (PLUS_DARKER, [[0.1376953125, 0.2197265625], [0.552734375, 0.41796875]]),
+            // past 1, which only the filter cuts
+            (PLUS_LIGHTER, [[1.1376953125, 1.2197265625], [1.052734375, 0.91796875]]),
+        ] {
+            let got = [0, 1].map(|i| blended(mode, [below[0], below[1], below[2], 1.0], [above[i][0], above[i][1], above[i][2], [1.0, 0.5][i]], false)).map(|g| [g[0], g[2]]);
+            assert_eq!(got, want, "mode {mode}");
+        }
+    }
 
     /// Xcode's 8-bit values for swatches of our own: an SVG gradient's constant stop, a layer fill's Tintable grey, and an
     /// SVG colour's.
@@ -1404,6 +1480,7 @@ mod tests {
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
                 opacity: 1.0,
+                blend: 0,
                 colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: appearance == Appearance::Dark,
@@ -1443,6 +1520,7 @@ mod tests {
             body: BodyWeight::Formula { translucency: 0.35, y0_doc: 204.0, h_doc: 624.0 },
             shadow_opacity: 0.22,
             opacity: 1.0,
+            blend: 0,
             colour_shadow: None,
             dark_takes_fill: true,
             dark_fill: true,
@@ -1475,7 +1553,7 @@ mod tests {
         assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
-        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204)), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))).map(|l| (l, 1.0)), 1024));
+        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204)), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))).map(|l| (l, 1.0, 0)), 1024));
         let g = Glass { field: Field::Derived(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
@@ -1516,6 +1594,7 @@ mod tests {
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
                 opacity: 1.0,
+                blend: 0,
                 colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: false,

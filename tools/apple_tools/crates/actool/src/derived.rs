@@ -421,13 +421,13 @@ pub fn shadow_point((x, y): (f64, f64)) -> (f64, f64) {
 
 /// The drop shadow on a `size` canvas, as R8 texels, of layers whose polygons are laid out by `shadow_point`. A layer's mask is
 /// its alpha: a translucent fill casts a lighter shadow.
-pub fn shadow(layers: &[(Vec<Polygon>, f64)], size: usize) -> Vec<u8> {
+pub fn shadow(layers: &[(Vec<Polygon>, f64, u32)], size: usize) -> Vec<u8> {
     blurred(layers, size, |t| [t[3]]).into_iter().flatten().collect()
 }
 
 /// The layer-colour shadow: the same blur of the layers' own colours, given in Display P3 (`Polygon::make_p3`), as RGBA, the colour not multiplied by its alpha. The tile
 /// holds Display P3 and is taken back to sRGB as it is read, so its 8 bits leave each channel its own noise, but for greys'.
-pub fn colour_shadow(layers: &[(Vec<Polygon>, f64)], size: usize) -> Vec<[f64; 4]> {
+pub fn colour_shadow(layers: &[(Vec<Polygon>, f64, u32)], size: usize) -> Vec<[f64; 4]> {
     let back = |t: [u8; 4]| {
         let [r, g, b, a] = t.map(|v| h(v as f64 / 255.0));
         let [r, g, b] = if a > 0.0 { from_p3([h(r / a), h(g / a), h(b / a)]) } else { [0.0; 3] };
@@ -436,9 +436,9 @@ pub fn colour_shadow(layers: &[(Vec<Polygon>, f64)], size: usize) -> Vec<[f64; 4
     blurred(layers, size, |t| t).into_iter().map(back).collect()
 }
 
-/// The layers' tiles, each with its layer's opacity, blurred across then down, and read back over one another through a quadratic
+/// The layers' tiles, each with its layer's opacity and blend mode, blurred across then down, and read back over one another through a quadratic
 /// B-spline: what `take` keeps of a texel, premultiplied, the last of it alpha. Every step is stored in 8 bits.
-fn blurred<const N: usize>(layers: &[(Vec<Polygon>, f64)], size: usize, take: impl Fn([u8; 4]) -> [u8; N]) -> Vec<[u8; N]> {
+fn blurred<const N: usize>(layers: &[(Vec<Polygon>, f64, u32)], size: usize, take: impl Fn([u8; 4]) -> [u8; N]) -> Vec<[u8; N]> {
     const R: usize = SHADOW_REACH;
     // the tile's texel (0, 0) with room for the blur about it, an even number: edges are smoothed by quads of the tile
     const EDGE: usize = R + 3;
@@ -463,7 +463,7 @@ fn blurred<const N: usize>(layers: &[(Vec<Polygon>, f64)], size: usize, take: im
         out
     };
     let mut acc = vec![[0.0f64; N]; size * size];
-    for (layer, opacity) in layers {
+    for (layer, opacity, blend) in layers {
         // the quads its edges are smoothed by start at the layer's corner, to the nearest texel
         let odd = |at: f64| (at.round() as i32).rem_euclid(2);
         let (l, t) = crate::pathraster::extent(layer.iter()).map_or((0, 0), |e| (odd(e.0), odd(e.1)));
@@ -500,7 +500,11 @@ fn blurred<const N: usize>(layers: &[(Vec<Polygon>, f64)], size: usize, take: im
                 });
                 // a layer's is a half as it is read, there times its opacity, and the image it is drawn into has 8 bits
                 let (t, d) = (t.map(|v| h(h(v) * opacity)), acc[y * size + x]);
-                acc[y * size + x] = std::array::from_fn(|c| round(255.0 * h(t[c] + h(d[c]) * h(1.0 - t[N - 1]))) as f64 / 255.0);
+                let blended = (*blend != 0).then(|| {
+                    let whole = |v: [f64; N]| if N == 4 { [v[0], v[1], v[2], v[N - 1]] } else { [0.0, 0.0, 0.0, v[N - 1]] };
+                    crate::glass::blended(*blend, whole(d.map(h)), whole(t), true)
+                });
+                acc[y * size + x] = std::array::from_fn(|c| round(255.0 * blended.map_or_else(|| h(t[c] + h(d[c]) * h(1.0 - t[N - 1])), |b| b[4 - N + c])) as f64 / 255.0);
             }
         }
     }
@@ -519,7 +523,7 @@ mod tests {
     /// Two overlapping squares' outline is their union's, and one inside another leaves nothing.
     #[test]
     fn union_outline() {
-        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None };
+        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0 };
         let length = |p: &[Polygon]| outline(p).iter().map(|(a, b)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()).sum::<f64>();
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(5.0, 5.0, 10.0)]) - 60.0).abs() < 1e-6);
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(2.0, 2.0, 5.0)]) - 40.0).abs() < 1e-6);
@@ -625,7 +629,7 @@ mod tests {
     /// two layers', where the upper one's reaches less than a pixel past its edge.
     #[test]
     fn square_fields() {
-        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None }];
+        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0 }];
         let at = |f: &[u8], x: usize, y: usize| {
             let o = ((y + 1) * 98 + x + 1) * 8;
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))
@@ -651,7 +655,7 @@ mod tests {
         let cast = |d: &str| {
             let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><path d="{d}"/></svg>"##);
             let tile = crate::pathraster::svg_polygons(svg.as_bytes(), &|x, y| shadow_point((x, y))).unwrap();
-            let s = shadow(&[(tile, 1.0)], 1024);
+            let s = shadow(&[(tile, 1.0, 0)], 1024);
             move |x: usize| (s[526 * 1024 + x] as f64 / 255.0 * 102.4).round() as i32
         };
         let square = cast("M212 212H812V812H212Z");
@@ -664,7 +668,7 @@ mod tests {
     fn shadow_read_in_two() {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><path d="M300 300H700V600H300Z"/></svg>"##;
         let tile = crate::pathraster::svg_polygons(svg, &|x, y| shadow_point((x, y))).unwrap();
-        let s = shadow(&[(tile, 1.0)], 1024);
+        let s = shadow(&[(tile, 1.0, 0)], 1024);
         assert_eq!([s[450 * 1024 + 743], s[662 * 1024 + 500]], [26, 2]);
     }
 
@@ -690,7 +694,7 @@ mod tests {
         }
         eprintln!("Visor field R inside: exact {exact}/{inside_n}, within one half ulp {within1}/{inside_n}");
         assert!(exact * 100 >= inside_n * 90 && within1 * 1000 >= inside_n * 995);
-        let sh = shadow(&crate::pathraster::probe::visor_layers(&|x, y| shadow_point((x, y))).map(|l| (l, 1.0)), 1024);
+        let sh = shadow(&crate::pathraster::probe::visor_layers(&|x, y| shadow_point((x, y))).map(|l| (l, 1.0, 0)), 1024);
         assert_eq!(sh.len(), shadow_cap.len());
         let (mut n, mut e0, mut e1, mut e2) = (0, 0, 0, 0);
         for (a, b) in sh.iter().zip(&shadow_cap) {
