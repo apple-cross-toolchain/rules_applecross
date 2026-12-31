@@ -165,7 +165,8 @@ const SEAM: f64 = 0.5;
 /// covered texel's seed is the point of a straight edge that would leave its alpha, along the Sobel gradient of the
 /// alphas, if the square of that gradient is over `SEAM`: what two shapes that meet leave open between them has less, and is no
 /// outline. A full or an empty texel has one where the square of that gradient is over 15 of the 16 a straight side can have.
-/// The vectors are halves at every step.
+/// The vectors are halves at every step, and the first step is an eighth of the canvas, the next power of two: a seed that jumped further has
+/// lost more of its places.
 ///
 /// The distances are signed, + where at least half of the texel is covered. One of less than `NEAR` is to the seed's edge,
 /// along its normal, not to the seed's point.
@@ -196,7 +197,8 @@ fn flood(alpha: &[f64], w: usize) -> Vec<Option<f64>> {
             seeds[i] = Some((h(-d * normal.0), h(-d * normal.1), i));
         }
     }
-    for step in [128, 64, 32, 16, 8, 4, 2, 1] {
+    let first = w.saturating_sub(2).div_ceil(8).next_power_of_two() as i64;
+    for step in std::iter::successors(Some(first), |s| Some(s / 2)).take_while(|s| *s > 0) {
         let from = seeds.clone();
         for y in 0..n {
             for x in 0..n {
@@ -379,8 +381,8 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
     };
     let mask = if picture { (0..w * w).map(sharp).collect() } else { mask };
     let far = |i: usize| if picture { if mask[i] >= 0.5 { FIELD_SCALE } else { -FIELD_SCALE } } else { exact(i) };
-    let distance: Vec<f64> = flood(&mask, w).into_iter().enumerate().map(|(i, d)| d.map_or_else(|| far(i), |d| stepped(d, w))).collect();
-    // the normals are the gradient of a blurred distance
+    let distance: Vec<f64> = flood(&mask, w).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| far(i))).collect();
+    // the normals are the gradient of a blurred distance, which a small canvas hasn't put in steps yet
     let red = |d: f64| f(0.5 + f(d * (1024.0 / size as f64) / FIELD_SCALE)).clamp(0.0, 1.0);
     let smooth = relax(distance.iter().map(|d| h(red(*d) - 0.5)).collect(), w, NORMAL_SIGMA * size as f64);
     let mut out = Vec::with_capacity(w * w * 8);
@@ -390,7 +392,7 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
             let (gx, gy) = (h(at(tx + 1, ty) - at(tx.saturating_sub(1), ty)), h(at(tx, ty + 1) - at(tx, ty.saturating_sub(1))));
             let g = gx.hypot(gy);
             let part = |v: f64| if g > 0.0 { h(f(0.5 + 0.5 * f(v * f(1.0 / g)))) } else { 0.5 };
-            for (k, c) in [h(red(distance[ty * w + tx])), part(gx), part(gy), 0.0].into_iter().enumerate() {
+            for (k, c) in [h(red(stepped(distance[ty * w + tx], w))), part(gx), part(gy), 0.0].into_iter().enumerate() {
                 out.extend_from_slice(&to_half(if k == 3 { c } else { stored(c, w) }).to_le_bytes());
             }
         }
@@ -417,10 +419,14 @@ const TEN_BITS: usize = 210;
 /// flood's jumps are too.)
 const FLOOD_STEPS: f64 = 510.0;
 
-/// What a field of `w` texels a side keeps of a distance the flood found, in pixels: a small one steps from none.
+/// What a field of `w` texels a side keeps of a distance the flood found, in pixels: a small one steps from none, and what it steps is a half
+/// already. (On 144 sides of squares: 1.55 is a step, 2.58 two and 8.54 eight, but 0.69 is one, 7.66 eight and 8.62 nine.)
 fn stepped(d: f64, w: usize) -> f64 {
-    let step = FIELD_SCALE * (w - 2) as f64 / 1024.0 / FLOOD_STEPS;
-    if w > TEN_BITS { d } else { (d / step).round() * step }
+    if w > TEN_BITS {
+        return d;
+    }
+    let most = FIELD_SCALE * (w - 2) as f64 / 1024.0;
+    ((h(0.5 + d / most) - 0.5) * FLOOD_STEPS).round() / FLOOD_STEPS * most
 }
 
 /// What a field of `w` texels a side keeps of a value.
@@ -435,6 +441,17 @@ fn red(t: &[u8]) -> f64 {
 
 /// How many pixels out from its raster the field of a group's lowest layer goes.
 const REACH: i32 = 8;
+
+/// The lower layers' share of a texel whose upper field is just at the limit, a pixel outside: measured on squares of all depths, in canvases of
+/// 824 and 412 pixels to 0.002, where the texels a step of a half further in are the upper layer's alone and those a step further out the
+/// lower one's. In the iPhone's canvas the texel is the lower layer's. What the numbers come from isn't known.
+fn at_limit(size: usize) -> f64 {
+    match size {
+        824 => 0.4085,
+        412 => 0.2725,
+        _ => 1.0,
+    }
+}
 
 /// The distance field of a group of glass layers' shapes (`pathraster::svg_shapes`; the lowest first): the lowest layer's
 /// own (`origins` the corners of their rasters), and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
@@ -461,12 +478,21 @@ pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usiz
         steps(&mut out, w, margin, own);
     }
     for own in fields {
-        let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1024.0 / size as f64 / FIELD_SCALE;
+        let limit = h(0.5 - 1024.0 / size as f64 / FIELD_SCALE);
+        let upper = |i: usize| red(&own[i * 8..]) > limit;
+        let share = at_limit(size);
+        let between = |i: usize| share < 1.0 && red(&own[i * 8..]) == limit;
+        for i in (0..out.len() / 8).filter(|i| between(*i)) {
+            for k in (0..6).step_by(2).map(|k| i * 8 + k) {
+                let v = h((1.0 - share) * red(&own[k..]) + share * red(&out[k..]));
+                out[k..k + 2].copy_from_slice(&to_half(v).to_le_bytes());
+            }
+        }
         for i in (0..out.len() / 8).filter(|i| upper(*i)) {
             out[i * 8..i * 8 + 8].copy_from_slice(&own[i * 8..i * 8 + 8]);
             alone[i] = [own[i * 8 + 6], own[i * 8 + 7]];
         }
-        steps(&mut out, size + 2, margin, upper);
+        steps(&mut out, size + 2, margin, |i| upper(i) || between(i));
     }
     // after the texels, each one's steps in its own layer's field
     out.extend(alone.concat());
@@ -800,15 +826,16 @@ mod tests {
     }
 
     /// Two sides whose texels are 0.0471 and 0.894 covered, on a canvas of 208: how many steps inside the texels from there on are in Xcode's images.
-    /// Distances rounded at the seeds, or between the flood's jumps, come to 15 in the fourth of the one and 14 in the third of the other.
+    /// Distances rounded at the seeds, or between the flood's jumps, come to 15 in the fourth of the one and 14 in the third of the other. The second
+    /// of the other, 8.52, is 8 by the half; the images can't tell it from 9, but the step to it from the first is 6.
     #[test]
     fn small_canvases_keep_distances_in_steps() {
         let steps = |alpha: f64| {
-            let mask: Vec<f64> = (0..81).map(|i| [0.0, 0.0, alpha, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0][i % 9]).collect();
-            let d = flood(&mask, 9);
-            [2, 3, 4, 5].map(|x| (stepped(d[4 * 9 + x].unwrap(), 210) / (FIELD_SCALE * 208.0 / 1024.0) * FLOOD_STEPS).round() as i32)
+            let mask: Vec<f64> = (0..34 * 34).map(|i| match i % 34 { 0 | 1 => 0.0, 2 => alpha, _ => 1.0 }).collect();
+            let d = flood(&mask, 34);
+            [2, 3, 4, 5].map(|x| (stepped(d[4 * 34 + x].unwrap(), 210) / (FIELD_SCALE * 208.0 / 1024.0) * FLOOD_STEPS).round() as i32)
         };
-        assert_eq!([steps(12.0 / 255.0), steps(0.894)], [[-3, 3, 9, 16], [2, 9, 15, 21]]);
+        assert_eq!([steps(12.0 / 255.0), steps(0.894)], [[-3, 3, 9, 16], [2, 8, 15, 21]]);
         assert_eq!(stepped(0.3, 414), 0.3);
     }
 

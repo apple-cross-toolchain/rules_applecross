@@ -55,7 +55,7 @@ Draws, in order (Any appearance):
    l = (−0.7071, −0.7071); W, r0, f and A are per-size constants read from
    the draw's uniform block (W = 12 units, r0 = 6, f = 0.8, A = 0.3/0.08
    for outputs of 512 and up; W = 12 or 10 units, r0 = 0 to 3, f = 0,
-   A = 0.18/0.05 below);
+   A = 0.18/0.05 below; canvases under 208 pixels since measured, see "Distances and light on macOS");
 7. canvas rims: two or three rounds of (stencil, gradient, alpha effect,
    plane over): band = clamp((W_ring − sd)/W_ring) with sd the signed
    distance to the icon squircle (W_ring = 22 units, 30 for canvases of 104
@@ -586,7 +586,7 @@ Not established:
 
 Fitted to Xcode's flattened images of six of Logan's glass documents (AgentUI,
 Applications, Issues, Monitor, Shireworks, Visor), then checked on all 18.
-The jump flood's form (steps 128 to 1, seeds along the Sobel gradient of the
+The jump flood's form (steps 128 to 1 on this canvas, seeds along the Sobel gradient of the
 alphas, coverage kept between 1/32 and 31/32) was measured earlier on our own
 disc and squares.
 
@@ -603,7 +603,8 @@ scored better (since explained: see the last section). (The seeds' lengths and t
 section.)
 
 **A group's field** starts as the lowest layer's own, everywhere. Each other
-layer's replaces it where that is less than a pixel outside the layer's shape.
+layer's replaces it where that is less than a pixel outside the layer's shape
+(just at that limit a macOS icon has a mixture of the two, see "Distances and light on macOS").
 So one pixel past an upper layer's edge the field falls back to the lower
 layer's, the step widens the glow's anti-aliasing, and a faint light shows
 outside the edge: Visor's bar and jaw and AgentUI's front card have it, the
@@ -3278,10 +3279,98 @@ half times at 256, by 0.15, soft over what the distance changes by in the 2x2 bl
 ### The field on small canvases
 
 - **On canvases of 208 pixels and less the field is kept in 10 bits a channel**, and the distance the flood found, before that, in 510 steps to the most a field holds, which is what a 10-bit format for values below 0 and above 1 has. With it 32 of the 36 squares of `E00`, each at another part of a pixel, are Xcode's in every pixel of the slope at 256.
-  Rounding the seeds, or the vectors between the flood's jumps, is wrong in most of them, and so are 511.5 steps and half steps.
+  Rounding the seeds, or the vectors between the flood's jumps, is wrong in most of them, and so are 511.5 steps and half steps. (What comes before the rounding: see below.)
 - *The field of a group's lowest layer ends 8 pixels out* of the pixels the layer takes, within those the group takes.
 - *A rim's ends are smoothed over what the field changes by* to the pixels of the block. Beside a lower layer's pixel that is a jump, and **it is 2 pixels at the most**. Of nine bounds from 1.5 to 12, 2 leaves the fewest pixels more than a level off on each of the canvases of 208, 104, 52 and 28; at 824 and 412 none matters.
 - *The body turns opaque again over a pixel of its own canvas* outside an edge, not of one of 1,024.
+
+### Distances and light on macOS
+
+Five rules, learned from icons of ours that were already open, by comparing images of Xcode 27.2 with ours pixel by pixel; squares over a lower layer (`E02`, `E06`), whose sides lie at 36 places in a pixel, gave most of it. Nothing but images was looked at.
+
+- **The first jump of the flood is an eighth of the canvas**, up to the next power of two: 128 at 824 pixels (and on the iPhone's 1,024), 64 at 412, 32 at 208, 16 at 104. A vector is a half after each jump, so one that has come from 128 texels away has lost the part of a pixel that it had, and the texel next to a side is then exactly a pixel from it, wherever in its pixel the side is. In the two sheets of squares, pixels off by more than a level for a first jump of 256, 128, 64, 32 and 16: 2,920, **536**, 4,138, 7,270 and 7,718 at 1,024; 2,304, 1,451, **599**, 2,952 and 3,862 at 512; 2,243, 2,243, 896, **518** and 596 at 256; at 104 pixels 681, 681, 681, 658 and **652**, and below that no first jump tells itself from another.
+- **The limit up to which an upper layer's field replaces the lower one's is a half**, as the field is. A texel whose upper field is just that half has neither the one nor the other but a mixture: 0.4085 of it is the lower layers' at 824 pixels and 0.2725 at 412, to 0.002 either way. The texels a step of a half further in have none of the lower layer's and those a step further out nothing else. On 24 sides at 824 the edge is 1.03 to 1.28 units (1,024ths of the icon) from the texel and the share is the same. On the iPhone, where the limit is exactly ten steps, the texel is the lower layer's. *We don't know what the two numbers come from.*
+- **On canvases of 208 pixels and less a distance is a half before it is put in its 510 steps**, in quarters of a step inside the edge and eighths outside: 1.55 becomes one step, 2.58 two and 8.54 eight, but 7.66 becomes eight and 8.62 nine, which no single threshold does. Rounding that half down, up, to or from the edge is worse, and so are halves twice as fine or as coarse. *The normals come from the distances before either rounding.*
+- **The light is 0.2, not 0.18, on canvases of 104, 52 and 28 pixels** (it stays 0.18 at 208), and **the rim is 0.03, not 0.05, at 28**. Of the values tried, the nearest being 0.199 and 0.201 for the light at 104 and 52, 0.189 and 0.207 at 28, and 0.0275 and 0.035 for the rim, each leaves more pixels of the two sheets off at all.
+- *The widest step a rim's ends are smoothed over* stays 2 pixels. Before these rules it was only the best of nine; now 2,045 pixels at 256 differ at all with it, 3,993 with 1.75 and 3,720 with 2.25.
+
+Pixels off by more than a level in 220 of our open macOS icons, those with several layers in a group, each row with the rules above it as well:
+
+| | 1024 | 512 | 256 | 128 | 64 | 32 |
+|---|---|---|---|---|---|---|
+| before | 130,641 | 88,021 | 72,564 | 61,853 | 21,671 | 13,688 |
+| a mixture at the limit | 111,107 | 86,925 | 72,564 | 61,853 | 21,671 | 13,688 |
+| the first jump | 111,107 | 50,677 | 71,260 | 61,633 | 21,674 | 13,684 |
+| a half before the steps | 111,107 | 50,677 | 47,922 | 58,524 | 21,518 | 13,676 |
+| the normals before both, the light and the rim | 111,107 | 50,677 | 46,810 | 22,706 | 11,200 | 9,321 |
+| icons closer, the same, further | 131, 89, 0 | 199, 21, 0 | 197, 19, 4 | 200, 20, 0 | 191, 26, 3 | 186, 32, 2 |
+
+All 337 of our open macOS icons, against the code before this section (light line along a dark icon's edge included), pixels off by more than a level, and the icons that got closer, stayed and got further:
+
+| image | before | now | closer, the same, further |
+|---|---|---|---|
+| 1024@2x | 177,404 | 157,870 | 131, 206, 0 |
+| 1024 | 176,731 | 157,197 | 131, 206, 0 |
+| 512 | 110,214 | 62,100 | 273, 63, 1 |
+| 256 | 95,837 | 59,201 | 268, 59, 10 |
+| 128 | 81,613 | 27,826 | 278, 59, 0 |
+| 64 | 27,403 | 13,454 | 267, 67, 3 |
+| 32 | 16,646 | 11,170 | 257, 77, 3 |
+| 16 | 2,006 | 2,006 | 0, 337, 0 |
+
+An icon that got further has at most 4 such pixels more at 512, 13 at 256, 7 at 64 and 2 at 32. No icon is exact in all its images yet, and all of these were open while the rules were found.
+
+**The untouched icons.** 64 more of our own (`icon-strokes/fields.py`, seeds 71903 and 26417; `fields.tsv` has each one's hash), 32 to a seed. The rules were frozen and the hashes of our images of them pushed (`fields-drawn.tsv`) before Xcode drew them, once, on a virtual M5 Ultra with macOS 27.0.1 (26A434). The second seed's were opened after the first's had been scored; no rule was changed in between or since. Pixels off by more than a level:
+
+| image | first 32, before | now | closer, the same, further | second 32, before | now | closer, the same, further |
+|---|---|---|---|---|---|---|
+| 1024@2x | 14,865 | 10,547 | 14, 18, 0 | 12,911 | 8,973 | 15, 17, 0 |
+| 1024 | 14,747 | 10,429 | 14, 18, 0 | 12,796 | 8,858 | 15, 17, 0 |
+| 512 | 15,026 | 7,411 | 32, 0, 0 | 14,185 | 5,653 | 31, 0, 1 |
+| 256 | 11,984 | 6,159 | 32, 0, 0 | 13,255 | 6,839 | 32, 0, 0 |
+| 128 | 14,552 | 3,966 | 32, 0, 0 | 14,235 | 3,656 | 32, 0, 0 |
+| 64 | 5,011 | 2,255 | 31, 0, 1 | 4,866 | 2,200 | 31, 0, 1 |
+| 32 | 2,870 | 1,846 | 30, 2, 0 | 3,038 | 1,890 | 31, 0, 1 |
+| 16 | 159 | 159 | 0, 32, 0 | 167 | 167 | 0, 32, 0 |
+
+Further off are the first seed's `x08` (64: from 16 to 18 pixels) and the second's `L0` (512: from 4 to 5), `x13` (64: from 33 to 40) and `x00` (32: from 57 to 61). No icon is exact in any image.
+
+The four sheets `D0` to `D3` test the two shares by themselves. Of the pixels that change with the share at all (16 shares from 0 to 1 tried on each canvas), so many differ from Xcode's, by any amount:
+
+| share on 824 | D0, first | D0, second | D2, first | D2, second |
+|---|---|---|---|---|
+| *pixels a share changes* | 2,791 | 3,028 | 118 | 102 |
+| 0 | 2,607 | 2,889 | 110 | 96 |
+| 0.3 | 2,650 | 2,651 | 84 | 69 |
+| 0.38 | 757 | 765 | 70 | 61 |
+| 0.4 | 155 | 169 | 56 | 53 |
+| 0.404 | 111 | 122 | 48 | 46 |
+| 0.4085 | 15 | 24 | 49 | 44 |
+| 0.413 | 56 | 111 | 53 | 46 |
+| 0.42 | 480 | 574 | 56 | 51 |
+| 0.45 | 1,154 | 1,230 | 68 | 63 |
+| 0.5 | 2,006 | 2,165 | 72 | 69 |
+| 1 | 2,684 | 2,786 | 37 | 47 |
+
+| share on 412 | D1, first | D1, second | D3, first | D3, second |
+|---|---|---|---|---|
+| *pixels a share changes* | 484 | 460 | 93 | 77 |
+| 0 | 393 | 357 | 89 | 72 |
+| 0.2 | 421 | 413 | 63 | 52 |
+| 0.25 | 277 | 253 | 51 | 41 |
+| 0.26 | 218 | 193 | 45 | 36 |
+| 0.268 | 54 | 62 | 35 | 30 |
+| 0.2725 | 30 | 23 | 5 | 2 |
+| 0.277 | 44 | 30 | 13 | 14 |
+| 0.285 | 152 | 129 | 31 | 27 |
+| 0.3 | 210 | 182 | 38 | 34 |
+| 0.35 | 439 | 388 | 58 | 53 |
+| 0.5 | 462 | 429 | 68 | 55 |
+| 1 | 463 | 431 | 70 | 59 |
+
+So the shares are right to better than 0.005: 0.404 and 0.413 on the one canvas and 0.268 and 0.277 on the other, the nearest we tried, leave more pixels off on every sheet that can tell. Which value between those is the exact one these sheets don't say. `D2`, 36 layers of a square each on the canvas of 824, can't tell: it has only some 100 such pixels, 0.404 and 0.413 fit it as well as 0.4085, and in the first half a share of 1 even leaves fewer off (37 against 49). So something else is wrong in it, which we don't know yet.
+
+What these sheets have left is mostly at the squares' corners: just outside one, a texel with no cover can be inside by its distance along the corner's slanted normal, and Xcode is up to 18 levels darker there. Taking the sign from the cover, or the distance to the seed's point, gains a little on small canvases and loses as much on large ones.
 
 ### Blur, pictures and settings out of range
 
@@ -3368,17 +3457,17 @@ None of these images is further off than before, and none is exact. Of the 1,347
 
 ### What is still far from Xcode, by size
 
-Pixels off by more than a level in the macOS images of 290 icons of ours, learned and kept, by what the icon has (one with a shadow of a negative opacity is left out: 31,114 pixels at 1,024):
+Pixels off by more than a level in the macOS images of 354 icons of ours, learned, kept and untouched, by what the icon has (one with a shadow of a negative opacity is left out: 31,091 pixels at 1,024):
 
 | | icons | 1024 | 512 | 256 | 128 | 64 | 32 |
 |---|---|---|---|---|---|---|---|
-| shapes only | 228 | 44,977 | 52,461 | 54,709 | 56,521 | 20,288 | 12,212 |
-| a PNG layer | 20 | 13,028 | 11,970 | 11,437 | 4,010 | 1,050 | 1,071 |
-| glass that blurs | 31 | 24,890 | 8,998 | 9,460 | 7,848 | 2,243 | 1,199 |
-| both | 11 | 8,419 | 10,028 | 4,975 | 3,042 | 941 | 735 |
+| shapes only | 280 | 39,986 | 27,122 | 35,204 | 22,006 | 13,279 | 10,705 |
+| a PNG layer | 24 | 16,718 | 13,730 | 13,707 | 3,540 | 837 | 1,238 |
+| glass that blurs | 37 | 26,626 | 5,122 | 7,156 | 3,795 | 1,650 | 1,267 |
+| both | 13 | 8,717 | 9,702 | 6,139 | 2,749 | 898 | 767 |
 
-- *The line along the edge of dark icons*, in the image for 512 points: about 6,200 pixels an icon, not in the table. The rule is known, see above.
-- *Shapes*, the largest group: a layer of many shapes has rows along their edges whose cover we don't have; thin curved strokes; single pixels at corners, by up to all 255 levels. An icon has some 200 such pixels at each size from 1,024 to 128.
-- *Pictures*: 600 to 900 pixels an icon at 1,024 and 512. Along their edges and in their shadows; the rule for the edge's cover isn't known.
-- *Blurs*: 800 an icon at 1,024. Where the number of taps changes isn't known between the widths measured, and at 32 nothing blurred is close.
+- *A rounded rectangle with a fill of its own*: 1,081 pixels at 1,024, along its straight sides, where the same rectangle without one has 17 (the untouched `L1` and `L0` of seed 26417). At another place (seed 71903) it has 63 and 8. The rule isn't known.
+- *Shapes*, the largest group: a layer of many shapes has rows along their edges whose cover we don't have; thin curved strokes; single pixels at corners, by up to all 255 levels. An icon has some 140 such pixels at 1,024 and 80 to 125 at 512, 256 and 128.
+- *Pictures*: some 700 pixels an icon at 1,024, 570 at 512 and 256. Along their edges and in their shadows; the rule for the edge's cover isn't known.
+- *Blurs*: at 1,024 four sheets with a blur of 1 and more (`V5` to `V8`) have 4,141 pixels each, the other 33 icons some 300. Where the number of taps changes isn't known between the widths measured, and at 32 nothing blurred is close.
 - *The last level at 16*, in one opaque value of fifteen.
