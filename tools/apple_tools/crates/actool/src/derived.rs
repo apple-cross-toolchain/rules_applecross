@@ -247,8 +247,12 @@ fn passes(sigma: f64) -> Vec<f64> {
 /// is two texels of the Gaussian, the first half of the texel itself and its neighbour; the first also takes what the others
 /// leave of the half.
 fn taps(sigma: f64) -> Vec<(usize, f64, f64)> {
+    taps_of(sigma, (1.5 * sigma).ceil().min(4.0) as usize)
+}
+
+/// `taps`, so many of them.
+fn taps_of(sigma: f64, pairs: usize) -> Vec<(usize, f64, f64)> {
     let g = |k: usize| (-((k * k) as f64) / (2.0 * sigma * sigma)).exp() / (sigma * (2.0 * std::f64::consts::PI).sqrt());
-    let pairs = (1.5 * sigma).ceil().min(4.0) as usize;
     let mut out: Vec<(usize, f64, f64)> = (0..pairs)
         .map(|p| {
             let (near, far) = (if p == 0 { 0.5 * g(0) } else { g(2 * p) }, g(2 * p + 1));
@@ -328,7 +332,7 @@ fn near_blocks(edges: &[Segment], (x, y): (usize, usize), side: usize, out: &mut
 
 /// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
 /// raster they are drawn in.
-pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool) -> Vec<u8> {
+pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool, margin: bool) -> Vec<u8> {
     let w = size + 2;
     let edges: Vec<Segment> = outline(&polys.iter().filter(|p| p.picture.is_none()).cloned().collect::<Vec<_>>()).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
     let blocks = w.div_ceil(BLOCK);
@@ -359,7 +363,7 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
     let sharp = |i: usize| {
         let (a, x, y) = (mask[i], i % w, i / w);
         // the quads begin a texel out of the raster's corner, but not out of the icon's
-        let other = |v: usize, from: usize| if (from & 1 == 0) != (from == 0 && alone) { v ^ 1 } else { partner(v) }.min(w - 1);
+        let other = |v: usize, from: usize| if (from & 1 == 0) != (from == 0 && alone) { v ^ 1 } else { partner(v, false) }.min(w - 1);
         let step = (mask[y * w + other(x, origin.0)] - a).abs() + (mask[other(y, origin.1) * w + x] - a).abs();
         if step > 0.0 { (0.5 + (a - 0.5) / step).clamp(0.0, 1.0) } else { a.round() }
     };
@@ -381,17 +385,17 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
             }
         }
     }
-    steps(&mut out, w, |_| true);
+    steps(&mut out, w, margin, |_| true);
     out
 }
 
 /// Fills in A of the field's texels that are `own`: the steps of R to the other texels of the quad.
-fn steps(field: &mut [u8], w: usize, own: impl Fn(usize) -> bool) {
+fn steps(field: &mut [u8], w: usize, margin: bool, own: impl Fn(usize) -> bool) {
     let red: Vec<f64> = field.chunks_exact(8).map(red).collect();
     for i in (0..w * w).filter(|i| own(*i)) {
         let (x, y) = (i % w, i / w);
         let step = |x: usize, y: usize| (red[y.min(w - 1) * w + x.min(w - 1)] - red[i]).abs();
-        field[i * 8 + 6..i * 8 + 8].copy_from_slice(&to_half(step(partner(x), y) + step(x, partner(y))).to_le_bytes());
+        field[i * 8 + 6..i * 8 + 8].copy_from_slice(&to_half(step(partner(x, margin), y) + step(x, partner(y, margin))).to_le_bytes());
     }
 }
 
@@ -404,17 +408,86 @@ fn red(t: &[u8]) -> f64 {
 /// own (`origins` the corners of their rasters), and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
 /// lower one's.
-pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)]) -> Vec<u8> {
-    let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o, shapes.len() == 1));
+pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], margin: bool) -> Vec<u8> {
+    let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o, shapes.len() == 1, margin));
     let mut out = fields.next().expect("a group has layers");
     for own in fields {
         let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1.0 / FIELD_SCALE;
         for i in (0..out.len() / 8).filter(|i| upper(*i)) {
             out[i * 8..i * 8 + 8].copy_from_slice(&own[i * 8..i * 8 + 8]);
         }
-        steps(&mut out, size + 2, upper);
+        steps(&mut out, size + 2, margin, upper);
     }
     out
+}
+
+/// How wide a group's glass blurs what is below it, in pixels of a 1,024-pixel canvas for a blur of 1, and the widest Gaussian its passes
+/// take, in texels: a wider one is of a smaller copy.
+const BACKDROP_SIGMA: f64 = 64.0;
+const BACKDROP_PASS: f64 = 5.25;
+/// The most a copy is made smaller by in one step: one of 7.3 times was, those of 9.8 and 12.2 were made in two, by a half in the second.
+const BACKDROP_STEP: f64 = 8.0;
+
+/// What a group's glass lets through of the image below it (`size` pixels a side, a pixel's margin of it on each): drawn into a whole number of
+/// texels where the blur is wider than a pass, blurred across, then down, and read back through a quadratic B-spline.
+pub fn blurred_below(image: &[[f64; 3]], size: usize, blur: f64) -> Vec<[f64; 3]> {
+    let w = size + 2;
+    let sigma = BACKDROP_SIGMA * blur;
+    let small = sigma > BACKDROP_PASS;
+    let n = if small { (size as f64 * BACKDROP_PASS / sigma).round() as usize } else { w };
+    let mut tile = image.to_vec();
+    let mut from = w;
+    if small {
+        let wide = size as f64 / n as f64;
+        if wide > BACKDROP_STEP {
+            let m = 2 * n;
+            tile = through_spline(&tile, w, m, m, size as f64 / m as f64);
+            (tile, from) = (through_spline(&tile, m, n, n, m as f64 / n as f64), n);
+        } else {
+            (tile, from) = (through_spline(&tile, w, n, n, wide), n);
+        }
+    }
+    let sigma = sigma.min(BACKDROP_PASS);
+    let taps = taps_of(sigma, (sigma * 8.0 / 7.0).ceil() as usize);
+    for step in [1, n] {
+        tile = (0..n * n).map(|o| {
+            let i = if step == 1 { o % n } else { o / n };
+            let (back, on) = (|k: usize| tile[o - k.min(i) * step], |k: usize| tile[o + k.min(n - 1 - i) * step]);
+            std::array::from_fn(|c| {
+                let tap = |a: f64, b: f64, t: f64| between([(a, 1.0 - t), (b, t)]);
+                h(taps.iter().map(|&(k, t, weight)| weight * (tap(back(k)[c], back(k + 1)[c], t) + tap(on(k)[c], on(k + 1)[c], t))).sum())
+            })
+        }).collect();
+    }
+    if small {
+        return through_spline(&tile, from, size, size, n as f64 / size as f64);
+    }
+    (0..size * size).map(|i| tile[(i / size + 1) * w + i % size + 1]).collect()
+}
+
+/// A square image of `n` texels a side drawn into one of `m`, its texels `by` of the first's apart about the middle, through a quadratic B-spline:
+/// three texels in two reads, as the shadow's.
+fn through_spline(tile: &[[f64; 3]], n: usize, m: usize, wide: usize, by: f64) -> Vec<[f64; 3]> {
+    let place = |p: usize| {
+        let t = n as f64 / 2.0 + (p as f64 + 0.5 - wide as f64 / 2.0) * by;
+        let u = t - t.floor();
+        let pair = h(1.0 - h(0.5 * u * u));
+        (t.floor() as i64 - 1, ((0.75 - (u - 0.5) * (u - 0.5)) / pair * 256.0).round() / 256.0, pair)
+    };
+    let places: Vec<_> = (0..m).map(place).collect();
+    let on = |v: i64| v.clamp(0, n as i64 - 1) as usize;
+    (0..m * m).map(|o| {
+        let ((i, u, across), (j, v, down)) = (places[o % m], places[o / m]);
+        let read = |c: usize, right: i64, below: i64| {
+            let (u, v) = (if right == 1 { 0.0 } else { u }, if below == 1 { 0.0 } else { v });
+            let at = |k: i64, l: i64| tile[on(j + 2 * below + l) * n + on(i + 2 * right + k)][c];
+            between([(at(0, 0), (1.0 - u) * (1.0 - v)), (at(1, 0), u * (1.0 - v)), (at(0, 1), (1.0 - u) * v), (at(1, 1), u * v)])
+        };
+        std::array::from_fn(|c| {
+            let row = |below| crate::glass::mix(read(c, 1, below), read(c, 0, below), across);
+            crate::glass::mix(row(1), row(0), down)
+        })
+    }).collect()
 }
 
 /// The tile's texels to a canvas pixel, and how far down and right of its layer a shadow falls, in pixels.
@@ -647,7 +720,7 @@ mod tests {
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))
         };
         let distance = |t: [f64; 3]| (t[0] - 0.5) * FIELD_SCALE;
-        let one = field(&sq(16.0, 64.0), 96, (16, 16), false);
+        let one = field(&sq(16.0, 64.0), 96, (16, 16), false, false);
         let side = at(&one, 48, 20);
         assert!((distance(side) - 4.5).abs() < 0.15, "{side:?}");
         assert!((side[1] - 0.5).abs() < 0.01 && side[2] > 0.999, "{side:?}");
@@ -655,9 +728,25 @@ mod tests {
         let corner = at(&one, 24, 23);
         assert!(corner[1] > 0.52 && corner[2] > 0.9, "{corner:?}");
         assert_eq!(at(&one, 27, 22)[1..], [0.5, 1.0]);
-        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)]);
+        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], false);
         assert!((distance(at(&two, 48, 39)) + 0.5).abs() < 0.11, "the pixel outside the upper square");
         assert_eq!(at(&two, 48, 38), at(&one, 48, 38));
+    }
+
+    /// What a group's glass blurs: a plain image stays as it is, one white on its left half is a middling grey where the halves meet, and the blur
+    /// is as wide as its setting says.
+    #[test]
+    fn blurs_below() {
+        let size = 256;
+        let image = |of: &dyn Fn(usize) -> f64| (0..(size + 2) * (size + 2)).map(|i| [of(i % (size + 2)); 3]).collect::<Vec<_>>();
+        for (blur, want) in [(0.05, [0.79345703125, 0.5654296875, 0.4345703125, 0.126708984375]), (0.3, [0.845703125, 0.51171875, 0.488525390625, 0.1414794921875]), (1.0, [0.8515625, 0.50341796875, 0.496826171875, 0.14453125])] {
+            let plain = blurred_below(&image(&|_| 0.5), size, blur);
+            let half = blurred_below(&image(&|x| if x < size / 2 + 1 { 1.0 } else { 0.0 }), size, blur);
+            let row = |x: usize| half[size / 2 * size + x][0];
+            assert!(plain.iter().all(|p| *p == [0.5; 3]));
+            let wide = (64.0 * blur) as usize;
+            assert_eq!([size / 2 - wide, size / 2 - 1, size / 2, size / 2 + wide].map(row), want);
+        }
     }
 
     /// The strength of a neutral shadow, in 1024ths of the canvas's white, beside a square of 600 pixels, as Xcode's image
@@ -690,7 +779,7 @@ mod tests {
         let Ok(dir) = std::env::var("GLASS_DUMPS_VISOR") else { return };
         let polys = crate::pathraster::probe::visor();
         let (field_cap, shadow_cap) = (read(&dir, "pass034-"), read(&dir, "pass038-"));
-        let f = field(&polys, 1024, (204, 204), false);
+        let f = field(&polys, 1024, (204, 204), false, false);
         assert_eq!(f.len(), field_cap.len());
         // R inside the shape (captured R >= 0.5 - 3/409.6): exact or one half ulp
         let (mut inside_n, mut exact, mut within1) = (0, 0, 0);

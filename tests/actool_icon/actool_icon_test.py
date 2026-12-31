@@ -96,10 +96,12 @@ def sidecar_checks(tool, strict, failures):
 FLAT = {
     "C-Visor": {},
     "H17": {"tintable": "a background without layers"},
-    "g-blur": {"any": "blur-material", "dark": "blur-material", "tintable": "blur-material"},
+    "g-blur": {},
     "l-hidden-spec": {},
     "blend-multiply": {},
 }
+# What else is said of a case, in each of its images. strict_actool_vector refuses a case that anything is said of, and only such a one.
+SAID = {"g-blur": "where a group's glass blurs what lies below it"}
 
 
 def flat_checks(tool, relaxed, failures):
@@ -116,6 +118,8 @@ def flat_checks(tool, relaxed, failures):
         if set(said) != set(want) or any(want[a] not in said[a] for a in want):
             failures.append("%s: said to be drawn flat: %s, not %s" % (case, said, want))
         about = [line for line in log.splitlines() if "image may differ from Xcode's" in line]
+        if case in SAID and [SAID[case] in line for line in about].count(True) != 3:
+            failures.append("%s: not said of its three images: %s" % (case, SAID[case]))
         with tempfile.TemporaryDirectory() as out:
             status, _ = compile_icon(tool, documents[case], [], "sim", out, refusing)
         if (status == 0) == bool(about):

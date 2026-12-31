@@ -668,6 +668,8 @@ struct GlassGroup {
     /// Its own opacity: of its shadow, its image and its light alike.
     opacity: f64,
     blend: u32,
+    /// How much its glass blurs what is below it.
+    blur: Option<f64>,
     flat: bool,
     specular: bool,
 }
@@ -1828,12 +1830,9 @@ impl Document {
     }
 
     /// One group's inputs of the glass composite; None where the model doesn't cover the group.
-    fn glass_group(&self, g: &Group, appearance: Appearance) -> Result<Option<GlassGroup>, String> {
+    fn glass_group(&self, g: &Group, appearance: Appearance, margin: bool) -> Result<Option<GlassGroup>, String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let look = &g.looks[k];
-        if look.blur != 0.0 {
-            return Ok(None);
-        }
         let swaps = self.swaps_light_layers()?;
         let (mut layers, mut tiles, mut shapes, mut outlines) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut scaled = false;
@@ -2097,7 +2096,7 @@ impl Document {
             // combined lighting lights the layers as one shape; without glass none is lit
             field: if flat {
                 vec![0; (size + 2) * (size + 2) * 8]
-            } else if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners) } else { crate::derived::field(&shapes.concat(), size, corner, true) },
+            } else if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners, margin) } else { crate::derived::field(&shapes.concat(), size, corner, true, margin) },
             shadow: crate::derived::shadow(&tiles, size),
             // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
             colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&tiles, size)),
@@ -2105,6 +2104,7 @@ impl Document {
             shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
             opacity: look.opacity as f64,
             blend: look.blend,
+            blur: (look.blur > 0.0 && !flat).then_some(look.blur as f64),
             flat,
             specular: look.specular,
         }))
@@ -2122,8 +2122,6 @@ impl Document {
         };
         say(!self.groups.iter().any(|g| g.shown(appearance)), "a background without layers");
         for g in self.groups.iter().filter(|g| g.shown(appearance)) {
-            let look = &g.looks[k];
-            say(look.blur != 0.0, "blur-material");
             for l in g.layers.iter().filter(|l| !l.looks[k].hidden) {
                 say(self.faded_paint(l, k), "the opacity of a layer with a gradient or see-through paint in its SVG");
             }
@@ -2172,14 +2170,16 @@ impl Document {
         shapes.is_some_and(|shapes| shapes.iter().any(|p| p.gradient.is_some() || p.opacity < 1.0))
     }
 
-    /// What isn't exact yet of pictures and blended shadows, for the warnings that say so: the most seen in one image of 58 icons of our own.
+    /// What isn't exact yet of pictures, blurs and blended shadows, for the warnings that say so: the most seen in one image of 85 icons of our own.
     pub fn material_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let mut found: Vec<&'static str> = Vec::new();
         for g in self.groups.iter().filter(|g| g.shown(appearance)) {
             let look = &g.looks[k];
             let shown: Vec<_> = g.layers.iter().filter(|l| !l.looks[k].hidden).collect();
+            let lit = shown.iter().any(|l| l.looks[k].glass);
             let tests = [
+                (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 5,148 of its 1,048,576 pixels and by up to 64 of 255 levels as far as measured"),
                 (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 1,137 of its 1,048,576 pixels and by up to 73 of 255 levels as far as measured"),
                 (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,510 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
             ];
@@ -2285,8 +2285,8 @@ impl Document {
     /// one over another, their inputs derived from the layers' polygons
     /// alone (`pathraster`, `derived`), its half values made 8-bit as
     /// Xcode's chain after the GPU does (`output`). None for a document
-    /// outside what the model covers (a background without layers, blur, clipped or faded SVGs on or beside glass
-    /// in some forms), which keeps the flat rendering.
+    /// outside what the model covers (a background without layers, clipped or faded SVGs on or beside glass in some
+    /// forms), which keeps the flat rendering.
     pub fn render_glass(&self, appearance: Appearance) -> Result<Option<GlassImage>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
@@ -2296,8 +2296,11 @@ impl Document {
         let gradient = takes.1.map(|(bottom, ramp, _)| (bottom, ramp));
         // the lowest group first, each drawn over the one before
         let mut groups = Vec::new();
+        // where a group's glass blurs what is below it the picture has a pixel's margin on each side
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        let margin = self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].blur > 0.0 && g.layers.iter().any(|l| !l.looks[k].hidden && l.looks[k].glass));
         for g in self.groups.iter().rev().filter(|g| g.shown(appearance)) {
-            match self.glass_group(g, appearance)? {
+            match self.glass_group(g, appearance, margin)? {
                 Some(g) => groups.push(g),
                 None => return Ok(None),
             }
@@ -2352,7 +2355,15 @@ impl Document {
                 below: glass.take().map(Box::new),
                 rim: if white_fill { RimParams::over_white(size) } else { RimParams::standard(size) },
                 canvas_rims: CanvasRims::Fields(&fields),
+                backdrop: None,
+                margin: margin as usize,
             });
+            if let (Some(blur), Some(g)) = (g.blur, &mut glass) {
+                // the margin is the edge's own pixels again
+                let on = |v: usize| v.clamp(1, size) - 1;
+                let below: Vec<[f64; 3]> = (0..(size + 2) * (size + 2)).map(|i| g.under(on(i % (size + 2)), on(i / (size + 2)))).collect();
+                g.backdrop = Some(std::rc::Rc::new(crate::derived::blurred_below(&below, size, blur)));
+            }
         }
         let glass = glass.unwrap();
         // the 8-bit image as Xcode makes it from the composite: Display P3 16-bit, sRGB 16-bit, ordered dither
