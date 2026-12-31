@@ -143,6 +143,10 @@ fn seed_distance(slope: f64, alpha: f64) -> f64 {
 /// The length under which a texel's distance is to its seed's edge, not to its seed.
 const NEAR: f64 = 2.0;
 
+/// How far along its seed's edge a texel is at most for that, in texels. Past it, beside a corner, the slanted edge of the corner's seed would
+/// come too near. (On seven sheets of 36 squares just less than 1 is worse on all six macOS canvases, and 1.03 on five, the same on one.)
+const ALONG: f64 = 1.0;
+
 /// How far inside its texel's centre an edge is at most when distances to its seed are to the seed, not to the edge: a texel half
 /// covered, 128 of 255 but not 127. (Between 0.0017 and 0.0020; slopes tell values in it apart.)
 const CENTRE: f64 = 0.0018;
@@ -169,7 +173,7 @@ const SEAM: f64 = 0.5;
 /// lost more of its places.
 ///
 /// The distances are signed, + where at least half of the texel is covered. One of less than `NEAR` is to the seed's edge,
-/// along its normal, not to the seed's point.
+/// along its normal, not to the seed's point, where the texel is no further along that edge than `ALONG`.
 fn flood(alpha: &[f64], w: usize) -> Vec<Option<f64>> {
     let n = w as i64;
     let within = |x: i64, y: i64| (0..n).contains(&x) && (0..n).contains(&y);
@@ -220,7 +224,7 @@ fn flood(alpha: &[f64], w: usize) -> Vec<Option<f64>> {
     }
     let distance = |(x, y, seed): (f64, f64, usize), alpha: f64| {
         let (l, n) = (x.hypot(y), normals[seed]);
-        if l < NEAR && n != (0.0, 0.0) {
+        if l < NEAR && n != (0.0, 0.0) && h((x * n.1 - y * n.0).abs()) <= ALONG {
             -(x * n.0 + y * n.1)
         } else if alpha >= 0.5 {
             l
@@ -444,7 +448,8 @@ const REACH: i32 = 8;
 
 /// The lower layers' share of a texel whose upper field is just at the limit, a pixel outside: measured on squares of all depths, in canvases of
 /// 824 and 412 pixels to 0.002, where the texels a step of a half further in are the upper layer's alone and those a step further out the
-/// lower one's. In the iPhone's canvas the texel is the lower layer's. What the numbers come from isn't known.
+/// lower one's. In the iPhone's canvas, whose limit is a texel's own, measured too, the texel is the lower layer's. In canvases of 208 pixels and less
+/// no texel is at the limit: their distances are in steps, and a pixel is 6.1, 12.3, 24.5 or 45.5 of them. What the numbers come from isn't known.
 fn at_limit(size: usize) -> f64 {
     match size {
         824 => 0.4085,
@@ -837,6 +842,28 @@ mod tests {
         };
         assert_eq!([steps(12.0 / 255.0), steps(0.894)], [[-3, 3, 9, 16], [2, 8, 15, 21]]);
         assert_eq!(stepped(0.3, 414), 0.3);
+    }
+
+    /// No distance in a small canvas's steps is just the limit up to which an upper layer's field counts, and one in a canvas of 824 pixels can be.
+    #[test]
+    fn no_step_is_the_limit() {
+        let limit = |size: usize| h(0.5 - 1024.0 / size as f64 / FIELD_SCALE);
+        for size in [208, 104, 52, 28] {
+            let most = FIELD_SCALE * size as f64 / 1024.0;
+            assert!((0..=510).all(|k| h(0.5 + stepped(-(k as f64) / FLOOD_STEPS * most, size + 2) / most) != limit(size)), "{size}");
+            assert_eq!(at_limit(size), 1.0);
+        }
+        assert_eq!(h(0.5 + stepped(-1.0, 826) / (FIELD_SCALE * 824.0 / 1024.0)), limit(824));
+    }
+
+    /// A square whose top side covers 0.912 of its texels and its left side 0.012: two texels over the top, in the first whole column, a texel is 1.72
+    /// from the corner's seed, and Xcode's image has nothing there. By that seed's slanted edge it would be 1.05.
+    #[test]
+    fn beside_a_corner() {
+        let cover = |v: usize, edge: f64| match v { 0..=7 => 0.0, 8 => edge, _ => 1.0 };
+        let mask: Vec<f64> = (0..400).map(|i| h((cover(i % 20, 0.012) * cover(i / 20, 0.912) * 255.0).round() / 255.0)).collect();
+        let d = flood(&mask, 20);
+        assert_eq!([d[6 * 20 + 9], d[6 * 20 + 10], d[7 * 20 + 9]], [Some(-1.7187239905036633), Some(-1.5859375), Some(-0.3175870164077955)]);
     }
 
     /// Two shapes that meet along a slanted line are lit as one: what their edges leave uncovered between them is no outline.

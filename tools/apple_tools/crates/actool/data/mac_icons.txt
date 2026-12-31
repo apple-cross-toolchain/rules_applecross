@@ -79,3 +79,5 @@ file g0l0.svg <svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none
 file g0l1.svg <svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="60" y="79" width="880" height="880" fill="#303030"/></svg>
 at 1024 a texel at the limit of an upper field is a mixture: 828,547:4b4b4bff 835,822:474747ff 822,822:3e3e3eff 223,808:363636ff 706,216:373737ff 223,794:353535ff
 at 512 a texel at the limit of an upper field is a mixture: 222,416:505050ff 189,106:4c4c4cff 301,107:424242ff 415,246:454545ff 416,302:404040ff 301,134:363636ff
+at 256 beside a corner a distance is to the seed: 109,81:303030ff 107,96:303030ff 122,81:303030ff 180,137:303030ff 135,94:2f2f2fff
+at 64 beside a corner a distance is to the seed: 19,20:444444ff 47,14:424242ff 37,18:303030ff 18,23:303030ff 23,18:303030ff
