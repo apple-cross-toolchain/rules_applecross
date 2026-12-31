@@ -3928,3 +3928,11 @@ size class changes the axis as well or two change the spacing. Both stay refused
 **The kept half**, opened once after these were written down and pushed (3278186c, `more.tsv` has our outputs' hashes): 177 of the 192 are Xcode's
 byte for byte, 15 are refused, 8 constraints held elsewhere and 7 such spacings, and none differs. Eleven documents of the first half are golden
 cases, expected from Xcode's output (`tests/ibtool_xib`, `-ios16`); the version before refuses each.
+
+**What is taken, counted** over the 346 of ours and the 539 surveyed documents that are Xcode's byte for byte (ours, surveyed): a scroll view's
+content guide as first item 46 and 6, second 41 and 8, frame guide 16 and 3, 21 and 4; constraints on views two levels deep 23 and 54,
+three and more 28 and 5; a view's actions on touchUpInside 39 and 6, valueChanged 34 and 3; accessibility settings of views in table cells 26 and
+7, in collection cells 22 and 6; a spacing by size class 30 and 1; a page view controller embedded 48, shown 22 and presented 26, 55 of these
+without an identifier; a container view's settings 21 to 31 each, runtime attributes of the types boolean, number and string.
+Three forms the code took were in none, and are refused since: an action of a view without a class of its own, a segue of another kind (`showDetail`,
+`push`, `modal`) to a page view controller, and simulated freeform metrics in one. No document above changes by it.

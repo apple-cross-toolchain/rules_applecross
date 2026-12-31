@@ -1524,7 +1524,10 @@ fn view_connections(scene: &mut Scene, n: Node, name: &str) -> Result<(), String
     for c in children(n, "connections") {
         only_children(c, &["outlet", "outletCollection", "action"])?;
         for a in children(c, "action") {
-            // A control of the document's own class.
+            // A control of the document's own class; a plain view with an action no document showed.
+            if n.attribute("customClass").is_none() {
+                return fail("an action of a view without a class of its own is not supported by this ibtool");
+            }
             only_attributes(a, &[("selector", None), ("destination", None), ("eventType", None), ("id", None)])?;
             let Some(target) = action_target(scene, a)? else { continue };
             let mask = match attr(a, "eventType")? {
@@ -9482,7 +9485,7 @@ fn compile_document(xml: &str, minimum_deployment_target: Option<&str>, module: 
                 ("id", None), ("sceneMemberID", Some("viewController")),
             ])?;
             for c in page.children().filter(|c| c.is_element()) {
-                if !matches!(c.tag_name().name(), "navigationItem" | "connections" | "simulatedNavigationBarMetrics" | "freeformSimulatedSizeMetrics") {
+                if !matches!(c.tag_name().name(), "navigationItem" | "connections" | "simulatedNavigationBarMetrics") {
                     return fail(format!("<{}> inside <pageViewController> is not supported by this ibtool", c.tag_name().name()));
                 }
             }

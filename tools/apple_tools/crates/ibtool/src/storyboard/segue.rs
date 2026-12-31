@@ -81,8 +81,12 @@ pub(super) fn segue_destinations<'a>(controllers: &[Node<'a, '_>], initial: Opti
         // An unwind segue loads nothing: it leads to its scene's exit.
         for s in outgoing(c).filter(|s| s.attribute("kind") != Some("unwind")) {
             let destination = attr(s, "destination")?;
-            if find(destination).is_none() {
+            let Some(d) = find(destination) else {
                 return fail("a segue to anything but a view, table view, collection view, navigation, tab bar, split view or page view controller or a storyboard reference is not supported by this ibtool");
+            };
+            // Those that documents of our own showed.
+            if d.has_tag_name("pageViewController") && !matches!(s.attribute("kind"), Some("show" | "presentation" | "embed")) {
+                return fail(format!("a {} segue to a page view controller is not supported by this ibtool", s.attribute("kind").unwrap_or("nameless")));
             }
             // Reached even if loaded already as a parent's child: a
             // split view's detail, which its master's segue shows, has a
