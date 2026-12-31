@@ -712,6 +712,8 @@ pub struct Glass<'a> {
     pub body: BodyWeight,
     /// The group's shadow opacity (0.5 when the document sets none): the shadow draw subtracts round(1024 F(H(0.1 o) H(a/255)))/1024.
     pub shadow_opacity: f64,
+    /// The group's opacity, by which its shadow, its image and its light are each taken before they are laid over what is below.
+    pub opacity: f64,
     /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
     pub dark_takes_fill: bool,
     /// Whether a fourth canvas-rim round draws the light hairline, before the filter: Dark's own, and over a dark fill of the
@@ -894,7 +896,7 @@ impl Glass<'_> {
     fn bare(&self, x: usize, y: usize) -> f64 {
         let (lx, ly) = self.layer_origin;
         let on = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
-        let own = if on { 1.0 - self.layer.px(x - lx, y - ly)[3] } else { 1.0 };
+        let own = if on { 1.0 - h(self.layer.px(x - lx, y - ly)[3] * h(self.opacity)) } else { 1.0 };
         own * self.below.as_ref().map_or(1.0, |g| g.bare(x, y))
     }
 
@@ -928,33 +930,29 @@ impl Glass<'_> {
     /// The fill and every group from the lowest to this one: shadow, body, glow and layer rims.
     fn groups(&self, x: usize, y: usize) -> [f64; 3] {
         let s = self.canvas;
+        let op = h(self.opacity);
         let mut c = match &self.below {
             Some(g) => g.groups(x, y),
             None => self.fill(x, y),
         };
         // shadow: plain subtraction of q from the R8 texel, no clamp
         if let Some(t) = self.colour_shadow {
-            c = cast(c, t[y * s + x], self.shadow_opacity);
+            c = cast(c, t[y * s + x], h(self.shadow_opacity * self.opacity));
         } else if self.shadow_opacity > 0.0 {
             let a = self.shadow[y * s + x] as f64;
-            let q = (f(h(0.1 * self.shadow_opacity) * h(a / 255.0)) * 1024.0).round_ties_even() / 1024.0;
+            let q = (f(h(0.1 * self.shadow_opacity * self.opacity) * h(a / 255.0)) * 1024.0).round_ties_even() / 1024.0;
             c = c.map(|v| h(v - q));
         }
         let fw = self.field.width();
         let [rf, _, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let (lx, ly) = self.layer_origin;
         let on_layer = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
-        if self.flat {
-            if on_layer {
-                let p = self.layer.px(x - lx, y - ly);
-                if p[3] > 0.0 {
-                    let one = h(1.0 - p[3]);
-                    c = [0, 1, 2].map(|j| h(p[j] + h(c[j] * one)));
-                }
-            }
-        } else if on_layer {
+        if on_layer {
             let p = self.layer.px(x - lx, y - ly);
-            if p[3] > 0.0 {
+            if p[3] > 0.0 && self.flat {
+                let one = h(1.0 - h(p[3] * op));
+                c = [0, 1, 2].map(|j| h(h(p[j] * op) + h(c[j] * one)));
+            } else if p[3] > 0.0 {
                 let dd = (rf - 0.5) * FIELD_SCALE;
                 let weight = match self.body {
                     BodyWeight::Measured => k_of_t((y as f64 + 0.5 - ly as f64) / self.layer.height as f64) * edge_falloff(dd, 1.0 - 2.0 * bf),
@@ -978,6 +976,7 @@ impl Glass<'_> {
                     (Appearance::Dark, true) => self.stops.map(|v| h(h(v) * p[3])),
                     _ => [p[0], p[1], p[2]],
                 };
+                let weight = h(weight * op);
                 let one = h(1.0 - h(p[3] * weight));
                 c = [0, 1, 2].map(|j| h(h(colour[j] * weight) + h(c[j] * one)));
             }
@@ -985,7 +984,7 @@ impl Glass<'_> {
         if self.flat {
             return c;
         }
-        self.light(x, y).into_iter().filter(|v| *v != 0.0).fold(c, |c, v| c.map(|w| h(w + v)))
+        self.light(x, y).into_iter().filter(|v| *v != 0.0).fold(c, |c, v| c.map(|w| h(w + h(v * op))))
     }
 
     /// What the group's light adds at the pixel: the glow, the rim light and the rim.
@@ -1404,6 +1403,7 @@ mod tests {
                 appearance,
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
+                opacity: 1.0,
                 colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: appearance == Appearance::Dark,
@@ -1442,6 +1442,7 @@ mod tests {
             appearance: Appearance::Any,
             body: BodyWeight::Formula { translucency: 0.35, y0_doc: 204.0, h_doc: 624.0 },
             shadow_opacity: 0.22,
+            opacity: 1.0,
             colour_shadow: None,
             dark_takes_fill: true,
             dark_fill: true,
@@ -1474,7 +1475,7 @@ mod tests {
         assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
-        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204)), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))), 1024));
+        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204)), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))).map(|l| (l, 1.0)), 1024));
         let g = Glass { field: Field::Derived(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
@@ -1514,6 +1515,7 @@ mod tests {
                 appearance: Appearance::Any,
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
+                opacity: 1.0,
                 colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: false,

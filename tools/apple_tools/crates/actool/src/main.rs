@@ -1599,7 +1599,7 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
     let mut renditions = Vec::new();
     let raster = |label: &str, appearance: icon::Appearance| -> Result<icon::GlassImage, String> {
         match flat {
-            Some(f) => Ok(icon::GlassImage { image: f.get(&format!("ios/{label}"))?.clone(), grey: None, unsure: false }),
+            Some(f) => Ok(icon::GlassImage { image: f.get(&format!("ios/{label}"))?.clone(), grey: None }),
             // the glass rendering where the model covers the document, else the flat one
             None => match document.render_glass(appearance)? {
                 Some(r) => {
@@ -1613,9 +1613,6 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                     for what in document.edge_doubts(appearance) {
                         in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's {what}", doc.display()))?;
                     }
-                    if r.unsure {
-                        in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's along the edges of the shapes of layers without a fill of their own, by up to 114 of 255 levels as far as measured", doc.display()))?;
-                    }
                     if document.grazes(appearance) {
                         in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's where a shape only grazes the icon's edge, in up to 95,619 of its 1,048,576 pixels as far as measured", doc.display()))?;
                     }
@@ -1628,14 +1625,14 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                     let settings = document.unmeasured(appearance);
                     let why = if settings.is_empty() { "the shapes of its layers".to_string() } else { settings.join(", ") };
                     drawn_flat(o, doc, &format!("{label} image"), &format!("for {why}"))?;
-                    Ok(icon::GlassImage { image: document.render(appearance)?, grey: None, unsure: false })
+                    Ok(icon::GlassImage { image: document.render(appearance)?, grey: None })
                 }
             },
         }
     };
     let any = raster("any", icon::Appearance::Light)?.image;
     let rasters = [
-        (None, "UIAppearanceAny", icon::GlassImage { image: any.clone(), grey: None, unsure: false }),
+        (None, "UIAppearanceAny", icon::GlassImage { image: any.clone(), grey: None }),
         (Some(icon::Appearance::Dark.value(false)), "UIAppearanceDark", raster("dark", icon::Appearance::Dark)?),
         (Some(TINTED), "ISAppearanceTintable", raster("tintable", icon::Appearance::Tinted)?),
     ];
