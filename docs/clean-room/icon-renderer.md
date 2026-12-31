@@ -3368,9 +3368,44 @@ The four sheets `D0` to `D3` test the two shares by themselves. Of the pixels th
 | 0.5 | 462 | 429 | 68 | 55 |
 | 1 | 463 | 431 | 70 | 59 |
 
-So the shares are right to better than 0.005: 0.404 and 0.413 on the one canvas and 0.268 and 0.277 on the other, the nearest we tried, leave more pixels off on every sheet that can tell. Which value between those is the exact one these sheets don't say. `D2`, 36 layers of a square each on the canvas of 824, can't tell: it has only some 100 such pixels, 0.404 and 0.413 fit it as well as 0.4085, and in the first half a share of 1 even leaves fewer off (37 against 49). So something else is wrong in it, which we don't know yet.
+So the shares are right to better than 0.005: 0.404 and 0.413 on the one canvas and 0.268 and 0.277 on the other, the nearest we tried, leave more pixels off on every sheet that can tell. Which value between those is the exact one these sheets don't say. `D2`, 36 layers of a square each on the canvas of 824, can't tell: it has only some 100 such pixels, 0.404 and 0.413 fit it as well as 0.4085, and in the first half a share of 1 even leaves fewer off (37 against 49). So something else is wrong in it. (Found since: the squares' coverage lies on a sheet, see "Corners, and the sheet of the layers' coverage". With it 3 and 7 of the 103 and 116 pixels a share changes in the two `D2` are off at 0.4085, 12 and 14 at 0.404, 10 and 11 at 0.413, and 76 and 90 at 1.)
 
 What these sheets have left is mostly at the squares' corners: just outside one, a texel with no cover can be inside by its distance along the corner's slanted normal, and Xcode is up to 18 levels darker there. Taking the sign from the cover, or the distance to the seed's point, gains a little on small canvases and loses as much on large ones.
+
+### Corners, and the sheet of the layers' coverage
+
+Learned from the 64 icons of the section before, all open by now, by comparing images.
+
+- **A texel is measured to its seed's edge only where it is no further along that edge than a texel**, and, as before, less than two from the seed; else it is measured to the seed. The seed of a corner's texel has a slanted edge, and drawn on past the corner that comes too near: over a side that covers 0.912 of its texels the second texel out, 1.72 from the seed, was 1.05 from the edge. On seven sheets of 36 squares, pixels off at all by how far along the edge counts:
+
+| canvas | just under 1 | **1 and a thousandth** | 1.01 | 1.03 | 1.06 |
+|---|---|---|---|---|---|
+| 824 | 8,531 | **8,510** | 8,510 | 8,512 | 8,518 |
+| 412 | 6,665 | **6,649** | 6,649 | 6,650 | 6,656 |
+| 208 | 3,077 | **3,044** | 3,048 | 3,069 | 3,087 |
+| 104 | 1,789 | **1,759** | 1,763 | 1,775 | 1,796 |
+| 52 | 1,016 | **1,007** | 1,007 | 1,007 | 1,008 |
+| 28 | 1,139 | **1,138** | 1,140 | 1,140 | 1,140 |
+
+  A bound on the length to the seed instead, the larger of its two parts, their sum, or the seed being a neighbour, are all worse on some canvas. Of bounds on the length besides this one, from 1.45 to 9, 2 is the best at 824; at 208 a length of 3 and more leaves 387 pixels off by more than a level and 2 leaves 414, which we don't explain.
+- **The coverage that each layer's field is made from lies on a sheet with the other layers'**, packed as the images of layers with a fill of their own are (see "Layers that share a sheet"): 1,024 texels wide, two texels left between, the highest first. A rectangle's edge is smoothed over 2x2 blocks of the sheet, which shows at its corners. Where 36 squares of 47 texels lie under a large layer of 717 the first 20 are in a row that starts on an odd line and the other 16 in one that starts on an even line, as read square by square off Xcode's image. *The lowest layer's is on the sheet at 717 texels; at 359, 181 and less the others lie as if it weren't there.* We don't know why, and take the bound to be the one between wide images and others, 510; nothing between 359 and 717 has been measured. Whether a picture takes room on it isn't measured: six icons with pictures are the same either way. *A layer of several shapes that fades as one is not on it*: beside a circle an odd number of texels wide its blocks start as an image's own do (`L15`: 33 pixels fewer off at 1,024). With every faded layer off the sheet eleven of 32 icons are worse and none better. One icon, `U58427x42`, is 5 pixels closer at 1,024 and 4 at 32 with its faded layer on the sheet, which we don't explain.
+
+Both rules over our 337 open macOS icons, against main, pixels off by more than a level:
+
+| image | before | now | closer, the same, further | furthest back |
+|---|---|---|---|---|
+| 1024@2x | 157,870 | 156,467 | 106, 217, 14 | 5 pixels |
+| 1024 | 157,197 | 155,794 | 106, 217, 14 | 5 |
+| 512 | 62,100 | 60,836 | 92, 243, 2 | 1 |
+| 256 | 59,201 | 57,045 | 112, 219, 6 | 2 |
+| 128 | 27,826 | 26,199 | 143, 190, 4 | 6 |
+| 64 | 13,454 | 11,887 | 155, 178, 4 | 1 |
+| 32 | 11,170 | 10,723 | 136, 176, 25 | 11 |
+| 16 | 2,006 | 2,007 | 0, 336, 1 | 1 |
+
+In our 130 open iPhone icons, Any, Dark and Tintable: 183,544 to 183,409, 173,308 to 173,174 and 209,063 to 208,960; 46, 46 and 41 icons closer, 3, 4 and 2 further off, by a pixel each. None is exact that wasn't.
+
+**The untouched icons.** 66 new ones for macOS, 44 of which are drawn for the iPhone too (`icon-strokes/shared.py`, seeds 50723 and 93181), half to a seed, and 36 sheets of 20 rounded rectangles for the iPhone (`icon-strokes/twenty.py`, seeds 30417 and 84263). `shared.tsv` has the hash of each, `shared-drawn.tsv` those of our images of all 146, written before Xcode draws any. The rectangles are to find which are covered twice; no rule of this section is tested on them. Sheets `W` have lowest layers of 380 to 700 texels, for the bound on that layer, which is a guess so far.
 
 ### Blur, pictures and settings out of range
 
