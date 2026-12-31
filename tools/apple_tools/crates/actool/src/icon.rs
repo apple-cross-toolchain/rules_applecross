@@ -2632,8 +2632,9 @@ mod tests {
                 "file" if first.ends_with(".png") => std::fs::write(assets.join(first), (0..rest.len() / 2).map(|i| u8::from_str_radix(&rest[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>()).unwrap(),
                 "file" => std::fs::write(assets.join(first), rest).unwrap(),
                 _ => {
-                    let size: usize = first.parse().unwrap();
-                    let image = read(&doc, "Icon", Platform { mac: true }).unwrap().render_mac(size, size).unwrap().unwrap().to_bgra();
+                    let (size, points) = first.split_once('/').unwrap_or((first, first));
+                    let (size, points): (usize, usize) = (size.parse().unwrap(), points.parse().unwrap());
+                    let image = read(&doc, "Icon", Platform { mac: true }).unwrap().render_mac(size, points).unwrap().unwrap().to_bgra();
                     let (rule, pixels) = rest.split_once(": ").unwrap();
                     for pixel in pixels.split(' ') {
                         let (at, xcode) = pixel.split_once(':').unwrap();
@@ -2642,7 +2643,7 @@ mod tests {
                         let ours = [2, 1, 0, 3].map(|c| format!("{:02x}", image.data[o + c])).concat();
                         count += 1;
                         if ours != xcode {
-                            wrong.push(format!("{name} at {size}, {rule}: ({at}) is {ours}, Xcode's {xcode}"));
+                            wrong.push(format!("{name} at {first}, {rule}: ({at}) is {ours}, Xcode's {xcode}"));
                         }
                     }
                 }
