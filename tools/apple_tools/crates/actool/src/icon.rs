@@ -2115,7 +2115,9 @@ impl Document {
         }
         // the pixels each layer takes, which its field is drawn about
         let boxes: Vec<_> = outlines.iter().map(|l| crate::pathraster::bounds(l)).collect();
-        let apart: Vec<_> = glass.iter().map(|i| tiles[*i].1 != 1.0 && layers[*i].iter().any(|p| p.veil.is_some())).collect();
+        // the layers whose several shapes fade as one, over a shadow
+        let fades = |i: &usize| look.shadow_kind != 0 && tiles[*i].1 != 1.0 && layers[*i].iter().any(|p| p.veil.is_some());
+        let apart: Vec<_> = glass.iter().map(fades).collect();
         // where a picture is all of the glass the field starts at its corner, else at the group's
         let corner = match (&shapes[..], corners.first()) {
             ([only], Some(corner)) if matches!(&only[..], [crate::pathraster::Polygon { picture: Some(_), .. }]) => *corner,

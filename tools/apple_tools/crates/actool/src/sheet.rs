@@ -15,11 +15,16 @@ const GAP: i32 = 2;
 /// then rows a column wide, each where that column ends higher, on the left if neither does. What doesn't fit starts a new sheet, and no
 /// image goes back to one before. None for one too large for a sheet with the room beside it: it is an image of its own.
 pub fn places(sizes: &[(i32, i32)]) -> Vec<Option<(usize, i32, i32)>> {
+    places_but(sizes, false)
+}
+
+/// `places`, the last one listed after all others where `last` says so.
+pub fn places_but(sizes: &[(i32, i32)], last: bool) -> Vec<Option<(usize, i32, i32)>> {
     let mut out = vec![None; sizes.len()];
     let room = |i: usize| (sizes[i].0 + GAP, sizes[i].1 + GAP);
     let shared = (0..sizes.len()).filter(|&i| room(i).0 <= SHEET && room(i).1 <= SHEET);
     let (wide, mut narrow): (Vec<usize>, Vec<usize>) = shared.partition(|&i| is_wide(sizes[i].0));
-    narrow.sort_by_key(|&i| -sizes[i].1);
+    narrow.sort_by_key(|&i| (last && i + 1 == sizes.len(), -sizes[i].1));
     // the sheet, how far down its two columns are used, and the row that takes more: where it starts, how far it is used and where it ends
     let (mut sheet, mut used) = (0, [0; 2]);
     for i in wide {
