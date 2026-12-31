@@ -436,6 +436,17 @@ fn red(t: &[u8]) -> f64 {
 /// How many pixels out from its raster the field of a group's lowest layer goes.
 const REACH: i32 = 8;
 
+/// The lower layers' share of a texel whose upper field is just at the limit, a pixel outside: measured on squares of all depths, in canvases of
+/// 824 and 412 pixels to 0.002, where the texels a step of a half further in are the upper layer's alone and those a step further out the
+/// lower one's. In the iPhone's canvas the texel is the lower layer's. What the numbers come from isn't known.
+fn at_limit(size: usize) -> f64 {
+    match size {
+        824 => 0.4085,
+        412 => 0.2725,
+        _ => 1.0,
+    }
+}
+
 /// The distance field of a group of glass layers' shapes (`pathraster::svg_shapes`; the lowest first): the lowest layer's
 /// own (`origins` the corners of their rasters), and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
@@ -461,12 +472,21 @@ pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usiz
         steps(&mut out, w, margin, own);
     }
     for own in fields {
-        let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1024.0 / size as f64 / FIELD_SCALE;
+        let limit = h(0.5 - 1024.0 / size as f64 / FIELD_SCALE);
+        let upper = |i: usize| red(&own[i * 8..]) > limit;
+        let share = at_limit(size);
+        let between = |i: usize| share < 1.0 && red(&own[i * 8..]) == limit;
+        for i in (0..out.len() / 8).filter(|i| between(*i)) {
+            for k in (0..6).step_by(2).map(|k| i * 8 + k) {
+                let v = h((1.0 - share) * red(&own[k..]) + share * red(&out[k..]));
+                out[k..k + 2].copy_from_slice(&to_half(v).to_le_bytes());
+            }
+        }
         for i in (0..out.len() / 8).filter(|i| upper(*i)) {
             out[i * 8..i * 8 + 8].copy_from_slice(&own[i * 8..i * 8 + 8]);
             alone[i] = [own[i * 8 + 6], own[i * 8 + 7]];
         }
-        steps(&mut out, size + 2, margin, upper);
+        steps(&mut out, size + 2, margin, |i| upper(i) || between(i));
     }
     // after the texels, each one's steps in its own layer's field
     out.extend(alone.concat());
