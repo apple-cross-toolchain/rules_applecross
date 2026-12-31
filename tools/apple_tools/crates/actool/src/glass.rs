@@ -454,6 +454,10 @@ pub fn partner(i: usize, margin: bool) -> usize {
     if margin { i ^ 1 } else if i % 2 == 1 { i + 1 } else { i.saturating_sub(1) }
 }
 
+/// The widest step a rim's ends are smoothed over, in pixels. (Of 1.5, 2, 2.5, 3, 4, 5, 6, 8 and 12, 2 leaves the fewest pixels of two sheets of squares in
+/// several layers more than a level off on each of the canvases of 208, 104, 52 and 28, where a rim starts at the edge or next to it.)
+const STEP: f64 = 2.0;
+
 /// The layer's distance field: RGBA16F (iOS, and macOS canvases of 412 and 824) or RGB10A2 (smaller macOS canvases).
 #[derive(Clone)]
 pub enum Field<'a> {
@@ -502,14 +506,25 @@ impl Field<'_> {
         }
     }
 
-    /// How far `of` R steps to the same two texels, each step and their sum a half; none for a lower layer's texel beside an upper one's,
-    /// whose own layer's steps (A) the texels here don't give any more.
+    /// `across` in the field of the texel's own layer, where the texels here have another's beside it.
+    fn across_alone(&self, x: usize, y: usize) -> f64 {
+        match self {
+            Field::Derived(i) => {
+                let at = (i.width * i.height * 4 + y * i.width + x) * 2;
+                i.data.get(at..at + 2).map_or_else(|| self.across(x, y), |b| half_to_f64(u16::from_le_bytes([b[0], b[1]])))
+            }
+            _ => self.across(x, y),
+        }
+    }
+
+    /// How far `of` R steps to the same two texels, each step and their sum a half: `STEP` at most, as beside a lower layer's texel; none for a
+    /// lower layer's own beside an upper one's, whose layer's steps (A) the texels here don't give any more.
     fn steps(&self, x: usize, y: usize, margin: bool, of: impl Fn(f64) -> f64) -> Option<f64> {
         let last = self.width() - 1;
         let r = |x: usize, y: usize| self.rgb(x.min(last), y.min(last))[0];
         let (here, right, below) = (r(x, y), r(partner(x, margin), y), r(x, partner(y, margin)));
         let own = h((right - here).abs() + (below - here).abs()) == h(self.across(x, y));
-        own.then(|| h(h((of(right) - of(here)).abs()) + h((of(below) - of(here)).abs())))
+        own.then(|| h(h((of(right) - of(here)).abs()) + h((of(below) - of(here)).abs())).min(STEP))
     }
 }
 
@@ -1229,7 +1244,7 @@ impl Glass<'_> {
             let glow = h(h(h(0.03) * e) * aa);
             out[0] = glow;
         }
-        if rf > 0.5 && rf < 0.95 {
+        if rf > 0.0 && rf < 0.95 {
             let (nx, ny) = (1.0 - 2.0 * gf, 1.0 - 2.0 * bf);
             // the light's direction, its x first, each step in halves
             let k = -h(0.7071);
@@ -1238,7 +1253,7 @@ impl Glass<'_> {
             // how far into the band, a half, which all that follows is worked out from
             let into = |r: f64| h(f(f(r - 0.5) * FIELD_SCALE) / scale - p.start);
             let t = into(rf);
-            let wr = field.steps((x + 1).min(fw - 1), (y + 1).min(fw - 1), self.margin > 0, into).unwrap_or_else(|| h(f(across * FIELD_SCALE) / scale));
+            let wr = field.steps((x + 1).min(fw - 1), (y + 1).min(fw - 1), self.margin > 0, into).unwrap_or_else(|| h(f(field.across_alone((x + 1).min(fw - 1), (y + 1).min(fw - 1)) * FIELD_SCALE) / scale));
             for (i, (amp, cut)) in [(0.3 * p.light, 0.309_017), (0.08 * p.rim, 1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 // From the normals' own pixels in the four closest of our own icons: those with one normal share an angle, and the
                 // ranges their pixels allow meet in this one, not rounded again. The first rim faces the light to 108 degrees

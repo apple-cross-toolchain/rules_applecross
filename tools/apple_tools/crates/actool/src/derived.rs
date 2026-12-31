@@ -433,6 +433,8 @@ const REACH: i32 = 8;
 pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], boxes: &[(i32, i32, usize, usize)], margin: bool) -> Vec<u8> {
     let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o, shapes.len() == 1, margin));
     let mut out = fields.next().expect("a group has layers");
+    let steps_of = |f: &[u8]| f.chunks_exact(8).map(|t| [t[6], t[7]]).collect::<Vec<_>>();
+    let mut alone = steps_of(&out);
     // there is none of it further out than that in the pixels the group takes, and the last texels step to none
     let w = size + 2;
     let far = |b: &[(i32, i32, usize, usize)], i: usize| {
@@ -452,9 +454,12 @@ pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usiz
         let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1024.0 / size as f64 / FIELD_SCALE;
         for i in (0..out.len() / 8).filter(|i| upper(*i)) {
             out[i * 8..i * 8 + 8].copy_from_slice(&own[i * 8..i * 8 + 8]);
+            alone[i] = [own[i * 8 + 6], own[i * 8 + 7]];
         }
         steps(&mut out, size + 2, margin, upper);
     }
+    // after the texels, each one's steps in its own layer's field
+    out.extend(alone.concat());
     out
 }
 
