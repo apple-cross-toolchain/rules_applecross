@@ -474,9 +474,13 @@ impl Field<'_> {
     /// (R, G, B) at a texel.
     fn rgb(&self, x: usize, y: usize) -> [f64; 3] {
         match self {
-            Field::Half(i) | Field::Derived(i) => {
+            Field::Half(i) => {
                 let p = i.px(x, y);
                 [p[0], p[1], p[2]]
+            }
+            Field::Derived(i) => {
+                let p = i.px(x, y);
+                [0, 1, 2].map(|k| crate::derived::stored(p[k], i.width))
             }
             Field::Rgb10 { width, data } => {
                 let o = (y * width + x) * 4;
