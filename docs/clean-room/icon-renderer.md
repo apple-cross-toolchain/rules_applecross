@@ -3454,6 +3454,46 @@ Further off still, against main: `U50723x11` by 22 pixels at 512, 13 at 128, 5 a
 
 What this doesn't explain: with two layers on the canvas of 824 a small lowest layer's own blocks aren't where it would lie (`Q4`, `Q6`: up to 9 pixels). With three they are.
 
+**The second half**, opened once after the correction and our images' hashes were pushed (468dbf70). Pixels off by more than a level, and in brackets the icons closer, the same and further off than with main:
+
+| image | main | the first rule alone | the second alone | both |
+|---|---|---|---|---|
+| 1024@2x, 33 icons | 15,177 | 14,886 (23, 10, 0) | 14,346 (19, 13, 1) | **14,005** (25, 8, 0) |
+| 1024 | 14,872 | 14,581 (23, 10, 0) | 14,041 (19, 13, 1) | **13,700** (25, 8, 0) |
+| 512 | 10,724 | 10,477 (25, 8, 0) | 10,151 (19, 12, 2) | **9,860** (24, 7, 2) |
+| 256 | 11,743 | 11,330 (26, 7, 0) | 10,522 (20, 11, 2) | **10,069** (26, 6, 1) |
+| 128 | 7,231 | 6,831 (25, 8, 0) | 5,779 (20, 13, 0) | **5,347** (26, 7, 0) |
+| 64 | 3,521 | 3,364 (25, 5, 3) | 3,309 (15, 13, 5) | **3,131** (24, 5, 4) |
+| 32 | 2,992 | 2,444 (25, 4, 4) | 3,005 (8, 15, 10) | **2,457** (25, 4, 4) |
+| 16 | 163 | 163 | 163 | 163 |
+| iPhone, 22 icons | 20,554 | 20,481 (13, 9, 0) | 20,453 (4, 13, 5) | **20,355** (9, 9, 4) |
+| dark | 18,702 | 18,626 (12, 10, 0) | 18,603 (4, 13, 5) | **18,502** (9, 9, 4) |
+| tinted | 17,214 | 17,141 (11, 11, 0) | 17,113 (4, 13, 5) | **17,015** (8, 10, 4) |
+
+Further off with both: at 512 `U93181x13` (256 to 270) and `U93181x11` (106 to 113); at 256 `U93181x13` (904 to 914); at 64 `U93181x11` (66 to 101), `W4` (134 to 142), and `U93181x04` and `U93181x07` by one; at 32 `U93181x13` by 3, `U93181x06` by 2, `U93181x03` and `U93181x11` by one; on the iPhone `K3` (70 to 89), `K0` (79 to 87), `U93181x11` (301 to 308) and `T3` by one. **At 32 the second rule alone does no good**: 8 icons closer and 10 further off, 13 pixels more in all. On the iPhone, too, the first rule never does harm and the second does with `K3`, `K0`, `K1`, `U93181x11` and `T3`; whether the lowest layer's bound is another there we haven't looked at. None is exact.
+
+Read as before, these icons put every lowest layer where the rule does, and make the range narrower:
+
+| lowest layer | canvas | icon | packed by its height | last |
+|---|---|---|---|---|
+| 484 | 824 | `W7` | **5** | 0 |
+| 481 | 824 | `W3` | **17** | 2 |
+| 426 | 824 | `W5` | **4** | 0 |
+| 393 | 824 | `W4` | **18** | 0 |
+| 361 | 412 | `T0` | 1 | **28** |
+| 359 | 412 | `K1`, `P0` | 2 | **26** |
+| 353 to 357 | 412 | `K0`, `K2`, `P2`, `T1`, `T3` | 3 | **88** |
+| 299 and 301 | 412 | `W1`, `W2` | 0 | **38** |
+| 197 and 241 | 412 | `W4`, `W3` | 0 | **37** |
+
+So the bound is **between 364 and 393**. It is still 384 in the code; no icon of ours has a lowest layer between. Pictures are on the sheet here too: at 824 with ones of 279 and 462 texels (20 layers say so, none not) and at 208 with one of 71 (12, 0).
+
+Over the 337 open macOS icons again, with the second rule as corrected: 1,024 157,197 to 155,831 (106 closer, 211 the same, 20 further off), 512 62,100 to 60,714 (96, 236, 5), 256 59,201 to 56,965 (107, 219, 11), 128 27,826 to 26,100 (162, 167, 8), 64 13,454 to 11,837 (167, 161, 9), 32 11,170 to 10,706 (141, 164, 32). At most 37 pixels further, `U58427x10` at 256.
+
+**On the 130 open iPhone icons the correction takes back what the rules won**: Any 183,544 to 183,548 (48 closer, 67 the same, 15 further off), Dark 173,308 to 173,299 (44, 69, 17), Tintable 209,063 to 209,064 (41, 74, 15), at most 39 pixels further (`U20311x22`, `U20311x13`, then `Q5` and `Q7`). As first frozen it was 183,409, 173,174 and 208,960, with 3, 4 and 2 further off. So something of it, the lowest layer's bound or the faded layers' room, isn't so on the iPhone's canvas of 1,024. The rules stay as they were frozen; another for the iPhone needs untouched icons of its own.
+
+The 64 icons of the section before, which the first rule and part of the second were learned from, with both, 1,024 to 32: 19,287 to 18,063, 13,064 to 12,407, 12,998 to 11,395, 7,622 to 6,007, 4,455 to 3,399 and 3,736 to 3,730. At 1,024 35 are closer and 4 further off, by 1 to 5 pixels.
+
 ### Blur, pictures and settings out of range
 
 - A blur's sigma is a sixteenth of the canvas times the setting. The smaller copy's texels are sigma / 5.25 of the canvas's pixels apart and counted from the corner of the whole image, not the canvas's. A pass has 2, 3, 4 or 6 taps to each side, by a sigma of up to 0.875, 1.75, 3.5 and more, which gives the reach Xcode's have (3, 5, 5, 7, 7, 7, 11 and
@@ -3539,15 +3579,16 @@ None of these images is further off than before, and none is exact. Of the 1,347
 
 ### What is still far from Xcode, by size
 
-Pixels off by more than a level in the macOS images of 354 icons of ours, learned, kept and untouched, by what the icon has (one with a shadow of a negative opacity is left out: 31,091 pixels at 1,024):
+Pixels off by more than a level in the macOS images of 420 icons of ours, learned, kept and untouched, without repeats, by what the icon has (one with a shadow of a negative opacity is left out: 31,087 pixels at 1,024). The last 66 of them are those of the sheet of coverage, harder than the ones before:
 
 | | icons | 1024 | 512 | 256 | 128 | 64 | 32 |
 |---|---|---|---|---|---|---|---|
-| shapes only | 280 | 39,986 | 27,122 | 35,204 | 22,006 | 13,279 | 10,705 |
-| a PNG layer | 24 | 16,718 | 13,730 | 13,707 | 3,540 | 837 | 1,238 |
-| glass that blurs | 37 | 26,626 | 5,122 | 7,156 | 3,795 | 1,650 | 1,267 |
-| both | 13 | 8,717 | 9,702 | 6,139 | 2,749 | 898 | 767 |
+| shapes only | 328 | 90,038 | 51,174 | 42,888 | 25,937 | 16,026 | 14,050 |
+| glass that blurs | 41 | 27,563 | 5,449 | 8,116 | 4,511 | 1,999 | 1,501 |
+| a PNG layer | 34 | 24,864 | 21,720 | 18,494 | 5,784 | 1,571 | 2,238 |
+| both | 17 | 11,468 | 11,322 | 7,776 | 3,333 | 1,071 | 986 |
 
+- *Five of the new sheets*, `K2`, `T2` and `W1` and `W2` of the first half and `T2` of the second, have 45,168 of the shapes' 90,038 at 1,024, half. In the three we looked at (`K2`, `T2`, `W1` of the first) most are two or three levels off, the furthest 49. What they lack isn't looked at yet.
 - *A rounded rectangle with a fill of its own*: 1,081 pixels at 1,024, along its straight sides, where the same rectangle without one has 17 (the untouched `L1` and `L0` of seed 26417). At another place (seed 71903) it has 63 and 8. The rule isn't known.
 - *Shapes*, the largest group: a layer of many shapes has rows along their edges whose cover we don't have; thin curved strokes; single pixels at corners, by up to all 255 levels. An icon has some 140 such pixels at 1,024 and 80 to 125 at 512, 256 and 128.
 - *Pictures*: some 700 pixels an icon at 1,024, 570 at 512 and 256. Along their edges and in their shadows; the rule for the edge's cover isn't known.
