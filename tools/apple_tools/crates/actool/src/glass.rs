@@ -157,6 +157,12 @@ pub fn solid_grey(c: [f64; 3]) -> f64 {
     h(h(h(h(0.2126) * h(c[0])) + h(0.7152) * h(c[1])) + h(0.0722) * h(c[2]))
 }
 
+/// The same luma of a picture's colour, premultiplied, green first (45,796 colours of a picture of our own, all but 23, where red first
+/// misses 770).
+pub fn picture_grey(c: [f64; 3]) -> f64 {
+    h(h(h(h(0.7152) * h(c[1])) + h(0.2126) * h(c[0])) + h(0.0722) * h(c[2]))
+}
+
 /// A linear-light component as the gradients' stops are encoded: rounded to a half, then the filter's own table.
 fn encoded_stop(l: f64) -> f64 {
     look(&d::FILTER_A, h(l))
@@ -769,6 +775,8 @@ pub struct Glass<'a> {
     pub canvas: usize,
     pub tex: usize,
     pub layer: HalfImage<'a>,
+    /// The same without its opaque pictures, where it has any: what hides the icon's hairline.
+    pub cover: Option<HalfImage<'a>>,
     /// The layer rect's origin on the target.
     pub layer_origin: (usize, usize),
     /// The distance field of the topmost layer at each texel, S + 2 texels: R = 0.5 + d/409.6 (d in 1024-unit canvas space), G, B the normal.
@@ -936,11 +944,11 @@ impl Glass<'_> {
         }
     }
 
-    /// How much of a pixel this group's layers and those below leave bare.
+    /// How much of a pixel this group's layers and those below leave bare: an opaque PNG layer all of it.
     fn bare(&self, x: usize, y: usize) -> f64 {
         let (lx, ly) = self.layer_origin;
         let on = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
-        let own = if on { 1.0 - h(self.layer.px(x - lx, y - ly)[3] * h(self.opacity)) } else { 1.0 };
+        let own = if on { 1.0 - h(self.cover.as_ref().unwrap_or(&self.layer).px(x - lx, y - ly)[3] * h(self.opacity)) } else { 1.0 };
         own * self.below.as_ref().map_or(1.0, |g| g.bare(x, y))
     }
 
@@ -1187,6 +1195,13 @@ mod tests {
             let got = [0, 1].map(|i| blended(mode, [below[0], below[1], below[2], 1.0], [above[i][0], above[i][1], above[i][2], [1.0, 0.5][i]], false)).map(|g| [g[0], g[2]]);
             assert_eq!(got, want, "mode {mode}");
         }
+    }
+
+    /// A picture's grey adds green first: a colour of our sheet P08 at which red first, a fill's order, gives another half.
+    #[test]
+    fn a_picture_s_grey() {
+        let c = [3, 198, 128].map(|v| h(v as f64 / 255.0));
+        assert_eq!((picture_grey(c), solid_grey(c)), (0.59375, 0.59423828125));
     }
 
     /// Xcode's 8-bit values for swatches of our own: an SVG gradient's constant stop, a layer fill's Tintable grey, and an
@@ -1488,6 +1503,7 @@ mod tests {
                 canvas: 1024,
                 tex: 1024,
                 layer: HalfImage { width: 600, height: 600, data: &layer },
+                cover: None,
                 layer_origin: (212, 212),
                 field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
                 shadow: &shadow,
@@ -1528,6 +1544,7 @@ mod tests {
             canvas: 1024,
             tex: 1024,
             layer: HalfImage { width: 616, height: 624, data: &layer },
+            cover: None,
             layer_origin: (204, 204),
             field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
             shadow: &shadow,
@@ -1553,7 +1570,7 @@ mod tests {
         assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
-        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204)), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))).map(|l| (l, 1.0, 0)), 1024));
+        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204), false), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))).map(|l| (l, 1.0, 0)), 1024));
         let g = Glass { field: Field::Derived(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
@@ -1580,6 +1597,7 @@ mod tests {
                 canvas,
                 tex,
                 layer: HalfImage { width: lsz, height: lsz, data: &layer },
+                cover: None,
                 layer_origin: (lo, lo),
                 field: if rgb10 { Field::Rgb10 { width: canvas + 2, data: &field } } else { Field::Half(HalfImage { width: canvas + 2, height: canvas + 2, data: &field }) },
                 shadow: &shadow,

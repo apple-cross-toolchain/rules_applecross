@@ -95,6 +95,7 @@ def sidecar_checks(tool, strict, failures):
 # What is said of each case's images: those drawn flat and why; nothing of that kind of the others, drawn by the glass renderer.
 FLAT = {
     "C-Visor": {},
+    "H17": {"tintable": "a background without layers"},
     "g-blur": {"any": "blur-material", "dark": "blur-material", "tintable": "blur-material"},
     "l-hidden-spec": {},
     "blend-multiply": {},

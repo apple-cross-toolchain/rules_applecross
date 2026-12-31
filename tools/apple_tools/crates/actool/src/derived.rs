@@ -328,13 +328,15 @@ fn near_blocks(edges: &[Segment], (x, y): (usize, usize), side: usize, out: &mut
 
 /// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
 /// raster they are drawn in.
-pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> {
+pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool) -> Vec<u8> {
     let w = size + 2;
-    let edges: Vec<Segment> = outline(polys).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
+    let edges: Vec<Segment> = outline(&polys.iter().filter(|p| p.picture.is_none()).cloned().collect::<Vec<_>>()).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
     let blocks = w.div_ceil(BLOCK);
     let mut about = vec![Vec::new(); blocks * blocks];
     near_blocks(&edges, (0, 0), blocks.next_power_of_two(), &mut about, blocks);
     let boxes: Vec<_> = polys.iter().map(|p| extent_of(&p.rings)).collect();
+    // a picture has no outline: what is further from its seeds than the flood reaches is as far as can be
+    let picture = polys.iter().any(|p| p.picture.is_some());
     // the signed distance (+ inside) of a texel to the union's outline, and the vector to the nearest point on it
     let exact = |i: usize| {
         let (u, v) = ((i % w) as f64 - 0.5, (i / w) as f64 - 0.5);
@@ -353,7 +355,17 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize)) -> Vec<u8> 
         .collect();
     let kept = |k: usize| k.clamp(1 + BORDER as usize, w - 2 - BORDER as usize);
     let mask: Vec<f64> = (0..w * w).map(|i| mask[kept(i / w) * w + kept(i % w)]).collect();
-    let distance: Vec<f64> = flood(&mask, w, &|i| exact(i).1).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| exact(i).0)).collect();
+    // a picture's edge is where its alpha is a half: that, over what it changes by to the other texels of the quad, a pixel wide
+    let sharp = |i: usize| {
+        let (a, x, y) = (mask[i], i % w, i / w);
+        // the quads begin a texel out of the raster's corner, but not out of the icon's
+        let other = |v: usize, from: usize| if (from & 1 == 0) != (from == 0 && alone) { v ^ 1 } else { partner(v) }.min(w - 1);
+        let step = (mask[y * w + other(x, origin.0)] - a).abs() + (mask[other(y, origin.1) * w + x] - a).abs();
+        if step > 0.0 { (0.5 + (a - 0.5) / step).clamp(0.0, 1.0) } else { a.round() }
+    };
+    let mask = if picture { (0..w * w).map(sharp).collect() } else { mask };
+    let far = |i: usize| if picture { if mask[i] >= 0.5 { FIELD_SCALE } else { -FIELD_SCALE } } else { exact(i).0 };
+    let distance: Vec<f64> = flood(&mask, w, &|i| if picture { (0.0, 0.0) } else { exact(i).1 }).into_iter().enumerate().map(|(i, d)| d.unwrap_or_else(|| far(i))).collect();
     // the normals are the gradient of a blurred distance
     let red = |d: f64| f(0.5 + f(d / FIELD_SCALE)).clamp(0.0, 1.0);
     let smooth = relax(distance.iter().map(|d| h(red(*d) - 0.5)).collect(), w, NORMAL_SIGMA * size as f64);
@@ -393,7 +405,7 @@ fn red(t: &[u8]) -> f64 {
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
 /// lower one's.
 pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)]) -> Vec<u8> {
-    let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o));
+    let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o, shapes.len() == 1));
     let mut out = fields.next().expect("a group has layers");
     for own in fields {
         let upper = |i: usize| red(&own[i * 8..]) > 0.5 - 1.0 / FIELD_SCALE;
@@ -523,7 +535,7 @@ mod tests {
     /// Two overlapping squares' outline is their union's, and one inside another leaves nothing.
     #[test]
     fn union_outline() {
-        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0 };
+        let sq = |x: f64, y: f64, w: f64| Polygon { colour: [0.0; 3], rings: vec![vec![(x, y), (x + w, y), (x + w, y + w), (x, y + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None };
         let length = |p: &[Polygon]| outline(p).iter().map(|(a, b)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()).sum::<f64>();
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(5.0, 5.0, 10.0)]) - 60.0).abs() < 1e-6);
         assert!((length(&[sq(0.0, 0.0, 10.0), sq(2.0, 2.0, 5.0)]) - 40.0).abs() < 1e-6);
@@ -629,13 +641,13 @@ mod tests {
     /// two layers', where the upper one's reaches less than a pixel past its edge.
     #[test]
     fn square_fields() {
-        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0 }];
+        let sq = |x: f64, w: f64| vec![Polygon { colour: [0.0; 3], rings: vec![vec![(x, x), (x + w, x), (x + w, x + w), (x, x + w)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None }];
         let at = |f: &[u8], x: usize, y: usize| {
             let o = ((y + 1) * 98 + x + 1) * 8;
             [0, 1, 2].map(|c| half_to_f64(u16::from_le_bytes([f[o + 2 * c], f[o + 2 * c + 1]])))
         };
         let distance = |t: [f64; 3]| (t[0] - 0.5) * FIELD_SCALE;
-        let one = field(&sq(16.0, 64.0), 96, (16, 16));
+        let one = field(&sq(16.0, 64.0), 96, (16, 16), false);
         let side = at(&one, 48, 20);
         assert!((distance(side) - 4.5).abs() < 0.15, "{side:?}");
         assert!((side[1] - 0.5).abs() < 0.01 && side[2] > 0.999, "{side:?}");
@@ -678,7 +690,7 @@ mod tests {
         let Ok(dir) = std::env::var("GLASS_DUMPS_VISOR") else { return };
         let polys = crate::pathraster::probe::visor();
         let (field_cap, shadow_cap) = (read(&dir, "pass034-"), read(&dir, "pass038-"));
-        let f = field(&polys, 1024, (204, 204));
+        let f = field(&polys, 1024, (204, 204), false);
         assert_eq!(f.len(), field_cap.len());
         // R inside the shape (captured R >= 0.5 - 3/409.6): exact or one half ulp
         let (mut inside_n, mut exact, mut within1) = (0, 0, 0);
