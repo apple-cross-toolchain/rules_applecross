@@ -1517,6 +1517,31 @@ fn in_doubt_unless(accepted: bool, what: &str) -> Result<(), String> {
     in_doubt(what)
 }
 
+/// What may differ from Xcode's in a macOS icon of an Icon Composer document that is drawn with its glass: `MAC_DOUBT` of every one, and what is known
+/// of the document's colours, shadows and edges besides.
+fn say_mac_doubts(o: &Options, doc: &Path, document: &icon::Document) -> Result<(), String> {
+    let light = icon::Appearance::Light;
+    let say = |what: &str| in_doubt_unless(o.relax_vector, &format!("{}: the macOS images may differ from Xcode's {what}", doc.display()));
+    say(MAC_DOUBT)?;
+    for (what, _) in document.wide_doubts(light) {
+        say(what)?;
+    }
+    let near = document.colours_beside_a_step(light);
+    if !near.is_empty() {
+        say(&format!("by one or two levels in all of what is drawn in {}: another rounding of the last binary place gives the next colour", near.join(" and ")))?;
+    }
+    if document.negative_shadow(light) {
+        say("where a shadow's opacity is less than 0, by more than a level in up to 31,114 of the largest one's 1,048,576 pixels and by up to 33 of 255 levels, and in the opacity of up to 51,233, as far as measured")?;
+    }
+    if document.grazes(light) {
+        say("where a shape only grazes the icon's edge")?;
+    }
+    Ok(())
+}
+
+/// The most seen in one image of each size, of 159 icons of our own.
+const MAC_DOUBT: &str = "along the edges of the shapes, in the shadows, in PNG layers and below glass that blurs, by more than a level in up to 4,141 pixels of the image of 1024 pixels a side, 1,714 of 512, 1,259 of 256, 888 of 128, 373 of 64, 214 of 32 and 13 of 16, and by up to 210 of 255 levels as far as measured";
+
 /// An Icon Composer document, relaxed: its layers as Xcode compiles them,
 /// beside this actool's own renderings where Xcode writes its flattened
 /// images (docs/clean-room/actool.md#icon-composer-documents).
@@ -1560,15 +1585,17 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
         let own = match flat {
             Some(_) => None,
             None => {
-                drawn_flat(o, doc, "macOS images", "for macOS")?;
                 let mut drawn = std::collections::BTreeMap::new();
                 for px in [32, 64, 128, 256, 512, 1024] {
                     if let Some(image) = document.render_mac(px)? {
                         drawn.insert(px, image.to_bgra());
                     }
                 }
-                if !drawn.contains_key(&1024) {
-                    drawn.insert(1024, document.render_mac_flat()?.to_bgra());
+                if drawn.len() == 6 {
+                    say_mac_doubts(o, doc, &document)?;
+                } else {
+                    drawn_flat(o, doc, "macOS images", &format!("for {}", document.unmeasured(icon::Appearance::Light).unwrap_or("the shapes of its layers")))?;
+                    drawn = [(1024, document.render_mac_flat()?.to_bgra())].into();
                 }
                 Some(drawn)
             }

@@ -240,14 +240,13 @@ process id and time) and in the icon facet's part (220 or 245, at random);
 `tools/xcode_equivalence.py` allows exactly those, and, for a document, the
 flattened images' pixels. The flattened images (1024 px per appearance for
 iOS, 16 to 1024 px for macOS, the smallest packed together) are this actool's own.
-For iOS, a document of SVG layers over any fill, in one or more groups that
-are each all glass or all flat, is drawn by the glass
+A document is drawn by the glass
 renderer (docs/clean-room/icon-renderer.md): Xcode's composite modelled draw
 by draw from the layers' polygons and made 8-bit by Xcode's own chain after
 the GPU (Display P3 and sRGB 16-bit conversions and the ordered dither, from
 measured tables); within one 8-bit level of Xcode's on 99% of Visor's pixels,
-byte-exact on most; the rest (PNG layers, opacity, blur, blend modes, SVG masks and filters) and every
-macOS size are rendered flat (the fill, then each group's layers back to
+byte-exact on most; for macOS each size by itself, further from Xcode's the smaller it is, which a warning says. A background without layers and
+a document with a layer whose shapes this actool can't take apart are rendered flat (the fill, then each group's layers back to
 front with a blurred, downward-offset shadow; no glass, specular or
 translucency), stored as Xcode stores its. An app built that way shows the
 document's light, dark, tinted and clear icons as Xcode's does on iOS and

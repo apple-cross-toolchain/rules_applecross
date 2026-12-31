@@ -2170,6 +2170,12 @@ impl Document {
         Some((if x > 0.0 { x } else { -FAR }, if y > 0.0 { y } else { -FAR }, if w < icon { w } else { FAR }, if h < icon { h } else { FAR }))
     }
 
+    /// Whether a shown group's shadow has an opacity below 0.
+    pub fn negative_shadow(&self, appearance: Appearance) -> bool {
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].shadow_kind != 0 && g.looks[k].shadow_opacity < 0.0)
+    }
+
     /// What isn't exact yet of pictures, blurs and blended shadows, for the warnings that say so: the most seen in one image that has it,
     /// of 173 icons of our own and the documents of the survey.
     pub fn material_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
@@ -2602,6 +2608,45 @@ mod tests {
         for a in [Appearance::Dark, Appearance::Tinted] {
             assert!(document.render_glass(a).unwrap().is_some());
         }
+    }
+
+    /// data/mac_icons.txt: pixels of Xcode's macOS images of icons of our own, each of which one of the rules for the small canvases puts right.
+    #[test]
+    fn mac_pixels() {
+        let doc = std::env::temp_dir().join(format!("mac-{}.icon", std::process::id()));
+        let assets = doc.join("Assets");
+        let (mut name, mut wrong, mut count) = ("", Vec::new(), 0);
+        for line in include_str!("../data/mac_icons.txt").lines().filter(|l| !l.starts_with('#')) {
+            let (kind, rest) = line.split_once(' ').unwrap();
+            let (first, rest) = rest.split_once(' ').unwrap();
+            match kind {
+                "icon" => {
+                    let _ = std::fs::remove_dir_all(&doc);
+                    std::fs::create_dir_all(&assets).unwrap();
+                    std::fs::write(doc.join("icon.json"), rest).unwrap();
+                    name = first;
+                }
+                "file" if first.ends_with(".png") => std::fs::write(assets.join(first), (0..rest.len() / 2).map(|i| u8::from_str_radix(&rest[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>()).unwrap(),
+                "file" => std::fs::write(assets.join(first), rest).unwrap(),
+                _ => {
+                    let size: usize = first.parse().unwrap();
+                    let image = read(&doc, "Icon", Platform { mac: true }).unwrap().render_mac(size).unwrap().unwrap().to_bgra();
+                    let (rule, pixels) = rest.split_once(": ").unwrap();
+                    for pixel in pixels.split(' ') {
+                        let (at, xcode) = pixel.split_once(':').unwrap();
+                        let (x, y) = at.split_once(',').unwrap();
+                        let o = (y.parse::<usize>().unwrap() * size + x.parse::<usize>().unwrap()) * 4;
+                        let ours = [2, 1, 0, 3].map(|c| format!("{:02x}", image.data[o + c])).concat();
+                        count += 1;
+                        if ours != xcode {
+                            wrong.push(format!("{name} at {size}, {rule}: ({at}) is {ours}, Xcode's {xcode}"));
+                        }
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(&doc).unwrap();
+        assert!(count > 0 && wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// Which colours the warning names: those of an untouched set that weren't Xcode's, and not white, black or a plain blue.
