@@ -1561,10 +1561,23 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
             Some(_) => None,
             None => {
                 drawn_flat(o, doc, "macOS images", "for macOS")?;
-                Some(document.render_mac()?.to_bgra())
+                let mut drawn = std::collections::BTreeMap::new();
+                for px in [64, 128, 256, 512, 1024] {
+                    if let Some(image) = document.render_mac(px)? {
+                        drawn.insert(px, image.to_bgra());
+                    }
+                }
+                if !drawn.contains_key(&1024) {
+                    drawn.insert(1024, document.render_mac_flat()?.to_bgra());
+                }
+                Some(drawn)
             }
         };
-        let at = |px: usize| own.as_ref().map(|own| image::resize(own, px, px).unpremultiplied_rgba());
+        let at = |px: usize| own.as_ref().map(|own| match own.get(&px) {
+            Some(own) => own.unpremultiplied_rgba(),
+            // the icon family's image of 16 pixels is the largest one scaled, as an icon set's is
+            None => image::resize(&own[&1024], px, px).unpremultiplied_rgba(),
+        });
         let mut slots = Vec::new();
         for (size, scale) in [(16, 2), (32, 2), (64, 2), (128, 2), (256, 2), (512, 2), (1024, 1)] {
             let filename = icon::raster_name(name, size, "NSAppearanceNameSystem");
