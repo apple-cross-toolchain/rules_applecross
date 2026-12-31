@@ -1237,10 +1237,13 @@ fn draw_on(out: &mut [f64], polys: &[Polygon], rect: (i32, i32, usize, usize), d
             let (l, t) = p.place.map_or((odd(left, ox), odd(top, oy)), |(_, x, y)| ((ox + x + 1).rem_euclid(2), (oy + y + 1).rem_euclid(2)));
             (draw(&bare, (ox - l, oy - t, w + l as usize, hh + t as usize), dither, Store::Halves), w + l as usize, l as usize, t as usize)
         });
+        // a clip that is an upright rectangle covers what one drawn by its distances does, 0.844 of a pixel it has three quarters of (nine
+        // clipped icons of our own: 11,661 pixels more than a level off with its area there, 1,762 with this)
+        let boxes: Vec<_> = p.clips.iter().filter(|_| merged.is_none()).filter_map(|c| upright_box(&c.0)).map(Primitive::upright).collect();
         let areas: Vec<_> = Some((&p.rings, p.even_odd))
             .into_iter()
             .filter(|_| p.primitive.is_none())
-            .chain(p.clips.iter().map(|c| (&c.0, c.1)))
+            .chain(p.clips.iter().filter(|c| upright_box(&c.0).is_none()).map(|c| (&c.0, c.1)))
             .filter(|_| merged.is_none())
             .map(|(rings, eo)| {
                 let points = p.points.filter(|_| std::ptr::eq(rings, &p.rings)).unwrap_or_else(|| extent_of(rings));
@@ -1299,6 +1302,7 @@ fn draw_on(out: &mut [f64], polys: &[Polygon], rect: (i32, i32, usize, usize), d
                 if let Some((m, wide, by, down)) = &merged {
                     a *= m[((y + down) * wide + x + by) * 4 + 3];
                 }
+                a *= boxes.iter().map(|s| s.coverage(x, y, (ox, oy), even)).product::<f64>();
                 for (rings, eo, sel) in &areas {
                     a *= if sel.contains(&(x, y)) {
                         covered(rings, *eo, px, py)
@@ -1546,6 +1550,19 @@ fn thinner(way: (f64, f64), pen: f64) -> bool {
     let by = reciprocal(l);
     let (x, y) = ((x * by) as f64, (y * by) as f64);
     pen as f32 == THIN as f32 && l > 0.0 && x * x + y * y < 1.0
+}
+
+/// The bounds of a ring that is an upright rectangle.
+fn upright_box(rings: &[Vec<(f64, f64)>]) -> Option<Box4> {
+    let [ring] = rings else { return None };
+    let mut points = ring.clone();
+    points.dedup();
+    if points.len() == 5 && points[0] == points[4] {
+        points.pop();
+    }
+    let b = extent_of(rings);
+    let turns = |i: usize| (points[i].0 == points[(i + 1) % 4].0) != (points[i].1 == points[(i + 1) % 4].1);
+    (points.len() == 4 && (0..4).all(turns) && points.iter().all(|p| (p.0 == b.0 || p.0 == b.2) && (p.1 == b.1 || p.1 == b.3))).then_some(b)
 }
 
 /// The rings of a clip path of one plain path, and whether its rule is even-odd.
@@ -2751,6 +2768,12 @@ pub(crate) mod probe {
     }
 }
 
+/// A filled shape in white, for tests.
+#[cfg(test)]
+pub fn filled(rings: Vec<Vec<(f64, f64)>>) -> Polygon {
+    Polygon { colour: [1.0; 3], rings, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2826,6 +2849,16 @@ mod tests {
     }
 
     /// A clipped shape's blend rounds twice over halves, an unclipped one's once; an image of 8 bits doesn't tell them apart.
+    /// A clip path's upright rectangle covers as one drawn by its distances, not by its area.
+    #[test]
+    fn a_clip_s_rectangle() {
+        let square = |b: Box4| vec![vec![(b.0, b.1), (b.2, b.1), (b.2, b.3), (b.0, b.3)]];
+        let shape = |clip| Polygon { rings: square((0.0, 0.0, 9.0, 9.0)), clips: vec![(clip, false)], ..filled(square((0.0, 0.0, 9.0, 9.0))) };
+        let alpha = |clip| draw(&[shape(clip)], (0, 0, 9, 9), (0, 0), Store::Halves)[(4 * 9 + 6) * 4 + 3];
+        assert_eq!(alpha(square((1.0, 1.0, 6.75, 8.0))), 0.84375);
+        assert_eq!(alpha(vec![vec![(1.0, 1.0), (6.75, 1.0), (6.75, 8.0), (3.0, 8.5), (1.0, 8.0)]]), 0.75);
+    }
+
     /// A picture is halved as often as is nearest to its scale in a shadow's tile, and a scaled one goes through its texels.
     #[test]
     fn pictures() {

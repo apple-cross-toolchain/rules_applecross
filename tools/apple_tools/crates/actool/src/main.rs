@@ -1625,8 +1625,7 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                     Ok(r)
                 }
                 None => {
-                    let settings = document.unmeasured(appearance);
-                    let why = if settings.is_empty() { "the shapes of its layers".to_string() } else { settings.join(", ") };
+                    let why = document.unmeasured(appearance).unwrap_or("the shapes of its layers");
                     drawn_flat(o, doc, &format!("{label} image"), &format!("for {why}"))?;
                     Ok(icon::GlassImage { image: document.render(appearance)?, grey: None })
                 }

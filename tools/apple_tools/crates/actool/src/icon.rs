@@ -1844,9 +1844,6 @@ impl Document {
         for l in g.layers.iter().rev().filter(|l| !l.looks[k].hidden) {
             let ll = &l.looks[k];
             let image = self.images.iter().find(|i| i.file == l.image).unwrap();
-            if self.faded_paint(l, k) {
-                return Ok(None);
-            }
             let r = rect(image.width, image.height, look.position, ll.position)?;
             scaled |= look.position.scale * ll.position.scale != 1.0;
             let (tw, th) = if image.svg {
@@ -1953,11 +1950,6 @@ impl Document {
                     let on = (side(own.0, x0, b.0 < x0, -far), side(own.1, y0, b.1 < y0, -far), side(own.2, x1, b.2 > x1, far), side(own.3, y1, b.3 > y1, far));
                     tile.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(on)));
                 }
-            }
-            // the field of a clipped glass layer is not measured, nor a clipped one of an opacity or beside layers with glass
-            let beside = g.layers.iter().any(|l| !l.looks[k].hidden && l.looks[k].glass);
-            if (beside || ll.opacity != 1.0 || look.opacity != 1.0) && layer.iter().any(|p| !p.clips.is_empty()) {
-                return Ok(None);
             }
             let size = extents(image.width, image.height, look.position, ll.position);
             taken.push(Some(&layer).filter(|l| own_fill.is_some() && l.len() > 1).and_then(|l| crate::pathraster::taken(l, CANVAS as f64)));
@@ -2111,22 +2103,9 @@ impl Document {
     }
 
     /// The settings that keep an appearance from the glass renderer, as `render_glass` has them: what a warning names when its image
-    /// is drawn flat. None where something else does, a clipped shape, say.
-    pub fn unmeasured(&self, appearance: Appearance) -> Vec<&'static str> {
-        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
-        let mut found: Vec<&'static str> = Vec::new();
-        let mut say = |unsure: bool, what: &'static str| {
-            if unsure && !found.contains(&what) {
-                found.push(what);
-            }
-        };
-        say(!self.groups.iter().any(|g| g.shown(appearance)), "a background without layers");
-        for g in self.groups.iter().filter(|g| g.shown(appearance)) {
-            for l in g.layers.iter().filter(|l| !l.looks[k].hidden) {
-                say(self.faded_paint(l, k), "the opacity of a layer with a gradient or see-through paint in its SVG");
-            }
-        }
-        found
+    /// is drawn flat. None where something else does, a clip of several paths, say.
+    pub fn unmeasured(&self, appearance: Appearance) -> Option<&'static str> {
+        (!self.groups.iter().any(|g| g.shown(appearance))).then_some("a background without layers")
     }
 
     /// Whether a shape lit as glass only grazes the canvas's edge: a curve that runs nearly along it, or a side that stops just
@@ -2160,14 +2139,6 @@ impl Document {
         let (w, h) = (x + by * image.width, y + by * image.height);
         let far = 4.0 * icon;
         Some((if x > 0.0 { x } else { -far }, if y > 0.0 { y } else { -far }, if w < icon { w } else { far }, if h < icon { h } else { far }))
-    }
-
-    /// Whether a layer has an opacity and, without a fill of its own, a gradient or see-through paint, which isn't measured together.
-    fn faded_paint(&self, l: &Layer, k: usize) -> bool {
-        let ll = &l.looks[k];
-        let image = self.images.iter().find(|i| i.file == l.image && i.svg);
-        let shapes = image.filter(|_| ll.fill.is_none() && !matches!(ll.opacity, 0.0 | 1.0)).and_then(|i| crate::pathraster::svg_polygons(&i.data, &|x, y| (x, y)).ok());
-        shapes.is_some_and(|shapes| shapes.iter().any(|p| p.gradient.is_some() || p.opacity < 1.0))
     }
 
     /// What isn't exact yet of pictures, blurs and blended shadows, for the warnings that say so: the most seen in one image of 85 icons of our own.
@@ -2285,8 +2256,7 @@ impl Document {
     /// one over another, their inputs derived from the layers' polygons
     /// alone (`pathraster`, `derived`), its half values made 8-bit as
     /// Xcode's chain after the GPU does (`output`). None for a document
-    /// outside what the model covers (a background without layers, clipped or faded SVGs on or beside glass in some
-    /// forms), which keeps the flat rendering.
+    /// outside what the model covers (a background without layers, a clip path of more than one path), which keeps the flat rendering.
     pub fn render_glass(&self, appearance: Appearance) -> Result<Option<GlassImage>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
