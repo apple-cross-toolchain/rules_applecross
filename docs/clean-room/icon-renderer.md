@@ -497,8 +497,8 @@ Fitted to Xcode's flattened images of Logan's Playground document (three
 glass-off layers).
 
 - A clip path's coverage multiplies the path's, and the layer's bounds are the
-  clipped ones. Clips of one plain path only; a clip on a glass layer stays on
-  the flat renderer, its distance field not being measured.
+  clipped ones. Clips of one plain path only; a clip on a glass layer was drawn
+  flat until [2026-12-31](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31).
 - A radial gradient (its focus at its centre) runs over the distance from its
   centre, in the gradient's own space.
 - Stops of different opacity interpolate premultiplied (93.6% exact against
@@ -3036,7 +3036,7 @@ A layer's image with blocks of its own would change 7 pixels; the icons hardly t
 **What the 52 have.** 124 different opacities of layers between 0 and 1, and 0; 15 of groups; on layers with and without a fill of their own, of one shape and several, scaled ones, in groups of either lighting, with each kind of shadow, translucent and not; layers
 without glass at the bottom, between and on top; both settings by appearance. One layer with a gradient as its fill has an opacity between 0 and 1, in one appearance only; nine have in the kept ones.
 
-**Not measured**: a layer of an opacity whose SVG has a gradient or see-through paint that shows, a clipped layer with an opacity or beside layers with glass. These are drawn without glass as before, the reason named. None of the survey's documents
+**Not measured**: a layer of an opacity whose SVG has a gradient or see-through paint that shows, a clipped layer with an opacity or beside layers with glass. These were drawn without glass as before, the reason named, until [the next section](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31). None of the survey's documents
 has the first.
 
 **Three things left open before.**
@@ -3062,10 +3062,10 @@ The rules above were frozen and the hashes of our 105 images of them pushed (`ic
 | `<line>`s of just 2.5 pixels (N) | 1 | 1, 0, 0 | 22,608 | 994 | 21,575 | 63 |
 
 - **What they contradict**: `U86311x15` in Dark, 78,180 of the pixels now off by more than a level. The icon's light layers take its fill in Dark, one of them in a group whose opacity is given for Dark. The catalog says so for that layer too, in Xcode's and
-  in ours, but Xcode *draws* it in its own colour, up to 73 levels from the other. Drawn so, 458 pixels of its Dark image are left off, six of them by more than a level. No other of the 87 icons has such a layer and none of the survey's documents, so it isn't in the rule but warned of.
+  in ours, but Xcode *draws* it in its own colour, up to 73 levels from the other. Drawn so, 458 pixels of its Dark image are left off, six of them by more than a level. No other of the 87 icons has such a layer and none of the survey's documents, so it wasn't in the rule but warned of; it is now ([below](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31)).
 - **Along scaled rectangles**: 718 of the 752 pixels of `U86311x16`'s Any image that are off by more than a level lie along the sides of one glass rectangle with round corners, scaled by 0.8, up to 30 levels off; in `U86311x21` 458 of 1,903 along one scaled by 0.93,
   up to 11 off. Both have sides that aren't on whole pixels. No rule yet; it isn't about opacity. The other 1,445 of the latter lie along its other shapes and have no known cause.
-- **Clip paths**: the kept sheet is as the learned one, twice our level along shared sides.
+- **Clip paths**: the kept sheet is as the learned one, twice our level along shared sides. ([Explained now](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31).)
 - The catalogs' other data, 964 entries on these and 1,404 on the 52, are Xcode's, all of them.
 - After they were opened only warnings, notes and tests changed: the new warning, and the one about shapes that the icon's edge cuts taken back. Our 105 images are the same ones.
 
@@ -3083,3 +3083,164 @@ have that isn't drawn yet:
 | two or all of blur, PNG and a layer's `blend-mode` | 3 | 6,650,574 |
 | a layer's `blend-mode` | 3 | 6,155,206 |
 | a group's `blend-mode` | 1 | 626,073 |
+
+## Blend modes, PNG layers, blurred groups and clip paths (2026-12-31)
+
+What the survey's documents still had that was drawn without any glass: a layer's or a group's `blend-mode`, a PNG layer, a group's `blur-material`; and a clip path beside glass, and a faded layer whose SVG has a gradient or see-through paint, which the last
+section left out because they weren't measured.
+
+**How it was measured.** 174 icons of our own (`icon-strokes/material.py`; `material.tsv` has each one's hash), listed and pushed before Xcode drew them once: 122 to learn from and 52, of other seeds, kept sealed. Of the 122, 110 change one thing at a
+time: 22 blend modes (B, eight of them sheets of 24 or 60 pairs of colours on whole pixels, for the arithmetic), 28 blurs (V), 24 PNG layers (P), 12 light layers in Dark (O), 6 faded paints (G), 9 clip paths (K), 9 scaled rectangles (S); 12 are random (U). One of them, `refractivity`
+given as a plain number (V31), Xcode refuses. (macOS 27.0.1 26A434 on an M5 Ultra, virtual; Xcode 27.2 27B52.)
+
+### Blend modes
+
+- They are the ten Icon Composer offers, by the formulas CoreGraphics documents for them, on premultiplied colours, each step rounded to a half in the order `glass::blended` has. A layer's mode acts on what its own group has drawn so far, in the group's image; a group's on everything below it, after the
+  body's weight and the group's opacity.
+- *Plus darker and plus lighter aren't cut* at 0 and 1: the sum goes on into the filter, whose matrix takes what is past the end into the other channels.
+- A layer with a mode is laid over the others as one image, like one with an opacity.
+- A layer's mode acts in its shadow's tile as well.
+- *Light layers in Dark.* A light layer takes the icon's fill in Dark unless it is given one, or an opacity, for Dark. It doesn't either when its *group's* opacity is given for Dark. This is the case the last section's untouched icon showed; twelve icons that change one setting at a time say that it is the opacity's being given that
+  counts, not its value (1 for 1 does it as well), and that no other setting of the group does.
+
+### PNG layers
+
+- *Its edge* is where its alpha is a half. The field's mask is `clamp(0.5 + (alpha - 0.5) / step)`, the step what the alpha changes by to the two other pixels of its 2x2 block; the blocks start a pixel out of the image's corner. What the flood doesn't reach is as far from the edge as the field goes.
+- *Where there are SVG layers above it* in a group that is lit as one, these are no part of the glass, from the lowest picture on. In a group whose layers are lit each by itself every layer has its field.
+- *The field starts at the picture's own corner* where it is all of the glass, else at the group's.
+- *A scaled picture* is read through a cubic (Catmull and Rom's), one at its size between two texels, by 256ths.
+- *In its shadow's tile* it is halved, four texels to one, as often as brings it nearest to its size there, then read between two texels. The shadow of a picture alone in its group, without glass and not scaled, is 1,021 1,024ths of its size in Any and Dark. We know no reason for that; two icons have it.
+- *Tintable* takes the luma of its premultiplied colour, green first, where a fill's is red first.
+- An opaque picture doesn't hide the icon's hairline in Dark.
+
+### Blurred groups
+
+What is below the group, its own shadow on it, is blurred, and the blur is laid over it through the group's outline, whatever the layers' opacity. Then the group's image comes over that as ever.
+
+- *How wide.* The Gaussian's sigma is 64 pixels times the setting, on a picture of 1,026 pixels, its edges repeated once.
+- *How.* One pass is up to 5.25 texels wide, the shadow's own. For more, the picture is first drawn smaller, into the whole number of texels nearest to 1,024 x 5.25 / sigma, and drawn large again after. Both are read through the shadow's quadratic B-spline. A copy more than 8 times smaller is made in two steps, by the bound of our icons: 7.3 times was one step, 9.8 was two.
+- *Through the outline*: `clamp(0.5 + d / step)` of the field's distance and what it changes by to the pixels of the block.
+- *The picture has a margin of a pixel* in an icon with such a group, in that appearance: the fill's noise is a pixel further on, the canvas rims' too, and the light's 2x2 blocks begin a pixel later.
+
+### Clip paths and faded paints
+
+- *A clip path that is an upright rectangle* covers what a rectangle drawn by its distances covers, 0.844 of a pixel it has three quarters of, not its area. This is the "twice our level" of the last section. Other clip paths cover their area, as before.
+- A clipped layer beside glass, or with glass or an opacity, is drawn as the others are. So is a faded layer whose SVG has a gradient or see-through paint: the shapes are put together and faded as one, if there are several, or the paint is.
+
+### Seams
+
+Where two shapes of a layer meet edge to edge, both cover part of the pixels between them, and a little stays open: 10% where one has 36% three times over and the other 61%. Our field took those pixels for an outline and lit it, along the whole seam. Xcode's
+doesn't. **A partly covered pixel is on an outline only if the square of its Sobel gradient is over a half.** That is the test the field has always had for whole and bare pixels, over 15 there; a straight side has 16. A pixel that fails it keeps its cover, which the pixels beside it still see.
+
+Eleven icons were tried: three documents of the survey, one of this section's own random ones (`U61507x03`), and seven of the 240 random icons of the earlier sections, which therefore count as learned from here. Pixels off by more than a level in three images (the bounds of 1 and 0.65 were tried only for pixels at least half covered):
+
+| | no such rule | over 1 | over 0.65 | **over 0.5** | none less than half covered within two pixels |
+|---|---|---|---|---|---|
+| the document with a seam through all of it | 451,173 | 10,642 | 10,244 | 10,244 | 14,559 |
+| the second | 13,872 | 12,426 | 12,340 | 12,329 | 12,945 |
+| the third | 15,233 | 13,710 | 13,531 | 13,473 | 14,230 |
+| `U11033x18` | 219 | 405 | 219 | 219 | 405 |
+| `U11033x24` | 6,460 | 4,255 | 2,524 | 720 | 3,940 |
+| `U11727x07` | 9,154 | 5,141 | 5,141 | 4,858 | 6,165 |
+| `U4453x38` | 4,871 | 878 | 850 | 636 | 829 |
+| `U61507x03` | 765 | 1,470 | 765 | 765 | 765 |
+| `U88903x08` | 6,367 | 1,604 | 802 | 277 | 449 |
+| `U88903x29` | 4,392 | 351 | 159 | 161 | 159 |
+| `U92218x01` | 29,307 | 4,380 | 1,754 | 1,754 | 3,788 |
+
+`U11033x18` has a single such pixel, at the end of a wedge between two shapes, with 0.706, and Xcode lights it. `U88903x29` has one with 0.468 where a sliver ends, and Xcode doesn't light that; a bound of 0.3 leaves it 739 pixels, and the document with the seam 37,208.
+The last column was our first rule, a distance, which `U11033x18` showed to be wrong. Filling such a pixel instead of only passing it over is worse too: `U88903x08` keeps 585. None of our 184 older sheets has such a seam, and none of them changes. A few other documents lose a little,
+none more than 428 pixels of 25,846, by this or by the blur's outline. It needs sheets of its own.
+
+### What each rule does
+
+Pixels off by more than a level in all three images of the icons named, with the rule and without it:
+
+| the rule | icons | with it | without |
+|---|---|---|---|
+| a group's screen and overlay round once more than a layer's | B10, B11 | 0 | 868 |
+| plus darker and lighter not cut | B00, B02, B12 | 2 | 79,905 |
+| light layers in a group with an opacity for Dark keep their colour | O01, O09, O10 | 2,079 | 126,813 |
+| a picture's edge at half its alpha | P00, P06, P12 | 2,974 | 154,982 |
+| its blocks start a pixel out | P00, P10, P13 | 492 | 9,814 |
+| the glass ends at the lowest picture, not the highest | U61507x09 | 611 | 95,581 |
+| the glass ends at a picture | P16, P18 | 692 | 137,661 |
+| the field starts at a lone picture's corner | U61507x09 | 611 | 5,951 |
+| its grey adds green first | P03, P08 | 147 | 1,898 |
+| a scaled one through a cubic | P13, P14 | 870 | 22,712 |
+| halved for the shadow | P10, P12, P13 | 2,990 | 3,408 |
+| the lone one's smaller shadow | P02, P07 | 281 | 2,808 |
+| an opaque one leaves the hairline | P08 | 0 | 9,891 |
+| the group's own shadow is blurred too | V01, V12, V22 | 10,925 | 2,349,523 |
+| drawn smaller through the spline | V01, V03, V22 | 12,405 | 54,244 |
+| drawn large again through the spline | V01, V03, V22 | 12,405 | 18,975 |
+| smaller in two steps from 8 times | V00, V27 | 14,365 | 309,350 |
+| through the outline by its step | V01, V26, V33 | 12,546 | 18,151 |
+| the fill's noise a pixel on | V01, V04, V22 | 11,001 | 271,255 |
+| the canvas rims' noise a pixel on | V01, V04 | 4,610 | 7,694 |
+| the light's blocks a pixel on | V01, V22, V27 | 12,382 | 16,991 |
+| an upright clip covers as a drawn rectangle | K00, K04, K05 | 59 | 4,667 |
+
+A lower bound of a pixel for the step of the blur's outline was tried and is out: 14 icons are the same or a little better without it.
+
+On the learned ones as a whole:
+
+| | icons | pixels off, main | now | by more than a level, main | now |
+|---|---|---|---|---|---|
+| blend modes (B) | 22 | 52,149,732 | 50,890 | 38,583,464 | 7,300 |
+| light layers in Dark (O) | 12 | 296,722 | 45,318 | 259,047 | 9,688 |
+| PNG layers (P) | 24 | 53,180,943 | 90,748 | 43,526,854 | 10,356 |
+| blurred groups (V) | 27 | 58,132,190 | 1,113,300 | 42,880,486 | 71,351 |
+| faded paints (G) | 6 | 15,025,968 | 23,486 | 12,816,212 | 3,308 |
+| clip paths (K) | 9 | 9,941,101 | 11,702 | 8,383,792 | 1,762 |
+| scaled rectangles (S) | 9 | 4,510 | 4,510 | 401 | 401 |
+| random (U) | 12 | 29,768,706 | 219,784 | 22,420,073 | 31,373 |
+| all | 121 | 218,499,872 | 1,559,738 | 168,870,329 | 135,539 |
+
+The 240 random icons of the earlier sections have none of the four settings. Without the seven that taught the seam rule, 688 of their images can be compared: 96 are closer than on main, 588 as far, and four further by five pixels at most; 3,649,154 pixels off are 3,519,934 now, and 1,883,331 by more than a level 1,857,026.
+
+**The 52 kept icons.** The rules and the hashes of our images of them (`icon-strokes/material-drawn.tsv`, 8 bits a channel) were pushed before they were opened, once; no drawing has changed since. Three images each:
+
+| | icons | pixels off, main | now | by more than a level, main | now |
+|---|---|---|---|---|---|
+| light layers in Dark (D) | 4 | 321,199 | 18,783 | 276,026 | 1,924 |
+| faded paints (G) | 3 | 7,643,521 | 20,475 | 6,658,437 | 1,900 |
+| clip paths (K) | 3 | 3,967 | 3,967 | 125 | 125 |
+| groups with an opacity for Dark (O) | 3 | 61,407 | 8,537 | 46,461 | 1,877 |
+| scaled rectangles (S) | 3 | 9,136 | 9,136 | 1,197 | 1,197 |
+| random (U) | 36 | 78,154,017 | 669,394 | 55,767,209 | 85,000 |
+| all | 52 | 86,193,247 | 730,292 | 62,749,455 | 92,023 |
+
+109 of the 156 images are closer than on main, 47 the same, none further. None is Xcode's in every pixel. What they contradict, or show for the first time:
+
+- `U94723x29`, 39,325 of the 92,023 pixels: a group with a blur of 1 that is laid on as plus lighter. Inside a triangle drawn as a line ours is up to 5 levels darker than Xcode's and along its sides lighter, as if Xcode's were spread further. `U94723x27`, multiply with a blur of 0.05, has 4,192. Each setting alone is right.
+- `U94723x06`, 5,743: soft light on a group with glass, which no learned icon has; up to 17 levels. It wasn't warned of.
+- `U94723x17` and `x18`, 3,645 and 3,670: the layer-colour shadow of pictures of which one is scaled, up to 6 and 23 levels, mostly in its blue.
+
+After they were opened only warnings, notes and tests changed: soft light on glass has a warning, and the numbers in the others are the most that any image with that setting is off, of the 173 icons and the survey.
+
+
+**What the 122 have.** Every mode on layers without glass five or six times, with glass one to seven (soft light on none), of groups once each and five of the nine with glass too; 11 values of the blur, in 26 pairs with a translucency; pictures of 512, 757, 1,024 and 2,048 pixels in nine scales, with and without glass, a fill of their
+own (never a gradient), an opacity (two), a mode (three), in blurred groups (four) and in groups lit as one (four).
+
+**Not measured, or not exact:**
+
+- a group that blurs what is below it and has a blend mode of its own; soft light on a layer with glass, and in a group with glass (both above);
+- *the layer-colour shadow of a group with a mode on one of its layers*: up to 25 levels off, in 10,464 pixels by more than three. Neither leaving the mode out there nor blending in sRGB does better;
+- *the light along a scaled picture's edge*, and a picture 2,048 pixels wide: up to 73 levels, 2,655 pixels in all three images of the worst;
+- *a line of light eight rows below the lowest shape* of a group whose layers are lit each by itself: 2 or 3 levels, on one row. Icons without any of these settings have it too;
+- with a blur, a pixel along the icon's edge, by one level;
+- the grey of a grey PNG's catalog entry, warned of already.
+
+### What is still far from Xcode in the survey, by size (2026-12-31)
+
+Pixels off by more than a level in all images of the 78 documents: 71,161,024 before these rules, 23,453,632 now. Documents drawn with all their glass: 38 before, 61 now; 59 of them can be compared, 355,638 such pixels together, 42 of them with less than a thousand each.
+
+| | documents | pixels off by more than a level |
+|---|---|---|
+| macOS icons | 16 | 20,977,653 |
+| a layer whose shapes this actool can't take apart, so no glass | 1 | 2,120,341 |
+| pictures scaled past the canvas's sides, along these, by up to 6 levels | 2 | 116,319 |
+| in Dark, a light layer whose fill there is `automatic`, in a group that blurs | 1 | 74,849 |
+| in Tintable, a picture with a gradient as its fill, nearly all by up to 2 levels | 1 | 20,443 |
+| all others | 57 | 144,027 |

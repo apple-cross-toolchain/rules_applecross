@@ -510,6 +510,9 @@ const BLEND_MODES: [(&str, u32); 10] = [
     ("plus-lighter", 27),
 ];
 
+/// The one that no icon of ours had on glass before the rules were settled.
+const SOFT_LIGHT: u32 = 8;
+
 fn blend_mode(o: &Map<String, Value>, a: Appearance, p: Platform) -> Result<u32, String> {
     match resolve(o, "blend-mode", a, p)?.value {
         None => Ok(0),
@@ -658,6 +661,8 @@ struct GlassGroup {
     width: usize,
     height: usize,
     raster: Vec<u8>,
+    /// The raster without its opaque pictures, where it has any.
+    cover: Option<Vec<u8>>,
     field: Vec<u8>,
     shadow: Vec<u8>,
     colour_shadow: Option<Vec<[f64; 4]>>,
@@ -665,6 +670,9 @@ struct GlassGroup {
     shadow_opacity: f64,
     /// Its own opacity: of its shadow, its image and its light alike.
     opacity: f64,
+    blend: u32,
+    /// How much its glass blurs what is below it.
+    blur: Option<f64>,
     flat: bool,
     specular: bool,
 }
@@ -1825,12 +1833,9 @@ impl Document {
     }
 
     /// One group's inputs of the glass composite; None where the model doesn't cover the group.
-    fn glass_group(&self, g: &Group, appearance: Appearance) -> Result<Option<GlassGroup>, String> {
+    fn glass_group(&self, g: &Group, appearance: Appearance, margin: bool) -> Result<Option<GlassGroup>, String> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         let look = &g.looks[k];
-        if look.blur != 0.0 || look.blend != 0 {
-            return Ok(None);
-        }
         let swaps = self.swaps_light_layers()?;
         let (mut layers, mut tiles, mut shapes, mut outlines) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut scaled = false;
@@ -1842,25 +1847,48 @@ impl Document {
         for l in g.layers.iter().rev().filter(|l| !l.looks[k].hidden) {
             let ll = &l.looks[k];
             let image = self.images.iter().find(|i| i.file == l.image).unwrap();
-            if ll.blend != 0 || !image.svg || self.faded_paint(l, k) {
-                return Ok(None);
-            }
             let r = rect(image.width, image.height, look.position, ll.position)?;
             scaled |= look.position.scale * ll.position.scale != 1.0;
-            let tree = usvg::Tree::from_data(&image.data, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
-            let (tw, th) = (tree.size().width() as f64, tree.size().height() as f64);
+            let (tw, th) = if image.svg {
+                let tree = usvg::Tree::from_data(&image.data, &usvg::Options::default()).map_err(|e| format!("{}: {e}", image.file))?;
+                (tree.size().width() as f64, tree.size().height() as f64)
+            } else {
+                (image.width, image.height)
+            };
+            // a PNG's texels, premultiplied, RGBA
+            let texels = if image.svg {
+                None
+            } else {
+                let img = crate::image::decode_png(&image.data)?;
+                Some((img.width, img.height, img.premultiplied_bgra().chunks_exact(4).map(|t| [t[2], t[1], t[0], t[3]].map(f32::from)).collect::<Vec<_>>()))
+            };
+            let scale = look.position.scale * ll.position.scale;
+            // the shadow of one that is alone without glass, as large as it is, is a little smaller, but in Tintable (1,021 of 1,024
+            // pixels, about its middle: two pictures of our own; the reason isn't known)
+            let small = if !ll.glass && scale == 1.0 && appearance != Appearance::Tinted && g.layers.iter().filter(|l| !l.looks[k].hidden).count() == 1 { 1021.0 / 1024.0 } else { 1.0 };
+            let picture = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: crate::pathraster::Ink, shadow: bool| {
+                texels.as_ref().map(|(width, height, texels)| {
+                    let (corner, by) = (at(0.0, 0.0), at(1.0, 0.0).0 - at(0.0, 0.0).0);
+                    let mut p = crate::pathraster::Picture { width: *width, height: *height, texels: texels.clone(), corner, by, cubic: scale != 1.0 };
+                    if shadow {
+                        let less = |n: usize| n as f64 * by * (1.0 - small) / 2.0;
+                        p = crate::pathraster::Picture { corner: (corner.0 + less(*width), corner.1 + less(*height)), by: by * small, ..p }.halved();
+                    }
+                    crate::pathraster::Polygon::of_picture(std::sync::Arc::new(p), ink)
+                })
+            };
             // at the scale itself from the corner rounded down, not at the size rounded (scales of 0.8, 0.93 and 1.05 of a 1,024-pt image)
             let by = look.position.scale * ll.position.scale;
             let at = |x: f64, y: f64| (r.0 as f64 + x * by * image.width / tw, r.1 as f64 + y * by * image.height / th);
             // a layer's own fill, or in dark for a light layer the icon's (`layered`), colours its shapes, opaque, an automatic
             // gradient eased over the layer's own rows; tintable draws the greys of a fill and of gradients' stops, and
             // `greys` makes the rest of the raster grey
-            let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance;
+            let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance && !look.opacity_for_appearance;
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             let borrowed = if light { self.light_fill_with_alpha(ll.fill.as_ref())? } else { None };
             let own_fill = if light { Some(borrowed.as_ref().unwrap_or(&self.fill)) } else { ll.fill.as_ref() };
             // a layer without a fill of its own leaves shapes without paint out of its colours, but not of its light
-            let all_filled = crate::pathraster::all_filled(&image.data);
+            let all_filled = if image.svg { crate::pathraster::all_filled(&image.data) } else { Vec::new() };
             let svg = if own_fill.is_some() { &all_filled } else { &image.data };
             // a layer is cut at its own canvas and lit along the cut, where that ends inside the icon's
             let within_canvas = |shapes: Vec<crate::pathraster::Polygon>, shadow: bool| {
@@ -1873,7 +1901,16 @@ impl Document {
             };
             // the layer's polygons laid out by a map from the SVG's units
             let polygons = |at: &dyn Fn(f64, f64) -> (f64, f64), ink: Ink, bounded: bool, shadow: bool| -> Option<Vec<crate::pathraster::Polygon>> {
-                let mut layer = within_canvas(if own_fill.is_some() && !shadow { crate::pathraster::svg_in_a_fill } else { crate::pathraster::svg_polygons }(svg, at).ok()?, shadow);
+                let shapes = match picture(at, match ink {
+                    _ if own_fill.is_some() => crate::pathraster::Ink::Fill,
+                    Ink::P3 => crate::pathraster::Ink::P3,
+                    Ink::Grey => crate::pathraster::Ink::Grey,
+                    Ink::Srgb => crate::pathraster::Ink::Own,
+                }, shadow) {
+                    Some(p) => vec![p],
+                    None => (if own_fill.is_some() && !shadow { crate::pathraster::svg_in_a_fill } else { crate::pathraster::svg_polygons })(svg, at).ok()?,
+                };
+                let mut layer = within_canvas(shapes, shadow);
                 if let Some(fill) = own_fill.map(|f| f.glass_stops(ink)) {
                     let (top, gradient, alphas) = fill;
                     let bounds = crate::pathraster::pixels(crate::pathraster::extent(layer.iter())?);
@@ -1896,7 +1933,7 @@ impl Document {
             let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false, false) else { return Ok(None) };
             // a layer with a fill of its own is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle: in its
             // shadow's image one with round corners is
-            let plain = matches!(&layer[..], [p] if p.filled_pixels().is_some());
+            let plain = !image.svg || matches!(&layer[..], [p] if p.filled_pixels().is_some());
             let alone = plain || matches!(&layer[..], [p] if p.is_rounded_rectangle());
             if !alone && own_fill.is_some() {
                 // a shape that lies wholly off the icon is no part of it
@@ -1917,11 +1954,6 @@ impl Document {
                     tile.iter_mut().for_each(|p| p.within = Some(crate::pathraster::Primitive::upright(on)));
                 }
             }
-            // the field of a clipped glass layer is not measured, nor a clipped one of an opacity or beside layers with glass
-            let beside = g.layers.iter().any(|l| !l.looks[k].hidden && l.looks[k].glass);
-            if (beside || ll.opacity != 1.0 || look.opacity != 1.0) && layer.iter().any(|p| !p.clips.is_empty()) {
-                return Ok(None);
-            }
             let size = extents(image.width, image.height, look.position, ll.position);
             taken.push(Some(&layer).filter(|l| own_fill.is_some() && l.len() > 1).and_then(|l| crate::pathraster::taken(l, CANVAS as f64)));
             crate::pathraster::thin_strokes(&mut layer, evenly(size, (image.width, image.height)), size.0 / image.width == size.1 / image.height);
@@ -1930,16 +1962,17 @@ impl Document {
             let opacity = ll.opacity as f64;
             if own_fill.is_some() || layer.len() == 1 {
                 layer.iter_mut().for_each(|p| p.opacity *= opacity);
-            } else if opacity != 1.0 {
+            } else if opacity != 1.0 || ll.blend != 0 {
                 layer.iter_mut().for_each(|p| p.veil = Some((layers.len(), opacity)));
             }
+            layer.iter_mut().for_each(|p| p.blend = ll.blend);
             layers.push(layer);
-            tiles.push((tile, opacity));
+            tiles.push((tile, opacity, ll.blend));
             unlit.push(!ll.glass);
-            shapes.push(within_canvas(crate::pathraster::svg_shapes(&all_filled, &at)?, false));
+            shapes.push(within_canvas(match picture(&at, crate::pathraster::Ink::Own, false) { Some(p) => vec![p], None => crate::pathraster::svg_shapes(&all_filled, &at)? }, false));
             // the layer's outlines as drawn, shapes without paint among them: bounds are taken from these, as the field's shapes differ
             // from them in the last digit, which moves a side on a whole pixel by one
-            outlines.push(match crate::pathraster::svg_polygons(&all_filled, &at) {
+            outlines.push(match picture(&at, crate::pathraster::Ink::Own, false).map_or_else(|| crate::pathraster::svg_polygons(&all_filled, &at), |p| Ok(vec![p])) {
                 Ok(all) => within_canvas(all, false),
                 Err(_) => return Ok(None),
             });
@@ -2024,56 +2057,58 @@ impl Document {
         let dither = if scaled { ((31 - x0.min(0)) as usize, (31 - y0.min(0)) as usize) } else { (0, 0) };
         let (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(CANVAS as i32), y1.min(CANVAS as i32));
         // a layer's own field's corner, of its shapes without paint too; a layer without shapes has no field either
-        let corners: Vec<_> = outlines.iter().map(|l| rect(l).map_or((0, 0), |r| (r.0.max(0) as usize, r.1.max(0) as usize))).collect();
+        let corners: Vec<_> = outlines.iter().map(|l| match &l[..] {
+            // a picture's is its own, scaled or not
+            [crate::pathraster::Polygon { picture: Some((p, _)), .. }] => (p.corner.0.max(0.0) as usize, p.corner.1.max(0.0) as usize),
+            _ => rect(l).map_or((0, 0), |r| (r.0.max(0) as usize, r.1.max(0) as usize)),
+        }).collect();
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         let size = CANVAS as usize;
         let draw = if appearance == Appearance::Tinted { crate::pathraster::grey_raster } else { crate::pathraster::raster };
         crate::pathraster::start_at_outlines(&mut polys, CANVAS as f64, (!scaled).then_some((x0, y0)));
         let raster = draw(&polys, (x0, y0, w, h), dither);
+        let pictures = polys.iter().any(|p| p.picture.is_some());
+        // one without any transparency hides nothing of the icon's hairline
+        let opaque = |p: &crate::pathraster::Polygon| p.picture.as_ref().is_some_and(|(p, _)| p.texels.iter().all(|t| t[3] == 255.0));
+        let cover = polys.iter().any(opaque).then(|| draw(&polys.iter().filter(|p| !opaque(p)).cloned().collect::<Vec<_>>(), (x0, y0, w, h), dither));
+        // in a group lit as one what lies above a picture, the lowest of several, is no part of its glass
+        if pictures && look.lighting != 2 {
+            let above = shapes.iter().position(|s| s.iter().any(|p| p.picture.is_some())).map_or(shapes.len(), |i| i + 1);
+            shapes.truncate(above);
+        }
+        // where a picture is all of the glass the field starts at its corner, else at the group's
+        let corner = match (&shapes[..], corners.first()) {
+            ([only], Some(corner)) if matches!(&only[..], [crate::pathraster::Polygon { picture: Some(_), .. }]) => *corner,
+            _ => (x0 as usize, y0 as usize),
+        };
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
             rows,
             width: w,
             height: h,
             raster,
+            cover,
             // combined lighting lights the layers as one shape; without glass none is lit
             field: if flat {
                 vec![0; (size + 2) * (size + 2) * 8]
-            } else if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners) } else { crate::derived::field(&shapes.concat(), size, (x0 as usize, y0 as usize)) },
+            } else if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners, margin) } else { crate::derived::field(&shapes.concat(), size, corner, true, margin) },
             shadow: crate::derived::shadow(&tiles, size),
             // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
             colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&tiles, size)),
             translucency: look.translucency as f64,
             shadow_opacity: if look.shadow_kind == 0 { 0.0 } else { look.shadow_opacity as f64 },
             opacity: look.opacity as f64,
+            blend: look.blend,
+            blur: (look.blur > 0.0 && !flat).then_some(look.blur as f64),
             flat,
             specular: look.specular,
         }))
     }
 
     /// The settings that keep an appearance from the glass renderer, as `render_glass` has them: what a warning names when its image
-    /// is drawn flat. None where something else does, a clipped shape, say.
-    pub fn unmeasured(&self, appearance: Appearance) -> Vec<&'static str> {
-        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
-        let mut found: Vec<&'static str> = Vec::new();
-        let mut say = |unsure: bool, what: &'static str| {
-            if unsure && !found.contains(&what) {
-                found.push(what);
-            }
-        };
-        say(!self.groups.iter().any(|g| g.shown(appearance)), "a background without layers");
-        for g in self.groups.iter().filter(|g| g.shown(appearance)) {
-            let look = &g.looks[k];
-            say(look.blur != 0.0, "blur-material");
-            say(look.blend != 0, "a group's blend-mode");
-            for l in g.layers.iter().filter(|l| !l.looks[k].hidden) {
-                let ll = &l.looks[k];
-                say(ll.blend != 0, "a layer's blend-mode");
-                say(self.images.iter().any(|i| i.file == l.image && !i.svg), "a PNG layer");
-                say(self.faded_paint(l, k), "the opacity of a layer with a gradient or see-through paint in its SVG");
-            }
-        }
-        found
+    /// is drawn flat. None where something else does, a clip of several paths, say.
+    pub fn unmeasured(&self, appearance: Appearance) -> Option<&'static str> {
+        (!self.groups.iter().any(|g| g.shown(appearance))).then_some("a background without layers")
     }
 
     /// Whether a shape lit as glass only grazes the canvas's edge: a curve that runs nearly along it, or a side that stops just
@@ -2109,30 +2144,26 @@ impl Document {
         Some((if x > 0.0 { x } else { -far }, if y > 0.0 { y } else { -far }, if w < icon { w } else { far }, if h < icon { h } else { far }))
     }
 
-    /// Whether a layer has an opacity and, without a fill of its own, a gradient or see-through paint, which isn't measured together.
-    fn faded_paint(&self, l: &Layer, k: usize) -> bool {
-        let ll = &l.looks[k];
-        let image = self.images.iter().find(|i| i.file == l.image && i.svg);
-        let shapes = image.filter(|_| ll.fill.is_none() && !matches!(ll.opacity, 0.0 | 1.0)).and_then(|i| crate::pathraster::svg_polygons(&i.data, &|x, y| (x, y)).ok());
-        shapes.is_some_and(|shapes| shapes.iter().any(|p| p.gradient.is_some() || p.opacity < 1.0))
-    }
-
-    /// Whether a light layer takes the icon's fill in Dark (`layered`) in a group whose opacity is given for Dark: in the one untouched icon that
-    /// has such a layer Xcode draws it in its own colour, while the catalog says the icon's (docs/clean-room/icon-renderer.md).
-    pub fn swaps_in_faded_group(&self, appearance: Appearance) -> Result<bool, String> {
+    /// What isn't exact yet of pictures, blurs and blended shadows, for the warnings that say so: the most seen in one image that has it,
+    /// of 173 icons of our own and the documents of the survey.
+    pub fn material_doubts(&self, appearance: Appearance) -> Vec<&'static str> {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
-        if appearance != Appearance::Dark || !self.swaps_light_layers()? {
-            return Ok(false);
+        let mut found: Vec<&'static str> = Vec::new();
+        for g in self.groups.iter().filter(|g| g.shown(appearance)) {
+            let look = &g.looks[k];
+            let shown: Vec<_> = g.layers.iter().filter(|l| !l.looks[k].hidden).collect();
+            let lit = shown.iter().any(|l| l.looks[k].glass);
+            let tests = [
+                (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,355 of its 1,048,576 pixels and by up to 99 of 255 levels as far as measured"),
+                (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 35,079 of its 1,048,576 pixels and by up to 138 of 255 levels as far as measured"),
+                (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,497 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
+                (lit && look.blend == SOFT_LIGHT || shown.iter().any(|l| l.looks[k].glass && l.looks[k].blend == SOFT_LIGHT), "where a layer with glass, or its group, has the blend mode soft light, by more than a level in up to 3,169 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
+            ];
+            found.extend(tests.into_iter().filter(|t| t.0).map(|t| t.1));
         }
-        for g in self.groups.iter().filter(|g| g.shown(appearance) && g.looks[k].opacity_for_appearance) {
-            for l in g.layers.iter().filter(|l| !l.looks[k].hidden && !l.looks[k].fill_for_appearance && !l.looks[k].opacity_for_appearance) {
-                let light = self.images.iter().any(|i| i.file == l.image && i.light);
-                if l.looks[k].fill.as_ref().map_or(Ok(light), Fill::is_light)? {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+        found.sort();
+        found.dedup();
+        found
     }
 
     /// What isn't settled yet at the corners and edges of the shown layers' shapes, for the warnings that say so.
@@ -2226,13 +2257,11 @@ impl Document {
     }
 
     /// This actool's glass rendering of an appearance (relaxed): the
-    /// document's groups of SVG layers as `glass` models Xcode's composite,
+    /// document's groups of layers as `glass` models Xcode's composite,
     /// one over another, their inputs derived from the layers' polygons
     /// alone (`pathraster`, `derived`), its half values made 8-bit as
     /// Xcode's chain after the GPU does (`output`). None for a document
-    /// outside what the model covers (PNG layers, translucent layers and
-    /// groups, a background without layers, a group part glass and part
-    /// flat, blur, blend modes, a clipped SVG on a glass layer), which keeps the flat rendering.
+    /// outside what the model covers (a background without layers, a clip path of more than one path), which keeps the flat rendering.
     pub fn render_glass(&self, appearance: Appearance) -> Result<Option<GlassImage>, String> {
         use crate::glass::{self, BodyWeight, CanvasRims, Field, Glass, HalfImage, IosFields, RimParams};
         // the light fill's stop colour: Any's background, and the body of a light layer in dark; the model's dark
@@ -2242,8 +2271,11 @@ impl Document {
         let gradient = takes.1.map(|(bottom, ramp, _)| (bottom, ramp));
         // the lowest group first, each drawn over the one before
         let mut groups = Vec::new();
+        // where a group's glass blurs what is below it the picture has a pixel's margin on each side
+        let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
+        let margin = self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].blur > 0.0 && g.layers.iter().any(|l| !l.looks[k].hidden && l.looks[k].glass));
         for g in self.groups.iter().rev().filter(|g| g.shown(appearance)) {
-            match self.glass_group(g, appearance)? {
+            match self.glass_group(g, appearance, margin)? {
                 Some(g) => groups.push(g),
                 None => return Ok(None),
             }
@@ -2278,12 +2310,14 @@ impl Document {
                 body: BodyWeight::Formula { translucency: g.translucency, y0_doc: g.rows.0, h_doc: g.rows.1 },
                 shadow_opacity: g.shadow_opacity,
                 opacity: g.opacity,
+                blend: g.blend,
                 dark_takes_fill: false,
                 dark_fill,
                 white_fill,
                 canvas: size,
                 tex: size,
                 layer: HalfImage { width: g.width, height: g.height, data: &g.raster },
+                cover: g.cover.as_ref().map(|c| HalfImage { width: g.width, height: g.height, data: c }),
                 layer_origin: g.origin,
                 field: Field::Derived(HalfImage { width: size + 2, height: size + 2, data: &g.field }),
                 shadow: &g.shadow,
@@ -2296,7 +2330,15 @@ impl Document {
                 below: glass.take().map(Box::new),
                 rim: if white_fill { RimParams::over_white(size) } else { RimParams::standard(size) },
                 canvas_rims: CanvasRims::Fields(&fields),
+                backdrop: None,
+                margin: margin as usize,
             });
+            if let (Some(blur), Some(g)) = (g.blur, &mut glass) {
+                // the margin is the edge's own pixels again
+                let on = |v: usize| v.clamp(1, size) - 1;
+                let below: Vec<[f64; 3]> = (0..(size + 2) * (size + 2)).map(|i| g.under(on(i % (size + 2)), on(i / (size + 2)))).collect();
+                g.backdrop = Some(std::rc::Rc::new(crate::derived::blurred_below(&below, size, blur)));
+            }
         }
         let glass = glass.unwrap();
         // the 8-bit image as Xcode makes it from the composite: Display P3 16-bit, sRGB 16-bit, ordered dither
@@ -2559,6 +2601,34 @@ mod tests {
         assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["7,951", "16,298"], vec!["3,480"]]);
         assert_eq!(doubts(ramp, false, "neutral", "ramp"), [vec!["14,351"], vec!["14,351"]]);
         assert_eq!(doubts(r##"<rect width="9" height="9" fill="#3366CC"/>"##, true, "layer-color", "srgb"), [vec![], Vec::<&str>::new()]);
+    }
+
+    /// Each doubt about pictures, blurs, blended shadows and soft light is said where its setting is, and only there.
+    #[test]
+    fn doubts_of_materials() {
+        let doubts = |group: &str, layer: &str, image: &str| {
+            let doc = std::env::temp_dir().join(format!("material-{}.icon", std::process::id()));
+            std::fs::create_dir_all(doc.join("Assets")).unwrap();
+            std::fs::write(doc.join("Assets/a.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect width="9" height="9" fill="#3366CC"/></svg>"##).unwrap();
+            let mut encoder = png::Encoder::new(std::fs::File::create(doc.join("Assets/a.png")).unwrap(), 512, 512);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.write_header().unwrap().write_image_data(&[128; 512 * 512 * 4]).unwrap();
+            std::fs::write(doc.join("icon.json"), format!(r#"{{"groups": [{{"layers": [{{"image-name": "{image}", "name": "a"{layer}}}]{group}}}], "supported-platforms": {{"squares": "shared"}}}}"#)).unwrap();
+            let document = read(&doc, "Icon", Platform { mac: false }).unwrap();
+            std::fs::remove_dir_all(&doc).unwrap();
+            document.material_doubts(Appearance::Light).iter().map(|d| d.split(", by more").next().unwrap()).collect::<Vec<_>>()
+        };
+        let none = Vec::<&str>::new();
+        let soft = "where a layer with glass, or its group, has the blend mode soft light";
+        assert_eq!(doubts("", "", "a.svg"), none);
+        assert_eq!(doubts("", "", "a.png"), ["along the edge and in the shadow of a PNG layer"]);
+        assert_eq!(doubts(r#", "blur-material": 0.5"#, "", "a.svg"), ["where a group's glass blurs what lies below it"]);
+        assert_eq!(doubts(r#", "blur-material": 0.5"#, r#", "glass": false"#, "a.svg"), none);
+        assert_eq!(doubts(r#", "shadow": {"kind": "layer-color", "opacity": 0.5}"#, r#", "blend-mode": "screen""#, "a.svg"), ["in the layer-colour shadow of a group with a blend mode on a layer"]);
+        assert_eq!(doubts(r#", "blend-mode": "soft-light""#, "", "a.svg"), [soft]);
+        assert_eq!(doubts("", r#", "blend-mode": "soft-light""#, "a.svg"), [soft]);
+        assert_eq!(doubts("", r#", "blend-mode": "soft-light", "glass": false"#, "a.svg"), none);
+        assert_eq!(doubts("", r#", "blend-mode": "hard-light""#, "a.svg"), none);
     }
 
     /// A document with a colour that isn't read is refused by its name, also where a layer's own fill would cover it: usvg would

@@ -32,8 +32,12 @@ pub fn noise(x: usize, y: usize) -> [u8; 3] {
 
 /// A channel dithered as the fill draw does: c + H(f32(H(n/255) - 0.5) * H(2/255)), of a translucent paint times its opacity as `c` is.
 pub fn dith(c: f64, n: u8, opacity: f64) -> f64 {
-    let k = h(2.0 / 255.0);
-    h(c + h(f(h(n as f64 / 255.0) - 0.5) * k) * opacity)
+    h(c + dither(n) * opacity)
+}
+
+/// What a noise texel adds.
+fn dither(n: u8) -> f64 {
+    h(f(h(n as f64 / 255.0) - 0.5) * h(2.0 / 255.0))
 }
 
 /// mix(a, b, t) in half, by the order that fits Xcode's images: two fused steps, b t + (a - a t).
@@ -72,6 +76,48 @@ pub fn filter_any(x: [f64; 3]) -> [f64; 3] {
     let p = [0, 1, 2].map(|i| clamp01(hdot(d::TOP_H[i], l)));
     [0, 1, 2].map(|i| look(&d::FILTER_A, hdot(d::TOS_H[i], p)))
 }
+
+/// A premultiplied colour laid over another in one of Icon Composer's blend modes (CGBlendMode's numbers), over what is
+/// transparent as it is. The sums of the last two aren't cut at 0 or 1: what goes past them is cut in Display P3, in the filter, and so reaches
+/// the other channels. The order of the steps is what leaves none of our sheets' boxes off (docs/clean-room/icon-renderer.md); `group` says that
+/// a group's image is laid over what is below it, which rounds once more in two modes.
+pub fn blended(mode: u32, under: [f64; 4], over: [f64; 4], group: bool) -> [f64; 4] {
+    let ([.., d], [.., s]) = (under, over);
+    let alpha = if mode == PLUS_DARKER || mode == PLUS_LIGHTER { h(s + d).min(1.0) } else if mode == SCREEN { h(s + h(d * h(1.0 - s))) } else { h(s + d * h(1.0 - s)) };
+    let channel = |b: f64, c: f64| {
+        // noise can take a black background below 0
+        let b = if mode == SOFT_LIGHT { b.max(0.0) } else { b };
+        // what shows of each past the other
+        let rest = |v: f64| if s == 1.0 && d == 1.0 { v } else { h(h(v + b * h(1.0 - s)) + c * h(1.0 - d)) };
+        match mode {
+            MULTIPLY => rest(h(b * c)),
+            SCREEN if group => h(c + h(b * h(1.0 - c))),
+            SCREEN => h(c + b * h(1.0 - c)),
+            OVERLAY if 2.0 * b <= d => rest(h(2.0 * b * c)),
+            OVERLAY if group => h(h(2.0 * b * h(s - c) + 2.0 * c) + h(b * h(1.0 - s)) - s),
+            OVERLAY => h(h(h(h(2.0 * b * h(s - c)) + c * h(1.0 + d)) + b * h(1.0 - s)) - s * d),
+            DARKEN => rest(h(b * s).min(h(c * d))),
+            LIGHTEN => rest(h(b * s).max(h(c * d))),
+            SOFT_LIGHT if d > 0.0 => h(h(2.0 * b * c + h(h(h(s - 2.0 * c) * h(b * h(b / d))) + b * h(1.0 - s))) + c * h(1.0 - d)),
+            HARD_LIGHT if 2.0 * c <= s => rest(h(2.0 * b * c)),
+            HARD_LIGHT => rest(h(h(s * d) - 2.0 * h(d - b) * h(s - c))),
+            PLUS_DARKER => h(h(b + c) + h(alpha - h(s + d))),
+            PLUS_LIGHTER => h(b + c),
+            _ => h(c + b * h(1.0 - s)),
+        }
+    };
+    [channel(under[0], over[0]), channel(under[1], over[1]), channel(under[2], over[2]), alpha]
+}
+
+const MULTIPLY: u32 = 1;
+const SCREEN: u32 = 2;
+const OVERLAY: u32 = 3;
+const DARKEN: u32 = 4;
+const LIGHTEN: u32 = 5;
+const SOFT_LIGHT: u32 = 8;
+const HARD_LIGHT: u32 = 9;
+const PLUS_DARKER: u32 = 26;
+const PLUS_LIGHTER: u32 = 27;
 
 /// An SVG's colour to encoded Display P3, as Xcode stores the 8-bit textures it draws from a layer: through the filter's tables, but the
 /// matrix between them in single precision, as a fill's stops have it. In halves the green of #2060E0 is 95 of 255, not Xcode's 94.
@@ -113,6 +159,12 @@ pub fn grey_in_halves(c: [f64; 4]) -> f64 {
 /// The grey Tintable draws a shape of a plain colour in: its Rec. 709 luma, summed in halves.
 pub fn solid_grey(c: [f64; 3]) -> f64 {
     h(h(h(h(0.2126) * h(c[0])) + h(0.7152) * h(c[1])) + h(0.0722) * h(c[2]))
+}
+
+/// The same luma of a picture's colour, premultiplied, green first (45,796 colours of a picture of our own, all but 23, where red first
+/// misses 770).
+pub fn picture_grey(c: [f64; 3]) -> f64 {
+    h(h(h(h(0.7152) * h(c[1])) + h(0.2126) * h(c[0])) + h(0.0722) * h(c[2]))
 }
 
 /// A linear-light component as the gradients' stops are encoded: rounded to a half, then the filter's own table.
@@ -389,8 +441,9 @@ fn rim_light(t: f64, step: f64, ang: f64, amp: f64, p: RimParams) -> f64 {
 }
 
 /// The other texel of a field texel's quad on one axis: the quads are the canvas's, and the field starts a texel before it.
-pub fn partner(i: usize) -> usize {
-    if i % 2 == 1 { i + 1 } else { i.saturating_sub(1) }
+/// Where the picture has a margin (`Glass::margin`) they are the field's own.
+pub fn partner(i: usize, margin: bool) -> usize {
+    if margin { i ^ 1 } else if i % 2 == 1 { i + 1 } else { i.saturating_sub(1) }
 }
 
 /// The layer's distance field: RGBA16F (iOS, and macOS canvases of 412 and 824) or RGB10A2 (smaller macOS canvases).
@@ -432,17 +485,17 @@ impl Field<'_> {
             _ => {
                 let last = self.width() - 1;
                 let r = |x: usize, y: usize| self.rgb(x.min(last), y.min(last))[0];
-                (r(partner(x), y) - r(x, y)).abs() + (r(x, partner(y)) - r(x, y)).abs()
+                (r(partner(x, false), y) - r(x, y)).abs() + (r(x, partner(y, false)) - r(x, y)).abs()
             }
         }
     }
 
     /// How far `of` R steps to the same two texels, each step and their sum a half; none for a lower layer's texel beside an upper one's,
     /// whose own layer's steps (A) the texels here don't give any more.
-    fn steps(&self, x: usize, y: usize, of: impl Fn(f64) -> f64) -> Option<f64> {
+    fn steps(&self, x: usize, y: usize, margin: bool, of: impl Fn(f64) -> f64) -> Option<f64> {
         let last = self.width() - 1;
         let r = |x: usize, y: usize| self.rgb(x.min(last), y.min(last))[0];
-        let (here, right, below) = (r(x, y), r(partner(x), y), r(x, partner(y)));
+        let (here, right, below) = (r(x, y), r(partner(x, margin), y), r(x, partner(y, margin)));
         let own = h((right - here).abs() + (below - here).abs()) == h(self.across(x, y));
         own.then(|| h(h((of(right) - of(here)).abs()) + h((of(below) - of(here)).abs())))
     }
@@ -665,6 +718,9 @@ fn hairline_strength(line: &RimField, x: usize, y: usize) -> Option<f64> {
 /// How much of its alpha the hairline has in black, over a white fill (0.12 of 0.15 on the edge's row), as a half.
 const WHITE_HAIRLINE: f64 = 0.8;
 
+/// The colour of the first two canvas rims, about 1.1: with it 78% of the captured values are the alpha times this, dithered.
+const RIM_WHITE: f64 = 1125.0 / 1024.0;
+
 /// How the canvas rims are drawn.
 #[derive(Clone)]
 pub enum CanvasRims<'a> {
@@ -714,6 +770,8 @@ pub struct Glass<'a> {
     pub shadow_opacity: f64,
     /// The group's opacity, by which its shadow, its image and its light are each taken before they are laid over what is below.
     pub opacity: f64,
+    /// The group's blend mode (`blended`), in which its image is laid over what is below.
+    pub blend: u32,
     /// Dark: a light layer takes the fill colour as its body (actool.md); false keeps the raster's colour.
     pub dark_takes_fill: bool,
     /// Whether a fourth canvas-rim round draws the light hairline, before the filter: Dark's own, and over a dark fill of the
@@ -725,6 +783,8 @@ pub struct Glass<'a> {
     pub canvas: usize,
     pub tex: usize,
     pub layer: HalfImage<'a>,
+    /// The same without its opaque pictures, where it has any: what hides the icon's hairline.
+    pub cover: Option<HalfImage<'a>>,
     /// The layer rect's origin on the target.
     pub layer_origin: (usize, usize),
     /// The distance field of the topmost layer at each texel, S + 2 texels: R = 0.5 + d/409.6 (d in 1024-unit canvas space), G, B the normal.
@@ -745,6 +805,10 @@ pub struct Glass<'a> {
     pub flat: bool,
     /// The group's specular: without it the layers have no rims.
     pub specular: bool,
+    /// How far the fill's noise is moved, up and to the left: a pixel where a group's glass blurs what is below it.
+    pub margin: usize,
+    /// What lies below it, blurred: what its glass lets through.
+    pub backdrop: Option<std::rc::Rc<Vec<[f64; 3]>>>,
     /// The layer or group under this one, whose result this one draws over in place of the fill; its canvas rims are not drawn.
     pub below: Option<Box<Glass<'a>>>,
     pub rim: RimParams,
@@ -864,7 +928,7 @@ impl Glass<'_> {
     /// The fill, dithered.
     fn fill(&self, x: usize, y: usize) -> [f64; 3] {
         let scale = 1024.0 / self.canvas as f64;
-        let n = noise(x, y);
+        let n = noise(x + self.margin, y + self.margin);
         match self.appearance {
             Appearance::Any | Appearance::Dark if self.appearance == Appearance::Any || self.own_dark => match self.gradient {
                 None => [0, 1, 2].map(|j| dith(self.stops[j], n[j], 1.0)),
@@ -892,11 +956,11 @@ impl Glass<'_> {
         }
     }
 
-    /// How much of a pixel this group's layers and those below leave bare.
+    /// How much of a pixel this group's layers and those below leave bare: an opaque PNG layer all of it.
     fn bare(&self, x: usize, y: usize) -> f64 {
         let (lx, ly) = self.layer_origin;
         let on = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
-        let own = if on { 1.0 - h(self.layer.px(x - lx, y - ly)[3] * h(self.opacity)) } else { 1.0 };
+        let own = if on { 1.0 - h(self.cover.as_ref().unwrap_or(&self.layer).px(x - lx, y - ly)[3] * h(self.opacity)) } else { 1.0 };
         own * self.below.as_ref().map_or(1.0, |g| g.bare(x, y))
     }
 
@@ -927,31 +991,52 @@ impl Glass<'_> {
         c
     }
 
+    /// What lies below the group, its own shadow on it.
+    pub fn under(&self, x: usize, y: usize) -> [f64; 3] {
+        let c = match &self.below {
+            Some(g) => g.groups(x, y),
+            None => self.fill(x, y),
+        };
+        let at = y * self.canvas + x;
+        // shadow: plain subtraction of q from the R8 texel, no clamp
+        if let Some(t) = self.colour_shadow {
+            cast(c, t[at], h(self.shadow_opacity * self.opacity))
+        } else if self.shadow_opacity > 0.0 {
+            let q = (f(h(0.1 * self.shadow_opacity * self.opacity) * h(self.shadow[at] as f64 / 255.0)) * 1024.0).round_ties_even() / 1024.0;
+            c.map(|v| h(v - q))
+        } else {
+            c
+        }
+    }
+
     /// The fill and every group from the lowest to this one: shadow, body, glow and layer rims.
     fn groups(&self, x: usize, y: usize) -> [f64; 3] {
         let s = self.canvas;
         let op = h(self.opacity);
-        let mut c = match &self.below {
-            Some(g) => g.groups(x, y),
-            None => self.fill(x, y),
-        };
-        // shadow: plain subtraction of q from the R8 texel, no clamp
-        if let Some(t) = self.colour_shadow {
-            c = cast(c, t[y * s + x], h(self.shadow_opacity * self.opacity));
-        } else if self.shadow_opacity > 0.0 {
-            let a = self.shadow[y * s + x] as f64;
-            let q = (f(h(0.1 * self.shadow_opacity * self.opacity) * h(a / 255.0)) * 1024.0).round_ties_even() / 1024.0;
-            c = c.map(|v| h(v - q));
-        }
+        let mut c = self.under(x, y);
         let fw = self.field.width();
         let [rf, _, bf] = self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1));
         let (lx, ly) = self.layer_origin;
         let on_layer = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
+        if let Some(b) = &self.backdrop {
+            let b = b[y * s + x];
+            // the mask is the outline's own: a pixel's distance from it, over how much that changes to the next ones
+            let far = |x: usize, y: usize| h(f(self.field.rgb((x + 1).min(fw - 1), (y + 1).min(fw - 1))[0] - 0.5) * FIELD_SCALE);
+            let d = far(x, y);
+            let wide = (far(x ^ 1, y) - d).abs() + (far(x, y ^ 1) - d).abs();
+            let m = if wide > 0.0 { h(clamp01(0.5 + d / wide)) } else if d >= 0.0 { 1.0 } else { 0.0 };
+            if m > 0.0 { c = [0, 1, 2].map(|j| mix(c[j], b[j], m)); }
+        }
         if on_layer {
             let p = self.layer.px(x - lx, y - ly);
-            if p[3] > 0.0 && self.flat {
+            if (p[3] > 0.0 || self.blend != 0) && self.flat {
                 let one = h(1.0 - h(p[3] * op));
-                c = [0, 1, 2].map(|j| h(h(p[j] * op) + h(c[j] * one)));
+                c = if self.blend != 0 {
+                    let v = blended(self.blend, [c[0], c[1], c[2], 1.0], p.map(|v| h(v * op)), true);
+                    [v[0], v[1], v[2]]
+                } else {
+                    [0, 1, 2].map(|j| h(h(p[j] * op) + h(c[j] * one)))
+                };
             } else if p[3] > 0.0 {
                 let dd = (rf - 0.5) * FIELD_SCALE;
                 let weight = match self.body {
@@ -978,7 +1063,12 @@ impl Glass<'_> {
                 };
                 let weight = h(weight * op);
                 let one = h(1.0 - h(p[3] * weight));
-                c = [0, 1, 2].map(|j| h(h(colour[j] * weight) + h(c[j] * one)));
+                c = if self.blend != 0 {
+                    let v = blended(self.blend, [c[0], c[1], c[2], 1.0], [colour[0], colour[1], colour[2], p[3]].map(|v| h(v * weight)), true);
+                    [v[0], v[1], v[2]]
+                } else {
+                    [0, 1, 2].map(|j| h(h(colour[j] * weight) + h(c[j] * one)))
+                };
             }
         }
         if self.flat {
@@ -1022,7 +1112,7 @@ impl Glass<'_> {
             // how far into the band, a half, which all that follows is worked out from
             let into = |r: f64| h(f(f(r - 0.5) * FIELD_SCALE) / scale - p.start);
             let t = into(rf);
-            let wr = field.steps((x + 1).min(fw - 1), (y + 1).min(fw - 1), into).unwrap_or_else(|| h(f(across * FIELD_SCALE) / scale));
+            let wr = field.steps((x + 1).min(fw - 1), (y + 1).min(fw - 1), self.margin > 0, into).unwrap_or_else(|| h(f(across * FIELD_SCALE) / scale));
             for (i, (amp, cut)) in [(0.3 * p.light, 0.309_017), (0.08 * p.rim, 1000.0)].into_iter().enumerate().filter(|_| self.specular) {
                 // From the normals' own pixels in the four closest of our own icons: those with one normal share an angle, and the
                 // ranges their pixels allow meet in this one, not rounded again. The first rim faces the light to 108 degrees
@@ -1046,8 +1136,20 @@ impl Glass<'_> {
                 }
             }
             CanvasRims::Fields(f) if self.appearance != Appearance::Tintable => {
-                for (round, k) in f.rounds.iter().zip(f.mac_weights.unwrap_or(IosFields::weights(self.appearance))) {
-                    if let Some(src) = round.at(x, y) {
+                for (i, (round, k)) in f.rounds.iter().zip(f.mac_weights.unwrap_or(IosFields::weights(self.appearance))).enumerate() {
+                    if let Some(mut src) = round.at(x, y) {
+                        if self.margin > 0 {
+                            // the rounds are dithered as the fill is, times their alpha, and were captured without a margin
+                            let (was, is) = (noise(x, y), noise(x + self.margin, y + self.margin));
+                            for j in 0..3 {
+                                let paint = h(if i == 2 { 1.0 } else { RIM_WHITE } * src[3]);
+                                src[j] = if dith(paint, was[j], src[3]) == src[j] {
+                                    dith(paint, is[j], src[3])
+                                } else {
+                                    h(src[j] + (dither(is[j]) - dither(was[j])) * src[3])
+                                };
+                            }
+                        }
                         let one = h(1.0 - src[3] * k);
                         c = [0, 1, 2].map(|j| h(one * c[j] + h(src[j] * k)));
                     }
@@ -1112,6 +1214,35 @@ pub fn mac_final(glass: &Glass, tables: &MacTables, x: usize, y: usize) -> [f64;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first pair of colours of our sheets B00 and B02 in each mode, opaque and at a half: with these every box of both comes out as Xcode's.
+    #[test]
+    fn blend_modes() {
+        let of = |c: [u8; 3], a: f64| [c[0], c[1], c[2]].map(|v| h(h(v as f64 / 255.0) * a));
+        let (below, above) = (of([0xF7, 0xFA, 0x9D], 1.0), [1.0, 0.5].map(|a| of([0x2B, 0x2C, 0x9A], a)));
+        for (mode, want) in [
+            (MULTIPLY, [[0.163330078125, 0.371826171875], [0.56591796875, 0.49365234375]]),
+            (SCREEN, [[0.97412109375, 0.84765625], [0.97119140625, 0.73193359375]]),
+            (OVERLAY, [[0.9482421875, 0.6953125], [0.958984375, 0.6552734375]]),
+            (DARKEN, [[0.1685791015625, 0.60400390625], [0.56884765625, 0.60986328125]]),
+            (LIGHTEN, [[0.96875, 0.61572265625], [0.96875, 0.61572265625]]),
+            (SOFT_LIGHT, [[0.94873046875, 0.6650390625], [0.95849609375, 0.640625]]),
+            (HARD_LIGHT, [[0.32666015625, 0.69580078125], [0.6474609375, 0.65576171875]]),
+            (PLUS_DARKER, [[0.1376953125, 0.2197265625], [0.552734375, 0.41796875]]),
+            // past 1, which only the filter cuts
+            (PLUS_LIGHTER, [[1.1376953125, 1.2197265625], [1.052734375, 0.91796875]]),
+        ] {
+            let got = [0, 1].map(|i| blended(mode, [below[0], below[1], below[2], 1.0], [above[i][0], above[i][1], above[i][2], [1.0, 0.5][i]], false)).map(|g| [g[0], g[2]]);
+            assert_eq!(got, want, "mode {mode}");
+        }
+    }
+
+    /// A picture's grey adds green first: a colour of our sheet P08 at which red first, a fill's order, gives another half.
+    #[test]
+    fn a_picture_s_grey() {
+        let c = [3, 198, 128].map(|v| h(v as f64 / 255.0));
+        assert_eq!((picture_grey(c), solid_grey(c)), (0.59375, 0.59423828125));
+    }
 
     /// Xcode's 8-bit values for swatches of our own: an SVG gradient's constant stop, a layer fill's Tintable grey, and an
     /// SVG colour's.
@@ -1404,6 +1535,7 @@ mod tests {
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
                 opacity: 1.0,
+                blend: 0,
                 colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: appearance == Appearance::Dark,
@@ -1411,6 +1543,9 @@ mod tests {
                 canvas: 1024,
                 tex: 1024,
                 layer: HalfImage { width: 600, height: 600, data: &layer },
+                cover: None,
+                backdrop: None,
+                margin: 0,
                 layer_origin: (212, 212),
                 field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
                 shadow: &shadow,
@@ -1443,6 +1578,7 @@ mod tests {
             body: BodyWeight::Formula { translucency: 0.35, y0_doc: 204.0, h_doc: 624.0 },
             shadow_opacity: 0.22,
             opacity: 1.0,
+            blend: 0,
             colour_shadow: None,
             dark_takes_fill: true,
             dark_fill: true,
@@ -1450,6 +1586,9 @@ mod tests {
             canvas: 1024,
             tex: 1024,
             layer: HalfImage { width: 616, height: 624, data: &layer },
+            cover: None,
+            backdrop: None,
+            margin: 0,
             layer_origin: (204, 204),
             field: Field::Half(HalfImage { width: 1026, height: 1026, data: &field }),
             shadow: &shadow,
@@ -1475,7 +1614,7 @@ mod tests {
         assert!(exact >= 64800 && within1 >= 65400);
         // and with the field and the shadow derived from the polygons too: nothing read from Xcode but the target
         let polys = crate::pathraster::probe::visor();
-        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204)), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))).map(|l| (l, 1.0)), 1024));
+        let (field, shadow) = (crate::derived::field(&polys, 1024, (204, 204), false, false), crate::derived::shadow(&crate::pathraster::probe::visor_layers(&|x, y| crate::derived::shadow_point((x, y))).map(|l| (l, 1.0, 0)), 1024));
         let g = Glass { field: Field::Derived(HalfImage { width: 1026, height: 1026, data: &field }), shadow: &shadow, ..g };
         let (exact, within1, total) = score(&g, &target, 4);
         eprintln!("Visor iOS Any fully derived: exact half {exact}/{total}; within one 8-bit level {within1}/{total}");
@@ -1502,6 +1641,9 @@ mod tests {
                 canvas,
                 tex,
                 layer: HalfImage { width: lsz, height: lsz, data: &layer },
+                cover: None,
+                backdrop: None,
+                margin: 0,
                 layer_origin: (lo, lo),
                 field: if rgb10 { Field::Rgb10 { width: canvas + 2, data: &field } } else { Field::Half(HalfImage { width: canvas + 2, height: canvas + 2, data: &field }) },
                 shadow: &shadow,
@@ -1516,6 +1658,7 @@ mod tests {
                 body: BodyWeight::Formula { translucency: 0.3, y0_doc: 212.0, h_doc: 600.0 },
                 shadow_opacity: 0.5,
                 opacity: 1.0,
+                blend: 0,
                 colour_shadow: None,
                 dark_takes_fill: true,
                 dark_fill: false,

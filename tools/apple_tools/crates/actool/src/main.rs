@@ -1613,8 +1613,8 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                     for what in document.edge_doubts(appearance) {
                         in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's {what}", doc.display()))?;
                     }
-                    if document.swaps_in_faded_group(appearance)? {
-                        in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's in all of a light layer in a group with an opacity of its own for this appearance, by up to 73 of 255 levels as far as measured", doc.display()))?;
+                    for what in document.material_doubts(appearance) {
+                        in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's {what}", doc.display()))?;
                     }
                     if document.grazes(appearance) {
                         in_doubt_unless(o.relax_vector, &format!("{}: the {label} image may differ from Xcode's where a shape only grazes the icon's edge, in up to 95,619 of its 1,048,576 pixels as far as measured", doc.display()))?;
@@ -1625,8 +1625,7 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
                     Ok(r)
                 }
                 None => {
-                    let settings = document.unmeasured(appearance);
-                    let why = if settings.is_empty() { "the shapes of its layers".to_string() } else { settings.join(", ") };
+                    let why = document.unmeasured(appearance).unwrap_or("the shapes of its layers");
                     drawn_flat(o, doc, &format!("{label} image"), &format!("for {why}"))?;
                     Ok(icon::GlassImage { image: document.render(appearance)?, grey: None })
                 }
