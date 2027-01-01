@@ -4195,3 +4195,24 @@ Any, Dark and Tintable, and nothing else of Xcode's than their images. On the br
 Of a large path, a pixel is covered by area where an edge starts in the diamond about its centre. A corner whose place, in 256ths, lies exactly on the diamond's outline
 belongs to it on its two lower sides: the tips of two paths, 10 to 15 levels that were missing. 3,696 are left. No corner of these sheets lies on an upper side alone, so that those
 don't count is what was there before, not shown.
+
+### The edges
+
+How each pixel's coverage falls on one side or the other of a step of half precision says which way Xcode's sum is rounded. To know that for certain, we drew the
+sheets a second time with every coverage within 0.00015 of such a step put on its other side: where the two drawings differ, Xcode's has one or the other, which
+gives the side of 28,719 pixels. Each rounding a way to work out the edge would make was then given a weight of its own, fitted to those sides. A rounding that Xcode makes
+comes out at 1, one it doesn't at 0. This is what came out (`Edges`):
+
+- a path's points are as the SVG writes them, in double precision, on the canvas, less the corner of their layer's image, and then rounded to single precision;
+- an edge is the line x = m y + q: m = (x1 - x0) (1 / (y1 - y0)), q = x0 - m y0 in one rounding (a fused product), from the edge's first point;
+- where it meets a pixel's top is m y, rounded, plus (q - x), rounded; where it meets its bottom, m (y + 1) + (q - x) in one rounding. The fit gave the product's
+  rounding a weight of 0.49 over both ends, which is how we saw that one end alone has it. Of the 27,901 pixels one straight edge crosses, 476 were on the wrong side with one rounding at both ends,
+  498 with two, 86 so;
+- 1 / (y1 - y0) isn't the nearest single: 900 edges only fit one of the two singles about the true value, and nearly all take the upper one once that value is 0.4 of the way to it. Where
+  exactly changes with the number. That is how a graphics chip's own reciprocal behaves, which a kernel of ours will measure; until then 32 of 898 edges have the other one;
+- a curve of n chords has its points at t = i (1 / n), by Horner's rule with fused products, from p, 3 (q - p), 3 ((r - q) - (q - p)) and (s - r) - 2 (r - q) + (q - p), and ends in its own last
+  point. That t and the first two coefficients are clear (158 of 6,919 pixels on the wrong side; 196 with t = i / n, 224 without fused products, more with Bernstein's or de Casteljau's way). Four
+  ways to write the last two coefficients leave 158 to 169, which doesn't tell them apart; this one leaves the fewest, and as we tried some hundred and fifty in all, the closed sheets have to show it;
+- a quadratic is done the same way without having been seen.
+
+1,061 pixels are left. A stroke's outline and a clip path's edges are as they were: these sheets have neither.
