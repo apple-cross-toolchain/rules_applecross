@@ -3674,3 +3674,15 @@ The rule was written and the hashes of our images of the kept sheets `P` (`third
 Nearly all that is left in them is in `P07`, `P04` and `P05` on the iPhone (11,343, 3,993 and 1,706) and `P14` and `P04` on macOS (3,750 and 2,372), before as after. Their lowest layers are plain rectangles; whether it is the third cover hasn't been looked at, but the sums hint at it, so the lowest rectangles of these sheets aren't untouched for it any more.
 
 **To look at next.** Seven more lowest layers under an eighth have one layer to tell, and it speaks against the rule: it is the lowest itself. Where such a layer's own blocks can be read they start at its own corner in 13 of 16 here and in 44 of 69 of the icons learned from, where its place as the last one is right in 6 and 30. So it may not come last but not be on the sheet at all. That needs other icons than these to be tested on.
+
+### Where a small lowest layer's own blocks start
+
+Written down before Xcode draws `icon-strokes/lowest.py` (its list, `lowest.tsv`, is pushed first; `first` is to learn from, `second` stays closed until the rule and our images' hashes are pushed). In our open icons 72 of the 100 small lowest layers that can be read start at their own corner. All do where the lowest is a circle and the largest of its group; the others are mostly rectangles, which may be covered a third time and then read wrong, or lie under a larger layer. The ways we can think of:
+
+1. It isn't on the sheet: its blocks start at its own corner, always.
+2. It comes last on the sheet, as the code has it now.
+3. It is packed by its height like the others, for itself, though the others' places say it isn't there.
+4. Its own corner where it is larger than each layer above it, 2 otherwise.
+5. It starts a row of its own below all the others, on the left.
+
+The same icons have lowest layers of 0.119 to 0.148 of the sheet, in the range where the bound between small and large ones is still open.
