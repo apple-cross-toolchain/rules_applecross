@@ -4042,9 +4042,20 @@ So the rule learned afterwards is worse than none and is taken out. With the fro
 **The line under a picture.** 24 icons of that run have the same picture of exactly 1,024 by 1,024, without transparency, in all combinations of glass, highlight, shadow and lighting of the group. In Dark the light line is visible over it in all 24, as we draw it. The rule tried above, that it is only with glass and a highlight, was wrong for 18 of them, by up to 32 levels in 10,205 pixels, and is taken out.
 Every picture so far that hides the line is longer than 1,024 on one side, and every one that doesn't is exactly 1,024 by 1,024. Whether the size is the cause, or that such a picture is made smaller or covers the edge otherwise, isn't known; none of the larger ones without transparency has both glass and a highlight.
 
+### Grey with opacity (2027-01-01)
+
+What the function returns of a grey PNG with opacity, or with a transparent colour, is ours in every pixel, but Xcode stored a grey one level darker in some. `GA`, 512 by 512 and so not made smaller, has each of the 65,536 pairs of grey and opacity four times: all of them as we store them, `round(grey * opacity / 255)`. So it comes with making the picture smaller. Of the 32,294 pairs of multiplied grey and opacity in `Pg1500` and `Pg1410` 2,080 are off, always by one level down, and each pair always the same.
+
+For one opacity the grey behaves as if divided by a factor a little too small: for 241 as 270 / 256, for 240 as 272 / 256 and never off. The factor is 255 times a whole number of 65,536ths, the one below 1 / opacity. That leaves 17 pairs, at which adding half the opacity before, and not a half at the end, decides:
+
+    straight = ((grey * 255 + opacity / 2) * (65536 / opacity)) >> 16        (whole numbers, divisions cut short)
+    stored   = round(straight * opacity / 255)
+
+All 32,294 pairs are right with it. So Xcode takes the opacity off such a picture and multiplies it in again. `Pg1500` and `Pg1410` are now byte-identical. Colours with opacity aren't touched by it (`Pa1500`, `Pt1500`, `Pa1410`, `Pt1410`). Learned from both pictures, so that nothing untouched has confirmed it yet; a picture of colours that are all grey, with opacity, isn't measured and warned of.
+
 ### When a picture hides the line, and the last place of a weight (2027-01-01)
 
-`icon-strokes/line.py` makes 61 icons, 33 to learn from and 28 closed, and 37 pictures of odd widths, 9 and 28; `line.txt` has the files' hashes. `sines2.swift` asks eight public functions for the sine of 163,445 and of pi times 139,807 numbers. Written before Xcode draws any:
+`icon-strokes/line.py` makes 68 icons, 36 to learn from and 32 closed, and 37 pictures of odd widths, 9 and 28; `line.txt` has the files' hashes. `sines2.swift` asks eight public functions for the sine of 163,445 and of pi times 139,807 numbers. Written before Xcode draws any:
 
 **The line.** Two things could be the cause, as every picture that hid it so far has both: its file is longer than 1,024 on a side, so that it is made smaller to be stored (A), or it reaches past the icon's edge (B). What each says of these icons:
 
@@ -4061,6 +4072,11 @@ Every picture so far that hides the line is longer than 1,024 on one side, and e
 | `G0`-`G8` | larger, with glass, highlight or both | hidden | hidden |
 
 If glass and a highlight together matter after all, `G3`-`G6` are visible. `K` says whether the kind of file counts: a cause in how it is stored would part RGBA without a clear pixel from RGB. `N` says whether it goes by layer or by icon. My guess is A.
+
+**Grey.** `H4` (grey with opacity) and `H5` (a transparent grey), both closed, are as the rule above says; the hashes of the pixels we store are
+`H4 96ac7850fb300410076b75479c3f4f63ad9f6091cc551ceb6bd0723968502568`
+`H5 f82a47c7a40a5238662b63134f7c3edc09f873ab56dbf3495aeb2562cb0b8521`.
+`H1` to `H3` and the closed `H6` and `H7` are grey in RGBA and in a palette. Whether these go the same way is open: if Xcode decides by the file, they don't, if by the pixels, they do. My guess is by the pixels, as it stores them in grey.
 
 **The weights.** All 1,683 known sets come out for some number that is added before they are cut, so the search for it and the kernel are right, and only last places are open. Of 524,160 orders of steps tried 294 miss at most 6 sets, the best of them 4, and not the same ones; all take the distance as (pixel - place) times the scale and multiply a weight by 16,384 over the sum, added from left to right. They disagree for 367 of 2,994 odd widths not drawn yet. Which one it is may hang on the function the sine comes from, so these are asked for the numbers themselves.
 
