@@ -7,10 +7,25 @@ use crate::image::{equally_near, filtered, png_has_alpha, raise_opacity, Bgra, R
 /// The PNG in `bytes`, whose pixels are `image`, as it is stored: as it is if no wider nor higher than `side`, and else with its
 /// width brought to that, or its height where only that is larger (47 pictures of our own).
 pub fn stored(bytes: &[u8], image: &Rgba, side: usize) -> Bgra {
-    match wanted((image.width, image.height), side) {
-        Some(longer) => thumbnail(image, Kind::of(bytes), longer),
-        None => image.to_bgra(),
+    let Some(longer) = wanted((image.width, image.height), side) else {
+        return image.to_bgra();
+    };
+    let mut out = thumbnail(image, Kind::of(bytes), longer);
+    if Kind::of(bytes) == Kind::FadedGrey {
+        // Xcode takes the opacity off what the function returns, and multiplies it in again.
+        for pixel in out.data.chunks_exact_mut(4) {
+            let (grey, opacity) = (pixel[0] as u32, pixel[3] as u32);
+            pixel[..3].fill(((undone(grey, opacity) * opacity + 127) / 255) as u8);
+        }
     }
+    out
+}
+
+/// A grey without the opacity it was multiplied with: times a whole number of 65,536ths for one over the opacity, cut short, half
+/// the opacity added before. 2,080 of the 32,294 pairs in two of our pictures are another grey once multiplied again, and all of
+/// them are Xcode's.
+fn undone(grey: u32, opacity: u32) -> u32 {
+    if opacity == 0 { 0 } else { (((grey * 255 + opacity / 2) * (65536 / opacity)) >> 16).min(255) }
 }
 
 /// The longer side Xcode asks for of a picture of some size, `None` for one that is stored as it is: cut to a whole number, so
@@ -30,12 +45,13 @@ pub fn vanishes(bytes: &[u8], size: (usize, usize), side: usize) -> bool {
     Kind::of(bytes) != Kind::Palette && wanted(size, side).is_some_and(|to| size.0.min(size.1) < step(size.0.max(size.1), to))
 }
 
-/// What isn't known of how the PNG in `bytes` is stored at its size, for the warning that says so.
-pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize) -> Option<&'static str> {
-    if Kind::of(bytes) == Kind::FadedGrey {
-        return Some("by one level in some of its pixels (5% of the one measured): how Xcode rounds a grey PNG with opacity is not known");
-    }
+/// What isn't known of how the PNG in `bytes` is stored at its size, for the warning that says so; `grey` is whether all its
+/// pixels are, whatever its kind.
+pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize, grey: bool) -> Option<&'static str> {
     let to = wanted(size, side)?;
+    if grey && Kind::of(bytes) == Kind::Colour && png_has_alpha(bytes) {
+        return Some("by one level in some of its pixels: how Xcode rounds a PNG of colours that are all grey, with opacity, is not measured");
+    }
     let by = if Kind::of(bytes) == Kind::Palette { 1 } else { step(size.0.max(size.1), to) };
     if by > 4 {
         return Some("in all its pixels: how Xcode makes a PNG eight or more times smaller is not measured");
@@ -265,17 +281,26 @@ mod tests {
     fn doubts_about_sizes() {
         let png = |kind: u8| [vec![0; 24], vec![8, kind]].concat();
         let kinds = ["eight or more", "less than 90", "equally near", "not fully known"];
-        let doubt = |size| super::doubt(&png(2), size, 1024).map(|d| kinds.iter().position(|k| d.contains(k)).unwrap());
-        assert!(super::doubt(&png(4), (512, 512), 1024).is_some() && super::doubt(&png(0), (512, 512), 1024).is_none());
+        let doubt = |size| super::doubt(&png(2), size, 1024, false).map(|d| kinds.iter().position(|k| d.contains(k)).unwrap());
+        assert_eq!([(4, 512), (4, 1500), (6, 1024), (6, 1500)].map(|(kind, w)| super::doubt(&png(kind), (w, 512), 1024, true).is_some()), [false, false, false, true]);
         assert_eq!([doubt((1024, 1024)), doubt((1024, 20)), doubt((2402, 2400)), doubt((8196, 2000)), doubt((1500, 90))], [None; 5]);
         assert_eq!([doubt((8200, 2000)), doubt((1000, 8300))], [Some(0); 2]);
         assert_eq!([doubt((1500, 89)), doubt((3, 1025))], [Some(1); 2]);
         assert_eq!([doubt((3072, 1023)), doubt((2900, 520)), doubt((2420, 300))], [Some(2), Some(2), None]);
-        assert_eq!(super::doubt(&png(3), (2420, 300), 1024).map(|d| d.contains(kinds[2])), Some(true));
+        assert_eq!(super::doubt(&png(3), (2420, 300), 1024, false).map(|d| d.contains(kinds[2])), Some(true));
         assert_eq!([doubt((2401, 2400)), doubt((4917, 801)), doubt((1501, 400))], [Some(3), Some(3), None]);
         assert_eq!([(5000, 3), (2050, 1), (1, 2050), (4, 8300)].map(|s| vanishes(&png(2), s, 1024)), [true; 4]);
         assert_eq!([(5000, 4), (2050, 2), (2049, 1), (1000, 1), (8, 8300)].map(|s| vanishes(&png(2), s, 1024)), [false; 5]);
         assert!(!vanishes(&png(3), (5000, 3), 1024));
+    }
+
+    /// Greys and opacities of two of our pictures, premultiplied, as the function returned them, and the grey Xcode stored: where
+    /// it decides whether half the opacity is added first or a half at the end.
+    #[test]
+    fn greys_with_opacity_as_xcode_rounds_them() {
+        for (grey, opacity, want) in [(25, 223, 24), (36, 232, 36), (43, 252, 43), (45, 236, 44), (50, 238, 50), (75, 243, 74), (135, 236, 135), (154, 173, 153), (196, 220, 196), (202, 235, 201), (209, 247, 208), (224, 224, 224), (225, 243, 224), (233, 240, 233)] {
+            assert_eq!((undone(grey, opacity) * opacity + 127) / 255, want, "{grey} at {opacity}");
+        }
     }
 
     /// data/sines.txt: a library with another sine is noticed here and not in a picture.
