@@ -736,6 +736,8 @@ struct Image {
     light: bool,
     /// Whether it has no transparency (PNGs only).
     opaque: bool,
+    /// Whether all its pixels are grey (PNGs only).
+    grey: bool,
 }
 
 pub struct Document {
@@ -1014,7 +1016,7 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
             }
             let (width, height) = svg_size(&data).map_err(|e| format!("{file}: {e}"))?;
             let light = svg_is_light(&data).map_err(|e| format!("{file}: {e}"))?;
-            Ok(Image { file: file.to_string(), facet, width, height, data, svg: true, light, opaque: false })
+            Ok(Image { file: file.to_string(), facet, width, height, data, svg: true, light, opaque: false, grey: false })
         }
         "png" => {
             if data.get(24) != Some(&8) {
@@ -1031,7 +1033,7 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
             if crate::thumbnail::vanishes(&data, (img.width, img.height), CANVAS as usize) {
                 return fail(format!("{file}: a PNG layer of {} by {} pixels is not supported by this actool: smaller, it would have no row or column left", img.width, img.height));
             }
-            Ok(Image { file: file.to_string(), facet, width: img.width as f64, height: img.height as f64, data, svg: false, light: false, opaque: img.data.chunks_exact(4).all(|t| t[3] == 255) })
+            Ok(Image { file: file.to_string(), facet, width: img.width as f64, height: img.height as f64, data, svg: false, light: false, opaque: img.data.chunks_exact(4).all(|t| t[3] == 255), grey: img.is_gray() })
         }
         _ => fail(format!("{file}: only SVG and PNG layers are supported by this actool")),
     }
@@ -2225,7 +2227,7 @@ impl Document {
 
     /// The PNG layers that may be stored otherwise than Xcode stores them, and in what, for the warnings that say so.
     pub fn smaller_doubts(&self) -> Vec<(&str, &'static str)> {
-        let doubt = |i: &Image| crate::thumbnail::doubt(&i.data, (i.width as usize, i.height as usize), CANVAS as usize);
+        let doubt = |i: &Image| crate::thumbnail::doubt(&i.data, (i.width as usize, i.height as usize), CANVAS as usize, i.grey);
         self.images.iter().filter(|i| !i.svg).filter_map(|i| doubt(i).map(|d| (i.file.as_str(), d))).collect()
     }
 
