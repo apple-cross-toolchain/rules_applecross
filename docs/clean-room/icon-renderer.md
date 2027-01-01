@@ -4142,3 +4142,15 @@ From the open half of that list, 22 sheets with 19 or 20 such rectangles each.
 The code does the first three now. Of the 22 sheets 10 are closer, 12 the same and none further: 129,225 pixels off to 105,436 in their normal look, by more than a level from 46,780 to 22,592. What is left by more than a level is for the most part in the four scaled sheets (13,298). **The closed half** of the list has sheets for them: four with two radii (`LR`), three moved and not scaled (`ZR0`, `ZR2`, `ZR4`) and seven with other shapes (`MR`). Our hashes and the rule's answers are in `others-drawn.tsv`, for the scaled `ZR1`, `ZR3` and `ZR5` the hashes alone. Of 276 rectangles the rule says 18 are covered twice: 14 in `LR`, 2 in `ZR2` and 2 in `MR`, one of these the one that begins before its canvas. So `LR` asks a good deal, the others little.
 
 *What they decide*, written before they are opened: all 276 as the rule says, and it is taken to hold for these kinds. The warning then goes for a rounded rectangle whose numbers are ones of single precision, not scaled, on the iPhone, in a group that begins on the icon and whose layers all move alike. It stays for three decimals, for a group that begins before the icon's corner, for one cut off by its own canvas and for layers with a move of their own: whether the group's start stops at the icon's corner, and whose move counts, no sheet so far can tell. Any of the 276 that isn't as said, and the warning stays for all.
+
+**They were opened once**, after the rule, our hashes and the answers were pushed (`9fb7ca17`). They hold 275 such rectangles, not 276 as miscounted above. **273 are as the rule says, 2 aren't, so what was written down isn't met and the warning stays for all.**
+
+| | rectangles | as said | twice in Xcode's |
+|---|---|---|---|
+| two radii, `LR` | 80 | 79 | 15 |
+| moved, `ZR0`, `ZR2`, `ZR4` | 60 | 59 | 3 |
+| beside other shapes, `MR` | 135 | 135 | 2 |
+
+*Looked at afterwards:* each rectangle had been read as twice where the sum of all differences about it is less with a second time. The two that aren't as said have all four sides on whole pixels, and there once and twice are nearly one picture: they differ in 6 pixels by up to 6 levels for the one (two of Xcode's are as with once, four as with twice), in a single pixel by one level for the other. So the sheets don't say how often these two are covered, but the first is like neither. Read in those pixels alone where once and twice differ, each of the other 273 whose sums were close (13) is plain, and as the rule says.
+
+*For the next closed sheets* each rectangle is read that way, and one where the two drawings differ in fewer than 10 pixels is counted by itself, as not to be told.
