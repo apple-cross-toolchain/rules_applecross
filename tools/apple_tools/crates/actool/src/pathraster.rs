@@ -148,31 +148,56 @@ impl Picture {
         Picture { cubic: false, ..self }
     }
 
-    /// The image at the middle of a pixel, read between its texels.
-    fn at(&self, x: f64, y: f64) -> [f64; 4] {
-        // the texel before the point and how far on it lies
-        let place = |v: f64, from: f64| {
-            let t = (v - from) / self.by - 0.5;
-            (t.floor(), t - t.floor())
+    /// How long a side of `n` texels is drawn: to a 256th of a pixel.
+    fn side(&self, n: usize) -> f64 {
+        (n as f64 * self.by * 256.0).round() / 256.0
+    }
+
+    /// How much of a pixel it covers: its near sides are whole, a far side takes what it covers of its last pixel as an upright rectangle's does.
+    fn share(&self, x: f64, y: f64) -> f64 {
+        let part = |v: f64, from: f64, n: usize| {
+            let t = (from + self.side(n) - v + 0.5).clamp(0.0, 1.0);
+            h(h(t * t) * h(3.0 - 2.0 * t))
         };
-        let ((i, u), (j, v)) = (place(x, self.corner.0), place(y, self.corner.1));
+        h(part(x, self.corner.0, self.width) * part(y, self.corner.1, self.height))
+    }
+
+    /// The image at the middle of a pixel, read between its texels by 256ths.
+    fn at(&self, x: f64, y: f64) -> [f64; 4] {
+        // the texel before the point and how many 256ths past it lies
+        let place = |v: f64, from: f64, n: usize| {
+            let t = (v - from) / self.side(n) * n as f64 - 0.5;
+            (t.floor(), ((t - t.floor()) * 256.0).round() as i32)
+        };
+        let ((i, u), (j, v)) = (place(x, self.corner.0, self.width), place(y, self.corner.1, self.height));
         let t = |x: f64, y: f64, c: usize| {
             let on = |v: f64, n: usize| (v.max(0.0) as usize).min(n - 1);
-            self.texels[on(y, self.height) * self.width + on(x, self.width)][c] as f64 / 255.0
+            self.texels[on(y, self.height) * self.width + on(x, self.width)][c] as f64
         };
-        let weights = |f: f64| {
-            if self.cubic {
-                vec![(-1.0, f * (-0.5 + f * (1.0 - 0.5 * f))), (0.0, 1.0 + f * f * (1.5 * f - 2.5)), (1.0, f * (0.5 + f * (2.0 - 1.5 * f))), (2.0, f * f * (0.5 * f - 0.5))]
-            } else {
-                let f = (f * 256.0).round() / 256.0;
-                vec![(0.0, 1.0 - f), (1.0, f)]
+        let sum = |c: usize| {
+            if !self.cubic {
+                let (u, v) = (u as f64 / 256.0, v as f64 / 256.0);
+                let row = |j: f64| (1.0 - u) * (t(i, j, c) / 255.0) + u * (t(i + 1.0, j, c) / 255.0);
+                return (1.0 - v) * row(j) + v * row(j + 1.0);
             }
+            // along the rows first; then each row's part is cut to 131,072ths of a level, and the four together rounded to 16ths
+            let (across, down) = (cubic_weights(u), cubic_weights(v));
+            let row = |j: f64| (0..4).map(|a| across[a] * t(i + a as f64 - 1.0, j, c)).sum::<f64>();
+            let level = (0..4).map(|b| (down[b] * row(j + b as f64 - 1.0) * 131072.0).trunc() / 131072.0).sum::<f64>();
+            (level * 16.0 + 0.5).floor() / 16.0 / 255.0
         };
-        let (across, down) = (weights(u), weights(v));
-        let sum = |c: usize| down.iter().map(|(b, q)| q * across.iter().map(|(a, p)| p * t(i + a, j + b, c)).sum::<f64>()).sum::<f64>();
-        let alpha = h(sum(3).clamp(0.0, 1.0));
-        std::array::from_fn(|c| if c == 3 { alpha } else { h(sum(c).max(0.0)) })
+        std::array::from_fn(|c| h(sum(c).clamp(0.0, 1.0)))
     }
+}
+
+/// The weights of the four texels about a point that lies `k` 256ths past the second, Catmull and Rom's as Xcode's images have them: to
+/// 65,536ths, with the fraction's third power to 4,096ths, or to 65,536ths where `k` is one of 36 (all 256 measured,
+/// docs/clean-room/icon-renderer.md, "How a scaled picture is read").
+fn cubic_weights(k: i32) -> [f64; 4] {
+    let to = |v: f64, parts: f64| (v * parts).round() / parts;
+    let f = k as f64 / 256.0;
+    let (two, three) = (f * f, to(f * f * f, if matches!(k, 76..=95 | 161..=175 | 255) { 65536.0 } else { 4096.0 }));
+    [-0.5 * f + two - 0.5 * three, 1.0 - 2.5 * two + 1.5 * three, 0.5 * f + 2.0 * two - 1.5 * three, 0.5 * three - 0.5 * two].map(|w| to(w, 65536.0))
 }
 
 /// How far past a whole pixel a filled rectangle's side still counts as on it: 0.004 does and 0.005 doesn't, and one the least short of a whole
@@ -1243,9 +1268,13 @@ fn draw_on(out: &mut [f64], polys: &[Polygon], rect: (i32, i32, usize, usize), d
                 for x in (bx - ox).max(0)..(bx - ox + bw as i32).min(w as i32) {
                     let (px, py) = ((x + ox) as f64 + 0.5, (y + oy) as f64 + 0.5);
                     let mut t = picture.at(px, py);
-                    let through: f64 = p.within.iter().map(|s| s.coverage(x as usize, y as usize, (ox, oy), false)).product();
+                    let through = p.within.iter().map(|s| s.coverage(x as usize, y as usize, (ox, oy), false)).product::<f64>() * picture.share(px, py);
                     let (paint, opacity) = p.paint_at(px, py);
                     if *ink == Ink::Grey {
+                        // a scaled one is an image of 8 bits before it is made grey
+                        if picture.cubic {
+                            t = t.map(|v| h((v * 255.0).round() / 255.0));
+                        }
                         let grey = crate::glass::picture_grey([t[0], t[1], t[2]]);
                         t = [grey, grey, grey, t[3]];
                     }
@@ -2938,6 +2967,18 @@ mod tests {
         for cubic in [false, true] {
             assert_eq!(of(2.0, cubic).at(7.0, 7.0)[3], h(96.0 / 255.0));
         }
+    }
+
+    /// The weights of a scaled picture's texels, in 65,536ths, as regressions over Xcode's images of our own pictures gave them: two fractions
+    /// whose third power is coarse and two whose isn't; and each four make one.
+    #[test]
+    fn weights_of_a_scaled_picture() {
+        let of = |k| cubic_weights(k).map(|w| w * 65536.0);
+        assert_eq!(of(55), [-4343.0, 58958.0, 12106.0, -1185.0]);
+        assert_eq!(of(201), [-1191.0, 12126.0, 58938.0, -4337.0]);
+        assert_eq!(of(77), [-4819.0, 53388.0, 19040.0, -2073.0]);
+        assert_eq!(of(165), [-2669.0, 23794.0, 49250.0, -4839.0]);
+        assert!((0..=256).all(|k| cubic_weights(k).iter().sum::<f64>() == 1.0));
     }
 
     /// A clipped shape's blend rounds twice over halves, an unclipped one's once; an image of 8 bits doesn't tell them apart.
