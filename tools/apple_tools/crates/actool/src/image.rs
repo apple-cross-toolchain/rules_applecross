@@ -386,32 +386,30 @@ impl Rgba {
 /// CoreGraphics' high-quality resampling, as actool uses it; see
 /// docs/clean-room/actool.md#resampling.
 pub fn resize(src: &Bgra, dw: usize, dh: usize) -> Bgra {
-    let (wx, wy) = (weights(src.width, dw, false), weights(src.height, dh, true));
-    let mut mid = vec![0u8; dw * src.height * 4];
-    for y in 0..src.height {
-        let row = &src.data[y * src.width * 4..(y + 1) * src.width * 4];
-        for (x, taps) in wx.iter().enumerate() {
-            for c in 0..4 {
-                let acc: i64 = taps.iter().map(|&(j, w)| row[j * 4 + c] as i64 * w as i64).sum();
-                mid[(y * dw + x) * 4 + c] = round14(acc);
-            }
-        }
+    let mut out = filtered(&filtered(src, dw, false), dh, true);
+    raise_opacity(&mut out);
+    out
+}
+
+/// A pixel stays premultiplied: its alpha raised to its largest colour (translucent icons' faint edges: five random icons, every
+/// pixel).
+pub(crate) fn raise_opacity(image: &mut Bgra) {
+    for p in image.data.chunks_exact_mut(4) {
+        p[3] = p[3].max(p[0]).max(p[1]).max(p[2]);
     }
-    let mut out = vec![0u8; dw * dh * 4];
-    for (y, taps) in wy.iter().enumerate() {
-        for x in 0..dw {
-            for c in 0..4 {
-                let acc: i64 = taps.iter().map(|&(j, w)| mid[(j * dw + x) * 4 + c] as i64 * w as i64).sum();
-                out[(y * dw + x) * 4 + c] = round14(acc);
-            }
-            // A pixel stays premultiplied: its alpha raised to its largest
-            // colour (translucent icons' faint edges: five random icons,
-            // every pixel).
-            let p = &mut out[(y * dw + x) * 4..(y * dw + x) * 4 + 4];
-            p[3] = p[3].max(p[0]).max(p[1]).max(p[2]);
-        }
+}
+
+/// [`resize`] of one side: every row of `src` brought to `to` pixels, or every column (`down`).
+pub(crate) fn filtered(src: &Bgra, to: usize, down: bool) -> Bgra {
+    let (w, h) = if down { (src.width, to) } else { (to, src.height) };
+    let taps = weights(if down { src.height } else { src.width }, to);
+    let mut data = vec![0u8; w * h * 4];
+    for (at, out) in data.iter_mut().enumerate() {
+        let (x, y, c) = (at / 4 % w, at / 4 / w, at % 4);
+        let of = |j: usize| if down { src.data[(j * w + x) * 4 + c] } else { src.data[(y * src.width + j) * 4 + c] };
+        *out = round14(taps[if down { y } else { x }].iter().map(|&(j, w)| of(j) as i64 * w as i64).sum());
     }
-    Bgra { width: dw, height: dh, data: out }
+    Bgra { width: w, height: h, data }
 }
 
 fn round14(acc: i64) -> u8 {
@@ -429,9 +427,9 @@ fn lanczos2(x: f64) -> f64 {
     (a.sin() / a) * ((a / 2.0).sin() / (a / 2.0))
 }
 
-/// Per output pixel, (source index, 14-bit weight) pairs. Where a row lies is the step added up, where a column does two steps
-/// added up for every two: it decides which of two equally near is taken whole (eight sizes of pictures by rows, three by columns).
-fn weights(src: usize, dst: usize, down: bool) -> Vec<Vec<(usize, i32)>> {
+/// Per output pixel, (source index, 14-bit weight) pairs. Where a pixel lies is the step added up: it decides which of two equally
+/// near is taken whole (83 columns of five widths and eight sizes by rows).
+fn weights(src: usize, dst: usize) -> Vec<Vec<(usize, i32)>> {
     if src == dst {
         return (0..dst).map(|i| vec![(i, 16384)]).collect();
     }
@@ -439,9 +437,9 @@ fn weights(src: usize, dst: usize, down: bool) -> Vec<Vec<(usize, i32)>> {
     let last = src as i64 - 1;
     let mut added = 0.0;
     (0..dst)
-        .map(|i| {
-            let c = if down || i % 2 == 0 { added } else { added + s };
-            added += if down { s } else { (i % 2) as f64 * 2.0 * s };
+        .map(|_| {
+            let c = added;
+            added += s;
             // Of two equally near the first.
             let nearest = (c - 0.5).ceil() as i64;
             let mut taps: Vec<(i64, f64)> = Vec::new();

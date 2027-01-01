@@ -1026,6 +1026,9 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
             if img.width * img.height <= crate::stack::PACKING_AREA {
                 return fail(format!("{file}: PNG layers small enough to pack are not supported by this actool"));
             }
+            if crate::thumbnail::vanishes((img.width, img.height), CANVAS as usize) {
+                return fail(format!("{file}: a PNG layer of {} by {} pixels is not supported by this actool: smaller, it would have no row or column left", img.width, img.height));
+            }
             Ok(Image { file: file.to_string(), facet, width: img.width as f64, height: img.height as f64, data, svg: false, light: false })
         }
         _ => fail(format!("{file}: only SVG and PNG layers are supported by this actool")),
@@ -2204,7 +2207,7 @@ impl Document {
         self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].shadow_kind != 0 && g.looks[k].shadow_opacity < 0.0)
     }
 
-    /// The PNG layers wider or higher than the icon whose smaller form isn't measured, and what of it, for the warnings that say so.
+    /// The PNG layers that may be stored otherwise than Xcode stores them, and in what, for the warnings that say so.
     pub fn smaller_doubts(&self) -> Vec<(&str, &'static str)> {
         let doubt = |i: &Image| crate::thumbnail::doubt(&i.data, (i.width as usize, i.height as usize), CANVAS as usize);
         self.images.iter().filter(|i| !i.svg).filter_map(|i| doubt(i).map(|d| (i.file.as_str(), d))).collect()
