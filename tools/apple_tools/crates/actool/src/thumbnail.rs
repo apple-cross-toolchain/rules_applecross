@@ -2,7 +2,7 @@
 //! stores of an icon's PNG layer wider or higher than the icon. Every rule here is read from what that function and
 //! `vImageScale_ARGB8888` return for noise of our own (docs/clean-room/icon-renderer.md, "Light layers in Dark, and pictures
 //! larger than the icon").
-use crate::image::{equally_near, filtered, png_has_alpha, raise_opacity, Bgra, Rgba};
+use crate::image::{filtered, png_has_alpha, raise_opacity, rest_between_two, Bgra, Rgba};
 
 /// The PNG in `bytes`, whose pixels are `image`, as it is stored: as it is if no wider nor higher than `side`, and else with its
 /// width brought to that, or its height where only that is larger (47 pictures of our own).
@@ -44,8 +44,8 @@ pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize) -> Option<&'static
         return Some("in all its pixels: how Xcode makes a PNG smaller that is less than 90 pixels wide or high is not measured");
     }
     let (from, to) = sizes((size.0 / by, rows(size.1, by)), to);
-    if [(from.0, to.0), (from.1, to.1)].iter().any(|&(from, to)| !mixed(from, to) && equally_near(from, to)) {
-        return Some("in one row or column: which of two equally near ones Xcode takes there is not known for every size");
+    if [(from.0, to.0), (from.1, to.1)].iter().any(|&(from, to)| !mixed(from, to) && rest_between_two(from, to)) {
+        return Some("by one level in one row or column: it lies exactly between two, and which of them takes what the rounded weights leave is not measured");
     }
     (size.0 % by != 0).then_some("by one level in some of its columns (8 of 42 such widths had it that were not learned from): the order in which Xcode computes its weights is not fully known")
 }
@@ -264,14 +264,14 @@ mod tests {
     #[test]
     fn doubts_about_sizes() {
         let png = |kind: u8| [vec![0; 24], vec![8, kind]].concat();
-        let kinds = ["eight or more", "less than 90", "equally near", "not fully known"];
+        let kinds = ["eight or more", "less than 90", "exactly between two", "not fully known"];
         let doubt = |size| super::doubt(&png(2), size, 1024).map(|d| kinds.iter().position(|k| d.contains(k)).unwrap());
         assert!(super::doubt(&png(4), (512, 512), 1024).is_some() && super::doubt(&png(0), (512, 512), 1024).is_none());
         assert_eq!([doubt((1024, 1024)), doubt((1024, 20)), doubt((2402, 2400)), doubt((8196, 2000)), doubt((1500, 90))], [None; 5]);
         assert_eq!([doubt((8200, 2000)), doubt((1000, 8300))], [Some(0); 2]);
         assert_eq!([doubt((1500, 89)), doubt((3, 1025))], [Some(1); 2]);
-        assert_eq!([doubt((3072, 1023)), doubt((2900, 520)), doubt((2420, 300))], [Some(2), Some(2), None]);
-        assert_eq!(super::doubt(&png(3), (2420, 300), 1024).map(|d| d.contains(kinds[2])), Some(true));
+        assert_eq!([doubt((1465, 93)), doubt((3072, 1023)), doubt((1566, 350))], [Some(2), None, None]);
+        assert_eq!(super::doubt(&png(3), (2420, 300), 1024), None);
         assert_eq!([doubt((2401, 2400)), doubt((4917, 801)), doubt((1501, 400))], [Some(3), Some(3), None]);
         assert_eq!([(5000, 3), (2050, 1), (1, 2050), (4, 8300)].map(|s| vanishes(&png(2), s, 1024)), [true; 4]);
         assert_eq!([(5000, 4), (2050, 2), (2049, 1), (1000, 1), (8, 8300)].map(|s| vanishes(&png(2), s, 1024)), [false; 5]);
