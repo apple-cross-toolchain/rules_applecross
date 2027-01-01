@@ -4154,3 +4154,16 @@ The code does the first three now. Of the 22 sheets 10 are closer, 12 the same a
 *Looked at afterwards:* each rectangle had been read as twice where the sum of all differences about it is less with a second time. The two that aren't as said have all four sides on whole pixels, and there once and twice are nearly one picture: they differ in 6 pixels by up to 6 levels for the one (two of Xcode's are as with once, four as with twice), in a single pixel by one level for the other. So the sheets don't say how often these two are covered, but the first is like neither. Read in those pixels alone where once and twice differ, each of the other 273 whose sums were close (13) is plain, and as the rule says.
 
 *For the next closed sheets* each rectangle is read that way, and one where the two drawings differ in fewer than 10 pixels is counted by itself, as not to be told.
+
+**The next list** (`apart.py`, 24 icons with 20 rectangles each, 5 to learn from and 19 closed; `apart.txt` has a hash over each icon's files). This time most are picked where rules that fit everything so far don't agree, as random ones rarely ask. The closed ones, and how many of their 20 tell two rules apart:
+
+| | what they ask | sheets | rectangles that tell |
+|---|---|---|---|
+| `D`, `DL` | three decimals, with one radius and with two: is the near side rounded before the group's pixel is taken off | 8 | 65 |
+| `E` | two radii, or one over half a side: this rule or the one before it | 3 | 29 |
+| `C` | a group that begins off the icon: does its start stop at the icon's corner | 2 | 16 |
+| `V` | layers with moves of their own: does the group's first pixel on the icon count | 2 | 10 |
+| `U` | ones that overhang their SVG's canvas: always twice | 2 | 17 |
+| `W` | all four sides on whole pixels: what the corners are then, which isn't known | 2 | none, 5 twice by the rule |
+
+Of the 380 closed ones the rule says 169 are covered twice. *What decides*, each kind by itself: every rectangle of a kind that can be told is as the rule says, and the warning goes for that kind, once `D` or `E`, whichever the numbers are, is right as well. One that isn't, and it stays for the kind. `W` decides nothing.
