@@ -22,7 +22,7 @@ def build(out,half,R):
     def corners(n):
         L=[]
         for k in range(30):
-            s=round(R.uniform(.5,1.5),3); w,h=(round(R.uniform(50,110)/s) for _ in range(2)); c=bytes(R.randrange(120,256) for _ in range(3)); L.append((raw(w,h,lambda y:c*w,2),{**flat,**at(s,-400+160*(k%6)+R.randrange(-8,9),-330+165*(k//6)+R.randrange(-8,9))}))
+            s=round(R.uniform(.09,.16),4); w,h=(round(R.uniform(60,110)/s) for _ in range(2)); c=bytes(R.randrange(120,256) for _ in range(3)); L.append((raw(w,h,lambda y:c*w,2),{**flat,**at(s,-400+160*(k%6)+R.randrange(-8,9),-330+165*(k//6)+R.randrange(-8,9))}))
         put(n,[({},L)],plain)
     if one:
         for k,(w,h,s,x,y) in enumerate(TIES): put(f'S{k}',[({},[(pic(w,h),{**flat,**at(s,x,y)})])])
@@ -33,7 +33,7 @@ def build(out,half,R):
         for k in range(16):
             L=[]
             for _ in range(1 if k<10 else R.choice((2,3))):
-                s=round(R.uniform(.3,2),R.choice((2,3,5))); w,h=(min(1900,round(R.uniform(250,1150)/s)) for _ in range(2)); L.append(((veil if k in(3,8,12) else pic)(w,h),{**flat,**at(s,*(R.choice((0,R.randrange(-200,200),round(R.uniform(-200,200),2))) for _ in range(2)))}))
+                s=round(R.uniform(.3,2),R.choice((2,3,5))); w,h=(min(1900,max(300,round(R.uniform(250,1150)/s))) for _ in range(2)); L.append(((veil if k in(3,8,12) else pic)(w,h),{**flat,**at(s,*(R.choice((0,R.randrange(-200,200),round(R.uniform(-200,200),2))) for _ in range(2)))}))
             put(f'G{k}',[({},L)])
         corners('C2')
         for k,(w,h,s,x,y) in enumerate(KEPT): put(f'T{k}',[({},[(pic(w,h),{**flat,**at(s,x,y)})])])

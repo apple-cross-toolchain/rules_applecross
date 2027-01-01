@@ -153,13 +153,18 @@ impl Picture {
         (n as f64 * self.by * 256.0).round() / 256.0
     }
 
-    /// How much of a pixel it covers: its near sides are whole, a far side takes what it covers of its last pixel as an upright rectangle's does.
+    /// How much of a pixel it covers, as a filled upright rectangle does: a ramp as wide as the distance to its edge changes over a block of
+    /// 2x2 pixels, the blocks counted from its corner, or the canvas's where it begins off it. Its near sides are whole, so only the last column and row are covered in part.
     fn share(&self, x: f64, y: f64) -> f64 {
-        let part = |v: f64, from: f64, n: usize| {
-            let t = (from + self.side(n) - v + 0.5).clamp(0.0, 1.0);
-            h(h(t * t) * h(3.0 - 2.0 * t))
-        };
-        h(part(x, self.corner.0, self.width) * part(y, self.corner.1, self.height))
+        let (w, t) = (self.side(self.width), self.side(self.height));
+        let distance = |x: f64, y: f64| x.min(w - x).min(y).min(t - y);
+        // the other pixel of a block's row or column, off the canvas by `off`
+        let other = |v: f64, off: f64| if (v - off).floor() % 2.0 == 0.0 { v + 1.0 } else { v - 1.0 };
+        let (ox, oy) = ((-self.corner.0).max(0.0), (-self.corner.1).max(0.0));
+        let (x, y) = (x - self.corner.0, y - self.corner.1);
+        let (d, wide) = (distance(x, y), (distance(x, y) - distance(other(x, ox), y)).abs() + (distance(x, y) - distance(x, other(y, oy))).abs());
+        let part = h(if wide > 0.0 { (d / wide + 0.5).clamp(0.0, 1.0) } else { (d > 0.0) as u8 as f64 });
+        h(h(part * part) * h(3.0 - 2.0 * part))
     }
 
     /// The image at the middle of a pixel, read between its texels by 256ths.
@@ -2967,6 +2972,22 @@ mod tests {
         for cubic in [false, true] {
             assert_eq!(of(2.0, cubic).at(7.0, 7.0)[3], h(96.0 / 255.0));
         }
+    }
+
+    /// How much a scaled picture covers of its last column and row: 0.65 at a side, 0.85 where that meets a whole one, and all of the corner, as
+    /// an icon of ours has them (`Q2`, a picture of 1,024 at 0.9 that is drawn from 51; 0.644 to 0.652, 0.837 and 0.846, and 1 under the icon's own
+    /// light); and all of the last pixel of one that begins off the icon (`Q3`).
+    #[test]
+    fn the_last_pixels_of_a_scaled_picture() {
+        let of = |by: f32, from: f64| Picture { width: 1024, height: 1024, texels: vec![], corner: (from, from), by: by as f64, cubic: true };
+        let (q2, q3) = (of(0.9, 51.0), of(1.001, -1.0));
+        let near = |x: f64, y: f64, share: f64| assert!((q2.share(x + 0.5, y + 0.5) - share).abs() < 0.001, "{x} {y} {}", q2.share(x + 0.5, y + 0.5));
+        near(972.0, 500.0, 0.650);
+        near(972.0, 51.0, 0.849);
+        near(51.0, 972.0, 0.849);
+        near(972.0, 972.0, 1.0);
+        near(51.0, 51.0, 1.0);
+        assert_eq!(q3.share(1023.5, 1023.5), 1.0);
     }
 
     /// The weights of a scaled picture's texels, in 65,536ths, as regressions over Xcode's images of our own pictures gave them: two fractions

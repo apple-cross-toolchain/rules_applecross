@@ -4194,7 +4194,7 @@ Looked into because of `U6` above. All of this comes from twelve icons of `line.
 3. **The weights** are those of Catmull and Rom's cubic in 65,536ths, rounded to the nearest, halves away from 0. The fraction's third power goes into them in 4,096ths. For the 256ths from 76 to 95, from 161 to 175, and for 255 it goes in in 65,536ths. We know no reason for the 36; they are what is measured.
 4. **The sum.** First the four texels of each row, exactly as far as these pictures can tell (their levels are multiples of 40). Then each row's sum times its weight, cut to 131,072ths of a level; these four are added and rounded to a 16th of a level, halves up.
 5. **In Tintable** that is stored in 8 bits, by way of a half, before it is made grey.
-6. **The last column and row,** where the picture covers a part c of the pixel, take c c (3 - 2 c) of it, as an upright rectangle's do.
+6. **The last column and row** are covered as a filled upright rectangle's: the distance d to the nearest side over what it changes by across a block of 2x2 pixels, plus a half, as t t (3 - 2 t). The blocks count from the picture's corner, or from the icon's where the picture begins off it. At a side of `Q2` that is 0.65 (measured 0.644 to 0.652), where the last column meets the first row 0.85 (0.837 and 0.846), and the last corner whole: there the icon's own light lies over it, which takes it 3.6 % to white, and the rest is the picture.
 
 *How the weights were measured.* For each fraction the differences between Xcode's image and ours were regressed on the 16 texels. With weights that are right but for the rounding the differences follow one pattern, (1, -3, 3, -1), which is that of the third power; its size was read for each fraction. In `U3`, which has seven fractions, a weight comes out to 0.01 of a 4,096th; in `Q3` and `U4`, which run through 251 of the 256 between them, the third power to 0.03 to 0.06 of one. 228 of the 251 agree with the nearest 4,096th, the others lie in the three ranges, where the exact value fits all. The five not seen (and any near a whole number in those ranges) follow from their neighbours.
 
@@ -4213,15 +4213,17 @@ Pixels of 1,048,576 that differ at all, and by more than a level; before is the 
 | `U5` | 2.5 | 246,958 / 10,722 | **0** | 201,260 | **0** |
 | `U7` | 0.8 | 36,374 / 1,365 | **0** | 140,861 | **0** |
 | `U8` | 0.5 | 0 / 0 | **0** | 188,680 | **0** |
-| `Q2` | 0.9 | 292,386 / 13,900 | 6,139 / 313 | 179,597 | 2,810 / 230 |
+| `Q2` | 0.9 | 292,386 / 13,900 | 6,136 / 310 | 179,597 | 2,808 / 227 |
 | `Q3` | 1.001 | 301,091 / 11,785 | 8,952 / 462 | 208,741 | 3,606 / 256 |
-| `U6` | 0.6827 | 324,611 / 15,283 | 5,236 / 302 | 214,141 | 2,575 / 182 |
+| `U6` | 0.6827 | 324,611 / 15,283 | 5,235 / 301 | 214,141 | 2,575 / 181 |
 
 Dark is as Any: 0 in the same nine.
 
-**What is left** in the last three lies, but for 26 pixels, in whole columns and rows: five each in `Q2` and `U6`, seven in `Q3`, the same numbers across and down. In each the place comes out 0.0002 to 0.01 of a 256th above the middle between two, and Xcode takes the lower one. In others as near it takes the upper one, as we do. So a place is a hair less than it should be, by an amount that isn't the same everywhere: a last digit of single precision somewhere before. Of some 500 ways to round it the best still gets 14 lines wrong, so there is no rule for it yet. The other 26 pixels lie in the last two columns and rows, among them those where a partly covered column meets a row (`Q2`: a part 0.6 of the pixel each way is covered by 0.92, not 0.42; at the corners where only one side is partly covered it is 0.84, not 0.65).
+**What is left** in the last three lies, but for 26 pixels, in whole columns and rows: five each in `Q2` and `U6`, seven in `Q3`, the same numbers across and down. In each the place comes out 0.0002 to 0.01 of a 256th above the middle between two, and Xcode takes the lower one. In others as near it takes the upper one, as we do. So a place is a hair less than it should be, by an amount that isn't the same everywhere: a last digit of single precision somewhere before. Of some 500 ways to round it the best still gets 14 lines wrong, so there is no rule for it yet. The other 22 pixels, 3 in `Q2` and 19 in the last two columns and rows of `U6`, are off by a level or two. No pixel of the twelve is off by more than 2 in Any or Dark, or 3 in Tintable.
 
-`read.py` asks for both (40 icons, 19 to learn from and 21 closed, `read.txt`): pictures all of whose columns lie at or a little past a tie, each with its own slope, so that the error can be read column by column; pictures of one colour for the corners; see-through ones; and ones made much smaller. Nothing of it is drawn yet. The 17 closed ones of random size and the 4 closed ones with ties are counted each by themselves.
+`read.py` asks for the ties, and for what one icon alone says of the corners (40 icons, 19 to learn from and 21 closed, `read.txt`): pictures all of whose columns lie at or a little past a tie, each with its own slope, so that the error can be read column by column; pictures of one colour for the corners; see-through ones; and ones made much smaller. Nothing of it is drawn by Xcode yet. (The list was replaced once before that: PNG layers of up to 18,050 pixels are packed, which we don't draw, and some were as small.)
+
+`read-closed.tsv` has the hashes of our images of the 21 closed ones by the rule as it stands. *What decides:* a sheet is right if no pixel differs from Xcode's in Any, but for columns and rows whose place lies above a tie by less than 0.011 of a 256th in one of its pictures; those are counted apart, and so are the pixels that differ in Dark and Tintable. The 14 sheets with opaque pictures (`G` and `C2`) make one number, the three with see-through ones (`G3`, `G8`, `G12`) a second, and the four with ties (`T`) a third. The open ones come first. If they change the rule, its new hashes are pushed before any of the 21 is opened.
 
 **The older open icons with pictures** (261, the twelve among them), by the pixels that differ at all:
 
