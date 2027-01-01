@@ -143,6 +143,10 @@ fn seed_distance(slope: f64, alpha: f64) -> f64 {
 /// The length under which a texel's distance is to its seed's edge, not to its seed.
 const NEAR: f64 = 2.0;
 
+/// How far along its seed's edge a texel is at most for that, in texels. Past it, beside a corner, the slanted edge of the corner's seed would
+/// come too near. (On seven sheets of 36 squares just less than 1 is worse on all six macOS canvases, and 1.03 on five, the same on one.)
+const ALONG: f64 = 1.0;
+
 /// How far inside its texel's centre an edge is at most when distances to its seed are to the seed, not to the edge: a texel half
 /// covered, 128 of 255 but not 127. (Between 0.0017 and 0.0020; slopes tell values in it apart.)
 const CENTRE: f64 = 0.0018;
@@ -169,7 +173,7 @@ const SEAM: f64 = 0.5;
 /// lost more of its places.
 ///
 /// The distances are signed, + where at least half of the texel is covered. One of less than `NEAR` is to the seed's edge,
-/// along its normal, not to the seed's point.
+/// along its normal, not to the seed's point, where the texel is no further along that edge than `ALONG`.
 fn flood(alpha: &[f64], w: usize) -> Vec<Option<f64>> {
     let n = w as i64;
     let within = |x: i64, y: i64| (0..n).contains(&x) && (0..n).contains(&y);
@@ -220,7 +224,7 @@ fn flood(alpha: &[f64], w: usize) -> Vec<Option<f64>> {
     }
     let distance = |(x, y, seed): (f64, f64, usize), alpha: f64| {
         let (l, n) = (x.hypot(y), normals[seed]);
-        if l < NEAR && n != (0.0, 0.0) {
+        if l < NEAR && n != (0.0, 0.0) && h((x * n.1 - y * n.0).abs()) <= ALONG {
             -(x * n.0 + y * n.1)
         } else if alpha >= 0.5 {
             l
@@ -345,6 +349,11 @@ fn near_blocks(edges: &[Segment], (x, y): (usize, usize), side: usize, out: &mut
 /// The distance field of the polygons for a canvas of `size` pixels, (size + 2)² RGBA16F texels; `origin` is the corner of the
 /// raster they are drawn in.
 pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool, margin: bool) -> Vec<u8> {
+    field_on(polys, size, origin, (0, 0), alone, margin)
+}
+
+/// `field`, of a layer whose coverage lies at `place` on the sheet it shares with others.
+fn field_on(polys: &[Polygon], size: usize, origin: (usize, usize), place: (i32, i32), alone: bool, margin: bool) -> Vec<u8> {
     let w = size + 2;
     let edges: Vec<Segment> = outline(&polys.iter().filter(|p| p.picture.is_none()).cloned().collect::<Vec<_>>()).into_iter().filter_map(|e| off_the_edge(e, size as f64)).collect();
     let blocks = w.div_ceil(BLOCK);
@@ -361,8 +370,8 @@ pub fn field(polys: &[Polygon], size: usize, origin: (usize, usize), alone: bool
         if polys.iter().zip(&boxes).any(|(p, b)| iu >= b.0 && iu <= b.2 && iv >= b.1 && iv <= b.3 && inside(&p.rings, iu, iv, p.even_odd) && p.cut.is_none_or(|c| iu > c.0 && iu < c.2 && iv > c.1 && iv < c.3)) { l } else { -l }
     };
     // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
-    // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner
-    let (a, b) = (origin.0 & 1, origin.1 & 1);
+    // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner, on the sheet
+    let (a, b) = ((origin.0 + place.0 as usize) & 1, (origin.1 + place.1 as usize) & 1);
     let mask: Vec<f64> = mask(polys, (-1 - a as i32, -1 - b as i32, w + a, w + b))
         .into_iter()
         .enumerate()
@@ -444,7 +453,8 @@ const REACH: i32 = 8;
 
 /// The lower layers' share of a texel whose upper field is just at the limit, a pixel outside: measured on squares of all depths, in canvases of
 /// 824 and 412 pixels to 0.002, where the texels a step of a half further in are the upper layer's alone and those a step further out the
-/// lower one's. In the iPhone's canvas the texel is the lower layer's. What the numbers come from isn't known.
+/// lower one's. In the iPhone's canvas, whose limit is a texel's own, measured too, the texel is the lower layer's. In canvases of 208 pixels and less
+/// no texel is at the limit: their distances are in steps, and a pixel is 6.1, 12.3, 24.5 or 45.5 of them. What the numbers come from isn't known.
 fn at_limit(size: usize) -> f64 {
     match size {
         824 => 0.4085,
@@ -453,12 +463,27 @@ fn at_limit(size: usize) -> f64 {
     }
 }
 
+/// The narrowest a group's lowest layer is to be packed by its height, as the others: one of 401 texels is, those of 363 and less come last. In
+/// between none was measured.
+const LOWEST_IN_ORDER: usize = 384;
+
+/// Where the coverage of each of a group's layers (the lowest first, `boxes` their rasters) lies on the sheet they share, a layer's as
+/// `sheet::places` has the images of layers with a fill of their own, in the order the layers are listed. A small lowest layer comes last, however high. One drawn
+/// `apart`, of several shapes that fade as one in a group with a shadow, takes its room there, but its blocks start at its own corner.
+fn coverage_places(boxes: &[(i32, i32, usize, usize)], apart: &[bool]) -> Vec<(i32, i32)> {
+    let sizes: Vec<_> = boxes.iter().rev().map(|b| (b.2 as i32, b.3 as i32)).collect();
+    let low_last = boxes.first().is_some_and(|b| b.2 < LOWEST_IN_ORDER);
+    let places = crate::sheet::places_but(&sizes, low_last).into_iter().rev();
+    places.zip(apart).map(|(p, apart)| p.filter(|_| !apart).map_or((0, 0), |p| (p.1, p.2))).collect()
+}
+
 /// The distance field of a group of glass layers' shapes (`pathraster::svg_shapes`; the lowest first): the lowest layer's
 /// own (`origins` the corners of their rasters), and over it each other layer's wherever that is less than a pixel outside its shape. A pixel on, the field is a
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
 /// lower one's.
-pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], boxes: &[(i32, i32, usize, usize)], margin: bool) -> Vec<u8> {
-    let mut fields = shapes.iter().zip(origins).map(|(s, o)| field(s, size, *o, shapes.len() == 1, margin));
+pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], boxes: &[(i32, i32, usize, usize)], apart: &[bool], margin: bool) -> Vec<u8> {
+    let places = coverage_places(boxes, apart);
+    let mut fields = shapes.iter().zip(origins).zip(places).map(|((s, o), p)| field_on(s, size, *o, p, shapes.len() == 1, margin));
     let mut out = fields.next().expect("a group has layers");
     let steps_of = |f: &[u8]| f.chunks_exact(8).map(|t| [t[6], t[7]]).collect::<Vec<_>>();
     let mut alone = steps_of(&out);
@@ -764,6 +789,25 @@ mod tests {
         assert!((next(127.0) + 0.7071).abs() < 5e-3, "{}", next(127.0));
     }
 
+    /// A large layer under 36 squares, each a layer: the odd columns and rows the squares' coverage starts on are those at which Xcode's corners come
+    /// out right, on a canvas of 824 pixels, where the large one is on the sheet and the squares are in two rows, and on one of 412, where it isn't.
+    #[test]
+    fn coverage_on_its_sheet() {
+        let odd = |large: usize, small: usize| {
+            let boxes: Vec<_> = (0..37).map(|i| if i == 0 { (60, 60, large, large) } else { (100, 100, small, small) }).collect();
+            let places = coverage_places(&boxes, &[false; 37]);
+            places[1..].iter().rev().map(|p| (p.0 % 2 + 2 * (p.1 % 2)).to_string()).collect::<String>()
+        };
+        assert_eq!(odd(717, 47), "232323232323232323230101010101010101");
+        assert_eq!([odd(717, 48), odd(359, 24)], ["2".repeat(36), "0".repeat(36)]);
+        // the lowest is packed by its height only where it is wide: a square of 401 texels moves the others, one of 363 doesn't
+        let first = |low: usize| coverage_places(&[(200, 200, low, low), (300, 300, 28, 28)], &[false; 2])[1];
+        assert_eq!([first(401), first(363)], [(403, 0), (0, 0)]);
+        // a circle 307 texels wide moves the layer listed before it, but not where that one's two shapes fade as one over a shadow
+        let moved = |apart: bool| coverage_places(&[(615, 245, 178, 178), (253, 285, 307, 307), (446, 406, 242, 282)], &[false, false, apart])[2];
+        assert_eq!([moved(false), moved(true)], [(309, 0), (0, 0)]);
+    }
+
     /// Beside a side at 45 degrees the distances are to the side: an odd row out from the seeds, theirs less a row's 0.7071,
     /// where the nearest seed is 0.83 away. Three rows in, where it is 2.49 away, they are to the seed.
     #[test]
@@ -809,7 +853,7 @@ mod tests {
         assert!(corner[1] > 0.52 && corner[2] > 0.9, "{corner:?}");
         let straight = at(&one, 27, 22);
         assert!((straight[1] - 0.5).abs() < 0.001 && straight[2] == 1.0, "{straight:?}");
-        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], &[(16, 16, 64, 64), (40, 40, 16, 16)], false);
+        let two = group_field(&[sq(16.0, 64.0), sq(40.0, 16.0)], 96, &[(16, 16), (40, 40)], &[(16, 16, 64, 64), (40, 40, 16, 16)], &[false; 2], false);
         assert!((distance(at(&two, 48, 39)) + 0.5).abs() < 0.11, "the pixel outside the upper square");
         assert_eq!(at(&two, 48, 38), at(&one, 48, 38));
     }
@@ -837,6 +881,28 @@ mod tests {
         };
         assert_eq!([steps(12.0 / 255.0), steps(0.894)], [[-3, 3, 9, 16], [2, 8, 15, 21]]);
         assert_eq!(stepped(0.3, 414), 0.3);
+    }
+
+    /// No distance in a small canvas's steps is just the limit up to which an upper layer's field counts, and one in a canvas of 824 pixels can be.
+    #[test]
+    fn no_step_is_the_limit() {
+        let limit = |size: usize| h(0.5 - 1024.0 / size as f64 / FIELD_SCALE);
+        for size in [208, 104, 52, 28] {
+            let most = FIELD_SCALE * size as f64 / 1024.0;
+            assert!((0..=510).all(|k| h(0.5 + stepped(-(k as f64) / FLOOD_STEPS * most, size + 2) / most) != limit(size)), "{size}");
+            assert_eq!(at_limit(size), 1.0);
+        }
+        assert_eq!(h(0.5 + stepped(-1.0, 826) / (FIELD_SCALE * 824.0 / 1024.0)), limit(824));
+    }
+
+    /// A square whose top side covers 0.912 of its texels and its left side 0.012: two texels over the top, in the first whole column, a texel is 1.72
+    /// from the corner's seed, and Xcode's image has nothing there. By that seed's slanted edge it would be 1.05.
+    #[test]
+    fn beside_a_corner() {
+        let cover = |v: usize, edge: f64| match v { 0..=7 => 0.0, 8 => edge, _ => 1.0 };
+        let mask: Vec<f64> = (0..400).map(|i| h((cover(i % 20, 0.012) * cover(i / 20, 0.912) * 255.0).round() / 255.0)).collect();
+        let d = flood(&mask, 20);
+        assert_eq!([d[6 * 20 + 9], d[6 * 20 + 10], d[7 * 20 + 9]], [Some(-1.7187239905036633), Some(-1.5859375), Some(-0.3175870164077955)]);
     }
 
     /// Two shapes that meet along a slanted line are lit as one: what their edges leave uncovered between them is no outline.

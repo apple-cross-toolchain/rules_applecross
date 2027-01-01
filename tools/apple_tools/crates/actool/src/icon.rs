@@ -2115,6 +2115,9 @@ impl Document {
         }
         // the pixels each layer takes, which its field is drawn about
         let boxes: Vec<_> = outlines.iter().map(|l| crate::pathraster::bounds(l)).collect();
+        // the layers whose several shapes fade as one, over a shadow
+        let fades = |i: &usize| look.shadow_kind != 0 && tiles[*i].1 != 1.0 && layers[*i].iter().any(|p| p.veil.is_some());
+        let apart: Vec<_> = glass.iter().map(fades).collect();
         // where a picture is all of the glass the field starts at its corner, else at the group's
         let corner = match (&shapes[..], corners.first()) {
             ([only], Some(corner)) if matches!(&only[..], [crate::pathraster::Polygon { picture: Some(_), .. }]) => *corner,
@@ -2130,7 +2133,7 @@ impl Document {
             // combined lighting lights the layers as one shape; without glass none is lit
             field: if flat {
                 vec![0; (size + 2) * (size + 2) * 8]
-            } else if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners, &boxes, margin) } else { crate::derived::field(&shapes.concat(), size, corner, true, margin) },
+            } else if look.lighting == 2 { crate::derived::group_field(&shapes, size, &corners, &boxes, &apart, margin) } else { crate::derived::field(&shapes.concat(), size, corner, true, margin) },
             shadow: crate::derived::shadow(&tiles, size),
             // tintable draws a layer-colour shadow as a neutral one (Overcast: 97.8% exact against 81.4%)
             colour_shadow: (look.shadow_kind == 2 && appearance != Appearance::Tinted).then(|| crate::derived::colour_shadow(&tiles, size)),
