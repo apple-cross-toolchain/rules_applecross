@@ -2033,9 +2033,10 @@ impl Document {
             layers[*i].iter_mut().for_each(|p| p.place = Some((sheet, x - b.0, y - b.1)));
         }
         // a layer of opacity 0 is no part of the image, but of the glass
-        let mut polys: Vec<_> = layers.iter().flatten().filter(|p| p.opacity > 0.0 && p.veil.is_none_or(|v| v.1 > 0.0)).cloned().collect();
+        let each = || layers.iter().zip(&unlit).flat_map(|(l, unlit)| l.iter().map(|p| (p.clone(), look.specular && !*unlit)));
+        let (mut polys, mut lit): (Vec<_>, Vec<_>) = each().filter(|(p, _)| p.opacity > 0.0 && p.veil.is_none_or(|v| v.1 > 0.0)).unzip();
         if polys.is_empty() {
-            polys = layers.concat();
+            (polys, lit) = each().unzip();
         }
         // layers without glass beside others with it are no part of the glass: not of its shape, its light nor its rows
         let flat = unlit.iter().all(|p| *p);
@@ -2116,9 +2117,10 @@ impl Document {
         crate::pathraster::start_at_outlines(&mut polys, canvas as f64, (!scaled).then_some((x0, y0)));
         let raster = draw(&polys, (x0, y0, w, h), dither);
         let pictures = polys.iter().any(|p| p.picture.is_some());
-        // one without any transparency hides nothing of the icon's hairline
+        // one with glass in a group with a highlight, and without any transparency, hides nothing of the icon's hairline
         let opaque = |p: &crate::pathraster::Polygon| p.picture.as_ref().is_some_and(|(p, _)| p.texels.iter().all(|t| t[3] == 255.0));
-        let cover = polys.iter().any(opaque).then(|| draw(&polys.iter().filter(|p| !opaque(p)).cloned().collect::<Vec<_>>(), (x0, y0, w, h), dither));
+        let hides: Vec<_> = polys.iter().zip(&lit).filter(|(p, lit)| !(**lit && opaque(p))).map(|(p, _)| p.clone()).collect();
+        let cover = (hides.len() < polys.len()).then(|| draw(&hides, (x0, y0, w, h), dither));
         // in a group lit as one what lies above a picture, the lowest of several, is no part of its glass
         if pictures && look.lighting != 2 {
             let above = shapes.iter().position(|s| s.iter().any(|p| p.picture.is_some())).map_or(shapes.len(), |i| i + 1);
