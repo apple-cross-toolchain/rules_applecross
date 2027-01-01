@@ -3862,3 +3862,38 @@ Pixels off by more than a level in the first half's 38 icons with a blur, with t
 Further off: `T4` by a pixel on the iPhone, and at 128 `Q2` by 6, `P04`, `P05` and `P08` by 2, `P00`, `Q0` and `S10` by 1. The older open icons and the surveyed documents with a blur, 106, are in the figures of the commit. Of all 144 the iPhone's images went from 1,911,792 to 358,225, with 335 images closer, 75 the same and 22 further: `U20311x05` by 48, the others by 9 and less.
 
 The rules were written and the hashes of our images of the second half (`blur-drawn.tsv`) pushed before Xcode's were opened.
+
+**Untouched**: the second half's 56 icons, opened once after ce0fc01c was pushed.
+
+*The blur* holds. Its 38 icons, pixels off by more than a level (before: main at 8c5842cf):
+
+| image | main | this | closer, same, further |
+|---|---|---|---|
+| iPhone, Any | 486,277 | **17,295** | 34, 4, 0 |
+| Dark | 470,506 | **11,159** | 35, 3, 0 |
+| Tintable | 503,962 | **10,460** | 34, 4, 0 |
+| macOS, 1,024 (the same at 2x) | 295,441 | **12,064** | 33, 5, 0 |
+| 512 | 74,656 | **2,026** | 33, 5, 0 |
+| 256 | 40,761 | **1,245** | 35, 3, 0 |
+| 128 | 12,492 | **4,884** | 27, 6, 5 |
+| 64 | 3,785 | **1,678** | 15, 21, 2 |
+| 32 | 1,553 | **939** | 13, 23, 2 |
+| 16 | 334 | **232** | 8, 30, 0 |
+
+Further off, at 128: `Q2` by 16 pixels, `P02` by 4, `S01`, `S09` and `T3` by 1; at 64 `Q1` and `S08` by 2; at 32 `P11` and `S02` by 1.
+
+`T6` on macOS is the one that stands out at 1,024, 1,348 pixels: its copy is 1.246 times smaller. So that is as little understood as in the first half. `R2` has its band at 128 and less again.
+
+*The lowest layer's bound* holds. Each of the fourteen sheets was drawn both ways, and the nearer one is what the rule says for all of them:
+
+| sheet | width and height together | sheets | came last | by its height |
+|---|---|---|---|---|
+| 1,280 | 924 (462x462) | 2 | 2 | 0 |
+| | 928 to 950 | 6 | 0 | 6 |
+| 1,024 | 758 to 775 | 6 | 0 | 6 |
+
+By the area (213,907 and 144,981) four of them would have been on the wrong side: 388x550 and 544x392 on 1,280, 379x379 and 338x424 on 1,024. Nothing here tells width and height together from the diagonal. What is left of the ranges: 924 to 926 on 1,280, 755 to 758 on 1,024.
+
+Pixels off by more than a level, main and with the rules: `BP` on the iPhone 1,827 to 1,609 (2 closer, 6 the same), `BM` on macOS at 1,024 the same 999, `BP` there 2,155 to 1,651 (6 closer, 2 the same); nothing further off in any image. Main's bound, an eighth of the sheet, is already on the right side for most of them.
+
+*Under twelve small ones* (`C`) the layers above the lowest are again where they are with the lowest last, in the four of eight images where the two ways differ.

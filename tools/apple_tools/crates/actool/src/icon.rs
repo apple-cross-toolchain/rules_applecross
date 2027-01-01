@@ -2209,7 +2209,7 @@ impl Document {
             let lit = shown.iter().any(|l| l.looks[k].glass);
             let tests = [
                 (look.shadow_kind != 0 && look.shadow_opacity < 0.0, "where a shadow's opacity is less than 0, by more than a level in up to 53,563 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
-                (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,330 of its 1,048,576 pixels and by up to 91 of 255 levels as far as measured"),
+                (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,330 of its 1,048,576 pixels and by up to 94 of 255 levels as far as measured"),
                 (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 35,079 of its 1,048,576 pixels and by up to 138 of 255 levels as far as measured"),
                 (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,497 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
                 (lit && look.blend == SOFT_LIGHT || shown.iter().any(|l| l.looks[k].glass && l.looks[k].blend == SOFT_LIGHT), "where a layer with glass, or its group, has the blend mode soft light, by more than a level in up to 15,533 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
