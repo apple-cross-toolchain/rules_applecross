@@ -3763,3 +3763,30 @@ The smaller images for macOS don't change. The rule was written and the hashes o
 Further off: `G3` on the iPhone, 206 to 421 in Any, the circle of 463. Closer there: `G2`, 325 to 235. The smaller images for macOS are the same with both. The blocks of the layers above the lowest are right for 1,065 of 1,083; 16 of the 18 others are in `G3`.
 
 Both halves together leave **213,444 to 214,369 texels on 1,280** (462x462 and 463x463) and **142,506 to 147,456 on 1,024** (378x377 and 384x384). These sheets are used up for that: a bound put between the two on 1,280 needs new icons.
+
+### How the image below a blurred group is copied smaller (2027-01-01)
+
+Learned from icons already open (`V4` to `V6`, `Q0` and random ones of `macedge.py`), none of it tested on others yet. How it was measured: our own image of an icon is drawn again with the blurred image nudged by 0.02 up and down in each channel, which gives the slope of every pixel of the picture; with those the difference between Xcode's picture and ours becomes what the blurred image should have been changed by. Against that we compared widths of the kernel, sizes and places of the copies, and ways to draw them.
+
+- **The weights of the blur are a Gaussian's divided by its sum over the texels up to three sigma to each side, rounded down**, and the first takes what the others leave of a half. We had divided by the whole Gaussian, and the shadow's measured weights already were as said here. Where the copy is made in one step that is all: at 412 pixels the best width is 5.2502 texels (5.25 expected), and the pixels that differ go in `V4` at 824 to 3,920, in `Q0` on the iPhone to 5,377.
+- **Where the copy is made in two steps, the first is to twice the copy's texels and the second halves it, as we had it, but the blur after that is narrower: 5.178 texels**, the square root of 5.25² - 0.75. Measured: 5.1774 on the iPhone and 5.1787 on macOS at 824.
+- **Which two texels the second step makes one of isn't always the first and second, third and fourth.** It is on its own for across and down: of `V6` on the iPhone even across and odd down, of `V5` on macOS at 824 odd both ways. With that and the width the differing pixels go from 84,337 to 20,852 in `V6`, and in `V5` at 824 to 12,465; what is left shows no pattern.
+
+Where the pairs begin has to come from where the blurred part begins. Only these two icons show it, four readings in all; the others have nothing with sharp edges below the glass. In texels of the first step the glass begins at 26.25 (even), 32.81 (odd), 46.64 (odd) and 53.20 (odd). The ways we can think of, written down before Xcode draws `icon-strokes/blur.py`:
+
+1. The blurred part is the glass's bounds and three sigma more to each side, and the first step's copy begins at the texel that holds its corner. Fits all four.
+2. The same, but never before the image's own corner. Fits all four.
+3. The glass's corner to the nearest texel. Fits all four by the corner itself, three by the pixel it lies in (46.49 for 46.64).
+4. The glass's corner rounded down. Fits two.
+5. It begins at the image's corner always, as we have it. Fits one.
+
+1 and 2 too only fit by the corner itself. With three sigma of the narrower blur they don't: down in `V5` the copy would begin at an even texel.
+
+**What the list also has:**
+
+- *The iPhone's bound.* From the 50 icons opened above, both halves: between 462x462 and 463x463 texels. The guess is the middle, 213,907. On macOS' sheet the middle of what both halves leave is 144,981. Ellipses 380 wide and 560 high and the other way round, with an area just under and just over, tell whether it is the area; by width, height or their sum they would go other ways than the circles.
+- *A small lowest layer under twelve small ones.* 17 of the 29 that can be read start where the last one on the sheet does. The guesses: that, or on a row of its own below the others (9 of 29).
+- *From which blur on the copy is made in two steps.* We have it from eight times smaller, between 7.3 and 9.3 measured: a blur of 0.656 on the iPhone and 0.816 at 824 pixels.
+- *Blurs under 0.14*, where the number of taps changes.
+
+`first` is to learn from. `second` stays closed until the rules and the hashes of our images are pushed.
