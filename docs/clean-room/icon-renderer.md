@@ -3929,3 +3929,20 @@ With that the records of all 32 are Xcode's, and those of the surveyed document 
 **Untouched**: `K`, opened once after b9b431e9 was pushed. The records of all 18 icons are Xcode's, byte for byte; before this rule (at 8ff8d56d) those of 5 were. Pixels off by more than a level in their images, before and with the rule: Dark 1,118,353 to **1,701**, Any 3,923 and Tintable 1,586 as before. The pictures `H` stay closed.
 
 What is left in Dark is mostly along the outermost rows and columns of circles that take the icon's fill: there Xcode covers the pixels more than we do (`S0n`, the top row of a circle: up to 25 levels, 62 pixels). Without a fill the same circle is right. It may be what is open of rounded rectangles in a layer with a fill, which are covered once or twice.
+
+### Pictures larger than the icon
+
+The first part's 13 pictures, and `P12`, on the iPhone and on macOS alike: the longer side is brought to 1,024 pixels and the other one with it, 1,536 by 1,024 giving 683 (682.67; whether it is rounded to the nearest or upwards these sizes don't tell). The layer's place and scale don't matter. The record 0x3e9, the whole image as
+one slice, keeps the file's own size. The image drawn is the smaller one's.
+
+How the pixels are made depends on the size:
+
+| file | pixels, against `image::resize` (CoreGraphics' high interpolation, as for the icon files) |
+|---|---|
+| 1,100, 1,300 (grey), 1,400, 1,536 and 2,048 square; 1,200x600; 2,048x1,024 | the same, every one |
+| 1,024x1,536 | the same once the nearest of two equally near columns is the left one (every second of its columns lies at a half) |
+| 1,025 square | each pixel is a blend of two neighbours each way, at `i`·1025/1024, by eighths: the weights change at the 64th, 192nd and 320th row |
+| 2,400x1,600 | a wider filter, counted from the pixels' middles: fitted to one-pixel noise its weights are those of a Lanczos filter of three lobes |
+
+So there is a size near 1,024 and one between 2,048 and 2,400 from which on Xcode does it another way. Written down before the next run: `icon-strokes/sizes.py` has 28 pictures between 1,026 and 4,096 pixels to see where (its list is `sizes.tsv`), and `scale.swift` brings our own pictures to 1,024 by the public functions of CoreGraphics,
+ImageIO and Accelerate, to see which of them does the same, and a row of noise of every width by two of them. Expected: ImageIO's thumbnail of at most 1,024 pixels does all of it. The pictures `H` of the last list stay closed until the rule is pushed.
