@@ -428,10 +428,10 @@ const TEN_BITS: usize = 210;
 /// flood's jumps are too.)
 const FLOOD_STEPS: f64 = 510.0;
 
-/// What a field of `w` texels a side keeps of a distance the flood found, in pixels: a small one steps from none, and what it steps is a half
-/// already. (On 144 sides of squares: 1.55 is a step, 2.58 two and 8.54 eight, but 0.69 is one, 7.66 eight and 8.62 nine.)
+/// What a field of `w` texels a side keeps of a distance, in pixels: a small one steps from none, and what it steps is a half already. Where
+/// no side of the glass lies on the canvas there is no distance to step: it is as far inside as can be. (On 144 sides of squares: 1.55 is a step, 2.58 two and 8.54 eight, but 0.69 is one, 7.66 eight and 8.62 nine.)
 fn stepped(d: f64, w: usize) -> f64 {
-    if w > TEN_BITS {
+    if w > TEN_BITS || d.is_infinite() {
         return d;
     }
     let most = FIELD_SCALE * (w - 2) as f64 / 1024.0;
@@ -926,6 +926,16 @@ mod tests {
         let off = whole.chunks_exact(8).zip(two.chunks_exact(8)).map(|(a, b)| (red(a) - red(b)).abs() * FIELD_SCALE * 256.0 / 1024.0).fold(0.0, f64::max);
         // (red is a half, whose steps are 0.05 pixels here)
         assert!(off <= 0.25, "{off} pixels");
+    }
+
+    /// Glass larger than the canvas, no side of it on it, is all inside, on a small canvas as on a large one.
+    #[test]
+    fn no_side_on_the_canvas() {
+        for size in [208, 412] {
+            let side = size as f64 + 5.0;
+            let over = Polygon { colour: [0.0; 3], rings: vec![vec![(-5.0, -5.0), (side, -5.0), (side, side), (-5.0, side)]], ..crate::pathraster::filled(vec![]) };
+            assert!(field(&[over], size, (0, 0), true, false).chunks_exact(8).all(|t| red(t) == 1.0), "{size}");
+        }
     }
 
     /// What a group's glass blurs: a plain image stays as it is, one white on its left half is a middling grey where the halves meet, and the blur
