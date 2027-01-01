@@ -3901,7 +3901,7 @@ Pixels off by more than a level, main and with the rules: `BP` on the iPhone 1,8
 
 ## Light layers in Dark, and pictures larger than the icon (2027-01-01)
 
-The records beside the images (stacks, groups, colours, gradients and layers) of every open icon that Xcode has compiled, 1,943 catalogs, were compared with ours. On the iPhone three things differ, all stored without a warning:
+The records beside the images (stacks, groups, colours, gradients and layers) of every open icon that Xcode has compiled, 1,943 catalogs, were compared with ours; 31 of them this actool refuses, and for four the icon's files aren't there any more. On the iPhone three things differ, all stored without a warning:
 
 - **A light layer in a group whose opacity is given for Dark** keeps its own colour in Xcode's catalog, as it does in its image. Ours drew it so, but stored the icon's fill. All eight of our own icons with such a layer show it, and one surveyed document, where the names of the colours after it differ too.
   `O00` and `O02` are the same but for an opacity of 1 given for Dark. The note above on `U86311x15` said that Xcode's catalog has the icon's fill there. It doesn't; that was read wrongly. Catalog and drawing now go by one rule (`takes_icons_fill`), and all nine are as Xcode's.
