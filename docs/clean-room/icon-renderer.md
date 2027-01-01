@@ -4233,8 +4233,11 @@ Two more steps don't show on the nine sheets, which have the same 668 pixels wit
   a group's colours from the corner of all its shapes (the corner of each single path leaves 4,503 pixels on the nine sheets, the canvas's own 4,405);
   a layer of several shapes with a fill of its own, drawn into an image of its own first, from a pixel further out than its shapes, as the quads of its curves already did: in 99 of the 174 open icons with such a layer
   our drawings with and without that pixel differ, and of the 1,220 places Xcode's image has 1,066 as with it, 488 as without, 394 as with two;
-  and the glass's shape, the mask its field is made from, from the corner of each layer. One pixel of `P18`, 15 levels off with the corner of the group, and the surveyed icons of one layer show it: with the mask's own image's corner, which starts a pixel or
-  two off the canvas, two of them have 215 and 162 pixels off in Any, with the layer's 199 and 128.
+  and the glass's shape, the mask its field is made from, from the corner of the sheet the group's layers share (`coverage_places`), on which a layer's image starts a pixel in from its place: alone there, that is a pixel outside its shapes. The
+  place a layer with a fill of its own has on its sheet counts in the same way. In a quarter of our open iPhone icons with a path in a glass layer (140), 631,415 pixels are off over the three images with the layer's own corner, 631,334
+  with a pixel outside it, 631,336 with the sheet's. That is next to nothing, as one pixel of the mask that is rounded the other way moves the light in a few pixels about it, so what counts is how many unrelated icons are for each:
+  five have the fewest pixels off with the sheet alone, seven more with it and with the pixel alike, six with the layer's own corner, and nine, all with the same triangle in the same place (`B22`), with the pixel alone. Of the surveyed icons of one layer the clearest has 342 pixels off in Any
+  with the corner itself, 312 with the pixel and 352 with two. So the pixel is well founded, the sheet less so, and why the triangle and those six icons differ is open. No sheet of ours could be made to tell: of several drawn for it the best has 19 places that depend on it.
 - **Halves, a guess still.** A path's corner halfway between two 256ths of a pixel goes to the even one. Only one surveyed icon has enough such corners to tell: 1,176 pixels off in Any when they go up, 1,118 with the even one and as many when they go down, where another
   icon then has 2 pixels more, which is little to choose by: the sheets H are for that. The corners of a rectangle's quad do go up: a macOS icon of ours (`L31`) shows it.
 

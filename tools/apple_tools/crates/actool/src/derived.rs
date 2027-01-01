@@ -374,7 +374,7 @@ fn field_on(polys: &[Polygon], size: usize, origin: (usize, usize), place: (i32,
     // the distance is the flood's, from the coverage's own seeds. The coverage is drawn again a texel larger than
     // the raster on each side, so the quads its shapes are smoothed by are counted from one out of the raster's corner, on the sheet
     let (a, b) = ((origin.0 + place.0 as usize) & 1, (origin.1 + place.1 as usize) & 1);
-    let mask: Vec<f64> = mask(polys, (-1 - a as i32, -1 - b as i32, w + a, w + b))
+    let mask: Vec<f64> = mask(polys, (-1 - a as i32, -1 - b as i32, w + a, w + b), place)
         .into_iter()
         .enumerate()
         .filter(|(i, _)| i % (w + a) >= a && i / (w + a) >= b)

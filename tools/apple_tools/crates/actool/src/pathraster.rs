@@ -1328,8 +1328,8 @@ pub fn raster(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize,
 
 /// The coverage alone of the polygons, as their distance field reads it: that of an analytic shape or a small path is blended in
 /// 8 bits, a large path's in halves, and all of it is drawn as a rectangle of their bounds, which covers the pixels under its own sides in part once more.
-pub fn mask(polys: &[Polygon], rect: (i32, i32, usize, usize)) -> Vec<f64> {
-    let solid: Vec<Polygon> = polys.iter().map(|p| Polygon { opacity: 1.0, gradient: None, ..p.clone() }).collect();
+pub fn mask(polys: &[Polygon], rect: (i32, i32, usize, usize), on: (i32, i32)) -> Vec<f64> {
+    let solid: Vec<Polygon> = polys.iter().map(|p| Polygon { opacity: 1.0, gradient: None, place: Some((0, on.0, on.1)), ..p.clone() }).collect();
     let sides = extent(polys.iter()).map(Primitive::upright);
     let side = |i: usize| sides.as_ref().map_or(0.0, |s| h(s.coverage(i % rect.2, i / rect.2, (rect.0, rect.1), false)));
     draw(&solid, rect, (0, 0), Store::Mask).chunks_exact(4).enumerate().map(|(i, t)| if t[3] > 0.0 { h(t[3] * side(i)) } else { 0.0 }).collect()
@@ -1374,11 +1374,18 @@ fn draw(polys: &[Polygon], rect: (i32, i32, usize, usize), dither: (usize, usize
 const APART: usize = usize::MAX;
 
 /// The corner of the canvas that the points of a path in `layer` count from, drawn with `polys`: a group's colours are drawn into one image, which starts at the corner
-/// of all its shapes, and the image of a single layer's starts a pixel outside them; a field's mask has each layer's own corner.
+/// of all its shapes; the image of a single layer, its own colours' or the one of a field's mask, lies a pixel in from its place on a sheet, and its points count from that sheet's corner.
 fn corner_of(layer: usize, polys: &[Polygon], store: Store) -> (i32, i32) {
     let all = extent(polys.iter().filter(|p| store != Store::Mask || p.layer == layer)).map(pixels).unwrap_or_default();
-    let out = i32::from(layer == APART);
-    (all.0.floor() as i32 - out, all.1.floor() as i32 - out)
+    let corner = (all.0.floor() as i32, all.1.floor() as i32);
+    if store == Store::Mask {
+        let on = polys.iter().find(|p| p.layer == layer).and_then(|p| p.place).map_or((0, 0), |p| (p.1, p.2));
+        return (corner.0 - on.0 - 1, corner.1 - on.1 - 1);
+    }
+    if layer != APART {
+        return corner;
+    }
+    polys.iter().find_map(|p| p.place).map_or((corner.0 - 1, corner.1 - 1), |p| (-p.1 - 1, -p.2 - 1))
 }
 
 /// `draw` onto an image, layers of any opacity as they are.
@@ -3301,7 +3308,7 @@ mod tests {
         let shapes = |body: &str| svg_shapes(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y)).unwrap();
         let four = r##"<rect x="4" y="4" width="8" height="8"/><path d="M12 4H20V12H12Z"/><rect x="4" y="12" width="8" height="8"/><rect x="12" y="12" width="8" height="8"/>"##;
         let mut polys = shapes(four);
-        let middle = |polys: &[Polygon]| mask(polys, (-1, -1, 42, 42))[13 * 42 + 13];
+        let middle = |polys: &[Polygon]| mask(polys, (-1, -1, 42, 42), (0, 0))[13 * 42 + 13];
         assert!(polys.iter().all(Polygon::on_pixels) && middle(&polys) == 1.0);
         polys.iter_mut().for_each(|p| p.primitive = None);
         assert_eq!(middle(&polys), 1.0);
@@ -3554,7 +3561,7 @@ mod tests {
     fn masks() {
         let of = |body: &str| {
             let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">{body}</svg>"#);
-            mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 200, 200)).into_iter().filter(|a| *a > 0.0 && *a < 1.0).collect::<Vec<_>>()
+            mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 200, 200), (0, 0)).into_iter().filter(|a| *a > 0.0 && *a < 1.0).collect::<Vec<_>>()
         };
         let whole = |a: &f64| *a == h((a * 255.0).round() / 255.0);
         let (disc, small, large) = (of(r#"<circle cx="20" cy="20" r="12"/>"#), of(r#"<path d="M12 5L30 14L16 33L5 20Z"/>"#), of(r#"<path d="M5 5L190 28L20 193Z"/>"#));
@@ -3578,7 +3585,7 @@ mod tests {
         let row = |left: f64| {
             let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M2 2H20V38H2Z"/><path d="M24 4L{left} 20L24 36L38 20Z"/></svg>"#);
             let polys = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap();
-            (mask(&polys, (0, 0, 40, 40)), raster(&polys, (0, 0, 40, 40), (0, 0)))
+            (mask(&polys, (0, 0, 40, 40), (0, 0)), raster(&polys, (0, 0, 40, 40), (0, 0)))
         };
         // the part of the tip in the texel right of its point
         let part = |tip: f64| pixel_area(&[(24.0, 4.0), (tip, 20.0), (24.0, 36.0), (38.0, 20.0)], tip.floor(), 20.0).abs();
@@ -3595,7 +3602,7 @@ mod tests {
     #[test]
     fn a_rectangle_s_mask() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M4 4H20.25V24H4Z"/><path d="M2 30L38 30L34 38Z"/></svg>"#;
-        let mask = mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 40, 40));
+        let mask = mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 40, 40), (0, 0));
         assert_eq!(mask[10 * 40 + 20], h(40.0 / 255.0));
     }
 
@@ -3604,7 +3611,7 @@ mod tests {
     fn a_mask_s_sides() {
         let row = |body: &str| {
             let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"#);
-            mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 40, 40))[20 * 40 + 19..20 * 40 + 21].to_vec()
+            mask(&svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap(), (0, 0, 40, 40), (0, 0))[20 * 40 + 19..20 * 40 + 21].to_vec()
         };
         let card = r#"<path d="M2 2H14L20.25 8V38H2Z"/>"#;
         // a quarter is 64 of the 255ths, 0.15625 of that 10
@@ -3845,8 +3852,10 @@ mod tests {
         let (a, b) = (layer(0, "M137.1 92.4L421.9 131.2L255.5 402Z"), layer(1, "M640 180.5L860.5 210L800 400.2Z"));
         let both = [a.clone(), b];
         assert_eq!([0, 1].map(|l| corner_of(l, &both, Store::Halves)), [(137, 92); 2]);
-        assert_eq!([0, 1].map(|l| corner_of(l, &both, Store::Mask)), [(137, 92), (640, 180)]);
-        assert_eq!(corner_of(APART, &[Polygon { layer: APART, ..a }], Store::Halves), (136, 91));
+        assert_eq!([0, 1].map(|l| corner_of(l, &both, Store::Mask)), [(136, 91), (639, 179)]);
+        assert_eq!(corner_of(APART, &[Polygon { layer: APART, ..a.clone() }], Store::Halves), (136, 91));
+        // on a sheet that others share, from its corner: the layer's own image lies a pixel in from its place there
+        assert_eq!(corner_of(0, &[Polygon { place: Some((0, 383, 20)), ..a }], Store::Mask), (137 - 383 - 1, 92 - 20 - 1));
     }
 
     /// Halfway between two 256ths of a pixel a path's corner goes to the even one, a rectangle's to the next.

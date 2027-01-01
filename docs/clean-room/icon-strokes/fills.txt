@@ -14,8 +14,9 @@ X1     transforms          a guess: a path's points go through the SVG's transfo
 P1     clip paths          main's way for the clip's own edges (rounded nowhere), this branch's for the path's. P0 first; no rule is claimed
 O1     dashed outlines     main's way. O0 first; no rule is claimed
 H1     halves            the same. H0 first: between drawings of ours with halves going up, down and to the even one 22 to 26 places differ in each of its images, and one of the three must have all of them
-G1     paths on glass    a guess from two icons that aren't ours and a pixel of one that is: counted from the corner of the layer's shapes. Only 33 places of G0's three images depend on it, so it is right if at least 90% of G1's have this
-                         branch's value, and with fewer than 20 such places it isn't told
+G1     paths on glass    counted from a pixel outside the layer's shapes, as most of our open icons and the surveyed ones have it. Little of these sheets depends on it: between drawings of G0 with that corner and with
+                         the one of the image our mask is drawn into 19 places of its three images differ, with the layer's own corner 14. Right if at least 90% of G1's places have this branch's value, and with fewer
+                         than 20 of them it isn't told. Then the open icons are all there is for it
 
 What changes after the twelve open sheets, the reciprocal's table among it, is written into the code and pushed with new hashes of our images of the fifteen before any of them is opened, and each is
 opened once. Where a kind has no rule by then, its closed sheet stays closed, and this says so.
