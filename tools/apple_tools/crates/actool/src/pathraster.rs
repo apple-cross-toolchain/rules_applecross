@@ -193,6 +193,24 @@ impl Picture {
         };
         std::array::from_fn(|c| h(sum(c).clamp(0.0, 1.0)))
     }
+
+    /// The opacity at the middle of a pixel as the mask takes it that a layer's glass has its edge from: of a scaled picture by the cubic as it is,
+    /// at the place as it is. Xcode's rounding of both (`at`) was measured in colours only, and takes the edge further from Xcode's.
+    fn opacity_at(&self, x: f64, y: f64) -> f64 {
+        if !self.cubic {
+            return self.at(x, y)[3];
+        }
+        let place = |v: f64, from: f64| (v - from) / self.by - 0.5;
+        let (x, y) = (place(x, self.corner.0), place(y, self.corner.1));
+        let weights = |v: f64| {
+            let f = v - v.floor();
+            [f * (-0.5 + f * (1.0 - 0.5 * f)), 1.0 + f * f * (1.5 * f - 2.5), f * (0.5 + f * (2.0 - 1.5 * f)), f * f * (0.5 * f - 0.5)]
+        };
+        let (across, down) = (weights(x), weights(y));
+        let on = |v: f64, k: usize, n: usize| ((v.floor() + k as f64 - 1.0).max(0.0) as usize).min(n - 1);
+        let row = |b: usize| (0..4).map(|a| across[a] * self.texels[on(y, b, self.height) * self.width + on(x, a, self.width)][3] as f64 / 255.0).sum::<f64>();
+        h((0..4).map(|b| down[b] * row(b)).sum::<f64>().clamp(0.0, 1.0))
+    }
 }
 
 /// The weights of the four texels about a point that lies `k` 256ths past the second, Catmull and Rom's as Xcode's images have them: to
@@ -1272,7 +1290,7 @@ fn draw_on(out: &mut [f64], polys: &[Polygon], rect: (i32, i32, usize, usize), d
             for y in (by - oy).max(0)..(by - oy + bh as i32).min(hh as i32) {
                 for x in (bx - ox).max(0)..(bx - ox + bw as i32).min(w as i32) {
                     let (px, py) = ((x + ox) as f64 + 0.5, (y + oy) as f64 + 0.5);
-                    let mut t = picture.at(px, py);
+                    let mut t = if store == Store::Mask { [0.0, 0.0, 0.0, picture.opacity_at(px, py)] } else { picture.at(px, py) };
                     let through = p.within.iter().map(|s| s.coverage(x as usize, y as usize, (ox, oy), false)).product::<f64>() * picture.share(px, py);
                     let (paint, opacity) = p.paint_at(px, py);
                     if *ink == Ink::Grey {
@@ -2988,6 +3006,17 @@ mod tests {
         near(972.0, 972.0, 1.0);
         near(51.0, 51.0, 1.0);
         assert_eq!(q3.share(1023.5, 1023.5), 1.0);
+    }
+
+    /// A third of the way from a clear texel to an opaque one the cubic is 8/27: the glass's edge takes that as it is, the colours by 256ths.
+    #[test]
+    fn a_scaled_picture_s_opacity_for_its_glass() {
+        let p = Picture { width: 2, height: 1, texels: vec![[0.0; 4], [255.0; 4]], corner: (0.0, 0.0), by: 3.0, cubic: true };
+        assert_eq!(p.opacity_at(2.5, 1.5), h(8.0 / 27.0));
+        assert_ne!(p.at(2.5, 1.5)[3], h(8.0 / 27.0));
+        // one at its own size has only the one reading
+        let whole = Picture { by: 1.0, cubic: false, ..p };
+        assert_eq!(whole.opacity_at(1.25, 0.5), whole.at(1.25, 0.5)[3]);
     }
 
     /// The weights of a scaled picture's texels, in 65,536ths, as regressions over Xcode's images of our own pictures gave them: two fractions

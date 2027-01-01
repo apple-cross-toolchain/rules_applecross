@@ -4,7 +4,8 @@ S  one picture whose every column and row lies just between two 256ths, or a lit
 C  thirty pictures of one colour each, whose last column and last row cover parts of a pixel: the share at a side and at the corner
 A  see-through pictures, every pixel with an opacity of its own
 B  pictures made much smaller: to 0.3, 0.5 and 0.12
-In the second half the pictures (G) have random sizes, scales and places, up to three in one group; C is another, and T are four more ties (KEPT), counted by themselves."""
+E  see-through pictures with glass: discs in a band whose opacities are all near a half, so that the glass's edge in it hangs on how the opacity is read
+In the second half the pictures (G) have random sizes, scales and places, up to three in one group; C is another, and T are four more ties (KEPT), counted by themselves; so are its three E, of random sizes, scales and places."""
 import os,random,struct,sys,zlib
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from material import FLAT,colour,icon
@@ -14,6 +15,7 @@ def raw(w,h,of,kind):
     return b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,kind,0,0,0))+c(b'sRGB',b'\0')+c(b'IDAT',zlib.compress(b''.join(b'\0'+of(y) for y in range(h)),1))+c(b'IEND',b'')
 at=lambda s=1,x=0,y=0:{'position':{'scale':s,'translation-in-points':[x,y]}}
 TIES=((1028,1028,256/257,0,0),(771,771,256/257,0,0),(1028,771,256/257,37,-90),(1450,1079,.690027,0,0),(1322,1158,.773414,0,0),(1078,1025,.944649,0,0),(1435,1283,.679045,0,0),(926,903,1.053498,0,0),(537,390,1.741496,0,0),(1139,977,.898245,0,0),(1300,706,.755162,0,0),(926,591,1.053498,18,77))
+GLASS={'shadow':{'kind':'none','opacity':.5},'translucency':{'enabled':False,'value':0},'specular':True,'lighting':'individual'}
 KEPT=((1028,514,256/257,-20,13),(1450,1416,.690027,0,0),(830,782,1.137778,0,0),(1435,906,.679045,11,-150))
 def build(out,half,R):
     N=[]; flat=dict(FLAT); one=half=='first'; ground=colour(.55,.85,.7) if one else colour(.8,.5,.3); plain=colour(.1,.15,.2)
@@ -24,11 +26,18 @@ def build(out,half,R):
         for k in range(30):
             s=round(R.uniform(.09,.16),4); w,h=(round(R.uniform(60,110)/s) for _ in range(2)); c=bytes(R.randrange(120,256) for _ in range(3)); L.append((raw(w,h,lambda y:c*w,2),{**flat,**at(s,-400+160*(k%6)+R.randrange(-8,9),-330+165*(k//6)+R.randrange(-8,9))}))
         put(n,[({},L)],plain)
+    def edges(n,w,h,s,x=0,y=0):
+        # discs of 60 to 90 pixels across, 130 apart, as drawn; in the band of 6 to 10 pixels about each the opacities are 124 to 131
+        c=bytes(R.randrange(60,256) for _ in range(3)); a=round(130/s); D={}; wide=lambda i,j:D.setdefault((i,j),(R.uniform(30,45)/s,R.uniform(6,10)/s))
+        def of(x,y):
+            r,b=wide(x//a,y//a); d=((x%a-a/2)**2+(y%a-a/2)**2)**.5; return 255 if d<r else R.randrange(124,132) if d<r+b else 0
+        put(n,[(GLASS,[(raw(w,h,lambda y:b''.join(c+bytes((of(x,y),)) for x in range(w)),6),at(s,x,y))])])
     if one:
         for k,(w,h,s,x,y) in enumerate(TIES): put(f'S{k}',[({},[(pic(w,h),{**flat,**at(s,x,y)})])])
         for k,(n,s) in enumerate(((2000,.3),(1500,.5),(1900,.12))): put(f'B{k}',[({},[(pic(n,n),{**flat,**at(s)})])])
         for k,(n,s) in enumerate(((900,.9),(600,1.3))): put(f'A{k}',[({},[(veil(n,n),{**flat,**at(s)})])])
         for k in range(2): corners(f'C{k}')
+        for k,(w,h,s) in enumerate(((1000,1000,.9),(700,700,1.35),(1200,1100,.7137))): edges(f'E{k}',w,h,s)
     else:
         for k in range(16):
             L=[]
@@ -37,6 +46,7 @@ def build(out,half,R):
             put(f'G{k}',[({},L)])
         corners('C2')
         for k,(w,h,s,x,y) in enumerate(KEPT): put(f'T{k}',[({},[(pic(w,h),{**flat,**at(s,x,y)})])])
+        for k in range(3): s=round(R.uniform(.5,1.8),3); edges(f'E{k+3}',*(round(R.uniform(700,950)/s) for _ in range(2)),s,*(R.randrange(-40,40) for _ in range(2)))
     return N
 if __name__=='__main__':
     o=sys.argv[1]; I=[]
