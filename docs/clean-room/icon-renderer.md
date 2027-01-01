@@ -4092,7 +4092,7 @@ Before it was found, 1.6 million short expressions had been tried by a program o
 
 **Kept closed for it:** the six sheets `KR` of `rounding.py` and the ten sheets `R` of `twenty.py`, 20 random rectangles each. A script had scored main's images of the ten against Xcode's when they were drawn; the numbers were not read, and nothing here was learned from them. The hashes of our images are in `outgrown-drawn.tsv`. So is the rule's answer for each of the 320: 35 twice, 285 once. They decide together. All 320 as said, and the warning goes for the kind they are (neither moved nor scaled, on the iPhone); any that isn't, and it stays for all.
 
-**Opened once**, after the rule (`e9aa3a8c`), our hashes and those answers were pushed (`29cfa118`): 308 of 320 as said, 12 not. Xcode covers 45 twice; the answers had 34 of them, and 1 that isn't. So the measure written down before wasn't met, and the warning stays for all.
+**Opened once**, after the rule (`e9aa3a8c`), our hashes and those answers were pushed (`29cfa118`, both on the branch `icon-round-twice-first`): 308 of 320 as said, 12 not. Xcode covers 45 twice; the answers had 34 of them, and 1 that isn't. So the measure written down before wasn't met, and the warning stays for all.
 
 Split by kind, which was looked at only after they were open. The code's limit to the first kind was there before:
 
