@@ -2656,13 +2656,14 @@ mod tests {
         }
     }
 
-    /// data/mac_icons.txt: pixels of Xcode's macOS images of icons of our own, each of which one of the rules for the small canvases puts right.
+    /// data/icon_pixels.txt: pixels of Xcode's macOS images of icons of our own, each of which one of the rules for the small canvases puts right,
+    /// and of the iPhone's for Dark, whose edge has a light line that a picture hides or not.
     #[test]
-    fn mac_pixels() {
+    fn icon_pixels() {
         let doc = std::env::temp_dir().join(format!("mac-{}.icon", std::process::id()));
         let assets = doc.join("Assets");
         let (mut name, mut wrong, mut count) = ("", Vec::new(), 0);
-        for line in include_str!("../data/mac_icons.txt").lines().filter(|l| !l.starts_with('#')) {
+        for line in include_str!("../data/icon_pixels.txt").lines().filter(|l| !l.starts_with('#')) {
             let (kind, rest) = line.split_once(' ').unwrap();
             let (first, rest) = rest.split_once(' ').unwrap();
             match kind {
@@ -2677,7 +2678,12 @@ mod tests {
                 _ => {
                     let (size, points) = first.split_once('/').unwrap_or((first, first));
                     let (size, points): (usize, usize) = (size.parse().unwrap(), points.parse().unwrap());
-                    let image = read(&doc, "Icon", Platform { mac: true }).unwrap().render_mac(size, points).unwrap().unwrap().to_bgra();
+                    let document = read(&doc, "Icon", Platform { mac: kind != "dark" }).unwrap();
+                    let image = match kind {
+                        "dark" => document.render_glass(Appearance::Dark).unwrap().unwrap().image,
+                        _ => document.render_mac(size, points).unwrap().unwrap(),
+                    };
+                    let image = image.to_bgra();
                     let (rule, pixels) = rest.split_once(": ").unwrap();
                     for pixel in pixels.split(' ') {
                         let (at, xcode) = pixel.split_once(':').unwrap();

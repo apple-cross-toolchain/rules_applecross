@@ -3506,7 +3506,7 @@ The 64 icons of the section before, which the first rule and part of the second 
 
 ### What each rule does
 
-Pixels off by more than a level in the images of 71 of the 159 icons learned from, with every rule and without the one named, at four sizes; none is there that no image asks for. `data/mac_icons.txt` has up to six pixels of Xcode's for each, which the unit test `mac_pixels` draws.
+Pixels off by more than a level in the images of 71 of the 159 icons learned from, with every rule and without the one named, at four sizes; none is there that no image asks for. `data/icon_pixels.txt` has up to six pixels of Xcode's for each, which the unit test `icon_pixels` draws.
 
 | without | 256 | 128 | 64 | 32 |
 |---|---|---|---|---|
