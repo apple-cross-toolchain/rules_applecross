@@ -3506,7 +3506,7 @@ The 64 icons of the section before, which the first rule and part of the second 
 
 ### What each rule does
 
-Pixels off by more than a level in the images of 71 of the 159 icons learned from, with every rule and without the one named, at four sizes; none is there that no image asks for. `data/icon_pixels.txt` has up to six pixels of Xcode's for each, which the unit test `icon_pixels` draws.
+Pixels off by more than a level in the images of 71 of the 159 icons learned from, with every rule and without the one named, at four sizes; none is there that no image asks for. `data/mac_icons.txt` has up to six pixels of Xcode's for each, which the unit test `mac_pixels` draws.
 
 | without | 256 | 128 | 64 | 32 |
 |---|---|---|---|---|
@@ -3995,8 +3995,8 @@ With this all 32 are right in every pixel, and the 23 pictures of noise of the f
 
 **The ten icons** through Xcode have the same pixels as the function's, so their records are byte-identical, but for `Pg1500`: its grey is one level darker in 10,298 of 209,920 pixels, always for the same pairs of grey and opacity (1,912 of 30,169). Unmultiplying and multiplying again, with any one rounding we tried, gives at most 28,799 of them. Warned of, for grey PNGs with opacity of any size.
 
-**Their images** are exact in Any and Tintable. In Dark eight of ten were off along the icon's edge, by up to 37 levels: we drew the edge's light line over them. What was said above, that an opaque picture doesn't hide that line, came from two icons (`P08`, `P09`), whose layer has glass and whose group has a highlight and a shadow. Without glass (the eight here, `G9`, `Ga`, `H3`) and with glass
-but without highlight and shadow (`H7`) the picture hides the line as any layer does. Now the line is left visible only with glass and a highlight; which of glass, highlight and shadow it takes isn't told apart by these. With that nine of the ten are exact in all three images, as are `G9`, `Ga` and `H7`, and `H3` in Any and Dark; `Pa1500`, whose pixels all have an opacity of their own, has 85 pixels off in Dark by two levels at most.
+**Their images** are exact in Any and Tintable. In Dark the seven without transparency are off along the icon's edge, by up to 37 levels: we draw the edge's light line over them, as Xcode does over `P08` and `P09`, but not over these, nor over `G9`, `Ga`, `H3` and `H7`. `Pa1500`, whose pixels all have an opacity of their own, has 85 pixels off in Dark by two levels at most, the other two none. A rule that took glass and highlight for the cause was tried here and is wrong: see "The line under a picture" below. So nothing is changed yet, and the
+case is warned of: a PNG layer without transparency, larger than the icon, over a background dark enough for the line.
 
 A picture so flat that no row or column would be left (5,000 by 3, 2,050 by 1) is refused.
 
@@ -4012,13 +4012,29 @@ Opened once, after the rules and the hashes of `pictures-drawn.tsv` were pushed 
 | the rules as frozen | 36 |
 
 18 are closer, 21 as they were, and one is further off: `W2519`, which was right and had 77 pixels off by one level. The other three that are wrong: `W2617` (61 pixels by one level, as before), `W4917` (117,286 pixels before, 105 by one level now) and `P2420` (130,020 before, one row of 1,016 pixels by up to 8 levels now).
-Of the ten icons eight have byte-identical records, `W2519` and `Pg1410`, the grey warned of, don't. The images of nine are exact in all three appearances; `Pa1410`, whose pixels have opacities of their own, has 89 pixels off in Dark, by two levels at most. So the rule for the light line along a dark icon's edge holds for all ten.
+Of the ten icons eight have byte-identical records, `W2519` and `Pg1410`, the grey warned of, don't. Their images are exact in Any and Tintable. In Dark the seven without transparency are off by more than a level in 1,193 to 9,843 pixels along the icon's edge, by up to 37 levels, for the line above, `Pa1410`, whose pixels have opacities of their own, in 89 by two levels at most, and the other two are exact.
 
-**Learned from it afterwards, with nothing untouched to confirm it:**
+**Looked at afterwards:**
 
-- *The order of the steps.* `W2519` and `W2617` are each wrong in one set of weights, by one unit in two weights, and each time the 376 orders left above disagree. The distance from a pixel is its whole number times the scale, rounded to single precision, less the place's part times the scale, not rounded before that is taken off: what a processor's fused multiply-subtract gives. Of the 376 orders 4 are left,
-  all with this distance, and the kernel's formula stays as it was. 790 of the 791 sets of weights known from both halves are ours; `W4917`'s phase 28/32 isn't, by one unit in two weights. Its value would have to be three last places of single precision higher. The scale itself isn't it: of its neighbours only the nearest number to to/from gives every other width. Other orders of summing, and going on with the search for the addend until the weights sum up exactly, are wrong for hundreds of others. So a width that isn't a multiple of 2 or 4, whichever it is divided by, is warned of.
+- *The order of the steps.* `W2519` and `W2617` are each wrong in one set of weights, by one unit in two weights, and each time the 376 orders left above disagree. Of the 376 orders 4 are left that give both, all with a distance whose second product isn't rounded before it is taken off, as a processor's fused multiply-subtract does it. With that 790 of the 791 sets of weights known from both halves come out, from which it was learned; `W4917`'s phase 28/32 doesn't, by one unit in two weights. **It is wrong all the same: 26 further widths, below, speak against it, and the code stays with the order as frozen.** The scale itself isn't it: of its neighbours only the nearest number to to/from gives every other width. Other orders of summing, and going on with the search for the addend until the weights sum up exactly, are wrong for hundreds of others. So a width that isn't a multiple of 2 or 4, whichever it is divided by, is warned of.
 - *A row exactly in the middle.* Row 63 of `P2420`, brought from 300 rows to 127, has its middle at 149.5 and the steps add up to exactly that. Xcode takes the second of the two rows, where it took the first in the three other sizes with such a place (row 1, 3 and 5 of 511 to 341, row 13 of 260 to 183, a column of 1,388 to 1,023). All 403 other middles go by the sum, as we have it. Starting the sum elsewhere, or anew every some rows, either breaks others or
   is one arbitrary number among hundreds tried, so there is no rule and a warning. No side brought to 1,024 has such a place, and about 1.5% of random shorter sides do. Pictures are also brought to another size so where they are drawn for macOS, whose warning names PNG layers already; of the sizes of app icons only 55 pixels has such a place.
 
-With the code as it is now 70 of the 72 pictures are right in every pixel, and the other two are warned of.
+With the code as it is 68 of the 72 pictures are right in every pixel, and the other four are warned of.
+
+### What 26 further widths and 24 icons say (2027-01-01)
+
+A later run of the same Mac had 26 odd widths that were opened once, after the rules and the hashes of our results for them were pushed. 20 were picked because the orders of steps that had been tried disagree there, 6 at random.
+
+| right in every pixel | of the 20 picked | of the 6 at random | all 26 |
+|---|---|---|---|
+| the code before this section | 8 | 1 | 9 |
+| the rules as frozen for the first kept half | 16 | 4 | 20 |
+| the distance rounded once, learned from that half | 8 | 4 | 12 |
+
+So the rule learned afterwards is worse than none and is taken out. With the frozen rules five widths (`W2827`, `W3441`, `W3603`, `W7159`, `W2323`) are off by one level in 44 to 137 pixels, and `W6353` in one row, which lies exactly between two, by up to 6 levels. Another 15 widths, picked because a weight lies within two last places of a whole number, are all right with them, and 12 with the other rule.
+
+**The frozen order isn't the whole of Xcode's either.** Of 42 odd widths that it was not learned from, the 16 of the first kept half and these 26, 33 are right, 8 are off by one level in some columns, and one in that row. All of these are warned of.
+
+**The line under a picture.** 24 icons of that run have the same picture of exactly 1,024 by 1,024, without transparency, in all combinations of glass, highlight, shadow and lighting of the group. In Dark the light line is visible over it in all 24, as we draw it. The rule tried above, that it is only with glass and a highlight, was wrong for 18 of them, by up to 32 levels in 10,205 pixels, and is taken out.
+Every picture so far that hides the line is longer than 1,024 on one side, and every one that doesn't is exactly 1,024 by 1,024. Whether the size is the cause, or that such a picture is made smaller or covers the edge otherwise, isn't known; none of the larger ones without transparency has both glass and a highlight.
