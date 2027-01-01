@@ -11,7 +11,8 @@
 //!   centre y lies in (ye - 0.5, ye + 0.5] when dy/dx > 0 and in
 //!   [ye - 0.5, ye + 0.5) when dy/dx < 0 (a GPU's top-left rule on a
 //!   one-pixel strip along the edge, NDC y up). So does the pixel an edge
-//!   starts in, within the diamond |dx| + |dy| < 0.5 about its centre: these
+//!   starts in, within the diamond |dx| + |dy| < 0.5 about its centre or on
+//!   the diamond's two lower sides: these
 //!   are a GPU's lines, by the diamond-exit rule.
 //! - A selected pixel takes the exact area of polygon ∩ pixel; every other
 //!   pixel is 1 where its centre is inside the polygon and 0 elsewhere. So
@@ -1114,7 +1115,8 @@ fn selected(rings: &[Vec<(f64, f64)>], ox: i32, oy: i32, w: usize, h: usize) -> 
             let (dx, dy) = (x1 - x0, y1 - y0);
             // the pixel it starts in, where that is in the diamond about its centre: of two edges, one steep and one shallow, neither
             // may pass the centre's row or column (the middles of round corners, Printer's and Shireworks')
-            if (x0 - x0.floor() - 0.5).abs() + (y0 - y0.floor() - 0.5).abs() < 0.5 {
+            let (right, down) = (x0 - x0.floor() - 0.5, y0 - y0.floor() - 0.5);
+            if right.abs() + down.abs() < 0.5 || right.abs() + down.abs() == 0.5 && down > 0.0 {
                 take(x0.floor() as i64, y0.floor() as i64);
             }
             if dy.abs() >= dx.abs() && dy != 0.0 {
@@ -3464,6 +3466,9 @@ mod tests {
     fn a_pixel_edges_meet_in() {
         let taken = |x: f64, y: f64| selected(&[vec![(10.7, 0.0), (x, y), (0.0, 12.0), (0.0, 0.0)]], 0, 0, 16, 16).contains(&(10, 10));
         assert_eq!([taken(10.4, 10.3), taken(10.1, 10.1)], [true, false]);
+        // the diamond's two lower sides are in it, its upper ones aren't
+        let corner = |x: f64, y: f64, far: f64| selected(&[vec![(x, y), (11.5, far), (9.0, far)]], 0, 0, 32, 32).contains(&(10, 10));
+        assert_eq!([corner(10.25, 10.75, 30.0), corner(10.75, 10.75, 30.0), corner(10.25, 10.25, 0.0), corner(10.75, 10.25, 0.0)], [true, true, false, false]);
     }
 
     /// A shadow's tile is in Display P3 for a layer-colour shadow, and in sRGB for a neutral one.

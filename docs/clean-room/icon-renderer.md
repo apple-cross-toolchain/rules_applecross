@@ -4184,3 +4184,14 @@ The 197 older open icons with pictures took no part in finding it, but they were
 **The next closed icons** are the 30 of `past.py`. `line-past-2.tsv` has the hashes of our images by this rule and what it says of each, group by group; nothing of them is drawn by Xcode yet. They are read like this, by the measure the last ones lacked: in Dark, the pixels within 12 of the icon's edge that are off by more than a level and aren't off by more than a level in Any. Fewer than 1,000, and the line is right. The icons' shapes, scales and opacities can be off for reasons of their own, so the count in Any is given beside it.
 
 The 22 open ones of `past.py` come first. If they show that the rule is wrong, for hidden layers, ones of opacity 0 or ones off the icon, say, the new rule and new hashes are pushed before any of the 30 is opened, and the 30 count for that rule alone. All 30 right, and the warning goes for what they hold. Any that isn't, and it stays.
+
+## Filled paths in single precision (2027-01-01)
+
+Learned from nine sheets of our own (`icon-strokes/paths.py`, X0, X1 and V of the seeds 62418, 18846 and 75093, open since the 30th of December: 660 filled paths) in
+Any, Dark and Tintable, and nothing else of Xcode's than their images. On the branch this starts from, 3,705 pixels of the 27 images differ, most by one level and along edges.
+
+### The diamond's lower sides
+
+Of a large path, a pixel is covered by area where an edge starts in the diamond about its centre. A corner whose place, in 256ths, lies exactly on the diamond's outline
+belongs to it on its two lower sides: the tips of two paths, 10 to 15 levels that were missing. 3,696 are left. No corner of these sheets lies on an upper side alone, so that those
+don't count is what was there before, not shown.
