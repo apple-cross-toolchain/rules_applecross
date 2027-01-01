@@ -3978,3 +3978,26 @@ the same with these kinds. Expected:
 - *S*, a size of an odd number and a half: to the even number.
 - *M*, one side mixed and the other filtered: no expectation.
 - *P*, a palette: as the same picture in RGB, or RGBA with opacities. *Pt* and *Pg*, a transparent colour: as RGBA and grey with opacity.
+
+### What the open half shows (2027-01-01)
+
+Drawn once by the same Mac (macOS 27.0.1 26A434, a virtual Apple M5 Ultra, Xcode 27.2 27B52). With the code of before, 16 of the 32 open pictures were right in every pixel. The misses fall into groups, each with one cause. **Some of what is said above about pictures larger than the icon is corrected here:**
+
+- *Which of two equally near columns is taken* (`T`, 83 columns of five widths): as for rows. The step is added up one by one in double precision, and the first is taken unless the sum is past the middle. The rule above, two steps at a time, came from three columns and was wrong. That also concerns a PNG layer as it is drawn, and app icons made from one image.
+- *A half again of a half* isn't one (`W5625`, `W5761`, `W6285`, `W7675`; from 4,100 pixels on for 1,024): the picture is made four times smaller at once, with the same kernel, a pixel's middle taken in 1/16 and not 1/32, in the same strips of 256 rows. Eight times smaller isn't measured.
+- *The order of the steps* (`W2139`, `W2287`): the weights of three phases were read from the pixels; each is one unit from ours, and with these right no pixel is off. The family of orders was then widened to 40,320. 376 of them give all 375 sets of weights that are known, and have in common that a distance is the place times 1/scale in single precision, and that the
+  kernel is one fraction. Used is the formula as one writes it down, `a · sin(πx) · sin(πx/a) / (πx) / (πx)`, from left to right in single precision. Of 72 odd widths at random the 376 disagree on 10.
+- *Each side goes for itself* (`M`): one that keeps 199/200 of its length or more is mixed from two neighbours, the other filtered; filtering comes first, across and then down, then mixing, down and then across.
+- *A palette without opacities* is never halved (`P2300`), only filtered. With opacities it is as RGBA (`Pa`), and so is RGB with a transparent colour (`Pt`). Grey with a transparent colour (`Pg`) goes as grey with opacity does: three lobes, and its last pixels are its own.
+- *Grey*: the last three pixels are the one before them whatever the width. *A size of half a pixel* goes to the even number.
+
+With this all 32 are right in every pixel, and the 23 pictures of noise of the first run as well.
+
+**The ten icons** through Xcode have the same pixels as the function's, so their records are byte-identical, but for `Pg1500`: its grey is one level darker in 10,298 of 209,920 pixels, always for the same pairs of grey and opacity (1,912 of 30,169). Unmultiplying and multiplying again, with any one rounding we tried, gives at most 28,799 of them. Warned of, for grey PNGs with opacity of any size.
+
+**Their images** are exact in Any and Tintable. In Dark eight of ten were off along the icon's edge, by up to 37 levels: we drew the edge's light line over them. What was said above, that an opaque picture doesn't hide that line, came from two icons (`P08`, `P09`), whose layer has glass and whose group has a highlight and a shadow. Without glass (the eight here, `G9`, `Ga`, `H3`) and with glass
+but without highlight and shadow (`H7`) the picture hides the line as any layer does. Now the line is left visible only with glass and a highlight; which of glass, highlight and shadow it takes isn't told apart by these. With that nine of the ten are exact in all three images, as are `G9`, `Ga` and `H7`, and `H3` in Any and Dark; `Pa1500`, whose pixels all have an opacity of their own, has 85 pixels off in Dark by two levels at most.
+
+A picture so flat that no row or column would be left (2,050 by 1) is refused.
+
+The hashes of our results for the kept half are in `pictures-drawn.tsv`, pushed with the rules and before it is opened.
