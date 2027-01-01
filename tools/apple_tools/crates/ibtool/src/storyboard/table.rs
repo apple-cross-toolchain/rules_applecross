@@ -1051,13 +1051,17 @@ fn cell_object<'a>(nib: &mut Nib, module: Option<&'a str>, cell: Node<'a, '_>, t
     }
     // A prototype's nib holds its switches' frames and its views' runtime
     // attributes as key-value pairs, as a controller's view does (five
-    // probes, and see below); accessibility configurations are refused.
-    if !scene.accessibility.is_empty() {
-        return fail("accessibility settings in a cell are not supported by this ibtool");
-    }
+    // probes, and see below), and their accessibility configurations, in the
+    // order a controller's view has them.
+    let theirs = scene.accessibility.len();
     // The cell's own accessibility configuration, as a view's, in its nib
     // (three probes); beside its views' it isn't established.
     accessibility(nib, &mut scene, cell, &cell_name)?;
+    if theirs > 0 && scene.accessibility.len() > theirs {
+        return fail("accessibility settings of a cell and of views in it are not supported by this ibtool");
+    }
+    let visit = super::cell_visit(content, nib.xib, &scene)?;
+    scene.accessibility.sort_by_key(|a| visit.iter().position(|v| *v == a.0));
     if !subviews.is_empty() {
         cv.push(("UISubviews", nib.array("NSMutableArray", subviews)));
     }

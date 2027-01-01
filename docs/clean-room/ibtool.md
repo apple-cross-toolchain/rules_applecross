@@ -3764,7 +3764,9 @@ showed about it:
   controller's view without one had 0, and a visual effect view's content view
   always had 18. Measured without a mask and with six masks on each of 158
   kinds of view and place in xibs, at iOS 16 and 18, and in 525 of them made
-  storyboards.
+  storyboards. The content view of a visual effect view is the exception in
+  what is compiled: with any mask but 18 (width and height), an empty one
+  included, it is refused.
 - **Hugging.** Priorities of 250 both ways, written out, are the default and
   left out, as on labels, buttons, image, text, stack, scroll, table,
   collection, container and effect views and plain ones. A control leaves out
@@ -3897,3 +3899,40 @@ New in the golden cases: `*-tvos16`, `navigation-bar-without-items-ios16`,
 `navigation-controller-settings-in-split-ios16`,
 `static-cell-margin-settings-ios16`, `cell-beside-view-margin-settings-ios16`,
 `symbol-*-in-*-ios16` and `container-view-compression-resistance-ios16`.
+
+### Eight more things of storyboards and xibs (2026-12-31)
+
+Taken in since, from what documents of ours and of surveyed apps showed in Xcode's output: a scroll view's constraints on its own guides, the
+guide first or second; constraints held by a view on views deeper than its subviews; actions of a plain view of a control's class; accessibility
+settings of views in table and collection cells; a stack view's spacing by size class; segues to page view controllers, with an identifier or
+without; a container view's priorities, flags and runtime attributes; a page view controller in a container view.
+
+`storyboards/more.py` makes random documents of ours for each: 24 to learn from (seed 61409) and 24 to keep (seed 27953). `more.tsv` has the hash
+of each and of our output for it.
+
+**The first half.** As frozen before Xcode compiled any (62b1e397), 147 of the 192 were Xcode's byte for byte, 8 were refused and 37 differed: 14 with
+deeper constraints, 4 with actions, 9 with accessibility settings, 10 with spacings. (The list pushed then gives three of the refused ones the hash of
+an output left from an earlier run of the generator; all are made afresh now.) What they showed:
+
+- a constraint held by another view than the nearest one both its items are in, which Interface Builder doesn't write, is moved there by Xcode. It is
+  refused; a table cell's own between views of its content view stay with the cell;
+- one from a deeper view to a view beside the one it is in goes before those among siblings, as one to a deeper view (two documents);
+- of actions with one event and selector a button's come before those of a plain view of a custom class;
+- in a storyboard's cell the accessibility settings go by each view's subviews last to first; in a xib in the document's order. With one three levels
+  deep they are refused;
+- a stack view's spacing of 0 in a size class counts as none, and where the stack view has no spacing its default is recorded as the whole number 0.
+
+With these 169 of the 192 are Xcode's byte for byte, none differs and 23 are refused: 12 constraints held elsewhere, and 11 spacings, where one
+size class changes the axis as well or two change the spacing. Both stay refused: what Xcode writes for them we don't have a rule for.
+
+**The kept half**, opened once after these were written down and pushed (3278186c, `more.tsv` has our outputs' hashes): 177 of the 192 are Xcode's
+byte for byte, 15 are refused, 8 constraints held elsewhere and 7 such spacings, and none differs. Eleven documents of the first half are golden
+cases, expected from Xcode's output (`tests/ibtool_xib`, `-ios16`); the version before refuses each.
+
+**What is taken, counted** over the 346 of ours and the 539 surveyed documents that are Xcode's byte for byte (ours, surveyed): a scroll view's
+content guide as first item 46 and 6, second 41 and 8, frame guide 16 and 3, 21 and 4; constraints on views two levels deep 23 and 54,
+three and more 28 and 5; a view's actions on touchUpInside 39 and 6, valueChanged 34 and 3; accessibility settings of views in table cells 26 and
+7, in collection cells 22 and 6; a spacing by size class 30 and 1; a page view controller embedded 48, shown 22 and presented 26, 55 of these
+without an identifier; a container view's settings 21 to 31 each, runtime attributes of the types boolean, number and string.
+Three forms the code took were in none, and are refused since: an action of a view without a class of its own, a segue of another kind (`showDetail`,
+`push`, `modal`) to a page view controller, and simulated freeform metrics in one. No document above changes by it.

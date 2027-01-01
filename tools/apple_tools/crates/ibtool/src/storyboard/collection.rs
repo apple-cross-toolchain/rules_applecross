@@ -616,11 +616,8 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         return fail("actions other than one on the cell, outlets and segues in a cell are not supported by this ibtool");
     }
     // A cell's nib holds its views' runtime attributes as key-value pairs,
-    // as a table cell's (see below); accessibility configurations are
-    // refused.
-    if !scene.accessibility.is_empty() {
-        return fail("accessibility settings in a cell are not supported by this ibtool");
-    }
+    // as a table cell's (see below), and their accessibility
+    // configurations, in the order a controller's view has them.
     if !subviews.is_empty() {
         cv.push(("UISubviews", nib.array("NSMutableArray", subviews)));
     }
@@ -884,7 +881,13 @@ fn cell_nib_varied(settings: Settings, module: Option<&str>, cell: Node, has_seg
         order.extend(super::storage_walk(&keys, content, &mut Default::default()).into_iter().skip(own).map(view_name));
     }
     let traits = super::trait_storage_list(&mut nib, &cell_name, &order, &keys, &[], if old { std::slice::from_ref(&content_name) } else { &[] })?;
-    let mut root = root_object_with_pairs(&mut nib, top, objects, connections, pairs);
+    let visit = match cell.children().find(|c| c.attribute("key") == Some("contentView")) {
+        Some(content) => super::cell_visit(content, nib.xib, &scene)?,
+        None => Vec::new(),
+    };
+    scene.accessibility.sort_by_key(|a| visit.iter().position(|v| *v == a.0));
+    let accessibility = std::mem::take(&mut scene.accessibility).into_iter().map(|a| a.1).collect();
+    let mut root = super::root_object_full(&mut nib, top, objects, connections, accessibility, pairs);
     if let Some(list) = traits {
         let lists = nib.array("NSArray", vec![list]);
         root.values.iter_mut().find(|v| v.0 == "UINibTraitStorageListsKey").expect("a root object's").1 = lists;
