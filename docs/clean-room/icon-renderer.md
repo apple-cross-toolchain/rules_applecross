@@ -4168,9 +4168,7 @@ The code does the first three now. Of the 22 sheets 10 are closer, 12 the same a
 
 Of the 380 closed ones the rule says 169 are covered twice. *What decides*, each kind by itself: every rectangle of a kind that can be told is as the rule says, and the warning goes for that kind, once `D` or `E`, whichever the numbers are, is right as well. One that isn't, and it stays for the kind. `W` decides nothing.
 
-The code does the first three now. **The closed half** of the list has sheets for them: four with two radii (`LR`), three moved and not scaled (`ZR0`, `ZR2`, `ZR4`) and seven with other shapes (`MR`).
-
-**The next list** (`outgrown.py`, 49 icons, 20 rectangles each): in the closed half six sheets of numbers with three decimals at random (`PR`) and four of those that this rule says are covered twice (`PT`; by it 26 of the 120 and 65 of the 80 are). Then, half to learn from and half closed, two different radii, layers and groups moved or scaled, and groups that begin with something else than such a rectangle. All 200 of `PR` and `PT` as the rule says, and the warning goes for a group of nothing but such rectangles, unmoved and unscaled, on the iPhone. Any that isn't, and it stays.
+`apart-closed.tsv` has the hashes of our images of the 19 closed sheets by this rule, and its answer for each rectangle; nothing of them is drawn by Xcode yet. A rectangle is read as the closed ones before: in Any, only in the pixels where once and twice differ by more than a level, and the one that is nearer there is the answer; with fewer than ten such pixels it isn't told. The five open sheets come first. If they show a fault, the new rule, its hashes and its answers are pushed before any closed sheet is opened.
 
 ### Grey with opacity (2027-01-01)
 
