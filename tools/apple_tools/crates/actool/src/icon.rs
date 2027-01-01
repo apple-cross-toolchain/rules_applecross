@@ -687,7 +687,7 @@ struct GlassGroup {
     width: usize,
     height: usize,
     raster: Vec<u8>,
-    /// The raster without its opaque pictures, where it has any.
+    /// The raster without the pictures that hide nothing of the icon's hairline, where it has any.
     cover: Option<Vec<u8>>,
     field: Vec<u8>,
     shadow: Vec<u8>,
@@ -2132,9 +2132,9 @@ impl Document {
         crate::pathraster::start_at_outlines(&mut polys, canvas as f64, (!scaled).then_some((x0, y0)));
         let raster = draw(&polys, (x0, y0, w, h), dither);
         let pictures = polys.iter().any(|p| p.picture.is_some());
-        // one without any transparency hides nothing of the icon's hairline
-        let opaque = |p: &crate::pathraster::Polygon| p.picture.as_ref().is_some_and(|(p, _)| p.texels.iter().all(|t| t[3] == 255.0));
-        let cover = polys.iter().any(opaque).then(|| draw(&polys.iter().filter(|p| !opaque(p)).cloned().collect::<Vec<_>>(), (x0, y0, w, h), dither));
+        // what hides the icon's hairline: shapes, and a picture that is its group's only layer and reaches past the icon, on whichever side
+        let bare = |p: &crate::pathraster::Polygon| p.picture.as_ref().is_some_and(|(p, _)| layers.len() > 1 || !p.reaches_past(canvas as f64));
+        let cover = polys.iter().any(bare).then(|| draw(&polys.iter().filter(|p| !bare(p)).cloned().collect::<Vec<_>>(), (x0, y0, w, h), dither));
         // in a group lit as one what lies above a picture, the lowest of several, is no part of its glass
         if pictures && look.lighting != 2 {
             let above = shapes.iter().position(|s| s.iter().any(|p| p.picture.is_some())).map_or(shapes.len(), |i| i + 1);

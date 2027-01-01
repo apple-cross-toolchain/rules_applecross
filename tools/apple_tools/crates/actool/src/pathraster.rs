@@ -115,6 +115,14 @@ pub struct Picture {
     pub cubic: bool,
 }
 
+impl Picture {
+    /// Whether it reaches past a canvas of this size, as drawn from its corner on a whole pixel.
+    pub fn reaches_past(&self, canvas: f64) -> bool {
+        let (x, y) = self.corner;
+        x < 0.0 || y < 0.0 || x + self.width as f64 * self.by > canvas || y + self.height as f64 * self.by > canvas
+    }
+}
+
 /// What a picture's colours are drawn as.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ink {
@@ -2894,6 +2902,31 @@ mod tests {
         let alpha = |clip| draw(&[shape(clip)], (0, 0, 9, 9), (0, 0), Store::Halves)[(4 * 9 + 6) * 4 + 3];
         assert_eq!(alpha(square((1.0, 1.0, 6.75, 8.0))), 0.84375);
         assert_eq!(alpha(vec![vec![(1.0, 1.0), (6.75, 1.0), (6.75, 8.0), (3.0, 8.5), (1.0, 8.0)]]), 0.75);
+    }
+
+    /// Pictures alone in their group that hide the light line along a dark icon's edge in Xcode's image, and ones that don't: by their size, scale and move.
+    #[test]
+    fn pictures_past_the_icon() {
+        for (w, h, by, (x, y), past) in [
+            (1024, 1024, 1.0, (40.0, 0.0), true),
+            (1024, 1024, 1.0, (0.25, 0.0), false),
+            (1024, 1024, 1.0, (-30.0, -50.0), true),
+            (1024, 1024, 1.25, (0.0, 0.0), true),
+            (1024, 1024, 0.9, (0.0, 0.0), false),
+            (1024, 1024, 1.001, (0.0, 0.0), true),
+            (1023, 1023, 1.0, (0.0, 0.0), false),
+            (1000, 1024, 1.0, (0.0, 0.0), false),
+            (1024, 1025, 1.0, (0.0, 0.0), true),
+            (1025, 1000, 1.0, (0.0, 0.0), true),
+            (1026, 1026, 1.0, (0.0, 0.0), true),
+            (700, 700, 1.6, (0.0, 0.0), true),
+            (2048, 2048, 0.5, (0.0, 0.0), false),
+            (1300, 1300, 0.7, (0.0, 0.0), false),
+        ] {
+            let corner = |v: usize, by: f64, to: f64| (512.0 - v as f64 * by / 2.0 + to).floor();
+            let p = Picture { width: w, height: h, texels: vec![], corner: (corner(w, by, x), corner(h, by, y)), by, cubic: false };
+            assert_eq!(p.reaches_past(1024.0), past, "{w} {h} {by} {x} {y}");
+        }
     }
 
     /// A picture is halved as often as is nearest to its scale in a shadow's tile, and a scaled one goes through its texels.

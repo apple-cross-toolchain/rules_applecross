@@ -4155,3 +4155,24 @@ If glass and a highlight together matter after all, `G3`-`G6` are visible. `K` s
 **The weights.** All 1,683 known sets come out for some number that is added before they are cut, so the search for it and the kernel are right, and only last places are open. Of 524,160 orders of steps tried 294 miss at most 6 sets, the best of them 4, and not the same ones; all take the distance as (pixel - place) times the scale and multiply a weight by 16,384 over the sum, added from left to right. They disagree for 367 of 2,994 odd widths not drawn yet. Which one it is may hang on the function the sine comes from, so these are asked for the numbers themselves.
 
 *What decides:* one order, chosen with the 1,683 sets and the 9 open widths alone and written down with the hashes of its results before the 28 closed ones are opened: 18 of the 27 where the 294 disagree the most, and 10 at random. It is Xcode's if all 28 are right. If any is wrong it isn't, and it replaces the order in the code only if it is right for more of the 28 and for none of the 10 at random worse. No row of these pictures lies exactly between two.
+
+### What hides the line along a dark icon's edge (2027-01-01)
+
+With the 36 open icons of `line.py` neither of the two guesses above holds. The icon with a picture of 1,024 by 1,024 that is moved by 40 has no line on the three sides the picture covers, so it isn't the larger file (A). And of two icons whose group holds a picture of 1,024 and one of 1,300, both have the line, whichever lies above, so it isn't only what reaches past the edge (B). What all 36 have in common:
+
+**A picture hides the line where it is the only layer of its group and reaches past the icon's edge on any side, from the whole pixel it is drawn at. Then it hides it wherever it covers it, on the sides it doesn't reach past as well.** Any other picture leaves the line visible over it. `P2`, moved by 0.25, is drawn at 0 and leaves it; `U4`, 1,000 pixels at a scale of 1.024, is a hair more than 1,024 in single precision and hides it. See-through pixels have no part in it: with one pixel of 254 the picture of 1,024 leaves the line and that of 1,025 hides it, as those without.
+
+| 36 open icons, in Dark | icons with the line wrong | pixels off by more than a level |
+|---|---|---|
+| before: pictures without transparency never hide it, others do | 21 | 244,456 |
+| the rule | 0 | 49,645 |
+| the same without "the only layer" | 2 (`N1`, `N2`) | 69,295 |
+| the same, but pictures with transparency always hide it | 1 (`Kb1024`) | 59,490 |
+
+What is left is in Any as well and has nothing to do with the line: scaled pictures are off by two levels (`Q1`, `Q3`, `U1`, `U3`, `U4`) and by up to 74 in `Q2`, and 35 pixels of `H1` and `H2` by two. Shapes hide the line as before; that isn't asked here.
+
+The 197 older open icons with pictures took no part in finding it, but they were open and most ask the same thing. In Dark 66 of them change, all closer, 65 of these to exact, from 527,442 pixels off by more than a level to 7,445. Any and Tintable don't change.
+
+"The only layer" hangs on two icons. Whether hidden layers, ones of opacity 0 and ones off the icon count, what shapes do beside a picture, and a group that is scaled, `past.py` asks (52 icons, 22 to learn from and 30 closed, `past.txt`); nothing of it is drawn yet.
+
+**The closed icons for the rule** are the 28 of `line.py` that were kept and nine of `rounding.py`, whose pictures are all of 1,024 by 1,024. `line-past.tsv` has the hashes of our images and what the rule says of each, group by group. An icon is right if fewer than 1,000 pixels within 12 of its edge are off by more than a level in Dark; with the line wrong it is 3,312 or more in the open ones, with it right 568 or fewer. All 37 right, and the code's warning about the line goes for icons whose groups have one layer each. Any that isn't, and it stays for all.
