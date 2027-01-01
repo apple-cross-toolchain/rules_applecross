@@ -25,9 +25,9 @@ fn step(longer: usize, to: usize) -> usize {
     std::iter::successors(Some(1), |k| Some(2 * k)).find(|k| longer / (2 * k) <= to).expect("halves end at nothing")
 }
 
-/// Whether a PNG of this size has no row or no column left where it is made smaller in one step.
-pub fn vanishes(size: (usize, usize), side: usize) -> bool {
-    wanted(size, side).is_some_and(|to| size.0.min(size.1) < step(size.0.max(size.1), to))
+/// Whether the PNG in `bytes` has no row or no column left at its size where it is made smaller in one step.
+pub fn vanishes(bytes: &[u8], size: (usize, usize), side: usize) -> bool {
+    Kind::of(bytes) != Kind::Palette && wanted(size, side).is_some_and(|to| size.0.min(size.1) < step(size.0.max(size.1), to))
 }
 
 /// What isn't known of how the PNG in `bytes` is stored at its size, for the warning that says so.
@@ -273,8 +273,9 @@ mod tests {
         assert_eq!([doubt((3072, 1023)), doubt((2900, 520)), doubt((2420, 300))], [Some(2), Some(2), None]);
         assert_eq!(super::doubt(&png(3), (2420, 300), 1024).map(|d| d.contains(kinds[2])), Some(true));
         assert_eq!([doubt((2401, 2400)), doubt((4917, 801)), doubt((1501, 400))], [Some(3), Some(3), None]);
-        assert_eq!([(5000, 3), (2050, 1), (1, 2050), (4, 8300)].map(|s| vanishes(s, 1024)), [true; 4]);
-        assert_eq!([(5000, 4), (2050, 2), (2049, 1), (1000, 1), (8, 8300)].map(|s| vanishes(s, 1024)), [false; 5]);
+        assert_eq!([(5000, 3), (2050, 1), (1, 2050), (4, 8300)].map(|s| vanishes(&png(2), s, 1024)), [true; 4]);
+        assert_eq!([(5000, 4), (2050, 2), (2049, 1), (1000, 1), (8, 8300)].map(|s| vanishes(&png(2), s, 1024)), [false; 5]);
+        assert!(!vanishes(&png(3), (5000, 3), 1024));
     }
 
     /// data/sines.txt: a library with another sine is noticed here and not in a picture.
@@ -305,6 +306,8 @@ mod tests {
     /// The flattest there are still have a row and a column, whatever is left of them.
     #[test]
     fn flat_pictures_are_drawn() {
+        let flat = thumbnail(&Rgba { width: 5000, height: 3, data: vec![200; 5000 * 3 * 4] }, Kind::Palette, 1024);
+        assert_eq!((flat.width, flat.height), (1024, 1));
         for (width, height) in [(5000, 4), (2050, 2), (2049, 1), (2050, 3), (3, 2050), (7, 5001), (1025, 1), (8200, 9)] {
             for kind in [Kind::Grey, Kind::FadedGrey, Kind::Palette, Kind::Colour] {
                 let got = thumbnail(&Rgba { width, height, data: vec![200; width * height * 4] }, kind, 1024);
