@@ -3942,7 +3942,7 @@ ImageIO's `CGImageSourceCreateThumbnailAtIndex` returns (`kCGImageSourceCreateTh
   each: it gives all 148. The order of the steps decides a weight for a few odd widths (see the untouched pictures).
 - *In strips.* Pixels near every 128th row of a half were off at first. The thumbnail function halves 256 rows at a time, each strip by itself, as if it were the whole picture, and leaves out an odd last row.
 - *Kinds.* The opacity of an RGBA picture is halved beside colours that aren't multiplied by it yet. Grey with opacity has a kernel of three lobes.
-- *The rest* goes as icon files do (`image::resize`), with one thing added: which of two equally near rows or columns is taken whole. The step between two is added up in double precision, for columns two at a time, and the first of two is taken unless that sum is past the middle: eight sizes by rows and three by columns. For columns that is thin evidence.
+- *The rest* goes as icon files do (`image::resize`), with one thing added: which of two equally near rows or columns is taken whole (corrected at the end: "A line exactly between two"). The step between two is added up in double precision, for columns two at a time, and the first of two is taken unless that sum is past the middle: eight sizes by rows and three by columns. For columns that is thin evidence.
 - *Where less than 1/200 is left* (1,025 to 1,029 pixels for 1,024; also after a half), each pixel is two neighbours mixed, first down the columns, then along the rows: the place between them in eighths gives the farther one's share, 0, 1/16, 1/8, 1/4, 1/2 and back, and both parts are cut to whole numbers, `a - (a >> n) + (b >> n)`.
 - *Grey* (without opacity): the last three pixels of the last row are all the one before them. It looks like an oversight in the function, and Xcode's records have it.
 
@@ -3983,7 +3983,7 @@ the same with these kinds. Expected:
 
 Drawn once by the same Mac (macOS 27.0.1 26A434, a virtual Apple M5 Ultra, Xcode 27.2 27B52). With the code of before, 16 of the 32 open pictures were right in every pixel. The misses fall into groups, each with one cause. **Some of what is said above about pictures larger than the icon is corrected here:**
 
-- *Which of two equally near columns is taken* (`T`, 83 columns of five widths): as for rows. The step is added up one by one in double precision, and the first is taken unless the sum is past the middle. The rule above, two steps at a time, came from three columns and was wrong. That also concerns a PNG layer as it is drawn, and app icons made from one image.
+- *Which of two equally near columns is taken* (`T`, 83 columns of five widths): as for rows (the last word is "A line exactly between two", at the end). The step is added up one by one in double precision, and the first is taken unless the sum is past the middle. The rule above, two steps at a time, came from three columns and was wrong. That also concerns a PNG layer as it is drawn, and app icons made from one image.
 - *A half again of a half* isn't one (`W5625`, `W5761`, `W6285`, `W7675`; from 4,100 pixels on for 1,024): the picture is made four times smaller at once, with the same kernel, a pixel's middle taken in 1/16 and not 1/32, in the same strips of 256 rows. Eight times smaller isn't measured.
 - *The order of the steps* (`W2139`, `W2287`): the weights of three phases were read from the pixels; each is one unit from ours, and with these right no pixel is off. The family of orders was then widened to 40,320. 376 of them give all 375 sets of weights that are known, and have in common that a distance is the place times 1/scale in single precision, and that the
   kernel is one fraction. Used is the formula as one writes it down, `a · sin(πx) · sin(πx/a) / (πx) / (πx)`, from left to right in single precision. Of 72 odd widths at random the 376 disagree on 10.
@@ -4017,7 +4017,7 @@ Of the ten icons eight have byte-identical records, `W2519` and `Pg1410`, the gr
 **Looked at afterwards:**
 
 - *The order of the steps.* `W2519` and `W2617` are each wrong in one set of weights, by one unit in two weights, and each time the 376 orders left above disagree. Of the 376 orders 4 are left that give both, all with a distance whose second product isn't rounded before it is taken off, as a processor's fused multiply-subtract does it. With that 790 of the 791 sets of weights known from both halves come out, from which it was learned; `W4917`'s phase 28/32 doesn't, by one unit in two weights. **It is wrong all the same: 26 further widths, below, speak against it, and the code stays with the order as frozen.** The scale itself isn't it: of its neighbours only the nearest number to to/from gives every other width. Other orders of summing, and going on with the search for the addend until the weights sum up exactly, are wrong for hundreds of others. So a width that isn't a multiple of 2 or 4, whichever it is divided by, is warned of.
-- *A row exactly in the middle.* Row 63 of `P2420`, brought from 300 rows to 127, has its middle at 149.5 and the steps add up to exactly that. Xcode takes the second of the two rows, where it took the first in the three other sizes with such a place (row 1, 3 and 5 of 511 to 341, row 13 of 260 to 183, a column of 1,388 to 1,023). All 403 other middles go by the sum, as we have it. Starting the sum elsewhere, or anew every some rows, either breaks others or
+- *A row exactly in the middle* (solved later: "A line exactly between two"). Row 63 of `P2420`, brought from 300 rows to 127, has its middle at 149.5 and the steps add up to exactly that. Xcode takes the second of the two rows, where it took the first in the three other sizes with such a place (row 1, 3 and 5 of 511 to 341, row 13 of 260 to 183, a column of 1,388 to 1,023). All 403 other middles go by the sum, as we have it. Starting the sum elsewhere, or anew every some rows, either breaks others or
   is one arbitrary number among hundreds tried, so there is no rule and a warning. No side brought to 1,024 has such a place, and about 1.5% of random shorter sides do. Pictures are also brought to another size so where they are drawn for macOS, whose warning names PNG layers already; of the sizes of app icons only 55 pixels has such a place.
 
 With the code as it is 68 of the 72 pictures are right in every pixel, and the other four are warned of.
@@ -4041,3 +4041,37 @@ So the rule learned afterwards is worse than none and is taken out. With the fro
 
 **The line under a picture.** 24 icons of that run have the same picture of exactly 1,024 by 1,024, without transparency, in all combinations of glass, highlight, shadow and lighting of the group. In Dark the light line is visible over it in all 24, as we draw it. The rule tried above, that it is only with glass and a highlight, was wrong for 18 of them, by up to 32 levels in 10,205 pixels, and is taken out.
 Every picture so far that hides the line is longer than 1,024 on one side, and every one that doesn't is exactly 1,024 by 1,024. Whether the size is the cause, or that such a picture is made smaller or covers the edge otherwise, isn't known; none of the larger ones without transparency has both glass and a highlight.
+
+### A line exactly between two (2027-01-01)
+
+What `image::resize` does takes the nearest of the source's rows or columns whole, whatever the kernel gives for its distance. Where a line lies exactly between two, that has to be decided, and until now the code went by the sum of the steps alone and took the first where the sum is exactly in the middle. That was wrong for 9 of the 14 open pictures `V` of `rounding.py`, each in the rows that lie so.
+
+What is known: 342 places between two, in 51 pairs of sizes, of which 194 in 19 pairs have a sum that is exactly in the middle. They were read from the pixels of earlier runs and of those 14 pictures. One sequence of steps in double precision gives all of them:
+
+1. the scale is `(to - 1) / (from - 1)`, and the step 1 divided by it;
+2. a line's place is the step added up from 0;
+3. the first pixel in reach is the place less two steps, rounded up, and its distance is their difference times the scale;
+4. each further pixel's distance is the one before plus the scale;
+5. the pixel with the least distance counts whole. Where two are the same, neither does, and both keep what the kernel gives (5 places of 2 sizes).
+
+6,600 such sequences were compared: other reaches, the distances from the other end, multiplied or divided. With this step 8 of them give all places, which differ only in how the first pixel in reach is written down; 83 more miss one or two. With the sizes divided the other way round for the step none gives all. So most of it hangs on few places, and since so many were tried on the same ones, only pictures that took no part can confirm it.
+
+With it all 14 open pictures are right in every pixel (5 before), and the 15 open ones of other kinds stay so. Whether the weights are made from the added distances or from new ones makes no difference in 300,000 lines of random sizes.
+
+**Not known:** the weights are rounded, and what they leave of 16,384 goes to the nearest. Where two are the same and something is left (329 of 10.8 million lines of random sizes, always 2 of 16,384), which of them takes it isn't measured. A PNG layer with such a line is still warned of.
+
+The ten closed pictures `V` were opened once, after this rule and the hashes of our results (`between-drawn.tsv`) were pushed as `b7d767f1`:
+
+| ten closed pictures | right in every pixel |
+|---|---|
+| the code before pull request 776 | 1 |
+| with it | 2 |
+| with this rule | 9 |
+
+Every line exactly between two is taken as the rule says. The tenth, `V3968x292`, is off by one level in 10 pixels (456 before), all in row 37, which is such a line with two the same and a rest of 4: the case said above not to be known.
+
+*Looked at afterwards:* with half of the rest for each of the two that row is right in all its pixels; with all of it for the first or for the second 10 are wrong, with none 81. That is what the code does now. It is one row of one picture, so the warning stays until a picture that took no part shows it too.
+
+Eight more pictures ask just that (`between.py`, picked by seed out of 172 pairs of heights with such a row, all closed; our hashes in `rest-of-two-drawn.tsv`). If the first of the two took all of the rest, 9 to 53 pixels of each would be otherwise. They decide together: all eight right, and the warning goes; any that isn't, and it stays.
+
+**The eight were opened once** on 2027-01-01, after the code and our hashes had been pushed: all eight are right in every pixel. Without the halves each is off by one level in 9 to 53 pixels, and the code of pull request 776 has each off in 1,021 to 5,118, by up to 21 levels. So the warning goes for rows. Columns are made smaller by the same code, but none of our pictures has such a column: no width that is brought to 1,024 does, only the shorter side of a tall picture can. For those it stays.

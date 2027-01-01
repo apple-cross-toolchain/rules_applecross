@@ -412,11 +412,10 @@ pub(crate) fn filtered(src: &Bgra, to: usize, down: bool) -> Bgra {
     Bgra { width: w, height: h, data }
 }
 
-/// Whether a line of `src` pixels brought to `dst` by [`filtered`] has one whose middle lies, as added up, exactly between two of
-/// the source's. The first is taken then, which is Xcode's in three sizes of four that we know.
-pub(crate) fn equally_near(src: usize, dst: usize) -> bool {
-    let s = if dst > 1 { (src - 1) as f64 / (dst - 1) as f64 } else { 1.0 };
-    src != dst && std::iter::successors(Some(0.0), |c| Some(c + s)).take(dst).any(|c: f64| (c - 0.5).fract() == 0.0)
+/// Whether a line of `src` pixels brought to `dst` by [`filtered`] has one with two nearest and weights that don't add up. That
+/// each of the two takes half of the rest then is measured for rows: nine of nine pictures, eight of them closed when this was written.
+pub(crate) fn rest_between_two(src: usize, dst: usize) -> bool {
+    src != dst && reached(src, dst).any(|taps| weighed(&taps).1.is_err_and(|rest| rest != 0))
 }
 
 fn round14(acc: i64) -> u8 {
@@ -434,49 +433,52 @@ fn lanczos2(x: f64) -> f64 {
     (a.sin() / a) * ((a / 2.0).sin() / (a / 2.0))
 }
 
-/// Per output pixel, (source index, 14-bit weight) pairs. Where a pixel lies is the step added up: it decides which of two equally
-/// near is taken whole (83 columns of five widths and eight sizes by rows).
+/// Per output pixel, the source's pixels in reach, which may lie beyond its edges, with their distances in output pixels. Where an
+/// output pixel lies is the step added up, and the distances are added up from the first: in double precision, they decide which
+/// pixel is the nearest where it lies between two (342 places of 51 sizes).
+fn reached(src: usize, dst: usize) -> impl Iterator<Item = Vec<(i64, f64)>> {
+    let scale = if dst > 1 && src > 1 { (dst - 1) as f64 / (src - 1) as f64 } else { 1.0 };
+    let step = 1.0 / scale;
+    std::iter::successors(Some(0.0), move |c| Some(c + step)).take(dst).map(move |c| {
+        // Where less than a pixel is in reach, which only happens enlarging, the two around it.
+        let (first, last) = ((c - 2.0 * step).ceil().min(c.floor()) as i64, (c + 2.0 * step).floor().max(c.ceil()) as i64);
+        let distances = std::iter::successors(Some((first as f64 - c) * scale), |x| Some(x + scale));
+        (first..=last).zip(distances).collect()
+    })
+}
+
+/// The 14-bit weights of pixels [`reached`], and which one is the nearest. That one counts whole and takes what the others leave of
+/// 16,384; where two are, neither counts whole, each takes half of that rest, and the rest is given.
+fn weighed(taps: &[(i64, f64)]) -> (Vec<i32>, Result<usize, i32>) {
+    let least = taps.iter().map(|t| t.1.abs()).fold(f64::MAX, f64::min);
+    let nearest: Vec<usize> = (0..taps.len()).filter(|&i| taps[i].1.abs() == least).collect();
+    let weight = |i: usize| if nearest == [i] { 1.0 } else { lanczos2(taps[i].1) };
+    let total: f64 = (0..taps.len()).map(weight).sum();
+    let mut weights: Vec<i32> = (0..taps.len()).map(|i| (weight(i) / total * 16384.0).round() as i32).collect();
+    let rest = 16384 - weights.iter().sum::<i32>();
+    weights[nearest[0]] += rest - rest / 2;
+    weights[nearest[nearest.len() - 1]] += rest / 2;
+    (weights, if nearest.len() == 1 { Ok(nearest[0]) } else { Err(rest) })
+}
+
+/// Per output pixel, (source index, 14-bit weight) pairs. The weights are rounded before one beyond an edge is added to the edge
+/// pixel's.
 fn weights(src: usize, dst: usize) -> Vec<Vec<(usize, i32)>> {
     if src == dst {
         return (0..dst).map(|i| vec![(i, 16384)]).collect();
     }
-    let s = if dst > 1 { (src - 1) as f64 / (dst - 1) as f64 } else { 1.0 };
-    let last = src as i64 - 1;
-    let mut added = 0.0;
-    (0..dst)
-        .map(|_| {
-            let c = added;
-            added += s;
-            // Of two equally near the first.
-            let nearest = (c - 0.5).ceil() as i64;
-            let mut taps: Vec<(i64, f64)> = Vec::new();
-            let lo = (c - 2.0 * s).floor() as i64;
-            let hi = (c + 2.0 * s).ceil() as i64;
-            for j in lo..=hi {
-                let w = if j == nearest { 1.0 } else { lanczos2((j as f64 - c) / s) };
-                if w != 0.0 {
-                    taps.push((j, w));
-                }
+    let line = |taps: Vec<(i64, f64)>| {
+        let mut out: Vec<(usize, i32)> = Vec::new();
+        for (&(j, _), w) in taps.iter().zip(weighed(&taps).0) {
+            let j = j.clamp(0, src as i64 - 1) as usize;
+            match out.iter_mut().find(|t| t.0 == j) {
+                Some(t) => t.1 += w,
+                None => out.push((j, w)),
             }
-            let total: f64 = taps.iter().map(|t| t.1).sum();
-            // Each tap's weight is rounded to 14 bits before a tap beyond an
-            // edge is added to the edge pixel's.
-            let mut q: Vec<(usize, i32)> = Vec::new();
-            for &(j, w) in &taps {
-                let (jj, w) = (j.clamp(0, last) as usize, (w / total * 16384.0).round() as i32);
-                match q.iter_mut().find(|t| t.0 == jj) {
-                    Some(t) => t.1 += w,
-                    None => q.push((jj, w)),
-                }
-            }
-            let sum: i32 = q.iter().map(|t| t.1).sum();
-            let near = nearest.clamp(0, last) as usize;
-            if let Some(t) = q.iter_mut().find(|t| t.0 == near) {
-                t.1 += 16384 - sum;
-            }
-            q
-        })
-        .collect()
+        }
+        out
+    };
+    reached(src, dst).map(line).collect()
 }
 
 // ---------------------------------------------------------------- PNG
@@ -819,6 +821,46 @@ mod depth_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lines exactly between two of the source's, as Xcode's pictures have them: one of the two counts whole, or, where both are as
+    /// far in double precision, neither does. The sizes, the line, and which.
+    #[test]
+    fn lines_between_two() {
+        let (first, second, neither) = (Some(0), Some(1), None);
+        for (src, dst, line, want) in [
+            (511, 341, 1, first),
+            (1388, 1023, 7, second),
+            (1388, 1023, 63, first),
+            (260, 183, 13, first),
+            (300, 127, 63, second),
+            (200, 129, 64, second),
+            (316, 87, 43, second),
+            (446, 131, 39, first),
+            (446, 131, 65, second),
+            (446, 131, 91, second),
+            (453, 129, 16, neither),
+            (453, 129, 112, neither),
+            (200, 65, 32, first),
+            (280, 85, 42, first),
+            (280, 85, 70, second),
+            (454, 129, 64, first),
+            (138, 73, 36, first),
+            (350, 229, 114, neither),
+            (208, 193, 160, first),
+        ] {
+            let taps = reached(src, dst).nth(line).unwrap();
+            let before = (line * (src - 1) / (dst - 1)) as i64;
+            assert_eq!(weighed(&taps).1.ok().map(|i| taps[i].0 - before), want, "{src} to {dst}, line {line}");
+        }
+    }
+
+    /// 292 rows brought to 75: each of two nearest takes half of the 4 that the weights of row 37 leave.
+    #[test]
+    fn rest_of_two_nearest() {
+        let side = [-10, -141, -329, -273, 352, 1583, 3018, 3992];
+        let want: Vec<_> = side.iter().chain(side.iter().rev()).copied().zip(138..).map(|(w, j)| (j, w)).collect();
+        assert_eq!(weights(292, 75)[37], want);
+    }
 
     /// An image resized to its own size stays as it is, pixel for pixel: one tap of full weight each way.
     #[test]
