@@ -4130,6 +4130,17 @@ Two radii: of the two closed ones the formula with each side's own radius has on
 
 *Looked at afterwards:* in all three the size is a last place off. It is the far side less the near side, both counted from the group's pixel. With the near side rounded before that pixel is taken off, and not after, all 200 are right, all 80 of `R6` to `R9` and the 1,414 others: one of 96 ways to round the same steps, and the only one that gives all. The code does that now. These 200 took part in finding it, so new closed sheets have to show it.
 
+#### Two radii, moved layers, other shapes in the group (learned only, 2027-01-01)
+
+From the open half of that list, 22 sheets with 19 or 20 such rectangles each.
+
+- *Two radii*, or one of more than half a side, which then counts as half of it: 100 rectangles, 24 of them twice. The rule as it stood is wrong on 13. With the scale's two factors the other way round, first by `1 / q` and then by `q`, 6 stay wrong, all of them twice where the rule says once. In those the near side, taken through the scale, comes to lie *before* the near side itself. So a rectangle is covered twice where it reaches past its bounds on either side, and not on the far one alone. That is right for all 100, and for all of the earlier ones with one radius, where the order makes no difference. With the factors as they were and both sides looked at 16 are wrong.
+- *Moved layers and groups*, by whole points and by 3.5, 2.25, 7.3 and 11.6: four sheets, the very rectangles of `KW0`, and just the same 7 of 20 twice. A moved layer lies on a whole pixel, rounded down, so nothing in the sums changes. That each layer's own move counts isn't shown by them, as all layers of a sheet move alike.
+- *Other shapes in the group* (`M`, seven sheets): a circle, a plain rectangle, one without a fill of its own, one without glass and a layer of two shapes all begin the group; one that is hidden doesn't. All as the rule says but one: a rectangle that begins 20.25 before the SVG's own canvas is covered twice, and by its numbers wouldn't be. It is cut off there, so it reaches past what is left of it. One is no proof, and what the icon's own canvas cuts off after a move isn't covered twice for that.
+- *Scaled layers:* not known. Of about 1,500 ways to take the scale into the sums none gives the 60 open ones, and the best with an offset left free has two wrong, which so many tries would reach by chance. They are drawn as before.
+
+The code does the first three now. **The closed half** of the list has sheets for them: four with two radii (`LR`), three moved and not scaled (`ZR0`, `ZR2`, `ZR4`) and seven with other shapes (`MR`).
+
 **The next list** (`outgrown.py`, 49 icons, 20 rectangles each): in the closed half six sheets of numbers with three decimals at random (`PR`) and four of those that this rule says are covered twice (`PT`; by it 26 of the 120 and 65 of the 80 are). Then, half to learn from and half closed, two different radii, layers and groups moved or scaled, and groups that begin with something else than such a rectangle. All 200 of `PR` and `PT` as the rule says, and the warning goes for a group of nothing but such rectangles, unmoved and unscaled, on the iPhone. Any that isn't, and it stays.
 
 ### Grey with opacity (2027-01-01)
