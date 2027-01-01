@@ -4124,6 +4124,8 @@ It fits all 80 and the 1,414 others with one radius. The four sheets go from 107
 
 Two radii: of the two closed ones the formula with each side's own radius has one right. Not known.
 
+**The next list** (`outgrown.py`, 49 icons, 20 rectangles each): in the closed half six sheets of numbers with three decimals at random (`PR`) and four of those that this rule says are covered twice (`PT`; by it 26 of the 120 and 65 of the 80 are). Then, half to learn from and half closed, two different radii, layers and groups moved or scaled, and groups that begin with something else than such a rectangle. Our hashes of those ten and the rule's answers are in `decimals-drawn.tsv`. All 200 of `PR` and `PT` as the rule says, and the warning goes for a group of nothing but such rectangles, unmoved and unscaled, on the iPhone. Any that isn't, and it stays.
+
 **The next list** (`outgrown.py`, 49 icons, 20 rectangles each): in the closed half six sheets of numbers with three decimals at random (`PR`) and four of those that this rule says are covered twice (`PT`; by it 26 of the 120 and 65 of the 80 are). Then, half to learn from and half closed, two different radii, layers and groups moved or scaled, and groups that begin with something else than such a rectangle. All 200 of `PR` and `PT` as the rule says, and the warning goes for a group of nothing but such rectangles, unmoved and unscaled, on the iPhone. Any that isn't, and it stays.
 
 ### Grey with opacity (2027-01-01)
