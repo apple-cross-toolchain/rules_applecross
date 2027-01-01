@@ -3968,3 +3968,13 @@ find it. Of 40 odd widths up to 8,191 taken at random, the 60 orders disagree on
 Golden cases: `dark-group-opacity`, `dark-group-blend` and `png-larger`, three of these icons with the digests of what Xcode made of them. The code before this section gets none of them right.
 
 Not measured, or too little, and so warned of (refused with `strict_actool_vector`): an odd width that is halved (one level in single pixels), columns that lie between two of the source's, whatever the width (for most none or one, for a few 7, for 1,388 pixels 73), a size of an odd number and a half, grey pictures whose stored width leaves 1 or 2 when divided by 4, proportions where one side is mixed and the other filtered, and PNGs with a palette or a transparent colour. (Layers of 16 bits are refused, whatever their size.)
+
+**The next run**, written down before it: `pictures.py` draws 72 pictures of plain noise for what is warned of (32 to learn from, 40 to stay closed until the rules and our hashes are pushed; the list is `pictures.txt`). All go through the thumbnail function (`thumb-files.swift`), and ten of each half are also the only layer of an icon for Xcode, to see that it does
+the same with these kinds. Expected:
+
+- *W*, odd widths that are halved: the plainest order holds. Eight widths in each half are chosen because the 60 orders disagree there; the second half has eight more at random.
+- *T*, columns between two of the source's: the first of the two, unless two steps added up at a time are past the middle.
+- *G*, grey: the last three pixels of the last row are all the one before them, whatever the width.
+- *S*, a size of an odd number and a half: to the even number.
+- *M*, one side mixed and the other filtered: no expectation.
+- *P*, a palette: as the same picture in RGB, or RGBA with opacities. *Pt* and *Pg*, a transparent colour: as RGBA and grey with opacity.
