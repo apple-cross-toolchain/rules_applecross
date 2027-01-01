@@ -4227,7 +4227,7 @@ in a row whose top its lower end lies on to the nearest 256th of a pixel, and as
 
 ### Where the points count from, and halves
 
-Where the points count from doesn't show on the nine sheets, which have the same 668 pixels either way. It came from the icons of ours that are open and from a survey of icons we can't show here, whose counts alone we give.
+Two more steps don't show on the nine sheets, which have the same 668 pixels with them and without. They came from the icons of ours that are open and from a survey of icons we can't show here, whose counts alone we give.
 
 - **The corner.** The points count from where the image starts that Xcode first draws the path into, which isn't always ours:
   a group's colours from the corner of all its shapes (the corner of each single path leaves 4,503 pixels on the nine sheets, the canvas's own 4,405);
@@ -4235,6 +4235,8 @@ Where the points count from doesn't show on the nine sheets, which have the same
   our drawings with and without that pixel differ, and of the 1,220 places Xcode's image has 1,066 as with it, 488 as without, 394 as with two;
   and the glass's shape, the mask its field is made from, from the corner of each layer. One pixel of `P18`, 15 levels off with the corner of the group, and the surveyed icons of one layer show it: with the mask's own image's corner, which starts a pixel or
   two off the canvas, two of them have 215 and 162 pixels off in Any, with the layer's 199 and 128.
+- **Halves.** A path's corner halfway between two 256ths of a pixel goes to the even one. Only one surveyed icon has enough such corners to tell: 1,176 pixels off in Any when they go up, 1,118 with the even one and as many when they go down, where another
+  icon then has 2 pixels more, which is little to choose by: the sheets H are for that. The corners of a rectangle's quad do go up: a macOS icon of ours (`L31`) shows it.
 
 ### Closed sheets
 

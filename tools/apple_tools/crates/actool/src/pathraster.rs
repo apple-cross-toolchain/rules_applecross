@@ -856,9 +856,14 @@ fn on_256ths(lo: f64, hi: f64, further: f64) -> (f64, f64) {
     (lo - on_256th(lo) * by, by)
 }
 
-/// The nearest 256th of a pixel, from a place in single precision.
+/// The nearest 256th of a pixel, from a place in single precision: where a quad's corner goes.
 fn on_256th(v: f64) -> f64 {
     (crate::glass::f(v) * 256.0 + 0.5).floor() / 256.0
+}
+
+/// `on_256th` of a corner of a path, which goes to the even one of two as near.
+fn corner_on_256th(v: f64) -> f64 {
+    (crate::glass::f(v) * 256.0).round_ties_even() / 256.0
 }
 
 /// Whether an upright line on whole pixels, drawn from `a` to `b` along one axis and `past` further at each end, has an end worked out short of
@@ -1204,7 +1209,7 @@ impl Edges {
         let mut sum = 0.0;
         for (a, b) in self.rings.iter().flat_map(|r| Edges::sides(r)) {
             let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
-            if top == bottom || top >= y + 1.0 || on_256th(bottom as f64) <= y as f64 {
+            if top == bottom || top >= y + 1.0 || corner_on_256th(bottom as f64) <= y as f64 {
                 continue;
             }
             let (from, to) = (((top - y) as f64).max(0.0), ((bottom - y) as f64).min(1.0));
@@ -1226,7 +1231,7 @@ impl Edges {
         for (a, b) in self.rings.iter().flat_map(|r| Edges::sides(r)) {
             let low = if a.1 > b.1 { a } else { b };
             let y = low.1.floor() as i64 - oy;
-            if low.1 > low.1.floor() && on_256th(low.1 as f64) <= low.1.floor() as f64 && (0..rect.3 as i64).contains(&y) {
+            if low.1 > low.1.floor() && corner_on_256th(low.1 as f64) <= low.1.floor() as f64 && (0..rect.3 as i64).contains(&y) {
                 out.extend(((low.0.floor() as i64 - ox).max(0)..right.min(rect.2 as i64)).map(|x| (x as usize, y as usize)));
             }
         }
@@ -1247,7 +1252,7 @@ fn selected(rings: &[Vec<(f64, f64)>], ox: i32, oy: i32, w: usize, h: usize) -> 
         let n = ring.len();
         for i in 0..n {
             let ((x0, y0), (x1, y1)) = (ring[i], ring[(i + 1) % n]);
-            let [x0, y0, x1, y1] = [x0, y0, x1, y1].map(on_256th);
+            let [x0, y0, x1, y1] = [x0, y0, x1, y1].map(corner_on_256th);
             let (dx, dy) = (x1 - x0, y1 - y0);
             // the pixel it starts in, where that is in the diamond about its centre: of two edges, one steep and one shallow, neither
             // may pass the centre's row or column (the middles of round corners, Printer's and Shireworks')
@@ -3841,6 +3846,14 @@ mod tests {
         assert_eq!([0, 1].map(|l| corner_of(l, &both, Store::Halves)), [(137, 92); 2]);
         assert_eq!([0, 1].map(|l| corner_of(l, &both, Store::Mask)), [(137, 92), (640, 180)]);
         assert_eq!(corner_of(APART, &[Polygon { layer: APART, ..a }], Store::Halves), (136, 91));
+    }
+
+    /// Halfway between two 256ths of a pixel a path's corner goes to the even one, a rectangle's to the next.
+    #[test]
+    fn halves_of_256ths() {
+        let at = |v: f64| v / 512.0;
+        assert_eq!([257.0, 259.0, 261.0].map(|v| corner_on_256th(at(v)) * 256.0), [128.0, 130.0, 130.0]);
+        assert_eq!([257.0, 259.0, 261.0].map(|v| on_256th(at(v)) * 256.0), [129.0, 130.0, 131.0]);
     }
 
     /// A filled path's points are those its data gives, which usvg rounds, and its own where another path has its id too.
