@@ -45,13 +45,9 @@ pub fn vanishes(bytes: &[u8], size: (usize, usize), side: usize) -> bool {
     Kind::of(bytes) != Kind::Palette && wanted(size, side).is_some_and(|to| size.0.min(size.1) < step(size.0.max(size.1), to))
 }
 
-/// What isn't known of how the PNG in `bytes` is stored at its size, for the warning that says so; `grey` is whether all its
-/// pixels are, whatever its kind.
-pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize, grey: bool) -> Option<&'static str> {
+/// What isn't known of how the PNG in `bytes` is stored at its size, for the warning that says so.
+pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize) -> Option<&'static str> {
     let to = wanted(size, side)?;
-    if grey && Kind::of(bytes) == Kind::Colour && png_has_alpha(bytes) {
-        return Some("by one level in some of its pixels: how Xcode rounds a PNG of colours that are all grey, with opacity, is not measured");
-    }
     let by = if Kind::of(bytes) == Kind::Palette { 1 } else { step(size.0.max(size.1), to) };
     if by > 4 {
         return Some("in all its pixels: how Xcode makes a PNG eight or more times smaller is not measured");
@@ -281,13 +277,13 @@ mod tests {
     fn doubts_about_sizes() {
         let png = |kind: u8| [vec![0; 24], vec![8, kind]].concat();
         let kinds = ["eight or more", "less than 90", "exactly between two", "not fully known"];
-        let doubt = |size| super::doubt(&png(2), size, 1024, false).map(|d| kinds.iter().position(|k| d.contains(k)).unwrap());
-        assert_eq!([(4, 512), (4, 1500), (6, 1024), (6, 1500)].map(|(kind, w)| super::doubt(&png(kind), (w, 512), 1024, true).is_some()), [false, false, false, true]);
+        let doubt = |size| super::doubt(&png(2), size, 1024).map(|d| kinds.iter().position(|k| d.contains(k)).unwrap());
+        assert_eq!([0, 3, 4, 6].map(|kind| super::doubt(&png(kind), (1500, 512), 1024)), [None; 4]);
         assert_eq!([doubt((1024, 1024)), doubt((1024, 20)), doubt((2402, 2400)), doubt((8196, 2000)), doubt((1500, 90))], [None; 5]);
         assert_eq!([doubt((8200, 2000)), doubt((1000, 8300))], [Some(0); 2]);
         assert_eq!([doubt((1500, 89)), doubt((3, 1025))], [Some(1); 2]);
         assert_eq!([doubt((93, 1465)), doubt((1465, 93)), doubt((3072, 1023)), doubt((1566, 350))], [Some(2), None, None, None]);
-        assert_eq!(super::doubt(&png(3), (2420, 300), 1024, false), None);
+        assert_eq!(super::doubt(&png(3), (2420, 300), 1024), None);
         assert_eq!([doubt((2401, 2400)), doubt((4917, 801)), doubt((1501, 400))], [Some(3), Some(3), None]);
         assert_eq!([(5000, 3), (2050, 1), (1, 2050), (4, 8300)].map(|s| vanishes(&png(2), s, 1024)), [true; 4]);
         assert_eq!([(5000, 4), (2050, 2), (2049, 1), (1000, 1), (8, 8300)].map(|s| vanishes(&png(2), s, 1024)), [false; 5]);
