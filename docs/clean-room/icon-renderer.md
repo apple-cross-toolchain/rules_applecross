@@ -3646,7 +3646,7 @@ Read off as in the section on the corners: each layer drawn with its blocks in e
 | 0.1478 to 0.2 | 1,280 | 10 | **111** | 2 | 115 |
 | over 0.2 | 1,280 | 13 | **119** | 2 | 122 |
 
-The bound is **between 0.1246 (363x360 on 1,024) and 0.1473 (393x393)**. No icon of ours has a lowest layer between; we take an eighth, 0.125. A lowest layer wider than half the sheet goes first, as every wide one does: of 641 and 646 on the iPhone, where 637 is still packed by its height. On 1,280 only three small ones tell, `K3` of both halves and one older icon.
+The bound is **between 0.1246 (363x360 on 1,024) and 0.1473 (393x393)**. No icon of ours has a lowest layer between; we take an eighth, 0.125 (made narrower, and one for each sheet, further below). A lowest layer wider than half the sheet goes first, as every wide one does: of 641 and 646 on the iPhone, where 637 is still packed by its height. On 1,280 only three small ones tell, `K3` of both halves and one older icon.
 
 On the 15 sheets `P` the blocks are now right for 200 of 203 layers on the iPhone (82 before) and for 1,073 of 1,085 on macOS (1,033 before).
 
@@ -3686,3 +3686,55 @@ Written down before Xcode draws `icon-strokes/lowest.py` (its list, `lowest.tsv`
 5. It starts a row of its own below all the others, on the left.
 
 The same icons have lowest layers of 0.119 to 0.148 of the sheet, in the range where the bound between small and large ones is still open.
+
+**What the first half says, learned from.** Drawn by Xcode 27.2 and read as before. Where the lowest layer's own blocks can be read (84 images of sets `A` to `F` and `H`), each of the five ways is right for so many:
+
+| set | 1, its own corner | 2, last | 3, by its height | 4, by what is above | 5, a row below |
+|---|---|---|---|---|---|
+| `A`, of 18 | 9 | **17** | 13 | 13 | 6 |
+| `B`, of 14 | 10 | **13** | 13 | 13 | 7 |
+| `C`, of 13 | 4 | **8** | 5 | 5 | 3 |
+| `D`, of 10 | 7 | **10** | 7 | 7 | 7 |
+| `E`, of 12 | 8 | **12** | 12 | 12 | 4 |
+| `F`, of 14 | 5 | **12** | 8 | 8 | 7 |
+| `H`, of 3 | 2 | **2** | 2 | 2 | 1 |
+| all, of 84 | 45 | **74** | 60 | 60 | 35 |
+
+Of the ten that way 2 misses five are in `C`. So it **does come last on the sheet**, as the code has it, and no code changes for that. What the older icons hinted at, that it isn't on the sheet, isn't confirmed: their lowest layers are mostly rectangles or lie under larger ones, and most of those readings are close calls.
+
+**The bound**, from the circles `G`. The layers above the lowest whose blocks tell the two ways apart, by what they show:
+
+| sheet | lowest layer | share of the sheet | last | by its height |
+|---|---|---|---|---|
+| 1,280 | 444x444 | 0.1203 | 9 | 0 |
+| | 450x450 | 0.1236 | 7 | 0 |
+| | 456x456 | 0.1269 | 9 | 0 |
+| | **462x462** | 0.1303 | 3 | 0 |
+| | **468x468** | 0.1337 | 0 | 11 |
+| | 474x474 | 0.1371 | 0 | 11 |
+| | 480x480 | 0.1406 | 0 | 4 |
+| | 487x487 | 0.1448 | 0 | 9 (and 1 neither) |
+| 1,024 | 358x358 | 0.1222 | 9 | 0 |
+| | 363x362 | 0.1253 | 8 | 0 |
+| | 367x367 | 0.1284 | 8 | 0 |
+| | 372x372 | 0.1320 | 10 | 0 |
+| | **377x377** | 0.1355 | 8 | 0 |
+| | 382x382 | 0.1392 | none tells | |
+| | **386x386** | 0.1421 | 0 | 12 |
+| | 393x392 | 0.1469 | 0 | 13 |
+
+The two ranges don't meet: 213,444 to 219,024 texels on 1,280 are 0.1303 to 0.1337 of it, 142,129 to 148,996 on 1,024 are 0.1355 to 0.1421. So it isn't one share of the sheet. Nor is it a width, a height or their sum: on 1,024 one of 359x437 goes by its height and one of 377x377 last, on 1,280 ones of 461x362 and 325x496 come last. Nor have we found one that takes in the canvas or the other layers. **Each sheet gets a bound of its own, the middle of its range: 216,234 texels on 1,280 and 145,562 on 1,024.** Inside the ranges the code may be wrong. An eighth, as we had it, was wrong for six of these sixteen: 456 and 462 on 1,280, and 363x362, 367, 372 and 377 on 1,024. None of our older icons has a lowest layer between an eighth and the new bounds.
+
+With the new bounds the blocks of the layers above the lowest are right for 1,095 of the 1,100 that can be read, on both platforms and all canvases.
+
+The circles `G` of the first half, pixels off by more than a level with an eighth as the bound and with these:
+
+| image | an eighth | these | closer, same, further |
+|---|---|---|---|
+| iPhone, Any | 1,922 | **1,725** | 2, 6, 0 |
+| Dark | 1,932 | **1,735** | 2, 6, 0 |
+| Tintable | 1,961 | **1,760** | 2, 6, 0 |
+| macOS, 1,024 at 2x | 1,936 | **1,465** | 4, 4, 0 |
+| 1,024 | 1,872 | **1,401** | 4, 4, 0 |
+
+The smaller images for macOS don't change. The rule was written and the hashes of our images of the second half (`lowest-drawn.tsv`) pushed before Xcode's were opened.
