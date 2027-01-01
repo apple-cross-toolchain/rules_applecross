@@ -662,6 +662,22 @@ impl Polygon {
         [b.0, b.1, b.2, b.3, b.2 - b.0, b.3 - b.1].iter().all(|v| crate::glass::f(*v) == *v)
     }
 
+    /// Whether a rounded rectangle, unmoved and at its own size on the iPhone's canvas, reaches past its own bounds in a group whose first pixel
+    /// across is `from` (1,176 of our own, each way). Its corners' radii are kept as parts of its width and its height; where the two come back
+    /// different, it is drawn wider or narrower by what one is of the other and brought back by the reciprocal, all in single precision. `None` where it is
+    /// another shape, or moved or scaled, which isn't known.
+    pub fn outgrows(&self, from: f64) -> Option<bool> {
+        let Some(Primitive { inverse, shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None }) = &self.primitive else { return None };
+        if *inverse != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] || rx != ry || !self.is_rounded_rectangle() || !self.is_single() {
+            return None;
+        }
+        let b = self.extent();
+        let (x, w, h, r) = (b.0 as f32, (b.2 - b.0) as f32, (b.3 - b.1) as f32, *rx as f32);
+        let narrower = (r / w * w) / (r / h * h);
+        let back = |v: f32| v * narrower * (1.0 / narrower);
+        Some(back(x) - from as f32 + back(w) > x - from as f32 + w)
+    }
+
     /// Whether it is a plain rectangle on whole pixels: its sides' coordinates are whole numbers.
     pub fn on_pixels(&self) -> bool {
         self.plain_rectangle() && self.clips.is_empty() && self.reach.map(|_| pixels(self.extent())).is_some_and(|b| [b.0, b.1, b.2, b.3].iter().all(|v| v.fract() == 0.0))
@@ -3678,6 +3694,32 @@ mod tests {
         let crisp = |x: f64, y: f64, w: f64, h: f64| drawn(&format!(r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#fff"/>"##)).unwrap()[0].even;
         assert!([(890.0, 71.0, 21.0, 32.0), (702.0, 387.0, 37.001, 40.0), (196.0, 72.003, 32.0, 17.0), (766.0, 575.004, 9.0, 38.0), (826.0, 640.0, 8.0, 34.004)].iter().all(|r| crisp(r.0, r.1, r.2, r.3)));
         assert!(![(766.0, 511.0, 25.0, 21.999), (829.005, 513.0, 40.0, 16.0), (700.0, 449.998, 26.004, 22.001), (133.002, 73.0, 25.005, 35.001)].iter().any(|r| crisp(r.0, r.1, r.2, r.3)));
+    }
+
+    /// Rounded rectangles that reach past their own bounds or not, as Xcode's pictures have them: the near side, the width, the height, the
+    /// radius and their group's first pixel. The same one does in one group and not in another.
+    #[test]
+    fn rounded_rectangles_that_outgrow_themselves() {
+        for (x, w, h, r, from, want) in [
+            (38.25, 123.75, 189.75, 24.0, 38.0, true),
+            (42.25, 123.75, 189.75, 24.0, 38.0, false),
+            (41.25, 123.75, 189.75, 24.0, 41.0, true),
+            (45.25, 123.75, 189.75, 24.0, 41.0, false),
+            (46.75, 123.75, 189.75, 24.0, 43.0, true),
+            (90.25, 123.75, 189.75, 24.0, 2.0, false),
+            (133.25, 123.75, 189.75, 24.0, 133.0, true),
+            (793.75, 123.75, 189.75, 24.0, 7.0, true),
+            (308.25, 123.75, 189.75, 24.0, 2.0, false),
+            (44.25, 100.25, 182.0, 28.0, 44.0, false),
+            (44.25, 105.25, 182.0, 28.0, 44.0, true),
+            (779.25, 100.25, 182.0, 28.0, 44.0, false),
+            (779.25, 110.25, 182.0, 28.0, 44.0, false),
+            (779.25, 105.25, 182.0, 28.0, 44.0, true),
+        ] {
+            let of = |x: f64, at: &dyn Fn(f64, f64) -> (f64, f64)| svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect x="{x}" y="6.75" width="{w}" height="{h}" rx="{r}" fill="#fff"/></svg>"##).as_bytes(), at).unwrap().remove(0);
+            assert_eq!(of(x, &|x, y| (x, y)).outgrows(from), Some(want), "{x} {w}x{h} {r} from {from}");
+            assert_eq!(of(x, &|x, y| (x * 0.8, y * 0.8)).outgrows(from), None);
+        }
     }
 
     /// The blocks of a scaled layer start at its bounds, not at its image's corner a pixel before: these lines on whole pixels, of a layer at half its
