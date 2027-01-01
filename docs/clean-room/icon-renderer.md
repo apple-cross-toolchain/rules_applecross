@@ -3063,8 +3063,8 @@ The rules above were frozen and the hashes of our 105 images of them pushed (`ic
 | clip paths (K) | 1 | 0, 1, 0 | 5,433 | 5,433 | 4,861 | 4,861 |
 | `<line>`s of just 2.5 pixels (N) | 1 | 1, 0, 0 | 22,608 | 994 | 21,575 | 63 |
 
-- **What they contradict**: `U86311x15` in Dark, 78,180 of the pixels now off by more than a level. The icon's light layers take its fill in Dark, one of them in a group whose opacity is given for Dark. The catalog says so for that layer too, in Xcode's and
-  in ours, but Xcode *draws* it in its own colour, up to 73 levels from the other. Drawn so, 458 pixels of its Dark image are left off, six of them by more than a level. No other of the 87 icons has such a layer and none of the survey's documents, so it wasn't in the rule but warned of; it is now ([below](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31)).
+- **What they contradict**: `U86311x15` in Dark, 78,180 of the pixels now off by more than a level. The icon's light layers take its fill in Dark, one of them in a group whose opacity is given for Dark. Ours says so in the catalog and draws it so,
+  but Xcode *draws* it in its own colour, up to 73 levels from the other (and its catalog says the same, [read again on 2027-01-01](#light-layers-in-dark-and-pictures-larger-than-the-icon-2027-01-01)). Drawn so, 458 pixels of its Dark image are left off, six of them by more than a level. No other of the 87 icons has such a layer and none of the survey's documents, so it wasn't in the rule but warned of; it is now ([below](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31)).
 - **Along scaled rectangles**: 718 of the 752 pixels of `U86311x16`'s Any image that are off by more than a level lie along the sides of one glass rectangle with round corners, scaled by 0.8, up to 30 levels off; in `U86311x21` 458 of 1,903 along one scaled by 0.93,
   up to 11 off. Both have sides that aren't on whole pixels. No rule yet; it isn't about opacity. The other 1,445 of the latter lie along its other shapes and have no known cause.
 - **Clip paths**: the kept sheet is as the learned one, twice our level along shared sides. ([Explained now](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31).)
@@ -3898,3 +3898,20 @@ By the area (213,907 and 144,981) four of them would have been on the wrong side
 Pixels off by more than a level, main and with the rules: `BP` on the iPhone 1,827 to 1,609 (2 closer, 6 the same), `BM` on macOS at 1,024 the same 999, `BP` there 2,155 to 1,651 (6 closer, 2 the same); nothing further off in any image. Main's bound, an eighth of the sheet, is already on the right side for most of them.
 
 *Under twelve small ones* (`C`) the layers above the lowest are again where they are with the lowest last, in the four of eight images where the two ways differ.
+
+## Light layers in Dark, and pictures larger than the icon (2027-01-01)
+
+The records beside the images (stacks, groups, colours, gradients and layers) of every open icon that Xcode has compiled, 1,943 catalogs, were compared with ours. On the iPhone three things differ, all stored without a warning:
+
+- **A light layer in a group whose opacity is given for Dark** keeps its own colour in Xcode's catalog, as it does in its image. Ours drew it so, but stored the icon's fill. All eight of our own icons with such a layer show it, and one surveyed document, where the names of the colours after it differ too.
+  `O00` and `O02` are the same but for an opacity of 1 given for Dark. The note above on `U86311x15` said that Xcode's catalog has the icon's fill there. It doesn't; that was read wrongly. Catalog and drawing now go by one rule (`takes_icons_fill`), and all nine are as Xcode's.
+- **A light layer of one surveyed document** keeps its colour as well, and none of the known reasons is there. Its fill is given as `automatic` for Dark and so is a blend mode, `normal`; its icon's fill is written as `system-light`, and its group blurs. Our image of it in Dark is off by more than a level in 71,330 pixels. `Kwd` has the
+  `automatic` and does take the icon's fill. None of our icons with a light layer has a blend mode given for Dark, or the fill written as `system-light`.
+- **A PNG of 2,048 by 2,048 pixels** (`P12`) is stored as one of 1,024 by 1,024. It is the only PNG larger than the icon that we have.
+
+Written down before Xcode draws `icon-strokes/darkfill.py` (its list, `darkfill.tsv`, is pushed first; `first` is to learn from, `second` stays closed until the rules and our images' hashes are pushed). 71 icons, 21 of them for macOS too:
+
+- *S, Y, E: light layers in Dark.* Expected: a layer that is given a blend mode for Dark, whichever, keeps its colour, as with an opacity; so does one in a group that is given one. An icon's fill written as `system-light` is as one left to Xcode, and the blur doesn't count. Then `S1`, `S2`, `S4`, `Y1`, `Y2`, `Y4`, `E0`, `E3` and `E9` keep their
+  own colours and `S0`, `S3`, `Y0`, `Y3` and the other `E` take the icon's.
+- *G: pictures.* Expected: one that is wider or higher than 1,024 pixels is made smaller until its longer side is 1,024, whatever its place and scale, and the image is drawn from the smaller one.
+- *K and H* mix the same things at random.
