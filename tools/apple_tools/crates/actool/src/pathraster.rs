@@ -673,7 +673,7 @@ impl Polygon {
     }
 
     /// Whether a rounded rectangle, unmoved and at its own size on the iPhone's canvas, reaches past its own bounds in a group whose first pixel
-    /// is `from` (1,494 of our own, each way). Its corners' radii are kept as parts of its width and its height; where the two come back
+    /// is `from` (1,694 of our own, each way). Its corners' radii are kept as parts of its width and its height; where the two come back
     /// different, it is drawn wider or narrower by what one is of the other and brought back by the reciprocal. That and its far sides, counted
     /// from that pixel, are rounded to single precision, and so are its near sides and its size, which its bounds are added up from. `None` where
     /// it is another shape, or has two radii, or is moved or scaled, which isn't known.
@@ -687,7 +687,7 @@ impl Polygon {
         let (w, h) = (b.2 - b.0, b.3 - b.1);
         let narrower = f(f(f(rx / w) * w) / f(f(ry / h) * h));
         let back = |v: f64| f(f(v * narrower) * f(1.0 / narrower));
-        let size = |near: f64, far: f64, from: f64| f(f(far - from) - f(near - from));
+        let size = |near: f64, far: f64, from: f64| f(f(far - from) - f(f(near) - from));
         let past = |near: f64, size: f64, from: f64, bounds: (f64, f64)| f(near + size) > f(f(f(bounds.0) - from) + f(bounds.1));
         Some(past(f(back(f(b.0)) - from.0), back(size(b.0, b.2, from.0)), from.0, (b.0, w)) || past(f(f(b.1) - from.1), size(b.1, b.3, from.1), from.1, (b.1, h)))
     }
@@ -3788,6 +3788,9 @@ mod tests {
             (754.934, 617.661, 160.508, 176.368, 49.293, (26.0, 7.0), false),
             (786.677, 4.458, 112.281, 163.955, 24.055, (11.0, 4.0), false),
             (288.514, 212.041, 154.371, 153.505, 15.839, (11.0, 4.0), false),
+            (260.506, 413.87, 99.679, 188.474, 26.762, (8.0, 5.0), false),
+            (15.014, 616.41, 144.01, 188.609, 30.457, (15.0, 4.0), true),
+            (513.632, 412.985, 93.688, 161.529, 13.063, (19.0, 4.0), false),
         ] {
             let of = |x: f64, at: &dyn Fn(f64, f64) -> (f64, f64)| svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="#fff"/></svg>"##).as_bytes(), at).unwrap().remove(0);
             assert_eq!(of(x, &|x, y| (x, y)).outgrows(from), Some(want), "{x} {y} {w}x{h} {r} from {from:?}");
