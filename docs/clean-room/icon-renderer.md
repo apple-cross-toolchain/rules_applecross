@@ -4075,3 +4075,41 @@ Every line exactly between two is taken as the rule says. The tenth, `V3968x292`
 Eight more pictures ask just that (`between.py`, picked by seed out of 172 pairs of heights with such a row, all closed; our hashes in `rest-of-two-drawn.tsv`). If the first of the two took all of the rest, 9 to 53 pixels of each would be otherwise. They decide together: all eight right, and the warning goes; any that isn't, and it stays.
 
 **The eight were opened once** on 2027-01-01, after the code and our hashes had been pushed: all eight are right in every pixel. Without the halves each is off by one level in 9 to 53 pixels, and the code of pull request 776 has each off in 1,021 to 5,118, by up to 21 levels. So the warning goes for rows. Columns are made smaller by the same code, but none of our pictures has such a column: no width that is brought to 1,024 does, only the shorter side of a tall picture can. For those it stays.
+
+### Rounded rectangles alone in a layer with a fill of its own: once or twice (2027-01-01)
+
+Such a rectangle covers its edge once or twice, and until now the code went by whether its sides are numbers of single precision, with a warning. What decides is found for one that is neither moved nor scaled, on the iPhone.
+
+Learned from 68 sheets, 1,176 rectangles, 1,023 of them different with what decides: box by box the image nearer to Xcode's of one drawn once and one drawn twice, none unclear. 343 are covered twice. The code before this section has them all once.
+
+- *What gave it away.* Of 20 widths with everything else the same a few didn't do as their neighbours. They are just those whose radius, divided by the width and multiplied by it again in single precision, isn't itself. The heights with twice had been known to be those where the same with the height comes out higher. So the radii are kept as parts of the width and of the height, and the two can come back different.
+- *The rule.* In single precision, `rx = r / w * w`, `ry = r / h * h`, `q = rx / ry`. The near side and the width are each multiplied by `q` and then by `1 / q`, as if the corners were made round by a scale and that undone. Then, counted from the first whole pixel of all of the group's layers, the near side and the width so changed are added up. Where that lies past the sum of the near side and the width as they were, the rectangle is covered twice. It is as if it were masked by its own bounds where it isn't within them.
+- *It fits* all 1,176. With the same counted from the canvas's corner 65 are wrong, from the group's own side and not its pixel 4, with the product and the difference rounded once 21. The height never decides but by `ry`, and neither do the rows.
+
+Before it was found, 1.6 million short expressions had been tried by a program on 30 of these rectangles, and 400,000 more, compared with each other in pairs, on up to 737. None of them was right for all. The rule was then put together by hand from what the nearest ones had in common, on these very rectangles. So again only untouched pictures count.
+
+**Not known:** rectangles that are moved or scaled, with two different radii, and macOS's canvases (at 28 to 824 pixels the 81 that were looked at are all covered once, which the rule counted from their own pixel gets wrong for one design). They are drawn as before.
+
+**Kept closed for it:** the six sheets `KR` of `rounding.py` and the ten sheets `R` of `twenty.py`, 20 random rectangles each. A script had scored main's images of the ten against Xcode's when they were drawn; the numbers were not read, and nothing here was learned from them. The hashes of our images are in `outgrown-drawn.tsv`. So is the rule's answer for each of the 320: 35 twice, 285 once. They decide together. All 320 as said, and the warning goes for the kind they are (neither moved nor scaled, on the iPhone); any that isn't, and it stays for all.
+
+**Opened once**, after the rule (`e9aa3a8c`), our hashes and those answers were pushed (`29cfa118`, both on the branch `icon-round-twice-first`): 308 of 320 as said, 12 not. Xcode covers 45 twice; the answers had 34 of them, and 1 that isn't. So the measure written down before wasn't met, and the warning stays for all.
+
+Split by kind, which was looked at only after they were open. The code's limit to the first kind was there before:
+
+| kind | rectangles | as said | twice in Xcode's |
+|---|---|---|---|
+| numbers of single precision, one radius: where the code uses the rule | 238 | 238 | 33 |
+| a radius of more than half the width, so two different ones | 2 | 0 | 1 |
+| numbers with three decimals, which single precision doesn't hold | 80 | 70 | 11 |
+
+The answers for the last two kinds are the formula's, which the code doesn't use there. That they were written down as the rule's was a mistake. The code draws the 80 as before this section, all of them twice, and that is further off than the warning had said: up to 6,742 pixels by more than a level in one image, and up to 57 levels (59 in the open sheets `K`). Of 49 sheets of other kinds, drawn since (`outgrown.py`), a scaled one has 7,339 such pixels and a moved one 69 levels. The warning says that much.
+
+Pixels of the three looks together, before and with the rule:
+
+| sheets | off | by more than a level | closer, same, further |
+|---|---|---|---|
+| 19 open ones `K` | 336,267 to 154,010 | 198,614 to 14,020 | 19, 0, 0 |
+| 6 closed ones `KR` | 65,642 to 39,870 | 30,032 to 4,331 | 6, 0, 0 |
+| 10 closed ones `R` | 152,926 to 150,299 | 80,732 to 78,118 | 2, 8, 0 |
+
+Of the eight sheets that stay as they were, four hold no rectangle that Xcode covers twice, and four the numbers with three decimals. All sheets hold nothing but such rectangles, each in a layer of its own. What the count begins from in a group with other shapes too isn't measured, one more reason for the warning.
