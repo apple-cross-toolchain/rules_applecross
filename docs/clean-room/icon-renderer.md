@@ -4235,7 +4235,7 @@ Two more steps don't show on the nine sheets, which have the same 668 pixels wit
   our drawings with and without that pixel differ, and of the 1,220 places Xcode's image has 1,066 as with it, 488 as without, 394 as with two;
   and the glass's shape, the mask its field is made from, from the corner of each layer. One pixel of `P18`, 15 levels off with the corner of the group, and the surveyed icons of one layer show it: with the mask's own image's corner, which starts a pixel or
   two off the canvas, two of them have 215 and 162 pixels off in Any, with the layer's 199 and 128.
-- **Halves.** A path's corner halfway between two 256ths of a pixel goes to the even one. Only one surveyed icon has enough such corners to tell: 1,176 pixels off in Any when they go up, 1,118 with the even one and as many when they go down, where another
+- **Halves, a guess still.** A path's corner halfway between two 256ths of a pixel goes to the even one. Only one surveyed icon has enough such corners to tell: 1,176 pixels off in Any when they go up, 1,118 with the even one and as many when they go down, where another
   icon then has 2 pixels more, which is little to choose by: the sheets H are for that. The corners of a rectangle's quad do go up: a macOS icon of ours (`L31`) shows it.
 
 ### Closed sheets

@@ -861,7 +861,8 @@ fn on_256th(v: f64) -> f64 {
     (crate::glass::f(v) * 256.0 + 0.5).floor() / 256.0
 }
 
-/// `on_256th` of a corner of a path, which goes to the even one of two as near.
+/// `on_256th` of a corner of a path, which goes to the even one of two as near. That is a guess still: one surveyed icon shows that they don't go up, and little says
+/// that they don't go down (docs/clean-room/icon-strokes/fills.txt, H, is to decide it).
 fn corner_on_256th(v: f64) -> f64 {
     (crate::glass::f(v) * 256.0).round_ties_even() / 256.0
 }

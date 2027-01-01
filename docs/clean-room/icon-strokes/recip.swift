@@ -9,7 +9,7 @@ kernel void quotient(device const float2 *in [[buffer(0)]], device uint4 *out [[
 """
 let device = MTLCreateSystemDefaultDevice()!
 let n = 1 << 23
-var text = "device \(device.name)\n"
+var text = "device \(device.name), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n"
 func run(_ name: String, _ fast: Bool, _ buffers: [MTLBuffer], _ first: UInt32, _ count: Int) throws {
     let options = MTLCompileOptions()
     options.fastMathEnabled = fast
