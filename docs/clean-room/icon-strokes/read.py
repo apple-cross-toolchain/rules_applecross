@@ -5,7 +5,8 @@ C  thirty pictures of one colour each, whose last column and last row cover part
 A  see-through pictures, every pixel with an opacity of its own
 B  pictures made much smaller: to 0.3, 0.5 and 0.12
 E  see-through pictures with glass: discs in a band whose opacities are all near a half, so that the glass's edge in it hangs on how the opacity is read
-In the second half the pictures (G) have random sizes, scales and places, up to three in one group; C is another, and T are four more ties (KEPT), counted by themselves; so are its three E, of random sizes, scales and places."""
+F  see-through pictures painted with a fill, one colour or a gradient, without glass: only the opacity is read from them
+In the second half the pictures (G) have random sizes, scales and places, up to three in one group; C is another, and T are four more ties (KEPT), counted by themselves; so are its three E and two F, of random sizes, scales and places."""
 import os,random,struct,sys,zlib
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from material import FLAT,colour,icon
@@ -16,6 +17,7 @@ def raw(w,h,of,kind):
 at=lambda s=1,x=0,y=0:{'position':{'scale':s,'translation-in-points':[x,y]}}
 TIES=((1028,1028,256/257,0,0),(771,771,256/257,0,0),(1028,771,256/257,37,-90),(1450,1079,.690027,0,0),(1322,1158,.773414,0,0),(1078,1025,.944649,0,0),(1435,1283,.679045,0,0),(926,903,1.053498,0,0),(537,390,1.741496,0,0),(1139,977,.898245,0,0),(1300,706,.755162,0,0),(926,591,1.053498,18,77))
 GLASS={'shadow':{'kind':'none','opacity':.5},'translucency':{'enabled':False,'value':0},'specular':True,'lighting':'individual'}
+FILLS=({'solid':colour(.9,.2,.35)},{'linear-gradient':[colour(.9,.8,.1),colour(.1,.3,.7)]},{'solid':colour(.15,.6,.95)},{'linear-gradient':[colour(.2,.9,.5),colour(.7,.1,.6)]})
 KEPT=((1028,514,256/257,-20,13),(1450,1416,.690027,0,0),(830,782,1.137778,0,0),(1435,906,.679045,11,-150))
 def build(out,half,R):
     N=[]; flat=dict(FLAT); one=half=='first'; ground=colour(.55,.85,.7) if one else colour(.8,.5,.3); plain=colour(.1,.15,.2)
@@ -38,6 +40,7 @@ def build(out,half,R):
         for k,(n,s) in enumerate(((900,.9),(600,1.3))): put(f'A{k}',[({},[(veil(n,n),{**flat,**at(s)})])])
         for k in range(2): corners(f'C{k}')
         for k,(w,h,s) in enumerate(((1000,1000,.9),(700,700,1.35),(1200,1100,.7137))): edges(f'E{k}',w,h,s)
+        for k,(n,s,f) in enumerate(((900,.9,FILLS[0]),(600,1.3,FILLS[1]))): put(f'F{k}',[({},[(veil(n,n),{**flat,'fill':f,**at(s)})])])
     else:
         for k in range(16):
             L=[]
@@ -47,6 +50,7 @@ def build(out,half,R):
         corners('C2')
         for k,(w,h,s,x,y) in enumerate(KEPT): put(f'T{k}',[({},[(pic(w,h),{**flat,**at(s,x,y)})])])
         for k in range(3): s=round(R.uniform(.5,1.8),3); edges(f'E{k+3}',*(round(R.uniform(700,950)/s) for _ in range(2)),s,*(R.randrange(-40,40) for _ in range(2)))
+        for k in range(2): s=round(R.uniform(.5,1.8),3); put(f'F{k+2}',[({},[(veil(*(round(R.uniform(600,950)/s) for _ in range(2))),{**flat,'fill':FILLS[k+2],**at(s,*(R.randrange(-40,40) for _ in range(2)))})])])
     return N
 if __name__=='__main__':
     o=sys.argv[1]; I=[]

@@ -154,7 +154,8 @@ impl Picture {
     }
 
     /// How much of a pixel it covers, as a filled upright rectangle does: a ramp as wide as the distance to its edge changes over a block of
-    /// 2x2 pixels, the blocks counted from its corner, or the canvas's where it begins off it. Its near sides are whole, so only the last column and row are covered in part.
+    /// 2x2 pixels, the blocks counted from its corner, or the canvas's where it begins off it. Its near sides are whole, so only the last column and row are covered in part;
+    /// and where the far ones are whole too, or a hair past that, every pixel is whole (`Polygon::cornered`).
     fn share(&self, x: f64, y: f64) -> f64 {
         let (w, t) = (self.side(self.width), self.side(self.height));
         let distance = |x: f64, y: f64| x.min(w - x).min(y).min(t - y);
@@ -162,6 +163,9 @@ impl Picture {
         let other = |v: f64, off: f64| if (v - off).floor() % 2.0 == 0.0 { v + 1.0 } else { v - 1.0 };
         let (ox, oy) = ((-self.corner.0).max(0.0), (-self.corner.1).max(0.0));
         let (x, y) = (x - self.corner.0, y - self.corner.1);
+        if [w, t].iter().all(|v| v - v.floor() < PAST) {
+            return (distance(x, y) > 0.0) as u8 as f64;
+        }
         let (d, wide) = (distance(x, y), (distance(x, y) - distance(other(x, ox), y)).abs() + (distance(x, y) - distance(x, other(y, oy))).abs());
         let part = h(if wide > 0.0 { (d / wide + 0.5).clamp(0.0, 1.0) } else { (d > 0.0) as u8 as f64 });
         h(h(part * part) * h(3.0 - 2.0 * part))
@@ -3006,6 +3010,9 @@ mod tests {
         near(972.0, 972.0, 1.0);
         near(51.0, 51.0, 1.0);
         assert_eq!(q3.share(1023.5, 1023.5), 1.0);
+        // one of 1,023 pixels at its own size (`S1`): its last pixel is whole, the next isn't its own
+        let s1 = Picture { width: 1023, height: 1023, ..of(1.0, 0.0) };
+        assert_eq!((s1.share(1022.5, 1022.5), s1.share(1023.5, 1022.5)), (1.0, 0.0));
     }
 
     /// A third of the way from a clear texel to an opaque one the cubic is 8/27: the glass's edge takes that as it is, the colours by 256ths.
