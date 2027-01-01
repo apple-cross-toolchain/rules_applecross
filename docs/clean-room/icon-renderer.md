@@ -4240,6 +4240,6 @@ Two more steps don't show on the nine sheets, which have the same 668 pixels wit
 
 ### Closed sheets
 
-`icon-strokes/fills.py` makes 23 more icons, each after one way a path can come: straight sides (T), corners by a row's top and bottom (R), corners on the diamond (D), cubics (C), quadratics (Q), arcs (A), several layers on one
-sheet (L), paths under an SVG's transforms (X), through clip paths (P) and dashed outlines (O). Ten are to learn from, thirteen (T1, T2, C1, C2, L1, L2 and one of the others) stay closed until the rule and the
+`icon-strokes/fills.py` makes 25 more icons, each after one way a path can come: straight sides (T), corners by a row's top and bottom (R), corners on the diamond (D), cubics (C), quadratics (Q), arcs (A), several layers on one
+sheet (L), paths under an SVG's transforms (X), through clip paths (P), dashed outlines (O), corners halfway between two 256ths (H) and paths on glass (G). Twelve are to learn from, fifteen (T1, T2, C1, C2, L1, L2 and one of the others) stay closed until the rule and the
 images it gives are written down: `fills-closed.tsv` has those of this state. What the images are to show, written before any is drawn: `fills.txt`.

@@ -8,10 +8,12 @@ L  three layers of one group that share a sheet, and a group of its own below th
 X  paths under a scale, a turn and a move of their SVG's
 P  paths through clip paths of slanted sides and curves
 O  outlines: dashed and plain strokes along curves, which are filled paths too
+H  as D, the corners in odd 512ths, halfway between two 256ths on both axes: which way a half goes
+G  T on glass: which corner the coverage is counted from that the glass's light and edge are made of
 first/ has one of each to learn from, second/ two of T, C and L and one of the others, to be opened once"""
 import math,os,random,sys
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-from material import FLAT,colour,icon
+from material import FLAT,LIT,colour,icon
 W='#FFFFFF'; BLACK=colour(0,0,0)
 def sheets(out,half,R,kinds):
     num=lambda v:f'{v:.4f}'.rstrip('0').rstrip('.'); v=lambda a,b:round(R.uniform(a,b),3)
@@ -25,13 +27,13 @@ def sheets(out,half,R,kinds):
         for i,(x,y) in enumerate(places(n)):
             p=round_about(x,y,400/n,3); k=(max if i%2 else min)(range(3),key=lambda k:p[k][1]); p[k]=(p[k][0],round(p[k][1])+R.choice([-1,1])*round(R.uniform(0,1/128),5)); o.append('<path d="M'+'L'.join(f'{x:.5f} {y:.5f}' for x,y in p)+f'Z" fill="{W}"/>')
         return o
-    def diamond(n):
+    def diamond(n,to=256):
         o=[]
         for i,(x,y) in enumerate(places(n)):
             p=round_about(x,y,430/n,4)
             for k in range(4):
-                a=R.randrange(1,128); sx,sy=[(-1,-1),(1,-1),(1,1),(-1,1)][(i+k)%4]; p[k]=(math.floor(p[k][0])+.5+sx*a/256,math.floor(p[k][1])+.5+sy*(128-a)/256)
-            o.append('<path d="M'+'L'.join(f'{x:.8f} {y:.8f}' for x,y in p)+f'Z" fill="{W}"/>')
+                a=R.randrange(1,to//2,to//256); sx,sy=[(-1,-1),(1,-1),(1,1),(-1,1)][(i+k)%4]; p[k]=(math.floor(p[k][0])+.5+sx*a/to,math.floor(p[k][1])+.5+sy*(to//2-a)/to)
+            o.append('<path d="M'+'L'.join(f'{x:.9f} {y:.9f}' if to>256 else f'{x:.8f} {y:.8f}' for x,y in p)+f'Z" fill="{W}"/>')
         return o
     def curves(n,c):
         o=[]
@@ -64,8 +66,9 @@ def sheets(out,half,R,kinds):
         if t=='L':
             own=lambda a,b,n:[path(poly(round_about(x,y,R.uniform(.2,.5)*(b-a)/n,R.randrange(3,6)))) for x,y in places(n,a,b)]
             g=[({},[(''.join(own(R.randrange(40,200)+.5*i,R.randrange(500,980),5)),f) for i in range(3)]),({},[(''.join(own(R.randrange(300,500),R.randrange(700,980),5)),f)])]
-        else: g=one({'T':lambda:straight(12),'R':lambda:rows(11),'D':lambda:diamond(3),'C':lambda:curves(9,'C'),'Q':lambda:curves(9,'Q'),'A':lambda:curves(8,'A'),'X':lambda:moved(10),'P':lambda:clipped(9),'O':lambda:outlines(8)}[t]())
+        elif t=='G': g=[(LIT,[(''.join(straight(16)),{})])]
+        else: g=one({'T':lambda:straight(12),'R':lambda:rows(11),'D':lambda:diamond(3),'H':lambda:diamond(3,512),'C':lambda:curves(9,'C'),'Q':lambda:curves(9,'Q'),'A':lambda:curves(8,'A'),'X':lambda:moved(10),'P':lambda:clipped(9),'O':lambda:outlines(8)}[t]())
         icon(f'{out}/{half}/icons/{name}',g,BLACK)
 if __name__=='__main__':
     out,seed=sys.argv[1],int(sys.argv[2])
-    sheets(out,'first',random.Random(seed),[t+'0' for t in 'TRDCQALXPO']); sheets(out,'second',random.Random(seed+1),['T1','T2','C1','C2','L1','L2']+[t+'1' for t in 'RDQAXPO'])
+    sheets(out,'first',random.Random(seed),[t+'0' for t in 'TRDCQALXPOHG']); sheets(out,'second',random.Random(seed+1),['T1','T2','C1','C2','L1','L2']+[t+'1' for t in 'RDQAXPOHG'])
