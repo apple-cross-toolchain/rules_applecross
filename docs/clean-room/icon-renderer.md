@@ -3799,6 +3799,7 @@ Where the pairs begin has to come from where the blurred part begins. Only these
 - It goes no further than the picture's margin, one pixel around the icon. Where the glass itself goes further, it does by that one pixel.
 - Its ends are on whole texels of the first step, rounded outwards, and one texel more is taken on each side.
 - The pairs the second step makes one of begin there, and the blur repeats the part's own first and last texels, not the picture's.
+- Glass far larger than the icon would make a copy as large. Ours leaves out whole texels further out than a pass reaches, an even number where there are two steps: beyond the margin they are all the same, so the image is too. That is for memory, and not read from Xcode.
 
 *Around the icon there is only the fill.* The margin isn't the icon's edge again: what lies below the group doesn't go on there. It shows where glass lies near the edge. The squared differences from Xcode's iPhone image, with the edge's pixels repeated and with the fill alone: `S08` 1,568,274 and 50,023, `S09` 2,991,658 and 11,125, `P11` 88,672 and 17,378.
 

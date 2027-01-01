@@ -2126,7 +2126,7 @@ impl Document {
             _ => (x0 as usize, y0 as usize),
         };
         let first = [0, 1].map(|i| boxes.iter().map(|b| [b.0, b.1][i]).min().unwrap_or(0));
-        let end = [0, 1].map(|i| boxes.iter().map(|b| [b.0 + b.2 as i32, b.1 + b.3 as i32][i]).max().unwrap_or(canvas as i32));
+        let end = [0, 1].map(|i| boxes.iter().map(|b| [b.0 as i64 + b.2 as i64, b.1 as i64 + b.3 as i64][i].min(i32::MAX as i64) as i32).max().unwrap_or(canvas as i32));
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
             rows,
