@@ -2,7 +2,7 @@
 //! stores of an icon's PNG layer wider or higher than the icon. Every rule here is read from what that function and
 //! `vImageScale_ARGB8888` return for noise of our own (docs/clean-room/icon-renderer.md, "Light layers in Dark, and pictures
 //! larger than the icon").
-use crate::image::{filtered, png_has_alpha, raise_opacity, Bgra, Rgba};
+use crate::image::{equally_near, filtered, png_has_alpha, raise_opacity, Bgra, Rgba};
 
 /// The PNG in `bytes`, whose pixels are `image`, as it is stored: as it is if no wider nor higher than `side`, and else with its
 /// width brought to that, or its height where only that is larger (47 pictures of our own).
@@ -36,10 +36,34 @@ pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize) -> Option<&'static
         return Some("by one level in some of its pixels (5% of the one measured): how Xcode rounds a grey PNG with opacity is not known");
     }
     let to = wanted(size, side)?;
-    if step(size.0.max(size.1), to) > 4 {
+    let by = if Kind::of(bytes) == Kind::Palette { 1 } else { step(size.0.max(size.1), to) };
+    if by > 4 {
         return Some("in all its pixels: how Xcode makes a PNG eight or more times smaller is not measured");
     }
-    (size.0.min(size.1) < 90).then_some("in all its pixels: how Xcode makes a PNG smaller that is less than 90 pixels wide or high is not measured")
+    if size.0.min(size.1) < 90 {
+        return Some("in all its pixels: how Xcode makes a PNG smaller that is less than 90 pixels wide or high is not measured");
+    }
+    let (from, to) = sizes((size.0 / by, rows(size.1, by)), to);
+    if [(from.0, to.0), (from.1, to.1)].iter().any(|&(from, to)| !mixed(from, to) && equally_near(from, to)) {
+        return Some("in one row or column: which of two equally near ones Xcode takes there is not known for every size");
+    }
+    (size.0 % by != 0).then_some("by one level in some of its columns (one of 24 such widths had it): one of 791 sets of the weights measured is not ours")
+}
+
+/// The size of a picture once made smaller in one step, and the one it is then brought to, its longer side being `side`.
+fn sizes(from: (usize, usize), side: usize) -> ((usize, usize), (usize, usize)) {
+    let of = |v: usize| ((v * side) as f64 / from.0.max(from.1) as f64).round_ties_even().max(1.0) as usize;
+    (from, (of(from.0), of(from.1)))
+}
+
+/// How many rows are left of `height` made `by` times less in strips of 256.
+fn rows(height: usize, by: usize) -> usize {
+    height / 256 * (256 / by) + height % 256 / by
+}
+
+/// Whether a side is so little shortened that its neighbours are mixed and not filtered.
+fn mixed(from: usize, to: usize) -> bool {
+    200 * to >= 199 * from
 }
 
 /// What decides how a PNG is made smaller.
@@ -74,10 +98,7 @@ fn thumbnail(image: &Rgba, kind: Kind, side: usize) -> Bgra {
     let image = Bgra { width: image.width, height: image.height, data: image.data.clone() };
     let image = if by > 1 { lessened(&image, by, if kind == Kind::FadedGrey { 3 } else { 5 }) } else { image };
     let image = Rgba { width: image.width, height: image.height, data: image.data }.to_bgra();
-    let longer = image.width.max(image.height);
-    let of = |v: usize| ((v * side) as f64 / longer as f64).round_ties_even().max(1.0) as usize;
-    let (w, h) = (of(image.width), of(image.height));
-    let mixed = |from: usize, to: usize| 200 * to >= 199 * from;
+    let (_, (w, h)) = sizes((image.width, image.height), side);
     let mut out = image;
     if !mixed(out.width, w) {
         out = filtered(&out, w, false);
@@ -161,8 +182,9 @@ fn weighed(from: usize, to: usize, at: usize, lobes: i32, by: usize) -> impl Fn(
 
 /// Lanczos' kernel of some `lobes` for pixels that are `step` of the wanted ones, `part` of one past a pixel's middle, in 1/16384:
 /// a small number is added to every weight before it is cut to a whole one, found by halving the range from 0 to 1 until the sum
-/// is at most one off; the largest weight takes that one. All of it in single precision and from left to right, as written: for
-/// some odd sizes that decides a weight.
+/// is at most one off; the largest weight takes that one. All of it in single precision and from left to right, as written, and a
+/// distance is the whole pixels' less the part's with only the first product rounded: for some odd sizes that decides a weight.
+/// So 790 of 791 sets of weights read from ImageIO's pixels are right.
 fn weights(step: f32, part: f32, lobes: f32) -> Vec<(i64, i32)> {
     let kernel = |x: f32| {
         let a = std::f32::consts::PI * x;
@@ -170,7 +192,7 @@ fn weights(step: f32, part: f32, lobes: f32) -> Vec<(i64, i32)> {
     };
     let reach = (lobes / step).ceil() as i64 + 1;
     let taps: Vec<(i64, f32)> = (-reach..=reach)
-        .map(|j| (j, (j as f32 - part) * step))
+        .map(|j| (j, (-part).mul_add(step, j as f32 * step)))
         .filter(|(_, x)| x.abs() < lobes)
         .map(|(j, x)| (j, kernel(x)))
         .filter(|(_, w)| w.abs() > 1e-7)
@@ -237,13 +259,31 @@ mod tests {
     #[test]
     fn doubts_about_sizes() {
         let png = |kind: u8| [vec![0; 24], vec![8, kind]].concat();
-        let doubt = |size| super::doubt(&png(2), size, 1024).map(|d| if d.contains("eight or more") { "steps" } else { "flat" });
+        let kinds = ["eight or more", "less than 90", "equally near", "791 sets"];
+        let doubt = |size| super::doubt(&png(2), size, 1024).map(|d| kinds.iter().position(|k| d.contains(k)).unwrap());
         assert!(super::doubt(&png(4), (512, 512), 1024).is_some() && super::doubt(&png(0), (512, 512), 1024).is_none());
-        assert_eq!([doubt((1024, 1024)), doubt((1024, 20)), doubt((2401, 2400)), doubt((8199, 2000)), doubt((1500, 90))], [None; 5]);
-        assert_eq!([doubt((8200, 2000)), doubt((1000, 8300))], [Some("steps"); 2]);
-        assert_eq!([doubt((1500, 89)), doubt((3, 1025))], [Some("flat"); 2]);
+        assert_eq!([doubt((1024, 1024)), doubt((1024, 20)), doubt((2402, 2400)), doubt((8196, 2000)), doubt((1500, 90))], [None; 5]);
+        assert_eq!([doubt((8200, 2000)), doubt((1000, 8300))], [Some(0); 2]);
+        assert_eq!([doubt((1500, 89)), doubt((3, 1025))], [Some(1); 2]);
+        assert_eq!([doubt((3072, 1023)), doubt((2900, 520)), doubt((2420, 300))], [Some(2), Some(2), None]);
+        assert_eq!(super::doubt(&png(3), (2420, 300), 1024).map(|d| d.contains(kinds[2])), Some(true));
+        assert_eq!([doubt((2401, 2400)), doubt((4917, 801)), doubt((1501, 400))], [Some(3), Some(3), None]);
         assert_eq!([(5000, 3), (2050, 1), (1, 2050), (4, 8300)].map(|s| vanishes(s, 1024)), [true; 4]);
         assert_eq!([(5000, 4), (2050, 2), (2049, 1), (1000, 1), (8, 8300)].map(|s| vanishes(s, 1024)), [false; 5]);
+    }
+
+    /// Weights read from the pixels of two widths whose halves the order of the arithmetic decides: the width, the place in 1/32, the
+    /// first pixel and its weights.
+    #[test]
+    fn weights_of_odd_widths() {
+        for (width, part, first, want) in [
+            (2519, 6, -9, vec![48, 38, -238, -115, 590, 264, -1318, -636, 4109, 8070, 6079, 794, -1552, -311, 684, 139, -288, -50, 74, 3]),
+            (2617, 7, -9, vec![45, 43, -230, -132, 573, 303, -1280, -727, 3934, 8027, 6225, 939, -1549, -365, 682, 164, -287, -60, 75, 4]),
+            (2617, 25, -9, vec![4, 75, -60, -287, 164, 682, -365, -1549, 939, 6225, 8027, 3934, -727, -1280, 303, 573, -132, -230, 43, 45]),
+        ] {
+            let got: Vec<_> = weights((width / 2) as f32 / width as f32, part as f32 / 32.0, 5.0).into_iter().filter(|t| t.1 != 0).collect();
+            assert_eq!((got[0].0, got.iter().map(|t| t.1).collect::<Vec<_>>()), (first, want), "{width}, {part}/32");
+        }
     }
 
     /// The flattest there are still have a row and a column, whatever is left of them.

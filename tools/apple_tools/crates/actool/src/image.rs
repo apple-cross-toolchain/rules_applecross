@@ -412,6 +412,13 @@ pub(crate) fn filtered(src: &Bgra, to: usize, down: bool) -> Bgra {
     Bgra { width: w, height: h, data }
 }
 
+/// Whether a line of `src` pixels brought to `dst` by [`filtered`] has one whose middle lies, as added up, exactly between two of
+/// the source's. The first is taken then, which is Xcode's in three sizes of four that we know.
+pub(crate) fn equally_near(src: usize, dst: usize) -> bool {
+    let s = if dst > 1 { (src - 1) as f64 / (dst - 1) as f64 } else { 1.0 };
+    src != dst && std::iter::successors(Some(0.0), |c| Some(c + s)).take(dst).any(|c: f64| (c - 0.5).fract() == 0.0)
+}
+
 fn round14(acc: i64) -> u8 {
     ((acc + 8192) >> 14).clamp(0, 255) as u8
 }
