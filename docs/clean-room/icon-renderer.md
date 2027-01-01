@@ -4041,3 +4041,27 @@ So the rule learned afterwards is worse than none and is taken out. With the fro
 
 **The line under a picture.** 24 icons of that run have the same picture of exactly 1,024 by 1,024, without transparency, in all combinations of glass, highlight, shadow and lighting of the group. In Dark the light line is visible over it in all 24, as we draw it. The rule tried above, that it is only with glass and a highlight, was wrong for 18 of them, by up to 32 levels in 10,205 pixels, and is taken out.
 Every picture so far that hides the line is longer than 1,024 on one side, and every one that doesn't is exactly 1,024 by 1,024. Whether the size is the cause, or that such a picture is made smaller or covers the edge otherwise, isn't known; none of the larger ones without transparency has both glass and a highlight.
+
+### When a picture hides the line, and the last place of a weight (2027-01-01)
+
+`icon-strokes/line.py` makes 61 icons, 33 to learn from and 28 closed, and 37 pictures of odd widths, 9 and 28; `line.txt` has the files' hashes. `sines2.swift` asks eight public functions for the sine of 163,445 and of pi times 139,807 numbers. Written before Xcode draws any:
+
+**The line.** Two things could be the cause, as every picture that hid it so far has both: its file is longer than 1,024 on a side, so that it is made smaller to be stored (A), or it reaches past the icon's edge (B). What each says of these icons:
+
+| | picture | A, larger file | B, reaches past the edge |
+|---|---|---|---|
+| `P1`-`P5` | 1,024, moved | visible | hidden where it is moved past the edge |
+| `Q1`, `Q3`, `Q4` | 1,024, scaled by more than 1 | visible | hidden |
+| `Q2`, `Q5`, `S1`, `S2`, `S7`, `S8` | 1,024 scaled down, or less than 1,024 | visible | visible |
+| `S3`-`S6`, `S9`, `Sa` | over 1,024 on a side | hidden | hidden |
+| `U1`, `U5` | smaller, scaled past the icon | visible | hidden |
+| `U4` | smaller, scaled to 1,024 | visible | visible |
+| `U2`, `U3`, `U7` | larger, scaled to 1,024 or below | hidden | visible |
+| `U6`, `U8` | larger, scaled, and past the icon (by 0.03 and 238) | hidden | hidden |
+| `G0`-`G8` | larger, with glass, highlight or both | hidden | hidden |
+
+If glass and a highlight together matter after all, `G3`-`G6` are visible. `K` says whether the kind of file counts: a cause in how it is stored would part RGBA without a clear pixel from RGB. `N` says whether it goes by layer or by icon. My guess is A.
+
+**The weights.** All 1,683 known sets come out for some number that is added before they are cut, so the search for it and the kernel are right, and only last places are open. Of 524,160 orders of steps tried 294 miss at most 6 sets, the best of them 4, and not the same ones; all take the distance as (pixel - place) times the scale and multiply a weight by 16,384 over the sum, added from left to right. They disagree for 367 of 2,994 odd widths not drawn yet. Which one it is may hang on the function the sine comes from, so these are asked for the numbers themselves.
+
+*What decides:* one order, chosen with the 1,683 sets and the 9 open widths alone and written down with the hashes of its results before the 28 closed ones are opened: 18 of the 27 where the 294 disagree the most, and 10 at random. It is Xcode's if all 28 are right. If any is wrong it isn't, and it replaces the order in the code only if it is right for more of the 28 and for none of the 10 at random worse. No row of these pictures lies exactly between two.
