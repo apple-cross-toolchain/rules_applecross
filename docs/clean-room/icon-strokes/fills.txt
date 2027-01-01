@@ -1,0 +1,18 @@
+What the sheets of fills.py (seed 10201) are to show, written before Xcode has drawn any of them (2027-01-01).
+
+Measure. Each sheet is drawn by main (610144e8) and by this branch. Where the two images differ in Any or Dark, Xcode's has one or the other, or neither. On the nine sheets
+this was learned from, Xcode's has this branch's in 3,161 of 3,285 places (96.2%; 93.0% to 98.6% by sheet). The Tintable image is counted apart. Every sheet counts; one that wasn't drawn is a miss.
+
+T1 T2  straight sides      right if at least 93% of the places of both together have this branch's value
+C1 C2  cubics              the same, by the form of the coefficients then chosen: T0 and C0 and a measured reciprocal may change it, never these two
+R1     rows                the same; and no row in which 10 pixels or more right of a corner differ from Xcode's
+D1     the diamond         no corner's pixel more than 3 levels off. C0 and D0 show first whether the two upper sides are out; if D0 says otherwise, the rule is changed before D1 is opened
+Q1     quadratics          a guess (Horner's rule, as for cubics), nothing measured: Q0 first
+A1     arcs                the same: arcs made cubics in double precision, then as C. A0 first
+L1 L2  layers on a sheet   a guess: points are counted from the corner of their own layer's image, not from that of the sheet they share. L0 first
+X1     transforms          a guess: a path's points go through the SVG's transforms in double precision and are rounded once. X0 first
+P1     clip paths          main's way for the clip's own edges (rounded nowhere), this branch's for the path's. P0 first; no rule is claimed
+O1     dashed outlines     main's way. O0 first; no rule is claimed
+
+What changes after the ten open sheets, the reciprocal's table among it, is written into the code and pushed with new hashes of our images of the thirteen before any of them is opened, and each is
+opened once. Where a kind has no rule by then, its closed sheet stays closed, and this says so.
