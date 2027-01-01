@@ -734,6 +734,8 @@ struct Image {
     svg: bool,
     /// Whether every colour it paints is light (SVGs only).
     light: bool,
+    /// Whether it has no transparency (PNGs only).
+    opaque: bool,
 }
 
 pub struct Document {
@@ -1012,7 +1014,7 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
             }
             let (width, height) = svg_size(&data).map_err(|e| format!("{file}: {e}"))?;
             let light = svg_is_light(&data).map_err(|e| format!("{file}: {e}"))?;
-            Ok(Image { file: file.to_string(), facet, width, height, data, svg: true, light })
+            Ok(Image { file: file.to_string(), facet, width, height, data, svg: true, light, opaque: false })
         }
         "png" => {
             if data.get(24) != Some(&8) {
@@ -1026,10 +1028,10 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
             if img.width * img.height <= crate::stack::PACKING_AREA {
                 return fail(format!("{file}: PNG layers small enough to pack are not supported by this actool"));
             }
-            if crate::thumbnail::vanishes((img.width, img.height), CANVAS as usize) {
+            if crate::thumbnail::vanishes(&data, (img.width, img.height), CANVAS as usize) {
                 return fail(format!("{file}: a PNG layer of {} by {} pixels is not supported by this actool: smaller, it would have no row or column left", img.width, img.height));
             }
-            Ok(Image { file: file.to_string(), facet, width: img.width as f64, height: img.height as f64, data, svg: false, light: false })
+            Ok(Image { file: file.to_string(), facet, width: img.width as f64, height: img.height as f64, data, svg: false, light: false, opaque: img.data.chunks_exact(4).all(|t| t[3] == 255) })
         }
         _ => fail(format!("{file}: only SVG and PNG layers are supported by this actool")),
     }
@@ -2229,7 +2231,7 @@ impl Document {
                 Appearance::Tinted => false,
             };
             // none of the PNG layers measured that are larger than the icon and hide nothing leaves the line visible, as one of the icon's size does
-            let hides = |i: &Image| !i.svg && i.width.max(i.height) > CANVAS as f64 && crate::image::decode_png(&i.data).is_ok_and(|p| p.data.chunks_exact(4).all(|t| t[3] == 255));
+            let hides = |i: &Image| i.opaque && i.width.max(i.height) > CANVAS as f64;
             let tests = [
                 (look.shadow_kind != 0 && look.shadow_opacity < 0.0, "where a shadow's opacity is less than 0, by more than a level in up to 53,563 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
                 (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,330 of its 1,048,576 pixels and by up to 94 of 255 levels as far as measured"),
