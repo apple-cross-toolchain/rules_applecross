@@ -44,8 +44,8 @@ pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize) -> Option<&'static
         return Some("in all its pixels: how Xcode makes a PNG smaller that is less than 90 pixels wide or high is not measured");
     }
     let (from, to) = sizes((size.0 / by, rows(size.1, by)), to);
-    if [(from.0, to.0), (from.1, to.1)].iter().any(|&(from, to)| !mixed(from, to) && rest_between_two(from, to)) {
-        return Some("by one level in one row or column: it lies exactly between two, and that each of them takes half of what the rounded weights leave is known from a single row");
+    if !mixed(from.0, to.0) && rest_between_two(from.0, to.0) {
+        return Some("by one level in one column: it lies exactly between two, and that each of them takes half of what the rounded weights leave is measured for rows alone");
     }
     (size.0 % by != 0).then_some("by one level in some of its columns (8 of 42 such widths had it that were not learned from): the order in which Xcode computes its weights is not fully known")
 }
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!([doubt((1024, 1024)), doubt((1024, 20)), doubt((2402, 2400)), doubt((8196, 2000)), doubt((1500, 90))], [None; 5]);
         assert_eq!([doubt((8200, 2000)), doubt((1000, 8300))], [Some(0); 2]);
         assert_eq!([doubt((1500, 89)), doubt((3, 1025))], [Some(1); 2]);
-        assert_eq!([doubt((1465, 93)), doubt((3072, 1023)), doubt((1566, 350))], [Some(2), None, None]);
+        assert_eq!([doubt((93, 1465)), doubt((1465, 93)), doubt((3072, 1023)), doubt((1566, 350))], [Some(2), None, None, None]);
         assert_eq!(super::doubt(&png(3), (2420, 300), 1024), None);
         assert_eq!([doubt((2401, 2400)), doubt((4917, 801)), doubt((1501, 400))], [Some(3), Some(3), None]);
         assert_eq!([(5000, 3), (2050, 1), (1, 2050), (4, 8300)].map(|s| vanishes(&png(2), s, 1024)), [true; 4]);

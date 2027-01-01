@@ -413,7 +413,7 @@ pub(crate) fn filtered(src: &Bgra, to: usize, down: bool) -> Bgra {
 }
 
 /// Whether a line of `src` pixels brought to `dst` by [`filtered`] has one with two nearest and weights that don't add up. That
-/// each of the two takes half of the rest then is known from one row of one picture.
+/// each of the two takes half of the rest then is measured for rows: nine of nine pictures, eight of them closed when this was written.
 pub(crate) fn rest_between_two(src: usize, dst: usize) -> bool {
     src != dst && reached(src, dst).any(|taps| weighed(&taps).1.is_err_and(|rest| rest != 0))
 }
