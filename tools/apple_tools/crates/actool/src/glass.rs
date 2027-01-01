@@ -834,7 +834,7 @@ pub struct Glass<'a> {
     pub canvas: usize,
     pub tex: usize,
     pub layer: HalfImage<'a>,
-    /// The same without its opaque pictures, where it has any: what hides the icon's hairline.
+    /// The same without the pictures that hide nothing of the icon's hairline, where it has any.
     pub cover: Option<HalfImage<'a>>,
     /// The layer rect's origin on the target.
     pub layer_origin: (usize, usize),
@@ -1104,7 +1104,7 @@ impl Glass<'_> {
         }
     }
 
-    /// How much of a pixel this group's layers and those below leave bare: an opaque PNG layer all of it.
+    /// How much of a pixel this group's layers and those below leave bare: a PNG layer within the icon all of it.
     fn bare(&self, x: usize, y: usize) -> f64 {
         let (lx, ly) = self.layer_origin;
         let on = x >= lx && x < lx + self.layer.width && y >= ly && y < ly + self.layer.height;
