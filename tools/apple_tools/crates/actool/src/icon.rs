@@ -1892,11 +1892,11 @@ impl Document {
             } else {
                 (image.width, image.height)
             };
-            // a PNG as it is drawn, and itself: one with more pixels than it has in the image drawn, whatever its layer's scale, is first resampled to those
+            // a PNG as it is drawn, from the file and not from the smaller one stored of a large one, and itself: one with more pixels than it has in the image drawn, whatever its layer's scale, is first resampled to those
             let pixels = if image.svg {
                 None
             } else {
-                let whole = crate::thumbnail::stored(&image.data, &crate::image::decode_png(&image.data)?, CANVAS as usize);
+                let whole = crate::image::decode_png(&image.data)?.to_bgra();
                 let [w, h] = [image.width, image.height].map(|v| ((v * out as f64 / 1024.0).round() as usize).max(1));
                 let drawn = if w < whole.width || h < whole.height { crate::image::resize(&whole, w, h) } else { whole.clone() };
                 Some((drawn, whole))
@@ -1910,7 +1910,7 @@ impl Document {
                     let corner = at(0.0, 0.0);
                     let of = |img: &crate::image::Bgra| {
                         let texels = img.data.chunks_exact(4).map(|t| [t[2], t[1], t[0], t[3]].map(f32::from)).collect();
-                        crate::pathraster::Picture { width: img.width, height: img.height, texels, corner, by: (at(1.0, 0.0).0 - corner.0) * image.width / img.width as f64, cubic: scale != 1.0 || canvas != 1024 }
+                        crate::pathraster::Picture { width: img.width, height: img.height, texels, corner, by: (at(1.0, 0.0).0 - corner.0) * whole.width as f64 / img.width as f64, cubic: scale != 1.0 || canvas != 1024 }
                     };
                     let mut p = of(drawn);
                     if shadow {

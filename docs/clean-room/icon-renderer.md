@@ -3933,13 +3933,13 @@ What is left in Dark is mostly along the outermost rows and columns of circles t
 ### Pictures larger than the icon
 
 **The second run** (47 pictures, `sizes.py`, and noise of our own through public functions: `scale.swift`, `thumb-noise.swift`, `vimage-halves.swift`, `thumb-kinds.swift`; Xcode 27.2 27B52, macOS 27.0.1 26A434, a virtual Apple M5 Ultra; only records and pixels came back) settles how a picture larger than the icon is stored. It is, pixel for pixel, what
-ImageIO's `CGImageSourceCreateThumbnailAtIndex` returns (`kCGImageSourceCreateThumbnailFromImageAlways`) for a longer side that goes by the width. On the iPhone and on macOS alike; the layer's place and scale don't matter; record 0x3e9, the whole image as one slice, keeps the file's own size, and the image drawn is the smaller one's.
+ImageIO's `CGImageSourceCreateThumbnailAtIndex` returns (`kCGImageSourceCreateThumbnailFromImageAlways`) for a longer side that goes by the width. On the iPhone and on macOS alike; the layer's place and scale don't matter; record 0x3e9, the whole image as one slice, keeps the file's own size. The icon's own image is drawn from the file, not from the smaller picture (**corrected on 2027-01-01**: this said the opposite, and the code pushed with the hashes below drew it so; see the untouched pictures).
 
 - *Size.* If the width is more than 1,024 it is brought to that, else the height if that is. Xcode names the longer side of what it wants, cut to a whole number: 1,600x2,400 gives 1,024x1,536, 1,025x1,100 gives 1,023x1,098 (1,100 · 1,024/1,025 = 1,098.9), and 1,700 square 1,023 square (1,700 · (1,024/1,700) is just below 1,024 in double precision). The
   other side is rounded to the nearest, half a pixel (2,048x1,025) to 512. Before, this section said that the longer side is brought to 1,024: the first pictures were no higher than wide.
 - *Halves.* While half of the longer side is still more than asked for, both sides are halved, cut to whole numbers. The sweep over every width shows it at 2,050 pixels. What `vImageScale_ARGB8888` returns with `kvImageHighQualityResampling` is the same: Lanczos' kernel of five lobes, first down the columns, then along the rows, each rounded to 8 bits. A
   pixel's middle is taken in 1/32 of a source pixel, and the weights are whole numbers out of 16,384: to each a small number is added before it is cut, found by halving the range from 0 to 1 until the sum is at most one off; the largest weight takes that one. This came from solving for the whole-number weights of 148 phases of five widths, 32 rows of noise
-  each: it gives all 148.
+  each: it gives all 148. The order of the steps decides a weight for a few odd widths (see the untouched pictures).
 - *In strips.* Pixels near every 128th row of a half were off at first. The thumbnail function halves 256 rows at a time, each strip by itself, as if it were the whole picture, and leaves out an odd last row.
 - *Kinds.* The opacity of an RGBA picture is halved beside colours that aren't multiplied by it yet. Grey with opacity has a kernel of three lobes.
 - *The rest* goes as icon files do (`image::resize`), with one thing added: which of two equally near rows or columns is taken whole. The step between two is added up in double precision, for columns two at a time, and the first of two is taken unless that sum is past the middle: eight sizes by rows and three by columns. For columns that is thin evidence.
@@ -3953,6 +3953,18 @@ ImageIO's `CGImageSourceCreateThumbnailAtIndex` returns (`kCGImageSourceCreateTh
 | noise in grey, with opacity and both, 1,027x1,000, 1,500x1,400 and 2,601x2,500 | 12, every pixel |
 | the 47 pictures of `sizes.py`, Xcode's records | 47, byte for byte |
 
-These all were to learn from. The pictures `H` of the first list are still closed; the hashes of our records and images for them are in `sizes-drawn.tsv`, pushed with the rule and before Xcode's are opened.
+These all were to learn from. The hashes of our records and images for the pictures `H` of the first list are in `sizes-drawn.tsv`, pushed with the rule (6bb0a5c4) and before Xcode's were opened.
 
-Not measured, and so warned of (refused with `strict_actool_vector`): a column that lies between two of the source's, whatever the width, a size of an odd number and a half, grey pictures whose stored width leaves 1 or 2 when divided by 4, proportions where one side is mixed and the other filtered, and PNGs with a palette, a transparent colour or 16 bits.
+**Untouched**: `H`, eight icons with a larger picture, opened once.
+
+- *Records*: 7 of 8 are Xcode's, byte for byte, on the iPhone. `H3`, a picture of 2,393 by 2,393, has 68 pixels off by one level. On macOS it is the same 7 of 8, compared record by record; the hashes pushed for macOS were of a build that left the images out, so they can't be compared.
+- *Images*: with the code as it was pushed they were far off, 830,083 pixels by more than a level in Any over 7 of the icons. It drew them from the smaller picture. The open pictures show the mistake as well (`G0`: 89,168 pixels, and none when drawn from the file); their images hadn't been compared before the rule was pushed, only their records. Drawn from the file, as before
+  this change, `H0`, `H1` and `H4` have at most 2 pixels off by more than a level in any image, `H6` at most 22, `H3` none in Any and 9,844 in Dark, `H7` 9,759 in Dark and none elsewhere, `H2` and `H5` between 2,530 and 5,994 in each. Those are the same pixels as without this change, and there is no rule for them here.
+
+*The weights of `H3`.* One weight of 2,393 pixels lies 0.00012 from where it would be cut to another whole number, so the order of the steps in single precision decides it. 2,940 orders were tried on everything measured (the 148 phases, the noise of 2,055, 2,601 and 4,099 pixels, and the pictures of 2,241, 2,399 and 2,393): 60 give all of it, and among them
+is the plainest, which is used: the two sines, each divided by its argument, multiplied and summed in single precision, and each weight's share of 16,384 taken in double precision. With it all 105 catalogs with these pictures and the Dark icons of this section have Xcode's records. **No untouched picture confirms this order**: `H3` was used to
+find it. Of 40 odd widths up to 8,191 taken at random, the 60 orders disagree on 8, so an odd width that is halved is warned of until fresh ones are measured. Even widths don't come near.
+
+Golden cases: `dark-group-opacity`, `dark-group-blend` and `png-larger`, three of these icons with the digests of what Xcode made of them. The code before this section gets none of them right.
+
+Not measured, or too little, and so warned of (refused with `strict_actool_vector`): an odd width that is halved (one level in single pixels), columns that lie between two of the source's, whatever the width (for most none or one, for a few 7, for 1,388 pixels 73), a size of an odd number and a half, grey pictures whose stored width leaves 1 or 2 when divided by 4, proportions where one side is mixed and the other filtered, and PNGs with a palette or a transparent colour. (Layers of 16 bits are refused, whatever their size.)

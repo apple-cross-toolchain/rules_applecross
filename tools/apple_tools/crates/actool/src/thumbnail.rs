@@ -28,8 +28,9 @@ pub fn doubt(bytes: &[u8], (width, height): (usize, usize), side: usize) -> Opti
         return Some("in all its pixels: how Xcode makes a PNG smaller that has a palette, a transparent colour or other than 8 bits is not measured");
     }
     let side = (width.max(height) as f64 * (side as f64 / larger as f64)) as usize;
-    let (mut w, mut h) = (width, height);
+    let (mut w, mut h, mut odd) = (width, height, false);
     while w.max(h) / 2 > side {
+        odd |= w % 2 == 1;
         (w, h) = (w / 2, h / 2);
     }
     let longer = w.max(h);
@@ -43,13 +44,17 @@ pub fn doubt(bytes: &[u8], (width, height): (usize, usize), side: usize) -> Opti
     if [(w, to_w), (h, to_h)].iter().any(|&(from, to)| from != to && mixed(from, to) != mixed(longer, side)) {
         return Some("in all its pixels: how Xcode makes one of these proportions smaller is not measured");
     }
-    // A column as near to one of the source's as to the next.
+    // A column as near to one of the source's as to the next: for most widths none or one, for 1,388 pixels 73.
     let (from, to) = (w - 1, to_w - 1);
     if !mixed(longer, side) && to > 0 && (0..=to).any(|i| 2 * (i * from % to) == to) {
-        return Some("in one column of pixels: which of two equally near Xcode takes there is measured for three widths only");
+        return Some("in some columns of pixels, one for most widths: which of two equally near Xcode takes there is measured for three widths only");
     }
     if kind == 0 && !matches!(to_w % 4, 0 | 3) {
         return Some("in the last three pixels of its last row, which Xcode fills with the one before them in the grey PNGs measured");
+    }
+    // In which order Xcode multiplies decides a weight for some of them: of the orders that give all that was measured, the plainest is taken.
+    if odd {
+        return Some("by one level in single pixels (68 in the one case seen): how Xcode rounds the weights for halving an odd width is measured for a few only");
     }
     None
 }
@@ -140,23 +145,24 @@ fn weighed(from: usize, to: usize, at: usize, lobes: i32) -> impl Fn(&dyn Fn(usi
 
 /// Lanczos' kernel of some `lobes`, `scale` wide, `part`/32 past a pixel's middle, in 1/16384: a small number is added to every
 /// weight before it is cut to a whole one, found by halving the range from 0 to 1 until the sum is at most one off; the largest
-/// weight takes that one.
+/// weight takes that one. The kernel and its sum in single precision, the share of the sum in double: for a few odd sizes that
+/// decides a weight.
 fn weights(scale: f32, part: i64, lobes: f32) -> Vec<(i64, i32)> {
-    let sinc = |v: f32| {
-        let a = std::f32::consts::PI * v;
-        if v == 0.0 { 1.0 } else { a.sin() / a }
+    let kernel = |x: f32| {
+        let sinc = |x: f32| (std::f32::consts::PI * x).sin() / (std::f32::consts::PI * x);
+        if x == 0.0 { 1.0 } else { sinc(x) * sinc(x / lobes) }
     };
     let taps: Vec<(i64, f32)> = (-12..14)
         .map(|j: i64| (j, (j as f32 - part as f32 / 32.0) / scale))
         .filter(|(_, x)| x.abs() < lobes)
-        .map(|(j, x)| (j, sinc(x) * sinc(x / lobes)))
+        .map(|(j, x)| (j, kernel(x)))
         .filter(|(_, w)| w.abs() > 1e-6)
         .collect();
     let total: f32 = taps.iter().map(|t| t.1).sum();
-    let (mut low, mut high) = (0.0f32, 1.0f32);
+    let (mut low, mut high) = (0.0f64, 1.0f64);
     loop {
         let more = (low + high) / 2.0;
-        let mut whole: Vec<(i64, i32)> = taps.iter().map(|&(j, w)| (j, (w / total * 16384.0 + more) as i32)).collect();
+        let mut whole: Vec<(i64, i32)> = taps.iter().map(|&(j, w)| (j, (f64::from(w) / f64::from(total) * 16384.0 + more) as i32)).collect();
         let left = 16384 - whole.iter().map(|t| t.1).sum::<i32>();
         if left.abs() <= 1 || high - low < 1e-6 {
             let largest = whole.iter_mut().rev().max_by_key(|t| t.1).expect("a kernel has weights");
@@ -222,10 +228,13 @@ mod tests {
         assert_eq!(doubt(3, (1025, 1024)).as_deref(), Some("in all its pixels"));
         assert_eq!(doubt(2, (2400, 1600)), None);
         assert_eq!(doubt(2, (2048, 1025)), None);
+        assert_eq!(doubt(2, (2400, 2401)), None);
+        assert_eq!(doubt(2, (2401, 2400)).as_deref(), Some("by one level in single pixels (68 in the one case seen)"));
+        assert_eq!(doubt(2, (4102, 4102)).as_deref(), Some("by one level in single pixels (68 in the one case seen)"));
         assert_eq!(doubt(2, (2048, 1027)).as_deref(), Some("by one row or column"));
         assert_eq!(doubt(2, (1030, 220)).as_deref(), Some("in all its pixels"));
         assert_eq!(doubt(2, (1000, 1501)).as_deref(), None);
-        assert_eq!(doubt(2, (1700, 1700)).as_deref(), Some("in one column of pixels"));
+        assert_eq!(doubt(2, (1700, 1700)).as_deref(), Some("in some columns of pixels, one for most widths"));
         assert_eq!(doubt(0, (1025, 1100)), None);
         assert_eq!(doubt(0, (1000, 1510)).as_deref(), Some("in the last three pixels of its last row"));
     }

@@ -33,18 +33,22 @@ def tool_env(tool, env=None):
     return env
 
 
-# Each platform's arguments, as rules_apple passes them (minimum OS 26).
+# Each platform's arguments, as rules_apple passes them (minimum OS 26, but for "ios16").
 PLATFORMS = {
     "ios": ["--platform", "iphoneos", "--compress-pngs", "--target-device", "iphone", "--target-device", "ipad"],
     "sim": ["--platform", "iphonesimulator", "--target-device", "iphone", "--target-device", "ipad"],
     "mac": ["--platform", "macosx", "--target-device", "mac"],
 }
+# Devices with a minimum OS of 16.0: documents drawn to find a rule, which Xcode compiled so.
+PLATFORMS["ios16"] = PLATFORMS["ios"]
+MINIMUM = {"ios16": "16.0"}
 # The real documents also for devices; the rest for the simulator and macOS.
 DEVICE_CASES = {"C-Visor", "C-Isomer", "C-app_icon"}
 
 
 # Cases with an asset catalog beside the document, for one platform.
-ONLY = {"combo-catalog": ["sim", "ios"], "combo-catalog-mac": ["mac"], "combo-catalog-mac-hc": ["mac"]}
+ONLY = {"combo-catalog": ["sim", "ios"], "combo-catalog-mac": ["mac"], "combo-catalog-mac-hc": ["mac"],
+        "dark-group-blend": ["ios16"], "dark-group-opacity": ["ios16"], "png-larger": ["ios16"]}
 
 
 def cases():
@@ -62,7 +66,7 @@ def compile_icon(tool, icon, catalogs, platform, out, env=None):
     passes them; returns (status, output)."""
     name = os.path.basename(icon)[:-len(".icon")]
     args = tool + ["--compile", out] + PLATFORMS[platform] + [
-        "--minimum-deployment-target", "26.0", "--app-icon", name,
+        "--minimum-deployment-target", MINIMUM.get(platform, "26.0"), "--app-icon", name,
         "--output-format", "human-readable-text", "--output-partial-info-plist", os.path.join(out, "partial.plist")] + catalogs + [icon]
     r = subprocess.run(args, capture_output=True, text=True, env=tool_env(tool, env))
     return r.returncode, r.stdout + r.stderr
