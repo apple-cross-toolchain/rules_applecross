@@ -614,17 +614,17 @@ struct LayerLook {
     fill: Option<Fill>,
     /// Whether that fill was given for this appearance.
     fill_for_appearance: bool,
-    /// Whether its opacity was given for this appearance, whatever the value.
-    opacity_for_appearance: bool,
+    /// Whether its opacity or its blend mode was given for this appearance, whatever the value.
+    mixed_for_appearance: bool,
     position: Position,
 }
 
 impl LayerLook {
-    /// Whether the layer, if light, takes the icon's fill in dark: it doesn't when it is given a fill or an opacity for dark, or its
-    /// group an opacity, whatever the values (probes that change one of them at a time; glass, position and what is given for the
-    /// other appearances don't count).
+    /// Whether the layer, if light, takes the icon's fill in dark: it doesn't when it is given a fill, an opacity or a blend mode for
+    /// dark, or its group one of the last two, whatever the values (probes that change one of them at a time; a fill of `automatic`,
+    /// glass, blurs, `hidden`, position and what is given for the other appearances don't count).
     fn takes_icons_fill(&self, group: &GroupLook) -> bool {
-        !self.fill_for_appearance && !self.opacity_for_appearance && !group.opacity_for_appearance
+        !self.fill_for_appearance && !self.mixed_for_appearance && !group.mixed_for_appearance
     }
 }
 
@@ -638,8 +638,8 @@ struct GroupLook {
     hidden: bool,
     blend: u32,
     opacity: f32,
-    /// Whether its opacity was given for this appearance, whatever the value.
-    opacity_for_appearance: bool,
+    /// Whether its opacity or its blend mode was given for this appearance, whatever the value.
+    mixed_for_appearance: bool,
     lighting: u32,
     blur: f32,
     specular: bool,
@@ -902,7 +902,7 @@ fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Grou
     let r = |k: &str| resolve(g, k, a, p).map(|r| r.value);
     let hidden = r("hidden")?.map(|v| as_bool(v, "hidden")).transpose()?.unwrap_or(false);
     let opacity = resolve(g, "opacity", a, p)?;
-    let opacity_for_appearance = opacity.for_appearance;
+    let mixed_for_appearance = opacity.for_appearance || resolve(g, "blend-mode", a, p)?.for_appearance;
     let opacity = opacity.value.map(share).transpose()?.unwrap_or(1.0);
     let lighting = match r("lighting")?.map(|v| v.as_str().ok_or("lighting should be a string")).transpose()? {
         None | Some("individual") => 2,
@@ -964,7 +964,7 @@ fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Grou
             (kind, as_f32(o.get("opacity").ok_or("a shadow needs an opacity")?, "a shadow's opacity")?)
         }
     };
-    Ok(GroupLook { hidden, blend: blend_mode(g, a, p)?, opacity, opacity_for_appearance, lighting, blur, specular, specular_place, refractivity, translucency, shadow_kind, shadow_opacity, position: position(r("position")?)? })
+    Ok(GroupLook { hidden, blend: blend_mode(g, a, p)?, opacity, mixed_for_appearance, lighting, blur, specular, specular_place, refractivity, translucency, shadow_kind, shadow_opacity, position: position(r("position")?)? })
 }
 
 fn light_fill(l: &Map<String, Value>, p: Platform) -> Result<Option<Fill>, String> {
@@ -988,7 +988,7 @@ fn layer_look(l: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Laye
         blend: blend_mode(l, a, p)?,
         hidden: r("hidden")?.map(|v| as_bool(v, "hidden")).transpose()?.unwrap_or(false),
         opacity: opacity.value.map(share).transpose()?.unwrap_or(1.0),
-        opacity_for_appearance: opacity.for_appearance,
+        mixed_for_appearance: opacity.for_appearance || resolve(l, "blend-mode", a, p)?.for_appearance,
         glass: r("glass")?.map(|v| as_bool(v, "glass")).transpose()?.unwrap_or(true),
         fill,
         fill_for_appearance,
@@ -2758,6 +2758,7 @@ mod tests {
             })
         };
         let dark = |key: &str, value: f64| serde_json::json!({key: [{"value": 1}, {"appearance": "dark", "value": value}]});
+        let mode = |appearance: &str| serde_json::json!({"blend-mode-specializations": [{"value": "normal"}, {"appearance": appearance, "value": "normal"}]});
         let none = || serde_json::json!({});
         assert_eq!(fills(none(), none()), [5, 2]);
         assert_eq!(fills(serde_json::json!({"opacity": 0.5}), none()), [5, 2]);
@@ -2765,6 +2766,9 @@ mod tests {
             assert_eq!(fills(dark("opacity-specializations", value), none()), [5, 5]);
             assert_eq!(fills(none(), dark("opacity-specializations", value)), [5, 5]);
         }
+        assert_eq!((fills(mode("dark"), none()), fills(none(), mode("dark"))), ([5, 5], [5, 5]));
+        assert_eq!((fills(mode("tinted"), none()), fills(none(), mode("tinted"))), ([5, 2], [5, 2]));
+        assert_eq!(fills(serde_json::json!({"blur-material": 1}), serde_json::json!({"blend-mode": "multiply"})), [5, 2]);
         std::fs::remove_dir_all(&doc).unwrap();
     }
 

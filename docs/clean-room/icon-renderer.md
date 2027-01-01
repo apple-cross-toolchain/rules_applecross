@@ -3915,3 +3915,13 @@ Written down before Xcode draws `icon-strokes/darkfill.py` (its list, `darkfill.
   own colours and `S0`, `S3`, `Y0`, `Y3` and the other `E` take the icon's.
 - *G: pictures.* Expected: one that is wider or higher than 1,024 pixels is made smaller until its longer side is 1,024, whatever its place and scale, and the image is drawn from the smaller one.
 - *K and H* mix the same things at random.
+
+### Light layers in Dark
+
+What the first part shows, compiled by Xcode 27.2 (27B52) on macOS 27.0.1 (26A434): all 32 icons are as expected.
+
+- A light layer keeps its colour in Dark when a blend mode is given for Dark, to it or to its group, whether or not that is another one than in Any (`S1`, `S4`, `Y1`, `Y4`, `E0`, `E3`, `E9`, `Ea`), as with an opacity (`S2`, `Y2`).
+- It takes the icon's fill with a fill of `automatic` (`S3`, `Y3`, `Eb`), a blend mode for all appearances (`E1`) or for Tintable (`E2`), `hidden` or `glass` given for Dark (`E4`, `E5`), with and without a blur, and whether the icon's fill is a colour, written as `system-light`, or given so beside an
+  `automatic` one for Dark (`E6`, `E7`).
+
+With that the records of all 32 are Xcode's, and those of the surveyed document too, whose Dark image goes from 71,330 pixels off by more than a level to the figure below. Our records and images of `K`, the second part's 18 icons that mix these settings, are in `darkfill-drawn.tsv`, pushed before Xcode's were opened.
