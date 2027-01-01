@@ -4114,6 +4114,18 @@ Pixels of the three looks together, before and with the rule:
 
 Of the eight sheets that stay as they were, four hold no rectangle that Xcode covers twice, and four the numbers with three decimals. All sheets hold nothing but such rectangles, each in a layer of its own. What the count begins from in a group with other shapes too isn't measured, one more reason for the warning.
 
+#### Numbers that single precision doesn't hold (learned only, 2027-01-01)
+
+Of the 80 such rectangles of `R6` to `R9`, all open now, Xcode covers 11 twice. In 10 of them the corners' radii aren't needed to tell. What they share is that their far side, across or down, rounded to single precision lies past the near side and the size rounded each by itself and added up.
+
+So the rule above becomes one for both kinds: the far side is counted from the group's first pixel and then rounded, the size is that less the near side counted and rounded likewise, and that size is what goes through the corners' scale; the bounds are added up from the near side and the size as written. Down it is the same without a scale. For numbers of single precision this is the rule above, as nothing there is rounded but the scale.
+
+It fits all 80 and the 1,414 others with one radius. The four sheets go from 107,603 pixels off to 36,259, by more than a level from 74,078 to 4,383. With the far side rounded first and then counted from the group's pixel one of the 80 is wrong, with the radii taken as parts of the rounded size two, with the rounded size from the SVG ten. About 4,000 forms were tried on these 80: 2,700 single ones, many of them comparisons of two ways to round the same side, and 1,300 pairs, one across and one down. 11 are few for that many, so this needs rectangles that took no part.
+
+Two radii: of the two closed ones the formula with each side's own radius has one right. Not known.
+
+**The next list** (`outgrown.py`, 49 icons, 20 rectangles each): in the closed half six sheets of numbers with three decimals at random (`PR`) and four of those that this rule says are covered twice (`PT`; by it 26 of the 120 and 65 of the 80 are). Then, half to learn from and half closed, two different radii, layers and groups moved or scaled, and groups that begin with something else than such a rectangle. All 200 of `PR` and `PT` as the rule says, and the warning goes for a group of nothing but such rectangles, unmoved and unscaled, on the iPhone. Any that isn't, and it stays.
+
 ### Grey with opacity (2027-01-01)
 
 What the function returns of a grey PNG with opacity, or with a transparent colour, is ours in every pixel, but Xcode stored a grey one level darker in some. `GA`, 512 by 512 and so not made smaller, has each of the 65,536 pairs of grey and opacity four times: all of them as we store them, `round(grey * opacity / 255)`. So it comes with making the picture smaller. Of the 32,294 pairs of multiplied grey and opacity in `Pg1500` and `Pg1410` 2,080 are off, always by one level down, and each pair always the same.
