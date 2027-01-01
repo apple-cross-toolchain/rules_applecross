@@ -3998,6 +3998,27 @@ With this all 32 are right in every pixel, and the 23 pictures of noise of the f
 **Their images** are exact in Any and Tintable. In Dark eight of ten were off along the icon's edge, by up to 37 levels: we drew the edge's light line over them. What was said above, that an opaque picture doesn't hide that line, came from two icons (`P08`, `P09`), whose layer has glass and whose group has a highlight and a shadow. Without glass (the eight here, `G9`, `Ga`, `H3`) and with glass
 but without highlight and shadow (`H7`) the picture hides the line as any layer does. Now the line is left visible only with glass and a highlight; which of glass, highlight and shadow it takes isn't told apart by these. With that nine of the ten are exact in all three images, as are `G9`, `Ga` and `H7`, and `H3` in Any and Dark; `Pa1500`, whose pixels all have an opacity of their own, has 85 pixels off in Dark by two levels at most.
 
-A picture so flat that no row or column would be left (2,050 by 1) is refused.
+A picture so flat that no row or column would be left (5,000 by 3, 2,050 by 1) is refused.
 
 The hashes of our results for the kept half are in `pictures-drawn.tsv`, pushed with the rules and before it is opened.
+
+### What the kept half shows (2027-01-01)
+
+Opened once, after the rules and the hashes of `pictures-drawn.tsv` were pushed (rules `2d8d4346` and `1fdabaa2`, hashes `f00e7cb1`, pushed as `4a66d10d`; the branch was rebased afterwards).
+
+| 40 pictures, by the function | right in every pixel |
+|---|---|
+| the code before this section | 21 |
+| the rules as frozen | 36 |
+
+18 are closer, 21 as they were, and one is further off: `W2519`, which was right and had 77 pixels off by one level. The other three that are wrong: `W2617` (61 pixels by one level, as before), `W4917` (117,286 pixels before, 105 by one level now) and `P2420` (130,020 before, one row of 1,016 pixels by up to 8 levels now).
+Of the ten icons eight have byte-identical records, `W2519` and `Pg1410`, the grey warned of, don't. The images of nine are exact in all three appearances; `Pa1410`, whose pixels have opacities of their own, has 89 pixels off in Dark, by two levels at most. So the rule for the light line along a dark icon's edge holds for all ten.
+
+**Learned from it afterwards, with nothing untouched to confirm it:**
+
+- *The order of the steps.* `W2519` and `W2617` are each wrong in one set of weights, by one unit in two weights, and each time the 376 orders left above disagree. The distance from a pixel is its whole number times the scale, rounded to single precision, less the place's part times the scale, not rounded before that is taken off: what a processor's fused multiply-subtract gives. Of the 376 orders 4 are left,
+  all with this distance, and the kernel's formula stays as it was. 790 of the 791 sets of weights known from both halves are ours; `W4917`'s phase 28/32 isn't, by one unit in two weights. Its value would have to be three last places of single precision higher. The scale itself isn't it: of its neighbours only the nearest number to to/from gives every other width. Other orders of summing, and going on with the search for the addend until the weights sum up exactly, are wrong for hundreds of others. So a width that isn't a multiple of 2 or 4, whichever it is divided by, is warned of.
+- *A row exactly in the middle.* Row 63 of `P2420`, brought from 300 rows to 127, has its middle at 149.5 and the steps add up to exactly that. Xcode takes the second of the two rows, where it took the first in the three other sizes with such a place (row 1, 3 and 5 of 511 to 341, row 13 of 260 to 183, a column of 1,388 to 1,023). All 403 other middles go by the sum, as we have it. Starting the sum elsewhere, or anew every some rows, either breaks others or
+  is one arbitrary number among hundreds tried, so there is no rule and a warning. No side brought to 1,024 has such a place, and about 1.5% of random shorter sides do. Pictures are also brought to another size so where they are drawn for macOS, whose warning names PNG layers already; of the sizes of app icons only 55 pixels has such a place.
+
+With the code as it is now 70 of the 72 pictures are right in every pixel, and the other two are warned of.
