@@ -47,7 +47,7 @@ pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize) -> Option<&'static
     if [(from.0, to.0), (from.1, to.1)].iter().any(|&(from, to)| !mixed(from, to) && equally_near(from, to)) {
         return Some("in one row or column: which of two equally near ones Xcode takes there is not known for every size");
     }
-    (size.0 % by != 0).then_some("by one level in some of its columns (one of 24 such widths had it): one of 791 sets of the weights measured is not ours")
+    (size.0 % by != 0).then_some("by one level in some of its columns (8 of 42 such widths had it that were not learned from): the order in which Xcode computes its weights is not fully known")
 }
 
 /// The size of a picture once made smaller in one step, and the one it is then brought to, its longer side being `side`.
@@ -182,9 +182,9 @@ fn weighed(from: usize, to: usize, at: usize, lobes: i32, by: usize) -> impl Fn(
 
 /// Lanczos' kernel of some `lobes` for pixels that are `step` of the wanted ones, `part` of one past a pixel's middle, in 1/16384:
 /// a small number is added to every weight before it is cut to a whole one, found by halving the range from 0 to 1 until the sum
-/// is at most one off; the largest weight takes that one. All of it in single precision and from left to right, as written, and a
-/// distance is the whole pixels' less the part's with only the first product rounded: for some odd sizes that decides a weight.
-/// So 790 of 791 sets of weights read from ImageIO's pixels are right.
+/// is at most one off; the largest weight takes that one. All of it in single precision and from left to right, as written: for
+/// some odd sizes that decides a weight. That isn't the whole order of Xcode's steps: of 42 odd widths of ours that had no part in
+/// finding it 8 have a weight or more that is one unit off.
 fn weights(step: f32, part: f32, lobes: f32) -> Vec<(i64, i32)> {
     let kernel = |x: f32| {
         let a = std::f32::consts::PI * x;
@@ -192,7 +192,7 @@ fn weights(step: f32, part: f32, lobes: f32) -> Vec<(i64, i32)> {
     };
     let reach = (lobes / step).ceil() as i64 + 1;
     let taps: Vec<(i64, f32)> = (-reach..=reach)
-        .map(|j| (j, (-part).mul_add(step, j as f32 * step)))
+        .map(|j| (j, (j as f32 - part) * step))
         .filter(|(_, x)| x.abs() < lobes)
         .map(|(j, x)| (j, kernel(x)))
         .filter(|(_, w)| w.abs() > 1e-7)
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn doubts_about_sizes() {
         let png = |kind: u8| [vec![0; 24], vec![8, kind]].concat();
-        let kinds = ["eight or more", "less than 90", "equally near", "791 sets"];
+        let kinds = ["eight or more", "less than 90", "equally near", "not fully known"];
         let doubt = |size| super::doubt(&png(2), size, 1024).map(|d| kinds.iter().position(|k| d.contains(k)).unwrap());
         assert!(super::doubt(&png(4), (512, 512), 1024).is_some() && super::doubt(&png(0), (512, 512), 1024).is_none());
         assert_eq!([doubt((1024, 1024)), doubt((1024, 20)), doubt((2402, 2400)), doubt((8196, 2000)), doubt((1500, 90))], [None; 5]);
@@ -272,17 +272,18 @@ mod tests {
         assert_eq!([(5000, 4), (2050, 2), (2049, 1), (1000, 1), (8, 8300)].map(|s| vanishes(s, 1024)), [false; 5]);
     }
 
-    /// Weights read from the pixels of two widths whose halves the order of the arithmetic decides: the width, the place in 1/32, the
-    /// first pixel and its weights.
+    /// Weights read from the pixels of three widths for which the order of the arithmetic decides (a distance with only its first
+    /// product rounded gives others): the width, what it is made in one step, the place in 1/32, the first pixel and its weights.
     #[test]
     fn weights_of_odd_widths() {
-        for (width, part, first, want) in [
-            (2519, 6, -9, vec![48, 38, -238, -115, 590, 264, -1318, -636, 4109, 8070, 6079, 794, -1552, -311, 684, 139, -288, -50, 74, 3]),
-            (2617, 7, -9, vec![45, 43, -230, -132, 573, 303, -1280, -727, 3934, 8027, 6225, 939, -1549, -365, 682, 164, -287, -60, 75, 4]),
-            (2617, 25, -9, vec![4, 75, -60, -287, 164, 682, -365, -1549, 939, 6225, 8027, 3934, -727, -1280, 303, 573, -132, -230, 43, 45]),
+        for (width, to, part, first, want) in [
+            (7401, 1850, 16, -19, vec![2, 21, 38, 24, -34, -110, -143, -74, 94, 277, 339, 170, -209, -619, -771, -407, 542, 1879, 3184, 3989, 3989, 3184, 1879, 542, -407, -771, -619, -209, 170, 339, 277, 94, -74, -143, -110, -34, 24, 38, 21, 2]),
+            (3441, 1720, 27, -9, vec![2, 73, -41, -287, 115, 685, -257, -1552, 652, 5929, 8110, 4283, -541, -1354, 223, 605, -98, -245, 32, 50]),
+            (3067, 1533, 24, -9, vec![5, 77, -69, -286, 188, 677, -419, -1542, 1087, 6368, 7976, 3759, -813, -1239, 340, 556, -149, -222, 48, 42]),
         ] {
-            let got: Vec<_> = weights((width / 2) as f32 / width as f32, part as f32 / 32.0, 5.0).into_iter().filter(|t| t.1 != 0).collect();
-            assert_eq!((got[0].0, got.iter().map(|t| t.1).collect::<Vec<_>>()), (first, want), "{width}, {part}/32");
+            let got: Vec<_> = weights(to as f32 / width as f32, part as f32 / 32.0, 5.0).into_iter().filter(|t| t.1 != 0).collect();
+            let want: Vec<_> = (first..).zip(want).filter(|t| t.1 != 0).collect();
+            assert_eq!(got, want, "{width}, {part}/32");
         }
     }
 
