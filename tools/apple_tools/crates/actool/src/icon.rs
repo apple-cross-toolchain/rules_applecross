@@ -1886,6 +1886,7 @@ impl Document {
         // whether each layer is without glass, drawn as an image
         let mut unlit = Vec::new();
         let mut filled = Vec::new();
+        let mut corners = Vec::new();
         // drawn as Icon Composer stacks them: the last listed first
         for l in g.layers.iter().rev().filter(|l| !l.looks[k].hidden) {
             let ll = &l.looks[k];
@@ -1984,9 +1985,9 @@ impl Document {
             let Some(mut layer) = polygons(&at, if appearance == Appearance::Tinted { Ink::Grey } else { Ink::Srgb }, false, false) else { return Ok(None) };
             // a layer with a fill of its own is drawn through the rectangle of its bounds too, unless it is nothing but a rectangle, or one
             // with round corners whose sides are what single precision has them as (18 of 18; of the 22 others 16 are drawn through it)
-            // or, unmoved and unscaled on the iPhone, one that stays within it (`outgrows`, decided below when the whole group is known)
+            // or, unscaled on the iPhone, one that stays within it (`outgrows`, decided below when the whole group is known)
             let plain = !image.svg || matches!(&layer[..], [p] if p.filled_pixels().is_some());
-            let alone = plain || matches!(&layer[..], [p] if p.is_rounded_rectangle() && (p.is_single() || canvas == CANVAS as usize && p.outgrows((0.0, 0.0)).is_some()));
+            let alone = plain || matches!(&layer[..], [p] if p.is_rounded_rectangle() && (p.is_single() || canvas == CANVAS as usize && p.outgrows((0.0, 0.0), at(0.0, 0.0), (tw, th)).is_some()));
             if !alone && own_fill.is_some() {
                 // a shape that lies wholly off the icon is no part of it
                 let on = |p: &&crate::pathraster::Polygon| p.shows(canvas as f64);
@@ -2018,6 +2019,7 @@ impl Document {
             }
             layer.iter_mut().for_each(|p| p.blend = ll.blend);
             layers.push(layer);
+            corners.push((at(0.0, 0.0), (tw, th)));
             tiles.push((tile, opacity, ll.blend));
             unlit.push(!ll.glass);
             filled.push(own_fill.is_some());
@@ -2032,9 +2034,9 @@ impl Document {
         // a rounded rectangle alone in a layer with a fill of its own that reaches past its bounds is drawn through them
         if let Some(b) = crate::pathraster::extent(layers.iter().flatten()).filter(|_| canvas == CANVAS as usize) {
             let from = (b.0.max(0.0).floor(), b.1.max(0.0).floor());
-            for (layer, _) in layers.iter_mut().zip(&filled).filter(|(_, filled)| **filled) {
+            for ((layer, _), (corner, size)) in layers.iter_mut().zip(&filled).zip(&corners).filter(|((_, filled), _)| **filled) {
                 if let [p] = &mut layer[..] {
-                    if p.outgrows(from) == Some(true) {
+                    if p.outgrows(from, *corner, *size) == Some(true) {
                         p.within = Some(crate::pathraster::Primitive::upright(crate::pathraster::pixels(p.extent())));
                     }
                 }
