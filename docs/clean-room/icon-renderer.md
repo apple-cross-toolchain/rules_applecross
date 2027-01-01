@@ -4091,3 +4091,25 @@ Before it was found, 1.6 million short expressions had been tried by a program o
 **Not known:** rectangles that are moved or scaled, with two different radii, and macOS's canvases (at 28 to 824 pixels the 81 that were looked at are all covered once, which the rule counted from their own pixel gets wrong for one design). They are drawn as before.
 
 **Kept closed for it:** the six sheets `KR` of `rounding.py` and the ten sheets `R` of `twenty.py`, 20 random rectangles each. A script had scored main's images of the ten against Xcode's when they were drawn; the numbers were not read, and nothing here was learned from them. The hashes of our images are in `outgrown-drawn.tsv`. So is the rule's answer for each of the 320: 35 twice, 285 once. They decide together. All 320 as said, and the warning goes for the kind they are (neither moved nor scaled, on the iPhone); any that isn't, and it stays for all.
+
+**Opened once**, after the rule (`e9aa3a8c`), our hashes and those answers were pushed (`29cfa118`): 308 of 320 as said, 12 not. Xcode covers 45 twice; the answers had 34 of them, and 1 that isn't. So the measure written down before wasn't met, and the warning stays for all.
+
+Split by kind, which was looked at only after they were open. The code's limit to the first kind was there before:
+
+| kind | rectangles | as said | twice in Xcode's |
+|---|---|---|---|
+| numbers of single precision, one radius: where the code uses the rule | 238 | 238 | 33 |
+| a radius of more than half the width, so two different ones | 2 | 0 | 1 |
+| numbers with three decimals, which single precision doesn't hold | 80 | 70 | 11 |
+
+The answers for the last two kinds are the formula's, which the code doesn't use there. That they were written down as the rule's was a mistake. The code draws the 80 as before this section, all of them twice, and that is further off than the warning had said: up to 6,742 pixels by more than a level in one image, and up to 57 levels (59 in the open sheets `K`). The warning now says so.
+
+Pixels of the three looks together, before and with the rule:
+
+| sheets | off | by more than a level | closer, same, further |
+|---|---|---|---|
+| 19 open ones `K` | 336,267 to 154,010 | 198,614 to 14,020 | 19, 0, 0 |
+| 6 closed ones `KR` | 65,642 to 39,870 | 30,032 to 4,331 | 6, 0, 0 |
+| 10 closed ones `R` | 152,926 to 150,299 | 80,732 to 78,118 | 2, 8, 0 |
+
+Of the eight sheets that stay as they were, four hold no rectangle that Xcode covers twice, and four the numbers with three decimals. All sheets hold nothing but such rectangles, each in a layer of its own. What the count begins from in a group with other shapes too isn't measured, one more reason for the warning.

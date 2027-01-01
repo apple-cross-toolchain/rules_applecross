@@ -2294,7 +2294,7 @@ impl Document {
             (Edge, true, "along the edges of a filled rectangle that aren't on whole pixels, by up to 4 of 255 levels as far as measured"),
             (Cut, true, "in the pixels at the corners where a layer's canvas cuts a filled rectangle or a thin round shape, and along the edges of all shapes of such a layer, by up to all 255 levels"),
             (Shared, true, "along the edges of the shapes of a layer with a fill of its own where a clip path cuts one of them, and of its group's other layers, by up to 106 of 255 levels as far as measured"),
-            (Alone, true, "along the edges of a rounded rectangle alone in a layer with a fill of its own, by more than a level in up to 1,048 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
+            (Alone, true, "along the edges of a rounded rectangle alone in a layer with a fill of its own, by more than a level in up to 6,742 of its 1,048,576 pixels and by up to 59 of 255 levels as far as measured"),
         ];
         text.into_iter().filter(|(d, filled, _)| found.contains(&(*d, *filled))).map(|(_, _, t)| t).collect()
     }
