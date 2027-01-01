@@ -154,8 +154,8 @@ impl Picture {
     }
 
     /// How much of a pixel it covers, as a filled upright rectangle does: a ramp as wide as the distance to its edge changes over a block of
-    /// 2x2 pixels, the blocks counted from its corner, or the canvas's where it begins off it. Its near sides are whole, so only the last column and row are covered in part;
-    /// and where the far ones are whole too, or a hair past that, every pixel is whole (`Polygon::cornered`).
+    /// 2x2 pixels, the blocks counted from its corner, or the canvas's where it begins off it. In an image its near sides are whole, so only the last column and row are covered in part;
+    /// where all four are whole, or a hair past that, every pixel is (`Polygon::cornered`). In a shadow's tile any of them can lie within a pixel.
     fn share(&self, x: f64, y: f64) -> f64 {
         let (w, t) = (self.side(self.width), self.side(self.height));
         let distance = |x: f64, y: f64| x.min(w - x).min(y).min(t - y);
@@ -163,7 +163,8 @@ impl Picture {
         let other = |v: f64, off: f64| if (v - off).floor() % 2.0 == 0.0 { v + 1.0 } else { v - 1.0 };
         let (ox, oy) = ((-self.corner.0).max(0.0), (-self.corner.1).max(0.0));
         let (x, y) = (x - self.corner.0, y - self.corner.1);
-        if [w, t].iter().all(|v| v - v.floor() < PAST) {
+        let (x0, y0) = self.corner;
+        if [x0, y0, x0 + w, y0 + t].iter().all(|v| v - v.floor() < PAST) {
             return (distance(x, y) > 0.0) as u8 as f64;
         }
         let (d, wide) = (distance(x, y), (distance(x, y) - distance(other(x, ox), y)).abs() + (distance(x, y) - distance(x, other(y, oy))).abs());
@@ -3013,6 +3014,9 @@ mod tests {
         // one of 1,023 pixels at its own size (`S1`): its last pixel is whole, the next isn't its own
         let s1 = Picture { width: 1023, height: 1023, ..of(1.0, 0.0) };
         assert_eq!((s1.share(1022.5, 1022.5), s1.share(1023.5, 1022.5)), (1.0, 0.0));
+        // moved by a quarter, as in a shadow's tile, all its sides are soft, whole as it is itself
+        let moved = Picture { corner: (0.25, 0.25), ..s1 };
+        assert!(moved.share(0.5, 500.5) < 1.0 && moved.share(1023.5, 500.5) > 0.0);
     }
 
     /// A third of the way from a clear texel to an opaque one the cubic is 8/27: the glass's edge takes that as it is, the colours by 256ths.
