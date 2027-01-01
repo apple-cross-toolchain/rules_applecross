@@ -4102,7 +4102,7 @@ Split by kind, which was looked at only after they were open. The code's limit t
 | a radius of more than half the width, so two different ones | 2 | 0 | 1 |
 | numbers with three decimals, which single precision doesn't hold | 80 | 70 | 11 |
 
-The answers for the last two kinds are the formula's, which the code doesn't use there. That they were written down as the rule's was a mistake. The code draws the 80 as before this section, all of them twice, and that is further off than the warning had said: up to 6,742 pixels by more than a level in one image, and up to 57 levels (59 in the open sheets `K`). The warning now says so.
+The answers for the last two kinds are the formula's, which the code doesn't use there. That they were written down as the rule's was a mistake. The code draws the 80 as before this section, all of them twice, and that is further off than the warning had said: up to 6,742 pixels by more than a level in one image, and up to 57 levels (59 in the open sheets `K`). Of 49 sheets of other kinds, drawn since (`outgrown.py`), a scaled one has 7,339 such pixels and a moved one 69 levels. The warning says that much.
 
 Pixels of the three looks together, before and with the rule:
 
