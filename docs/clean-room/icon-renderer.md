@@ -4022,3 +4022,13 @@ Of the ten icons eight have byte-identical records, `W2519` and `Pg1410`, the gr
   is one arbitrary number among hundreds tried, so there is no rule and a warning. No side brought to 1,024 has such a place, and about 1.5% of random shorter sides do. Pictures are also brought to another size so where they are drawn for macOS, whose warning names PNG layers already; of the sizes of app icons only 55 pixels has such a place.
 
 With the code as it is now 70 of the 72 pictures are right in every pixel, and the other two are warned of.
+
+### What only a last place decides (2027-01-01)
+
+`icon-strokes/rounding.py` makes 65 pictures and 59 icons of our own, `sines.swift` asks four public functions for the sine of 20,806 of our numbers; `rounding.txt` has the files' hashes. 29 pictures and 44 icons are to learn from, 36 and 15 stay closed. Expected, written before Xcode draws any:
+
+- *W*, closed: the distance with only its first product rounded, learned from the last kept pictures, gives all 26 widths, but for 1 or 2 with a set of weights like `W4917`'s. In the 20 chosen ones the other orders tried are each wrong somewhere. *W*, open: 15 widths with a weight within two last places of a whole number. If Xcode's sine is off by a last place for some numbers, as `sines.swift` shows, its values give `W4917` and these.
+- *V*: most take the first of two rows that are exactly as near. If the kind of picture decides, the palettes take the second. No rule yet.
+- *GA*: each pair of grey and opacity gives one result, wherever it lies, in a picture that isn't made smaller too. About 6% of the 65,536 pairs are one level below ours.
+- *E*: with glass and a highlight the line along the dark icon's edge is visible over the picture, otherwise not; the shadow and the group's lighting don't matter.
+- *K*: all these rectangles' radii come out one last place higher when divided by the height and multiplied again. Every rectangle that is covered twice so far (174 of 760) has such a radius, and from x = 768 on every one with it is (168 of 168). Nothing is expected below that: `B` is covered twice there for x in the upper half between two powers of two (48 to 60, 246 to 255, 502 to 511), `A` never, and whether its width or its height makes the difference isn't known.
