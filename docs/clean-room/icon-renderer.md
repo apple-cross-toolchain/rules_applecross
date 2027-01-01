@@ -3064,7 +3064,7 @@ The rules above were frozen and the hashes of our 105 images of them pushed (`ic
 | `<line>`s of just 2.5 pixels (N) | 1 | 1, 0, 0 | 22,608 | 994 | 21,575 | 63 |
 
 - **What they contradict**: `U86311x15` in Dark, 78,180 of the pixels now off by more than a level. The icon's light layers take its fill in Dark, one of them in a group whose opacity is given for Dark. Ours says so in the catalog and draws it so,
-  but Xcode *draws* it in its own colour, up to 73 levels from the other (and its catalog says the same, [read again on 2027-01-01](#light-layers-in-dark-and-pictures-larger-than-the-icon-2027-01-01)). Drawn so, 458 pixels of its Dark image are left off, six of them by more than a level. No other of the 87 icons has such a layer and none of the survey's documents, so it wasn't in the rule but warned of; it is now ([below](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31)).
+  but Xcode *draws* it in its own colour, up to 73 levels from the other (**corrected on 2027-01-01**: and its catalog says the same; this note first had it that the catalog has the icon's fill, [which was read wrongly](#light-layers-in-dark-and-pictures-larger-than-the-icon-2027-01-01)). Drawn so, 458 pixels of its Dark image are left off, six of them by more than a level. No other of the 87 icons has such a layer and none of the survey's documents, so it wasn't in the rule but warned of; it is now ([below](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31)).
 - **Along scaled rectangles**: 718 of the 752 pixels of `U86311x16`'s Any image that are off by more than a level lie along the sides of one glass rectangle with round corners, scaled by 0.8, up to 30 levels off; in `U86311x21` 458 of 1,903 along one scaled by 0.93,
   up to 11 off. Both have sides that aren't on whole pixels. No rule yet; it isn't about opacity. The other 1,445 of the latter lie along its other shapes and have no known cause.
 - **Clip paths**: the kept sheet is as the learned one, twice our level along shared sides. ([Explained now](#blend-modes-png-layers-blurred-groups-and-clip-paths-2026-12-31).)
@@ -3932,17 +3932,27 @@ What is left in Dark is mostly along the outermost rows and columns of circles t
 
 ### Pictures larger than the icon
 
-The first part's 13 pictures, and `P12`, on the iPhone and on macOS alike: the longer side is brought to 1,024 pixels and the other one with it, 1,536 by 1,024 giving 683 (682.67; whether it is rounded to the nearest or upwards these sizes don't tell). The layer's place and scale don't matter. The record 0x3e9, the whole image as
-one slice, keeps the file's own size. The image drawn is the smaller one's.
+**The second run** (47 pictures, `sizes.py`, and noise of our own through public functions: `scale.swift`, `thumb-noise.swift`, `vimage-halves.swift`, `thumb-kinds.swift`; Xcode 27.2 27B52, macOS 27.0.1 26A434, a virtual Apple M5 Ultra; only records and pixels came back) settles how a picture larger than the icon is stored. It is, pixel for pixel, what
+ImageIO's `CGImageSourceCreateThumbnailAtIndex` returns (`kCGImageSourceCreateThumbnailFromImageAlways`) for a longer side that goes by the width. On the iPhone and on macOS alike; the layer's place and scale don't matter; record 0x3e9, the whole image as one slice, keeps the file's own size, and the image drawn is the smaller one's.
 
-How the pixels are made depends on the size:
+- *Size.* If the width is more than 1,024 it is brought to that, else the height if that is. Xcode names the longer side of what it wants, cut to a whole number: 1,600x2,400 gives 1,024x1,536, 1,025x1,100 gives 1,023x1,098 (1,100 · 1,024/1,025 = 1,098.9), and 1,700 square 1,023 square (1,700 · (1,024/1,700) is just below 1,024 in double precision). The
+  other side is rounded to the nearest, half a pixel (2,048x1,025) to 512. Before, this section said that the longer side is brought to 1,024: the first pictures were no higher than wide.
+- *Halves.* While half of the longer side is still more than asked for, both sides are halved, cut to whole numbers. The sweep over every width shows it at 2,050 pixels. What `vImageScale_ARGB8888` returns with `kvImageHighQualityResampling` is the same: Lanczos' kernel of five lobes, first down the columns, then along the rows, each rounded to 8 bits. A
+  pixel's middle is taken in 1/32 of a source pixel, and the weights are whole numbers out of 16,384: to each a small number is added before it is cut, found by halving the range from 0 to 1 until the sum is at most one off; the largest weight takes that one. This came from solving for the whole-number weights of 148 phases of five widths, 32 rows of noise
+  each: it gives all 148.
+- *In strips.* Pixels near every 128th row of a half were off at first. The thumbnail function halves 256 rows at a time, each strip by itself, as if it were the whole picture, and leaves out an odd last row.
+- *Kinds.* The opacity of an RGBA picture is halved beside colours that aren't multiplied by it yet. Grey with opacity has a kernel of three lobes.
+- *The rest* goes as icon files do (`image::resize`), with one thing added: which of two equally near rows or columns is taken whole. The step between two is added up in double precision, for columns two at a time, and the first of two is taken unless that sum is past the middle: eight sizes by rows and three by columns. For columns that is thin evidence.
+- *Where less than 1/200 is left* (1,025 to 1,029 pixels for 1,024; also after a half), each pixel is two neighbours mixed, first down the columns, then along the rows: the place between them in eighths gives the farther one's share, 0, 1/16, 1/8, 1/4, 1/2 and back, and both parts are cut to whole numbers, `a - (a >> n) + (b >> n)`.
+- *Grey* (without opacity): the last three pixels of the last row are all the one before them. It looks like an oversight in the function, and Xcode's records have it.
 
-| file | pixels, against `image::resize` (CoreGraphics' high interpolation, as for the icon files) |
+| compared | the same |
 |---|---|
-| 1,100, 1,300 (grey), 1,400, 1,536 and 2,048 square; 1,200x600; 2,048x1,024 | the same, every one |
-| 1,024x1,536 | the same once the nearest of two equally near columns is the left one (every second of its columns lies at a half) |
-| 1,025 square | each pixel is a blend of two neighbours each way, at `i`·1025/1024, by eighths: the weights change at the 64th, 192nd and 320th row |
-| 2,400x1,600 | a wider filter, counted from the pixels' middles: fitted to one-pixel noise its weights are those of a Lanczos filter of three lobes |
+| halves of plain noise, seven sizes, `vImageScale_ARGB8888` | 6, and all but one row of 2,055x1,031 (which the thumbnail function never asks for: its strips are even) |
+| plain noise, 11 sizes, the thumbnail function | 11, every pixel |
+| noise in grey, with opacity and both, 1,027x1,000, 1,500x1,400 and 2,601x2,500 | 12, every pixel |
+| the 47 pictures of `sizes.py`, Xcode's records | 47, byte for byte |
 
-So there is a size near 1,024 and one between 2,048 and 2,400 from which on Xcode does it another way. Written down before the next run: `icon-strokes/sizes.py` has 47 pictures between 1,025 and 4,096 pixels, odd and even, some not square and three grey, to see where and by which side (its list is `sizes.tsv`), and `scale.swift` brings our own pictures to 1,024 by the public functions of CoreGraphics,
-ImageIO and Accelerate, to see which of them does the same, and a row of noise of every width by two of them. Expected: ImageIO's thumbnail of at most 1,024 pixels does all of it. The pictures `H` of the last list stay closed until the rule is pushed.
+These all were to learn from. The pictures `H` of the first list are still closed; the hashes of our records and images for them are in `sizes-drawn.tsv`, pushed with the rule and before Xcode's are opened.
+
+Not measured, and so warned of (refused with `strict_actool_vector`): a column that lies between two of the source's, whatever the width, a size of an odd number and a half, grey pictures whose stored width leaves 1 or 2 when divided by 4, proportions where one side is mixed and the other filtered, and PNGs with a palette, a transparent colour or 16 bits.

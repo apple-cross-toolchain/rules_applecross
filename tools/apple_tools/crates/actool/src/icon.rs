@@ -1606,17 +1606,17 @@ impl Document {
                 // alpha. Grey ones as GA8, opaque when every pixel is, as
                 // image sets' (two probes).
                 let img = crate::image::decode_png(&image.data)?;
-                let bgra = img.premultiplied_bgra();
-                let (w, h) = (img.width, img.height);
-                if img.is_gray() {
+                let (crate::image::Bgra { width: w, height: h, data: bgra }, gray) = (crate::thumbnail::stored(&image.data, &img, CANVAS as usize), img.is_gray());
+                let (size, file) = ((w as u32, h as u32), (img.width as u32, img.height as u32));
+                if gray {
                     let opaque = bgra.chunks_exact(4).all(|p| p[3] == 255);
                     let ga: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[0], p[3]]).collect();
                     let payload = dmp2::encode_gray(w, h, &ga, opaque).map_err(|e| format!("{}: {e}", image.file))?;
-                    car::dmp2_pixels_csi("image.png", w as u32, h as u32, 1, 16, car::Pixels::Gray, opaque, &payload, None)
+                    car::dmp2_layer_csi("image.png", size, file, car::Pixels::Gray, opaque, &payload)
                 } else {
                     let opaque = !crate::image::png_has_alpha(&image.data);
                     let payload = dmp2::encode(w, h, &bgra, opaque).map_err(|e| format!("{}: {e}", image.file))?;
-                    car::dmp2_image_csi("image.png", w as u32, h as u32, 1, &payload)
+                    car::dmp2_layer_csi("image.png", size, file, car::Pixels::Bgra, true, &payload)
                 }
             };
             renditions.push(Rendition { attrs: attrs(None, id, car::PART_IMAGE), csi });
@@ -1896,7 +1896,7 @@ impl Document {
             let pixels = if image.svg {
                 None
             } else {
-                let whole = crate::image::decode_png(&image.data)?.to_bgra();
+                let whole = crate::thumbnail::stored(&image.data, &crate::image::decode_png(&image.data)?, CANVAS as usize);
                 let [w, h] = [image.width, image.height].map(|v| ((v * out as f64 / 1024.0).round() as usize).max(1));
                 let drawn = if w < whole.width || h < whole.height { crate::image::resize(&whole, w, h) } else { whole.clone() };
                 Some((drawn, whole))
@@ -1910,7 +1910,7 @@ impl Document {
                     let corner = at(0.0, 0.0);
                     let of = |img: &crate::image::Bgra| {
                         let texels = img.data.chunks_exact(4).map(|t| [t[2], t[1], t[0], t[3]].map(f32::from)).collect();
-                        crate::pathraster::Picture { width: img.width, height: img.height, texels, corner, by: (at(1.0, 0.0).0 - corner.0) * whole.width as f64 / img.width as f64, cubic: scale != 1.0 || canvas != 1024 }
+                        crate::pathraster::Picture { width: img.width, height: img.height, texels, corner, by: (at(1.0, 0.0).0 - corner.0) * image.width / img.width as f64, cubic: scale != 1.0 || canvas != 1024 }
                     };
                     let mut p = of(drawn);
                     if shadow {
@@ -2202,6 +2202,12 @@ impl Document {
     pub fn negative_shadow(&self, appearance: Appearance) -> bool {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].shadow_kind != 0 && g.looks[k].shadow_opacity < 0.0)
+    }
+
+    /// The PNG layers wider or higher than the icon whose smaller form isn't measured, and what of it, for the warnings that say so.
+    pub fn smaller_doubts(&self) -> Vec<(&str, &'static str)> {
+        let doubt = |i: &Image| crate::thumbnail::doubt(&i.data, (i.width as usize, i.height as usize), CANVAS as usize);
+        self.images.iter().filter(|i| !i.svg).filter_map(|i| doubt(i).map(|d| (i.file.as_str(), d))).collect()
     }
 
     /// What isn't exact yet of pictures, blurs and blended shadows, for the warnings that say so: the most seen in one image that has it,
