@@ -4060,4 +4060,14 @@ With it all 14 open pictures are right in every pixel (5 before), and the 15 ope
 
 **Not known:** the weights are rounded, and what they leave of 16,384 goes to the nearest. Where two are the same and something is left (329 of 10.8 million lines of random sizes, always 2 of 16,384), which of them takes it isn't measured. A PNG layer with such a line is still warned of.
 
-The ten closed pictures `V` are opened once, after this rule and the hashes of our results (`between-drawn.tsv`) are pushed. Eight of them come out otherwise than before.
+The ten closed pictures `V` were opened once, after this rule and the hashes of our results (`between-drawn.tsv`) were pushed as `b7d767f1`:
+
+| ten closed pictures | right in every pixel |
+|---|---|
+| the code before pull request 776 | 1 |
+| with it | 2 |
+| with this rule | 9 |
+
+Every line exactly between two is taken as the rule says. The tenth, `V3968x292`, is off by one level in 10 pixels (456 before), all in row 37, which is such a line with two the same and a rest of 4: the case said above not to be known.
+
+*Looked at afterwards:* with half of the rest for each of the two that row is right in all its pixels; with all of it for the first or for the second 10 are wrong, with none 81. That is what the code does now. It is one row of one picture, so the warning stays until a picture that took no part shows it too.

@@ -412,8 +412,8 @@ pub(crate) fn filtered(src: &Bgra, to: usize, down: bool) -> Bgra {
     Bgra { width: w, height: h, data }
 }
 
-/// Whether a line of `src` pixels brought to `dst` by [`filtered`] has one with two nearest and weights that don't add up: which of
-/// the two takes the rest isn't known (none of our pictures has one; the first does here).
+/// Whether a line of `src` pixels brought to `dst` by [`filtered`] has one with two nearest and weights that don't add up. That
+/// each of the two takes half of the rest then is known from one row of one picture.
 pub(crate) fn rest_between_two(src: usize, dst: usize) -> bool {
     src != dst && reached(src, dst).any(|taps| weighed(&taps).1.is_err_and(|rest| rest != 0))
 }
@@ -448,7 +448,7 @@ fn reached(src: usize, dst: usize) -> impl Iterator<Item = Vec<(i64, f64)>> {
 }
 
 /// The 14-bit weights of pixels [`reached`], and which one is the nearest. That one counts whole and takes what the others leave of
-/// 16,384; where two are, neither does, and that rest is given.
+/// 16,384; where two are, neither counts whole, each takes half of that rest, and the rest is given.
 fn weighed(taps: &[(i64, f64)]) -> (Vec<i32>, Result<usize, i32>) {
     let least = taps.iter().map(|t| t.1.abs()).fold(f64::MAX, f64::min);
     let nearest: Vec<usize> = (0..taps.len()).filter(|&i| taps[i].1.abs() == least).collect();
@@ -456,7 +456,8 @@ fn weighed(taps: &[(i64, f64)]) -> (Vec<i32>, Result<usize, i32>) {
     let total: f64 = (0..taps.len()).map(weight).sum();
     let mut weights: Vec<i32> = (0..taps.len()).map(|i| (weight(i) / total * 16384.0).round() as i32).collect();
     let rest = 16384 - weights.iter().sum::<i32>();
-    weights[nearest[0]] += rest;
+    weights[nearest[0]] += rest - rest / 2;
+    weights[nearest[nearest.len() - 1]] += rest / 2;
     (weights, if nearest.len() == 1 { Ok(nearest[0]) } else { Err(rest) })
 }
 
@@ -851,6 +852,14 @@ mod tests {
             let before = (line * (src - 1) / (dst - 1)) as i64;
             assert_eq!(weighed(&taps).1.ok().map(|i| taps[i].0 - before), want, "{src} to {dst}, line {line}");
         }
+    }
+
+    /// 292 rows brought to 75: each of two nearest takes half of the 4 that the weights of row 37 leave.
+    #[test]
+    fn rest_of_two_nearest() {
+        let side = [-10, -141, -329, -273, 352, 1583, 3018, 3992];
+        let want: Vec<_> = side.iter().chain(side.iter().rev()).copied().zip(138..).map(|(w, j)| (j, w)).collect();
+        assert_eq!(weights(292, 75)[37], want);
     }
 
     /// An image resized to its own size stays as it is, pixel for pixel: one tap of full weight each way.
