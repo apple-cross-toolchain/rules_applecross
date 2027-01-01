@@ -1622,6 +1622,14 @@ fn clip_rings(clip: &usvg::ClipPath, group: usvg::Transform, at: &dyn Fn(f64, f6
     Ok((rings(p.data(), &map, false), p.fill().is_some_and(|f| f.rule() == usvg::FillRule::EvenOdd)))
 }
 
+/// Whether an SVG has a blend mode, which isn't measured enough to go without a warning.
+pub fn blended(data: &[u8]) -> bool {
+    fn of(group: &usvg::Group) -> bool {
+        group.blend_mode() != usvg::BlendMode::Normal || group.children().iter().any(|n| matches!(n, usvg::Node::Group(g) if of(g)))
+    }
+    parse(data).is_ok_and(|(tree, _)| of(tree.root()))
+}
+
 /// A path's own units to the canvas.
 type Map<'a> = dyn Fn(usvg::tiny_skia_path::Point) -> (f64, f64) + 'a;
 
@@ -2302,8 +2310,9 @@ fn alone(group: &usvg::Group) -> bool {
 }
 
 fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, out: &mut Vec<Polygon>) -> Result<(), String> {
-    if group.mask().is_some() || !group.filters().is_empty() || group.blend_mode() != usvg::BlendMode::Normal {
-        return Err("an SVG group with a mask, a filter or a blend mode".into());
+    // `mix-blend-mode` counts for nothing, as in catalogs
+    if group.mask().is_some() || !group.filters().is_empty() {
+        return Err("an SVG group with a mask or a filter".into());
     }
     let opacity = match group.opacity().get() as f64 {
         1.0 => opacity,
@@ -3370,6 +3379,16 @@ mod tests {
         assert!(at(&row(thick).0) > 0.0);
         // the raster keeps what the mask drops
         assert!(row(thin).1[(20 * 40 + 21) * 8 + 6..][..2] != [0, 0]);
+    }
+
+    /// A blend mode in an SVG counts for nothing.
+    #[test]
+    fn svg_blend_modes() {
+        let read = |body: &str| svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y));
+        let drawn = |body: &str| draw(&read(body).unwrap(), (0, 0, 40, 40), (0, 0), Store::Halves);
+        let shape = |more: &str| format!(r##"<rect x="2" y="2" width="20" height="20" fill="#333333"/><circle cx="20" cy="20" r="12.5" fill="#808080"{more}/>"##);
+        assert_eq!(drawn(&shape(r#" style="mix-blend-mode:multiply""#)), drawn(&shape("")));
+        assert!(blended(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><g style="mix-blend-mode:hue"><path d="M1 1H8V8Z"/></g></svg>"#));
     }
 
     /// A path that is an upright rectangle has its ramp in the mask, not its area.
