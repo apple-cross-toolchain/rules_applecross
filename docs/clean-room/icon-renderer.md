@@ -3738,3 +3738,28 @@ The circles `G` of the first half, pixels off by more than a level with an eight
 | 1,024 | 1,872 | **1,401** | 4, 4, 0 |
 
 The smaller images for macOS don't change. The rule was written and the hashes of our images of the second half (`lowest-drawn.tsv`) pushed before Xcode's were opened.
+
+**Untouched**: the second half's 50 icons, opened once after cde475f0 was pushed.
+
+*Where the lowest layer's own blocks start* holds: last on the sheet is right for 83 of the 98 images that can be read, the other ways (1, 3, 4, 5) for 47, 54, 57 and 30. In `D`, where only the place is changed, it is 12 of 12 and the others none. Seven of the 15 misses are in `C`, the lowest layer under twelve small ones, as in the first half; `H`, the random ones, doesn't tell 1, 2 and 3 apart (5 of 8 each).
+
+*The bound* holds on 1,024 and **doesn't on 1,280**. The eight circles on each, in the order of their sizes:
+
+| sheet | last | by its height |
+|---|---|---|
+| 1,280 | 445, 452x451, 458 | **463**, 469, 477, 483, 485 |
+| 1,024 | 358, 364, 368x369, 373, 378x377 | 384, 388x389, 391x390 |
+
+463x463 is 214,369 texels, under the bound we had put at 216,234; all 15 layers that tell there say by its height. Every other one is on the bound's side. Pixels off by more than a level, with an eighth as the bound and with the two:
+
+| image | an eighth | these | closer, same, further |
+|---|---|---|---|
+| iPhone, Any | **4,053** | 4,178 | 1, 48, 1 |
+| Dark | **4,056** | 4,177 | 1, 48, 1 |
+| Tintable | **4,185** | 4,305 | 1, 48, 1 |
+| macOS, 1,024 at 2x | 4,523 | **4,189** | 4, 46, 0 |
+| 1,024 | 4,123 | **3,789** | 4, 46, 0 |
+
+Further off: `G3` on the iPhone, 206 to 421 in Any, the circle of 463. Closer there: `G2`, 325 to 235. The smaller images for macOS are the same with both. The blocks of the layers above the lowest are right for 1,065 of 1,083; 16 of the 18 others are in `G3`.
+
+Both halves together leave **213,444 to 214,369 texels on 1,280** (462x462 and 463x463) and **142,506 to 147,456 on 1,024** (378x377 and 384x384). These sheets are used up for that: a bound put between the two on 1,280 needs new icons.
