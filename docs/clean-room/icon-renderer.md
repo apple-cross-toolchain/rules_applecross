@@ -3119,8 +3119,8 @@ given as a plain number (V31), Xcode refuses. (macOS 27.0.1 26A434 on an M5 Ultr
 
 What is below the group, its own shadow on it, is blurred, and the blur is laid over it through the group's outline, whatever the layers' opacity. Then the group's image comes over that as ever.
 
-- *How wide.* The Gaussian's sigma is 64 pixels times the setting, on a picture of 1,026 pixels, its edges repeated once.
-- *How.* One pass is up to 5.25 texels wide, the shadow's own. For more, the picture is first drawn smaller, into the whole number of texels nearest to 1,024 x 5.25 / sigma, and drawn large again after. Both are read through the shadow's quadratic B-spline. A copy more than 8 times smaller is made in two steps, by the bound of our icons: 7.3 times was one step, 9.8 was two.
+- *How wide.* The Gaussian's sigma is 64 pixels times the setting, on a picture of 1,026 pixels, its edges repeated once. (In the pixel around the icon there is only the fill, and the edges repeated are those of the part that is blurred: see "How the image below a blurred group is copied smaller".)
+- *How.* One pass is up to 5.25 texels wide, the shadow's own. For more, the picture is first drawn smaller, into texels sigma / 5.25 pixels apart, and drawn large again after. Both are read through the shadow's quadratic B-spline. A copy more than 8 times smaller is made in two steps, by the bound of our icons: 7.3 times was one step, 9.8 was two.
 - *Through the outline*: `clamp(0.5 + d / step)` of the field's distance and what it changes by to the pixels of the block.
 - *The picture has a margin of a pixel* in an icon with such a group, in that appearance: the fill's noise is a pixel further on, the canvas rims' too, and the light's 2x2 blocks begin a pixel later.
 
@@ -3646,7 +3646,7 @@ Read off as in the section on the corners: each layer drawn with its blocks in e
 | 0.1478 to 0.2 | 1,280 | 10 | **111** | 2 | 115 |
 | over 0.2 | 1,280 | 13 | **119** | 2 | 122 |
 
-The bound is **between 0.1246 (363x360 on 1,024) and 0.1473 (393x393)**. No icon of ours has a lowest layer between; we take an eighth, 0.125. A lowest layer wider than half the sheet goes first, as every wide one does: of 641 and 646 on the iPhone, where 637 is still packed by its height. On 1,280 only three small ones tell, `K3` of both halves and one older icon.
+The bound is **between 0.1246 (363x360 on 1,024) and 0.1473 (393x393)**. No icon of ours has a lowest layer between; we take an eighth, 0.125 (made narrower, and one for each sheet, further below). A lowest layer wider than half the sheet goes first, as every wide one does: of 641 and 646 on the iPhone, where 637 is still packed by its height. On 1,280 only three small ones tell, `K3` of both halves and one older icon.
 
 On the 15 sheets `P` the blocks are now right for 200 of 203 layers on the iPhone (82 before) and for 1,073 of 1,085 on macOS (1,033 before).
 
@@ -3674,3 +3674,227 @@ The rule was written and the hashes of our images of the kept sheets `P` (`third
 Nearly all that is left in them is in `P07`, `P04` and `P05` on the iPhone (11,343, 3,993 and 1,706) and `P14` and `P04` on macOS (3,750 and 2,372), before as after. Their lowest layers are plain rectangles; whether it is the third cover hasn't been looked at, but the sums hint at it, so the lowest rectangles of these sheets aren't untouched for it any more.
 
 **To look at next.** Seven more lowest layers under an eighth have one layer to tell, and it speaks against the rule: it is the lowest itself. Where such a layer's own blocks can be read they start at its own corner in 13 of 16 here and in 44 of 69 of the icons learned from, where its place as the last one is right in 6 and 30. So it may not come last but not be on the sheet at all. That needs other icons than these to be tested on.
+
+### Where a small lowest layer's own blocks start
+
+Written down before Xcode draws `icon-strokes/lowest.py` (its list, `lowest.tsv`, is pushed first; `first` is to learn from, `second` stays closed until the rule and our images' hashes are pushed). In our open icons 72 of the 100 small lowest layers that can be read start at their own corner. All do where the lowest is a circle and the largest of its group; the others are mostly rectangles, which may be covered a third time and then read wrong, or lie under a larger layer. The ways we can think of:
+
+1. It isn't on the sheet: its blocks start at its own corner, always.
+2. It comes last on the sheet, as the code has it now.
+3. It is packed by its height like the others, for itself, though the others' places say it isn't there.
+4. Its own corner where it is larger than each layer above it, 2 otherwise.
+5. It starts a row of its own below all the others, on the left.
+
+The same icons have lowest layers of 0.119 to 0.148 of the sheet, in the range where the bound between small and large ones is still open.
+
+**What the first half says, learned from.** Drawn by Xcode 27.2 and read as before. Where the lowest layer's own blocks can be read (84 images of sets `A` to `F` and `H`), each of the five ways is right for so many:
+
+| set | 1, its own corner | 2, last | 3, by its height | 4, by what is above | 5, a row below |
+|---|---|---|---|---|---|
+| `A`, of 18 | 9 | **17** | 13 | 13 | 6 |
+| `B`, of 14 | 10 | **13** | 13 | 13 | 7 |
+| `C`, of 13 | 4 | **8** | 5 | 5 | 3 |
+| `D`, of 10 | 7 | **10** | 7 | 7 | 7 |
+| `E`, of 12 | 8 | **12** | 12 | 12 | 4 |
+| `F`, of 14 | 5 | **12** | 8 | 8 | 7 |
+| `H`, of 3 | 2 | **2** | 2 | 2 | 1 |
+| all, of 84 | 45 | **74** | 60 | 60 | 35 |
+
+Of the ten that way 2 misses five are in `C`. So it **does come last on the sheet**, as the code has it, and no code changes for that. What the older icons hinted at, that it isn't on the sheet, isn't confirmed: their lowest layers are mostly rectangles or lie under larger ones, and most of those readings are close calls.
+
+**The bound**, from the circles `G`. The layers above the lowest whose blocks tell the two ways apart, by what they show:
+
+| sheet | lowest layer | share of the sheet | last | by its height |
+|---|---|---|---|---|
+| 1,280 | 444x444 | 0.1203 | 9 | 0 |
+| | 450x450 | 0.1236 | 7 | 0 |
+| | 456x456 | 0.1269 | 9 | 0 |
+| | **462x462** | 0.1303 | 3 | 0 |
+| | **468x468** | 0.1337 | 0 | 11 |
+| | 474x474 | 0.1371 | 0 | 11 |
+| | 480x480 | 0.1406 | 0 | 4 |
+| | 487x487 | 0.1448 | 0 | 9 (and 1 neither) |
+| 1,024 | 358x358 | 0.1222 | 9 | 0 |
+| | 363x362 | 0.1253 | 8 | 0 |
+| | 367x367 | 0.1284 | 8 | 0 |
+| | 372x372 | 0.1320 | 10 | 0 |
+| | **377x377** | 0.1355 | 8 | 0 |
+| | 382x382 | 0.1392 | none tells | |
+| | **386x386** | 0.1421 | 0 | 12 |
+| | 393x392 | 0.1469 | 0 | 13 |
+
+The two ranges don't meet: 213,444 to 219,024 texels on 1,280 are 0.1303 to 0.1337 of it, 142,129 to 148,996 on 1,024 are 0.1355 to 0.1421. So it isn't one share of the sheet. Nor is it a width, a height or their sum: on 1,024 one of 359x437 goes by its height and one of 377x377 last, on 1,280 ones of 461x362 and 325x496 come last. Nor have we found one that takes in the canvas or the other layers. **Each sheet gets a bound of its own, the middle of its range: 216,234 texels on 1,280 and 145,562 on 1,024.** Inside the ranges the code may be wrong. An eighth, as we had it, was wrong for six of these sixteen: 456 and 462 on 1,280, and 363x362, 367, 372 and 377 on 1,024. None of our older icons has a lowest layer between an eighth and the new bounds.
+
+With the new bounds the blocks of the layers above the lowest are right for 1,095 of the 1,100 that can be read, on both platforms and all canvases.
+
+The circles `G` of the first half, pixels off by more than a level with an eighth as the bound and with these:
+
+| image | an eighth | these | closer, same, further |
+|---|---|---|---|
+| iPhone, Any | 1,922 | **1,725** | 2, 6, 0 |
+| Dark | 1,932 | **1,735** | 2, 6, 0 |
+| Tintable | 1,961 | **1,760** | 2, 6, 0 |
+| macOS, 1,024 at 2x | 1,936 | **1,465** | 4, 4, 0 |
+| 1,024 | 1,872 | **1,401** | 4, 4, 0 |
+
+The smaller images for macOS don't change. The rule was written and the hashes of our images of the second half (`lowest-drawn.tsv`) pushed before Xcode's were opened.
+
+**Untouched**: the second half's 50 icons, opened once after cde475f0 was pushed.
+
+*Where the lowest layer's own blocks start* holds: last on the sheet is right for 83 of the 98 images that can be read, the other ways (1, 3, 4, 5) for 47, 54, 57 and 30. In `D`, where only the place is changed, it is 12 of 12 and the others none. Seven of the 15 misses are in `C`, the lowest layer under twelve small ones, as in the first half; `H`, the random ones, doesn't tell 1, 2 and 3 apart (5 of 8 each).
+
+*The bound* holds on 1,024 and **doesn't on 1,280**. The eight circles on each, in the order of their sizes:
+
+| sheet | last | by its height |
+|---|---|---|
+| 1,280 | 445, 452x451, 458 | **463**, 469, 477, 483, 485 |
+| 1,024 | 358, 364, 368x369, 373, 378x377 | 384, 388x389, 391x390 |
+
+463x463 is 214,369 texels, under the bound we had put at 216,234; all 15 layers that tell there say by its height. Every other one is on the bound's side. Pixels off by more than a level, with an eighth as the bound and with the two:
+
+| image | an eighth | these | closer, same, further |
+|---|---|---|---|
+| iPhone, Any | **4,053** | 4,178 | 1, 48, 1 |
+| Dark | **4,056** | 4,177 | 1, 48, 1 |
+| Tintable | **4,185** | 4,305 | 1, 48, 1 |
+| macOS, 1,024 at 2x | 4,523 | **4,189** | 4, 46, 0 |
+| 1,024 | 4,123 | **3,789** | 4, 46, 0 |
+
+Further off: `G3` on the iPhone, 206 to 421 in Any, the circle of 463. Closer there: `G2`, 325 to 235. The smaller images for macOS are the same with both. The blocks of the layers above the lowest are right for 1,065 of 1,083; 16 of the 18 others are in `G3`.
+
+Both halves together leave **213,444 to 214,369 texels on 1,280** (462x462 and 463x463) and **142,506 to 147,456 on 1,024** (378x377 and 384x384). These sheets are used up for that: a bound put between the two on 1,280 needs new icons.
+
+### How the image below a blurred group is copied smaller (2027-01-01)
+
+Learned from icons already open (`V4` to `V6`, `Q0` and random ones of `macedge.py`), none of it tested on others yet. How it was measured: our own image of an icon is drawn again with the blurred image nudged by 0.02 up and down in each channel, which gives the slope of every pixel of the picture; with those the difference between Xcode's picture and ours becomes what the blurred image should have been changed by. Against that we compared widths of the kernel, sizes and places of the copies, and ways to draw them.
+
+- **The weights of the blur are a Gaussian's divided by its sum over the texels up to three sigma to each side, rounded down**, and the first takes what the others leave of a half. We had divided by the whole Gaussian, and the shadow's measured weights already were as said here. Where the copy is made in one step that is all: at 412 pixels the best width is 5.2502 texels (5.25 expected), and the pixels that differ go in `V4` at 824 to 3,920, in `Q0` on the iPhone to 5,377.
+- **Where the copy is made in two steps, the first is to twice the copy's texels and the second halves it, as we had it, but the blur after that is narrower: 5.178 texels**, the square root of 5.25² - 0.75. Measured: 5.1774 on the iPhone and 5.1787 on macOS at 824.
+- **Which two texels the second step makes one of isn't always the first and second, third and fourth.** It is on its own for across and down: of `V6` on the iPhone even across and odd down, of `V5` on macOS at 824 odd both ways. With that and the width the differing pixels go from 84,337 to 20,852 in `V6`, and in `V5` at 824 to 12,465; what is left shows no pattern.
+
+Where the pairs begin has to come from where the blurred part begins. Only these two icons show it, four readings in all; the others have nothing with sharp edges below the glass. In texels of the first step the glass begins at 26.25 (even), 32.81 (odd), 46.64 (odd) and 53.20 (odd). The ways we can think of, written down before Xcode draws `icon-strokes/blur.py`:
+
+1. The blurred part is the glass's bounds and three sigma more to each side, and the first step's copy begins at the texel that holds its corner. Fits all four.
+2. The same, but never before the image's own corner. Fits all four.
+3. The glass's corner to the nearest texel. Fits all four by the corner itself, three by the pixel it lies in (46.49 for 46.64).
+4. The glass's corner rounded down. Fits two.
+5. It begins at the image's corner always, as we have it. Fits one.
+
+1 and 2 too only fit by the corner itself. With three sigma of the narrower blur they don't: down in `V5` the copy would begin at an even texel.
+
+**What the list also has:**
+
+- *The iPhone's bound.* From the 50 icons opened above, both halves: between 462x462 and 463x463 texels. The guess is the middle, 213,907. On macOS' sheet the middle of what both halves leave is 144,981. Ellipses 380 wide and 560 high and the other way round, with an area just under and just over, tell whether it is the area; by width, height or their sum they would go other ways than the circles.
+- *A small lowest layer under twelve small ones.* 17 of the 29 that can be read start where the last one on the sheet does. The guesses: that, or on a row of its own below the others (9 of 29).
+- *From which blur on the copy is made in two steps.* We have it from eight times smaller, between 7.3 and 9.3 measured: a blur of 0.656 on the iPhone and 0.816 at 824 pixels.
+- *Blurs under 0.14*, where the number of taps changes.
+
+`first` is to learn from. `second` stays closed until the rules and the hashes of our images are pushed.
+
+**What the first half says, learned from.** Drawn by Xcode 27.2; the 38 icons with a blur for the rules below, the others for the bound.
+
+*Where the blurred part begins.* None of the five ways. Read as before, by drawing each icon with the pairs beginning at an even and an odd texel, across and down: 32 readings are clear, and one way gives all of them:
+
+- The part is the glass's whole pixels, one more on each side, and 15 of the small copy's texels (30 of the first step's). 16 gives the same in every icon; we take the 15 the weights below ask for.
+- It goes no further than the picture's margin, one pixel around the icon. Where the glass itself goes further, it does by that one pixel.
+- Its ends are on whole texels of the first step, rounded outwards, and one texel more is taken on each side.
+- The pairs the second step makes one of begin there, and the blur repeats the part's own first and last texels, not the picture's.
+- Glass far larger than the icon would make a copy as large. Ours leaves out whole texels further out than a pass reaches, an even number where there are two steps: beyond the margin they are all the same, so the image is too. That is for memory, and not read from Xcode.
+
+*Around the icon there is only the fill.* The margin isn't the icon's edge again: what lies below the group doesn't go on there. It shows where glass lies near the edge. The squared differences from Xcode's iPhone image, with the edge's pixels repeated and with the fill alone: `S08` 1,568,274 and 50,023, `S09` 2,991,658 and 11,125, `P11` 88,672 and 17,378.
+
+*One step or two.* The bound of eight times is right: on the iPhone a blur of 0.653 (7.96) is one step and 0.66 (8.05) two, on macOS at 824 0.81 (7.95) one and 0.82 (8.05) two.
+
+*What the weights are divided by* isn't the Gaussian's sum up to three sigma, as guessed above, but **over 15 texels to each side, whatever the sigma**; at 5 texels and more the two are the same. Nearly all of a narrow one lies within 15 texels, so that its weights are divided by 1. With the iPhone's images, the squared differences from Xcode's by what is divided by:
+
+| | sigma | 0.994 | 0.9985 | 1 | 1.003 | three sigma | 15 texels |
+|---|---|---|---|---|---|---|---|
+| `T1` | 1.28 | 7,727 | 4,937 | **3,932** | 5,086 | 7,245 | 3,932 |
+| `T3` | 2.56 | 25,859 | 10,516 | **5,670** | 14,375 | 15,630 | 5,670 |
+| `T4` | 3.84 | 19,935 | 7,779 | **3,981** | 11,819 | 10,536 | 4,010 |
+| `T5` | 5.12 | 22,269 | 9,022 | 15,888 | 28,989 | 4,984 | **4,984** |
+
+*How many taps.* Each icon of the first half at each of macOS' sizes, and the iPhone's `T0` to `T2`, drawn with one to six taps to a side, each of two texels:
+
+| taps | nearest at sigmas of | our bound |
+|---|---|---|
+| 1 | 0.515 to 0.52 (and 0.325 to 0.39) | 0.58 |
+| 2 | 0.64 to 1.143 | 1.2115 |
+| 3 | 1.28 to 1.92 | 1.935 |
+| 4 | 1.95 to 3.25 | 3.545 |
+| 6 | 3.84 and more | |
+
+(At 1.95 three and four are equally near here; four is from the older icons.) Five is never nearest. We had 0.875, 1.75 and 3.5, by twice the width each time, and two at least. `T2`'s iPhone image, 1.92, had 12,843 pixels off with four and has 3,411 with three. The bounds are the middles of what lies between; what the steps come from isn't known.
+
+*The normals' blur isn't divided by such a sum.* With it 10 of 12 icons are further from Xcode's and 2 the same.
+
+*Not understood.* `T6` on the iPhone and `T7` on macOS at 824 have 19,712 and 10,771 pixels off, nearly all by one level, where the other `T` have some 3,000. Both are the only ones with a copy made less than 1.25 times smaller (1.22 and 1.18) on a large canvas. Edges below their glass lie up to 0.09 pixels from where Xcode's do, some up and some down. Another scale of the copy, or none, is further off.
+
+*Glass larger than the icon.* `R2`'s has no side on the canvas. On macOS' canvases of 208 pixels and less our field was nonsense there: the distance, which is endless, was put in steps. It is as far inside as can be, as on the larger ones. At 104 and less Xcode's has a band of 6 pixels along the canvas's edge, some 4 levels from ours; that isn't known.
+
+*The bound isn't on the area.* The nine lowest layers of `BP` and `BM` are all packed by their height (each drawn both ways, all nine are nearer that way). Two of them have less area than the circle that comes last in the first list:
+
+| sheet | comes last | by its height |
+|---|---|---|
+| 1,280 | 462x462: 213,444 texels, 924 wide and high together | 381x558: 212,598, **939**; 561x379: 212,619, **940**; 463x463: 214,369, 926 |
+| 1,024 | 378x377: 142,506, 755 | 323x446: 144,058, 769; 381x380: 144,780, 761 |
+
+What fits all the sheets read so far, these and the older ones, is **width and height together**: up to 924 last and from 926 by its height on 1,280, up to 755 and from 761 on 1,024. The diagonal fits as well. The longer side doesn't, nor the height: one of 325x496 comes last. The total area of a group's layers, and where the lowest would end on the sheet, don't either. We take 925 and 758. No lowest layer much longer than it is wide has been read but that one, and why there is a bound, or what the two have in common, isn't known.
+
+The value 213,907 above, from the 50 icons opened before, is given up with the area. The second half has two ellipses of 0.8% less area than that and two of 0.8% more: by the area the first two would come last, by width and height together all four are packed by their height.
+
+*Under twelve small ones* (`C`) the two ways differ in five of the eight images, and in all five the layers are where they are with the lowest last. Nothing new about its own blocks.
+
+Pixels off by more than a level in the first half's 38 icons with a blur, with the rules before these and with these, and how many icons are closer, the same and further off:
+
+| image | before | with these | closer, same, further | differ at all |
+|---|---|---|---|---|
+| iPhone, Any | 484,821 | **17,469** | 35, 2, 1 | 1,148,573 to 337,783 |
+| Dark | 466,945 | **10,933** | 35, 3, 0 | 887,643 to 175,917 |
+| Tintable | 507,217 | **11,307** | 35, 3, 0 | 863,624 to 122,174 |
+| macOS, 1,024 (the same at 2x) | 289,119 | **10,012** | 35, 3, 0 | 703,283 to 166,059 |
+| 512 | 74,491 | **2,552** | 32, 6, 0 | 180,169 to 34,310 |
+| 256 | 39,323 | **1,673** | 33, 5, 0 | 73,398 to 15,259 |
+| 128 | 11,879 | **4,386** | 24, 7, 7 | 22,097 to 15,168 |
+| 64 | 3,728 | **1,653** | 17, 21, 0 | 11,884 to 9,720 |
+| 32 | 1,653 | **1,048** | 13, 25, 0 | 9,560 to 8,901 |
+| 16 | 333 | **233** | 8, 30, 0 | 1,153 to 1,008 |
+
+Further off: `T4` by a pixel on the iPhone, and at 128 `Q2` by 6, `P04`, `P05` and `P08` by 2, `P00`, `Q0` and `S10` by 1. The older open icons and the surveyed documents with a blur, 106, are in the figures of the commit. Of all 144 the iPhone's images went from 1,911,792 to 358,225, with 335 images closer, 75 the same and 22 further: `U20311x05` by 48, the others by 9 and less.
+
+The rules were written and the hashes of our images of the second half (`blur-drawn.tsv`) pushed before Xcode's were opened.
+
+**Untouched**: the second half's 56 icons, opened once after ce0fc01c was pushed.
+
+*The blur* holds. Its 38 icons, pixels off by more than a level (before: main at 8c5842cf):
+
+| image | main | this | closer, same, further |
+|---|---|---|---|
+| iPhone, Any | 486,277 | **17,295** | 34, 4, 0 |
+| Dark | 470,506 | **11,159** | 35, 3, 0 |
+| Tintable | 503,962 | **10,460** | 34, 4, 0 |
+| macOS, 1,024 (the same at 2x) | 295,441 | **12,064** | 33, 5, 0 |
+| 512 | 74,656 | **2,026** | 33, 5, 0 |
+| 256 | 40,761 | **1,245** | 35, 3, 0 |
+| 128 | 12,492 | **4,884** | 27, 6, 5 |
+| 64 | 3,785 | **1,678** | 15, 21, 2 |
+| 32 | 1,553 | **939** | 13, 23, 2 |
+| 16 | 334 | **232** | 8, 30, 0 |
+
+Further off, at 128: `Q2` by 16 pixels, `P02` by 4, `S01`, `S09` and `T3` by 1; at 64 `Q1` and `S08` by 2; at 32 `P11` and `S02` by 1.
+
+`T6` on macOS is the one that stands out at 1,024, 1,348 pixels: its copy is 1.246 times smaller. So that is as little understood as in the first half. `R2` has its band at 128 and less again.
+
+*The lowest layer's bound* holds. Each of the fourteen sheets was drawn both ways, and the nearer one is what the rule says for all of them:
+
+| sheet | width and height together | sheets | came last | by its height |
+|---|---|---|---|---|
+| 1,280 | 924 (462x462) | 2 | 2 | 0 |
+| | 928 to 950 | 6 | 0 | 6 |
+| 1,024 | 758 to 775 | 6 | 0 | 6 |
+
+By the area (213,907 and 144,981) four of them would have been on the wrong side: 388x550 and 544x392 on 1,280, 379x379 and 338x424 on 1,024. Nothing here tells width and height together from the diagonal. What is left of the ranges: 924 to 926 on 1,280, 755 to 758 on 1,024.
+
+Pixels off by more than a level, main and with the rules: `BP` on the iPhone 1,827 to 1,609 (2 closer, 6 the same), `BM` on macOS at 1,024 the same 999, `BP` there 2,155 to 1,651 (6 closer, 2 the same); nothing further off in any image. Main's bound, an eighth of the sheet, is already on the right side for most of them.
+
+*Under twelve small ones* (`C`) the layers above the lowest are again where they are with the lowest last, in the four of eight images where the two ways differ.

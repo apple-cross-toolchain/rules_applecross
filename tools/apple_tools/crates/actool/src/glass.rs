@@ -1074,8 +1074,8 @@ impl Glass<'_> {
         Some(if bare == 1.0 { self.hairline(x, y, c) } else if bare == 0.0 { c } else { let l = self.hairline(x, y, c); [0, 1, 2].map(|j| h(mix(c[j], l[j], bare))) })
     }
 
-    /// The fill, dithered.
-    fn fill(&self, x: usize, y: usize) -> [f64; 3] {
+    /// The icon's fill alone, dithered.
+    pub fn fill(&self, x: usize, y: usize) -> [f64; 3] {
         let n = noise(x + self.margin, y + self.margin);
         match self.appearance {
             Appearance::Any | Appearance::Dark if self.appearance == Appearance::Any || self.own_dark => match self.gradient {

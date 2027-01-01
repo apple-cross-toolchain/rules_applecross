@@ -256,12 +256,14 @@ fn taps(sigma: f64) -> Vec<(usize, f64, f64)> {
     taps_of(sigma, (1.5 * sigma).ceil().min(4.0) as usize)
 }
 
-/// How many taps a Gaussian is given on each side: twice as many for twice the width, but for the widest.
+/// How many taps a pass over the image below a group is given on each side, each of two texels. Measured: one at a sigma of 0.52, two at 0.64 and
+/// 1.143, three at 1.28 and 1.92, four at 1.95 and 3.25, six at 3.84; the bounds are the middles of what lies between.
 fn pairs(sigma: f64) -> usize {
     match sigma {
-        s if s <= 0.875 => 2,
-        s if s <= 1.75 => 3,
-        s if s <= 3.5 => 4,
+        s if s <= 0.58 => 1,
+        s if s <= 1.2115 => 2,
+        s if s <= 1.935 => 3,
+        s if s <= 3.545 => 4,
         _ => 6,
     }
 }
@@ -428,10 +430,10 @@ const TEN_BITS: usize = 210;
 /// flood's jumps are too.)
 const FLOOD_STEPS: f64 = 510.0;
 
-/// What a field of `w` texels a side keeps of a distance the flood found, in pixels: a small one steps from none, and what it steps is a half
-/// already. (On 144 sides of squares: 1.55 is a step, 2.58 two and 8.54 eight, but 0.69 is one, 7.66 eight and 8.62 nine.)
+/// What a field of `w` texels a side keeps of a distance, in pixels: a small one steps from none, and what it steps is a half already. Where
+/// no side of the glass lies on the canvas there is no distance to step: it is as far inside as can be. (On 144 sides of squares: 1.55 is a step, 2.58 two and 8.54 eight, but 0.69 is one, 7.66 eight and 8.62 nine.)
 fn stepped(d: f64, w: usize) -> f64 {
-    if w > TEN_BITS {
+    if w > TEN_BITS || d.is_infinite() {
         return d;
     }
     let most = FIELD_SCALE * (w - 2) as f64 / 1024.0;
@@ -468,10 +470,12 @@ fn coverage_sheet(size: usize) -> i32 {
     if size == 1024 { 1280 } else { crate::sheet::SHEET }
 }
 
-/// Whether a group's lowest layer is large enough to be packed by its height, as the others: in our icons those that take 0.147 of the sheet and more
-/// are, and those of 0.125 (363x360 on 1024) and less come last, on both sheets and whatever the canvas. In between none was measured, and we take an eighth.
+/// Whether a group's lowest layer is large enough to be packed by its height, as the others; a smaller one comes last, whatever the canvas. The
+/// bound is on its width and height together, and each sheet has its own. On 1,280 one of 462x462 texels comes last and one of 463x463 doesn't, nor do
+/// ellipses of 381x558 and 561x379, which have less area than the first; on 1,024 one of 378x377 comes last, ones of 381x380 and 323x446
+/// don't, and we take the middle. (Their diagonals would do as well.) What the two have in common isn't known.
 fn lowest_in_order(b: &(i32, i32, usize, usize), sheet: i32) -> bool {
-    b.2 * b.3 * 8 >= (sheet * sheet) as usize
+    b.2 + b.3 >= if sheet == crate::sheet::SHEET { 758 } else { 925 }
 }
 
 /// Where the coverage of each of a group's layers (the lowest first, `boxes` their rasters) lies on the sheet they share, a layer's as
@@ -536,56 +540,100 @@ pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usiz
 /// take, in texels: a wider one is of a smaller copy.
 const BACKDROP_SIGMA: f64 = 0.0625;
 const BACKDROP_PASS: f64 = 5.25;
-/// The most a copy is made smaller by in one step: one of 7.3 times was, those of 9.8 and 12.2 were made in two, by a half in the second.
+/// The most a copy is made smaller by in one step, a wider one in two, by a half in the second. On the iPhone a blur of 0.653, of 7.96 pixels to a
+/// texel, is made in one and 0.66 in two; on macOS 0.81 and 0.82.
 const BACKDROP_STEP: f64 = 8.0;
+/// How much the halving widens what it makes, as a variance in the smaller copy's texels: a quadratic B-spline's 3/4. The passes are that much narrower.
+const BACKDROP_HALVING: f64 = 0.75;
+/// How many texels to each side a pass is made for, however narrow: how far around the glass the copy goes, and what its weights are parts of.
+const BACKDROP_REACH: usize = 15;
 
 /// What a group's glass lets through of the image below it (`size` pixels a side, a pixel's margin of it on each): drawn into a smaller copy
-/// where the blur is wider than a pass, blurred across, then down, and read back through a quadratic B-spline. The copy's texels are counted
-/// from the corner of the whole image, `corner` pixels before the canvas's own.
-pub fn blurred_below(image: &[[f64; 3]], size: usize, corner: usize, blur: f64) -> Vec<[f64; 3]> {
+/// where the blur is wider than a pass, blurred across, then down, and read back through a quadratic B-spline.
+///
+/// The copy is of the part about the glass, whose first pixels and those after its last are in `glass` and may lie off the canvas (`copied_part`).
+/// Its texels are counted from the corner of the whole image, `corner` pixels before the canvas's own.
+pub fn blurred_below(image: &[[f64; 3]], size: usize, corner: usize, blur: f64, glass: [[i32; 2]; 2]) -> Vec<[f64; 3]> {
     let w = size + 2;
     let sigma = BACKDROP_SIGMA * size as f64 * blur;
     let wide = sigma / BACKDROP_PASS;
-    let small = wide > 1.0;
-    let n = if small { ((size + 2 * corner) as f64 / wide).ceil() as usize } else { w };
+    let (small, halved) = (wide > 1.0, wide > BACKDROP_STEP);
+    let halvings = if halved { 2 } else { 1 };
+    let step = wide / halvings as f64;
+    // the part's first texel and how many it has, across and down
+    let part = [0, 1].map(|i| copied_part([glass[0][i], glass[1][i]], size, corner, step, halvings));
+    // both in a square as wide as the longer
+    let (n, lasts) = if small { (part[0].1.max(part[1].1), part.map(|p| p.1 - 1)) } else { (w, [w - 1; 2]) };
+    let from = part.map(|p| p.0 as f64 * step - corner as f64);
+    let margin = from.map(|v| v + 1.0);
     let mut tile = image.to_vec();
-    let margin = 1.0 - corner as f64;
-    if small && wide > BACKDROP_STEP {
-        tile = through_spline(&through_spline(&tile, w, 2 * n, margin, wide / 2.0), 2 * n, n, 0.0, 2.0);
+    if halved {
+        tile = through_spline(&through_spline(&tile, w, 2 * n, margin, step), 2 * n, n, [0.0; 2], 2.0);
     } else if small {
         tile = through_spline(&tile, w, n, margin, wide);
     }
-    let sigma = sigma.min(BACKDROP_PASS);
-    let taps = taps_of(sigma, pairs(sigma));
-    for step in [1, n] {
+    let sigma = if halved { (BACKDROP_PASS * BACKDROP_PASS - BACKDROP_HALVING).sqrt() } else { sigma.min(BACKDROP_PASS) };
+    let taps = whole_taps(sigma);
+    for (step, last) in [(1, lasts[0]), (n, lasts[1])] {
         tile = (0..n * n).map(|o| {
             let i = if step == 1 { o % n } else { o / n };
-            let (back, on) = (|k: usize| tile[o - k.min(i) * step], |k: usize| tile[o + k.min(n - 1 - i) * step]);
+            // the part's own ends are repeated
+            let on = |k: i64| tile[o - i * step + (i as i64 + k).clamp(0, last as i64) as usize * step];
             std::array::from_fn(|c| {
-                let tap = |a: f64, b: f64, t: f64| between([(a, 1.0 - t), (b, t)]);
-                h(taps.iter().map(|&(k, t, weight)| weight * (tap(back(k)[c], back(k + 1)[c], t) + tap(on(k)[c], on(k + 1)[c], t))).sum())
+                let tap = |k: i64, side: i64, t: f64| between([(on(side * k)[c], 1.0 - t), (on(side * (k + 1))[c], t)]);
+                h(taps.iter().map(|&(k, t, weight)| weight * (tap(k as i64, -1, t) + tap(k as i64, 1, t))).sum())
             })
         }).collect();
     }
     if small {
-        return through_spline(&tile, n, size, corner as f64 / wide, 1.0 / wide);
+        return through_spline(&tile, n, size, from.map(|v| -v / wide), 1.0 / wide);
     }
     (0..size * size).map(|i| tile[(i / size + 1) * w + i % size + 1]).collect()
 }
 
+/// The part of the image below a group that is copied, along one side: its first texel of the first step, `step` pixels wide, and how many texels the
+/// copy has. That is the glass from its first pixel to the one after its last, a pixel more on each side and `BACKDROP_REACH` texels of the copy, but no
+/// further than the margin, or that one pixel where the glass itself goes beyond it; on whole texels, and one more.
+///
+/// Beyond the margin the image only repeats its edge. What of glass far larger than the icon lies further out than a pass reaches is left out, by as many
+/// whole texels of the copy as there are: none that is left changes, or moves.
+fn copied_part(glass: [i32; 2], size: usize, corner: usize, step: f64, halvings: usize) -> (i64, usize) {
+    let at = |v: f64| (v + corner as f64) / step;
+    let [low, high] = glass.map(f64::from);
+    let (margin, reach, whole) = ([at(-1.0), at(size as f64 + 1.0)], (BACKDROP_REACH * halvings) as f64, halvings as i64);
+    let first = (at(low - 1.0) - reach).max(at(low.min(0.0) - 1.0)).floor() as i64 - 1;
+    let end = (at(high + 1.0) + reach).min(at(high.max(size as f64) + 1.0)).ceil() as i64 + 1;
+    let out = |texels: f64| (texels as i64).max(0) / whole * whole;
+    let first = first + out((margin[0] - reach).floor() - 1.0 - first as f64);
+    let end = end - out(end as f64 - (margin[1] + reach).ceil() - 1.0);
+    (first, ((end - first) as usize).div_ceil(halvings))
+}
+
+/// The taps of a pass over the image below a group. Their weights are parts of what the Gaussian has on `BACKDROP_REACH` texels to each side, not of all
+/// of it, as the normals' are: 0.9975 of it at 5.12 texels, all of it in the narrow ones.
+fn whole_taps(sigma: f64) -> Vec<(usize, f64, f64)> {
+    let g = |k: i64| (-((k * k) as f64) / (2.0 * sigma * sigma)).exp() / (sigma * (2.0 * std::f64::consts::PI).sqrt());
+    let reach = BACKDROP_REACH as i64;
+    let whole: f64 = (-reach..=reach).map(g).sum();
+    let mut taps = taps_of(sigma, pairs(sigma));
+    taps.iter_mut().for_each(|t| t.2 = f(t.2 / whole));
+    taps[0].2 = taps[1..].iter().fold(0.5, |left, t| f(left - t.2));
+    taps
+}
+
 /// A square image of `n` texels a side drawn into one of `m`, whose corner lies at the first's `from` and whose texels are `by` of the first's
 /// apart, through a quadratic B-spline: three texels in two reads, as the shadow's.
-fn through_spline(tile: &[[f64; 3]], n: usize, m: usize, from: f64, by: f64) -> Vec<[f64; 3]> {
-    let place = |p: usize| {
+fn through_spline(tile: &[[f64; 3]], n: usize, m: usize, from: [f64; 2], by: f64) -> Vec<[f64; 3]> {
+    let place = |from: f64, p: usize| {
         let t = from + (p as f64 + 0.5) * by;
         let u = t - t.floor();
         let pair = h(1.0 - h(0.5 * u * u));
         (t.floor() as i64 - 1, ((0.75 - (u - 0.5) * (u - 0.5)) / pair * 256.0).round() / 256.0, pair)
     };
-    let places: Vec<_> = (0..m).map(place).collect();
+    let places: [Vec<_>; 2] = from.map(|from| (0..m).map(|p| place(from, p)).collect());
     let on = |v: i64| v.clamp(0, n as i64 - 1) as usize;
     (0..m * m).map(|o| {
-        let ((i, u, across), (j, v, down)) = (places[o % m], places[o / m]);
+        let ((i, u, across), (j, v, down)) = (places[0][o % m], places[1][o / m]);
         let read = |c: usize, right: i64, below: i64| {
             let (u, v) = (if right == 1 { 0.0 } else { u }, if below == 1 { 0.0 } else { v });
             let at = |k: i64, l: i64| tile[on(j + 2 * below + l) * n + on(i + 2 * right + k)][c];
@@ -812,6 +860,10 @@ mod tests {
         // 325x496 on the iPhone, whose sheet is larger
         let first = |w: usize, h: usize, size: usize| coverage_places(&[(200, 200, w, h), (300, 300, 28, 28)], &[false; 2], size)[1];
         assert_eq!([first(359, 437, 824), first(363, 360, 412), first(325, 496, 1024), first(446, 543, 1024)], [(361, 0), (0, 0), (0, 0), (448, 0)]);
+        // circles of one icon and the next: on the larger sheet one of a smaller share of it is packed by its height
+        assert_eq!([first(378, 377, 824), first(381, 380, 824), first(462, 462, 1024), first(463, 463, 1024)], [(0, 0), (383, 0), (0, 0), (465, 0)]);
+        // nor is it a layer's area: these ellipses of the iPhone's sheet have less than that circle of 462
+        assert_eq!([first(323, 446, 824), first(381, 558, 1024), first(561, 379, 1024)], [(325, 0), (383, 0), (563, 0)]);
         // a circle 307 texels wide moves the layer listed before it, but not where that one's two shapes fade as one over a shadow
         let moved = |apart: bool| coverage_places(&[(615, 245, 178, 178), (253, 285, 307, 307), (446, 406, 242, 282)], &[false, false, apart], 824)[2];
         assert_eq!([moved(false), moved(true)], [(309, 0), (0, 0)]);
@@ -925,22 +977,63 @@ mod tests {
         assert!(off <= 0.25, "{off} pixels");
     }
 
+    /// Glass larger than the canvas, no side of it on it, is all inside, on a small canvas as on a large one.
+    #[test]
+    fn no_side_on_the_canvas() {
+        for size in [208, 412] {
+            let side = size as f64 + 5.0;
+            let over = Polygon { colour: [0.0; 3], rings: vec![vec![(-5.0, -5.0), (side, -5.0), (side, side), (-5.0, side)]], ..crate::pathraster::filled(vec![]) };
+            assert!(field(&[over], size, (0, 0), true, false).chunks_exact(8).all(|t| red(t) == 1.0), "{size}");
+        }
+    }
+
     /// What a group's glass blurs: a plain image stays as it is, one white on its left half is a middling grey where the halves meet, and the blur
     /// is as wide as its setting says.
     #[test]
     fn blurs_below() {
         let size = 256;
         let image = |of: &dyn Fn(usize) -> f64| (0..(size + 2) * (size + 2)).map(|i| [of(i % (size + 2)); 3]).collect::<Vec<_>>();
-        for (blur, want) in [(0.2, [0.79345703125, 0.5654296875, 0.4345703125, 0.126708984375]), (0.3, [0.77587890625, 0.54443359375, 0.45556640625, 0.165771484375]), (1.0, [0.84716796875, 0.513671875, 0.486328125, 0.1378173828125])] {
-            let plain = blurred_below(&image(&|_| 0.5), size, 0, blur);
-            let half = blurred_below(&image(&|x| if x < size / 2 + 1 { 1.0 } else { 0.0 }), size, 0, blur);
+        for (blur, want) in [(0.2, [0.79345703125, 0.5654296875, 0.4345703125, 0.126708984375]), (0.3, [0.775390625, 0.54443359375, 0.45556640625, 0.166015625]), (1.0, [0.8466796875, 0.513671875, 0.486328125, 0.1383056640625])] {
+            let all = [[0; 2], [size as i32; 2]];
+            let plain = blurred_below(&image(&|_| 0.5), size, 0, blur, all);
+            let half = blurred_below(&image(&|x| if x < size / 2 + 1 { 1.0 } else { 0.0 }), size, 0, blur, all);
             let row = |x: usize| half[size / 2 * size + x][0];
             assert!(plain.iter().all(|p| *p == [0.5; 3]));
             let wide = (size as f64 / 16.0 * blur) as usize;
             assert_eq!([size / 2 - wide, size / 2 - 1, size / 2, size / 2 + wide].map(row), want);
         }
         // how far a pass reaches, as Xcode's images show it: the texel each side's last tap ends in
-        assert_eq!([0.65, 1.2875, 1.625, 1.95, 2.575, 3.25, 3.8625, 5.25].map(|sigma| 2 * pairs(sigma) - 1), [3, 5, 5, 7, 7, 7, 11, 11]);
+        assert_eq!([0.52, 0.64, 1.143, 1.28, 1.92, 1.95, 3.25, 3.84, 5.25].map(|sigma| 2 * pairs(sigma) - 1), [1, 3, 3, 5, 5, 7, 7, 11, 11]);
+    }
+
+    /// The copy of what is below glass 50 times as large as the icon is no larger than what a pass reaches, and gives the image that glass a little over the
+    /// icon's edges does, whose copy is as large as it ever was.
+    #[test]
+    fn copies_of_bounded_size() {
+        let part = |low: i32, high: i32, size: usize, corner: usize, blur: f64| {
+            let wide = BACKDROP_SIGMA * size as f64 * blur / BACKDROP_PASS;
+            let halvings = if wide > BACKDROP_STEP { 2 } else { 1 };
+            (copied_part([low, high], size, corner, wide / halvings as f64, halvings), wide)
+        };
+        let little = [(-24, 319, 1024, 0, 1.0), (-17, 1041, 1024, 0, 1.0), (-60, 1084, 1024, 0, 1.0), (-17, 841, 824, 100, 1.0), (-17, 841, 824, 100, 0.12), (-17, 225, 208, 24, 1.0)];
+        assert_eq!(little.map(|(low, high, size, corner, blur)| part(low, high, size, corner, blur).0), [(-6, 45), (-4, 88), (-12, 96), (15, 90), (68, 734), (1, 101)]);
+        for (size, corner, blur) in [(1024, 0, 1.0), (1024, 0, 0.083), (824, 100, 1.0), (824, 100, 0.102), (208, 24, 1.0), (104, 12, 0.85)] {
+            let far = 25 * size as i32;
+            for (low, high) in [(-far, far), (-far, 40), (40, far), (i32::MIN, i32::MAX)] {
+                let ((first, texels), wide) = part(low, high, size, corner, blur);
+                assert!(wide > 1.0 && texels as f64 <= (size + 2) as f64 / wide + 2.0 * (BACKDROP_REACH + 3) as f64, "{size} {blur} {low}..{high}: {texels} texels from {first}");
+            }
+        }
+        for (size, corner, blur) in [(208, 24, 1.0), (256, 0, 0.35), (824, 100, 1.0)] {
+            let image: Vec<_> = (0..(size + 2) * (size + 2)).map(|i| { let (x, y) = (i % (size + 2), i / (size + 2)); [((x / 23 + y / 31) % 2) as f64, (x % 64) as f64 / 64.0, (y * 7 % 50) as f64 / 50.0] }).collect();
+            let over = |by: i32| blurred_below(&image, size, corner, blur, [[-by; 2], [size as i32 + by; 2]]);
+            // the one a little over the edges goes further out than a pass reaches, is copied whole, and begins at an even texel where the other does
+            let (first, wide) = (|by: i32| part(-by, size as i32 + by, size, corner, blur).0.0, part(0, size as i32, size, corner, blur).1);
+            let far = size as i32 * 25;
+            let little = ((13.0 * wide) as i32..).find(|by| (first(*by) - first(far)) % 2 == 0).unwrap();
+            assert!(first(far) < first(little), "{size}");
+            assert!(over(far) == over(little), "{size}");
+        }
     }
 
     /// The strength of a neutral shadow, in 1024ths of the canvas's white, beside a square of 600 pixels, as Xcode's image
