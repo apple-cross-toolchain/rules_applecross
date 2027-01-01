@@ -2,9 +2,8 @@
 //! smoothed over 2x2 blocks of its texels, so where a layer's blocks start hangs on where its image lands, and with that on the
 //! others'. Found by drawing sheets of plain boxes of our own and reading where the blocks start (docs/clean-room/icon-renderer.md).
 
-/// A sheet's width and height, and that of its columns.
-const SHEET: i32 = 1024;
-const COLUMN: i32 = SHEET / 2;
+/// A sheet's width and height. Its columns are half as wide.
+pub const SHEET: i32 = 1024;
 /// The room left after each image, to the right and below.
 const GAP: i32 = 2;
 
@@ -15,57 +14,53 @@ const GAP: i32 = 2;
 /// then rows a column wide, each where that column ends higher, on the left if neither does. What doesn't fit starts a new sheet, and no
 /// image goes back to one before. None for one too large for a sheet with the room beside it: it is an image of its own.
 pub fn places(sizes: &[(i32, i32)]) -> Vec<Option<(usize, i32, i32)>> {
-    places_but(sizes, false)
+    places_on(SHEET, sizes, false)
 }
 
-/// `places`, the last one listed after all others where `last` says so.
-pub fn places_but(sizes: &[(i32, i32)], last: bool) -> Vec<Option<(usize, i32, i32)>> {
+/// `places` on sheets as wide and high as `side`, the last image listed after all others where `last` says so.
+pub fn places_on(side: i32, sizes: &[(i32, i32)], last: bool) -> Vec<Option<(usize, i32, i32)>> {
+    let column = side / 2;
     let mut out = vec![None; sizes.len()];
     let room = |i: usize| (sizes[i].0 + GAP, sizes[i].1 + GAP);
-    let shared = (0..sizes.len()).filter(|&i| room(i).0 <= SHEET && room(i).1 <= SHEET);
-    let (wide, mut narrow): (Vec<usize>, Vec<usize>) = shared.partition(|&i| is_wide(sizes[i].0));
+    let shared = (0..sizes.len()).filter(|&i| room(i).0 <= side && room(i).1 <= side);
+    let (wide, mut narrow): (Vec<usize>, Vec<usize>) = shared.partition(|&i| room(i).0 > column);
     narrow.sort_by_key(|&i| (last && i + 1 == sizes.len(), -sizes[i].1));
     // the sheet, how far down its two columns are used, and the row that takes more: where it starts, how far it is used and where it ends
     let (mut sheet, mut used) = (0, [0; 2]);
     for i in wide {
         let h = room(i).1;
-        if used[0] + h > SHEET {
+        if used[0] + h > side {
             (sheet, used) = (sheet + 1, [0; 2]);
         }
         out[i] = Some((sheet, 0, used[0]));
         used = [used[0] + h; 2];
     }
-    if narrow.first().is_some_and(|&i| used[0] + room(i).1 > SHEET) {
+    if narrow.first().is_some_and(|&i| used[0] + room(i).1 > side) {
         (sheet, used) = (sheet + 1, [0; 2]);
     }
-    let mut row = (0, used[0], SHEET);
+    let mut row = (0, used[0], side);
     for i in narrow {
         let (w, h) = room(i);
         let (x, top, end) = match row {
             r if r.0 + w <= r.2 => r,
             _ => {
                 let mut c = usize::from(used[1] < used[0]);
-                if used[c] + h > SHEET {
+                if used[c] + h > side {
                     (sheet, used, c) = (sheet + 1, [0; 2], 0);
                 }
-                let left = c as i32 * COLUMN;
-                (left, used[c], left + COLUMN)
+                let left = c as i32 * column;
+                (left, used[c], left + column)
             }
         };
         out[i] = Some((sheet, x, top));
         for c in [0, 1] {
-            if x < (c + 1) * COLUMN && x + w > c * COLUMN {
+            if x < (c + 1) * column && x + w > c * column {
                 used[c as usize] = used[c as usize].max(top + h);
             }
         }
         row = (x + w, top, end);
     }
     out
-}
-
-/// Whether an image of this width is wider than a column.
-pub fn is_wide(width: i32) -> bool {
-    width + GAP > COLUMN
 }
 
 /// The whole pixels (x0, y0, x1, y1) an image with these bounds takes: its far sides are cut down to 1024ths first: 739.00007 ends at 739, 101.00137 at 102.
@@ -103,6 +98,22 @@ mod tests {
         assert_eq!(odd(&under), "221020100230323121030223031311021220");
         let after = [(99, 75), (72, 79), (1021, 57), (88, 90), (94, 80), (85, 83), (1022, 63), (82, 81), (92, 75), (93, 79), (1023, 71), (91, 78), (99, 81), (90, 1022), (93, 80), (81, 1023), (80, 83), (80, 79), (90, 88), (94, 87), (72, 86)];
         assert_eq!(odd(&after), "2200002102-3100-13000");
+    }
+
+    /// On the iPhone the coverage of a group's layers lies on sheets of 1280: two of our sheets, each layer's odd column (1) and odd row (2) as read off
+    /// Xcode's image, `.` where its pixels don't say. In the second a lowest layer of 49x49 comes last.
+    #[test]
+    fn coverage_lands_as_on_the_iphones_sheet() {
+        let odd = |side: i32, sizes: &[(i32, i32)], last: bool, read: &str| {
+            let places = places_on(side, sizes, last);
+            read.chars().zip(places).filter(|(c, p)| *c != '.' && p.map(|p| (p.1 % 2 + 2 * (p.2 % 2)).to_string()) != Some(c.to_string())).count()
+        };
+        let first = [(117, 68), (100, 65), (107, 79), (39, 105), (31, 31), (58, 27), (76, 76), (45, 44), (33, 33), (46, 46), (68, 67), (96, 89), (101, 116), (118, 64), (47, 69), (67, 118), (47, 73), (119, 116), (32, 53), (29, 105), (84, 90), (40, 40), (42, 25), (47, 105), (78, 70), (77, 77), (27, 33), (42, 111), (45, 44), (56, 97), (877, 895)];
+        let read = "20.3022000.2..3...02.0..3.1..2.";
+        assert_eq!([odd(1280, &first, false, read), odd(SHEET, &first, false, read)], [0, 4]);
+        let second = [(45, 65), (38, 32), (74, 51), (69, 37), (95, 51), (44, 57), (752, 652), (31, 52), (29, 53), (36, 37), (625, 480), (39, 40), (29, 50), (97, 34), (66, 100), (195, 636), (75, 51), (49, 49)];
+        let read = ".....1...0.01000..";
+        assert_eq!([odd(1280, &second, true, read), odd(1280, &second, false, read), odd(SHEET, &second, true, read)], [0, 3, 6]);
     }
 
     #[test]

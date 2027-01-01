@@ -463,17 +463,25 @@ fn at_limit(size: usize) -> f64 {
     }
 }
 
-/// The narrowest a group's lowest layer is to be packed by its height, as the others: one of 401 texels is, those of 363 and less come last. In
-/// between none was measured.
-const LOWEST_IN_ORDER: usize = 384;
+/// The sheet the coverage of a group's layers shares on a canvas this wide: 1280 texels wide and high on the iPhone's of 1024, 1024 on macOS's, all of them.
+fn coverage_sheet(size: usize) -> i32 {
+    if size == 1024 { 1280 } else { crate::sheet::SHEET }
+}
+
+/// Whether a group's lowest layer is large enough to be packed by its height, as the others: in our icons those that take 0.147 of the sheet and more
+/// are, and those of 0.125 (363x360 on 1024) and less come last, on both sheets and whatever the canvas. In between none was measured, and we take an eighth.
+fn lowest_in_order(b: &(i32, i32, usize, usize), sheet: i32) -> bool {
+    b.2 * b.3 * 8 >= (sheet * sheet) as usize
+}
 
 /// Where the coverage of each of a group's layers (the lowest first, `boxes` their rasters) lies on the sheet they share, a layer's as
 /// `sheet::places` has the images of layers with a fill of their own, in the order the layers are listed. A small lowest layer comes last, however high. One drawn
 /// `apart`, of several shapes that fade as one in a group with a shadow, takes its room there, but its blocks start at its own corner.
-fn coverage_places(boxes: &[(i32, i32, usize, usize)], apart: &[bool]) -> Vec<(i32, i32)> {
+fn coverage_places(boxes: &[(i32, i32, usize, usize)], apart: &[bool], size: usize) -> Vec<(i32, i32)> {
     let sizes: Vec<_> = boxes.iter().rev().map(|b| (b.2 as i32, b.3 as i32)).collect();
-    let low_last = boxes.first().is_some_and(|b| b.2 < LOWEST_IN_ORDER);
-    let places = crate::sheet::places_but(&sizes, low_last).into_iter().rev();
+    let sheet = coverage_sheet(size);
+    let low_last = boxes.first().is_some_and(|b| !lowest_in_order(b, sheet));
+    let places = crate::sheet::places_on(sheet, &sizes, low_last).into_iter().rev();
     places.zip(apart).map(|(p, apart)| p.filter(|_| !apart).map_or((0, 0), |p| (p.1, p.2))).collect()
 }
 
@@ -482,7 +490,7 @@ fn coverage_places(boxes: &[(i32, i32, usize, usize)], apart: &[bool]) -> Vec<(i
 /// lower layer's again, and the step between the two widens the anti-aliasing of the upper one's glow and rims, not of the
 /// lower one's.
 pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usize)], boxes: &[(i32, i32, usize, usize)], apart: &[bool], margin: bool) -> Vec<u8> {
-    let places = coverage_places(boxes, apart);
+    let places = coverage_places(boxes, apart, size);
     let mut fields = shapes.iter().zip(origins).zip(places).map(|((s, o), p)| field_on(s, size, *o, p, shapes.len() == 1, margin));
     let mut out = fields.next().expect("a group has layers");
     let steps_of = |f: &[u8]| f.chunks_exact(8).map(|t| [t[6], t[7]]).collect::<Vec<_>>();
@@ -795,16 +803,17 @@ mod tests {
     fn coverage_on_its_sheet() {
         let odd = |large: usize, small: usize| {
             let boxes: Vec<_> = (0..37).map(|i| if i == 0 { (60, 60, large, large) } else { (100, 100, small, small) }).collect();
-            let places = coverage_places(&boxes, &[false; 37]);
+            let places = coverage_places(&boxes, &[false; 37], 824);
             places[1..].iter().rev().map(|p| (p.0 % 2 + 2 * (p.1 % 2)).to_string()).collect::<String>()
         };
         assert_eq!(odd(717, 47), "232323232323232323230101010101010101");
         assert_eq!([odd(717, 48), odd(359, 24)], ["2".repeat(36), "0".repeat(36)]);
-        // the lowest is packed by its height only where it is wide: a square of 401 texels moves the others, one of 363 doesn't
-        let first = |low: usize| coverage_places(&[(200, 200, low, low), (300, 300, 28, 28)], &[false; 2])[1];
-        assert_eq!([first(401), first(363)], [(403, 0), (0, 0)]);
+        // the lowest is packed by its height only where it is large: one of 359x437 texels moves the others, one of 363x360 doesn't, nor one of
+        // 325x496 on the iPhone, whose sheet is larger
+        let first = |w: usize, h: usize, size: usize| coverage_places(&[(200, 200, w, h), (300, 300, 28, 28)], &[false; 2], size)[1];
+        assert_eq!([first(359, 437, 824), first(363, 360, 412), first(325, 496, 1024), first(446, 543, 1024)], [(361, 0), (0, 0), (0, 0), (448, 0)]);
         // a circle 307 texels wide moves the layer listed before it, but not where that one's two shapes fade as one over a shadow
-        let moved = |apart: bool| coverage_places(&[(615, 245, 178, 178), (253, 285, 307, 307), (446, 406, 242, 282)], &[false, false, apart])[2];
+        let moved = |apart: bool| coverage_places(&[(615, 245, 178, 178), (253, 285, 307, 307), (446, 406, 242, 282)], &[false, false, apart], 824)[2];
         assert_eq!([moved(false), moved(true)], [(309, 0), (0, 0)]);
     }
 

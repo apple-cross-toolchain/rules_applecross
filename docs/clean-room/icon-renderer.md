@@ -3594,3 +3594,83 @@ Pixels off by more than a level in the macOS images of 420 icons of ours, learne
 - *Pictures*: some 700 pixels an icon at 1,024, 570 at 512 and 256. Along their edges and in their shadows; the rule for the edge's cover isn't known.
 - *Blurs*: at 1,024 four sheets with a blur of 1 and more (`V5` to `V8`) have 4,141 pixels each, the other 33 icons some 300. Where the number of taps changes isn't known between the widths measured, and at 32 nothing blurred is close.
 - *The last level at 16*, in one opaque value of fifteen.
+
+## A rectangle covered a third time, and the iPhone's sheet (2027-01-01)
+
+A plain rectangle's mask in the glass is its smoothed coverage times that of its bounds once more. In some layers of our older icons it is times that twice: with one more cover the five worst sheets go from 5,855 to 11,889 pixels off by more than a level to between 50 and 613. It is so in lowest layers and in lone ones, on all sides alike, and sizes a power of two apart agree, so it looks like single precision.
+
+**What is tried, written down before Xcode's images of `icon-strokes/third.py` are opened.** x and w are a rectangle's numbers on an axis, K the canvas's share of 1,024, f rounding to single precision, S = f(x), D = f(w), E = f(x + w). The far side can be had from the corner (E) or from the corner and the size (S + D); a third cover is what a clip to the one would leave on the other. Either axis is enough. The ways to compute it that we can think of:
+
+1. E < f(S + D), before the scale.
+2. f(K E) < f(K f(S + D)): each far side rounded, then scaled.
+3. f(K E) < f(f(K S) + f(K D)): corner and size scaled first.
+4. f(K (x + w)) < f(f(K x) + f(K w)): scaled before any rounding.
+5. f(E - S) < D: the sizes compared, before the scale.
+6. f(f(K E) - f(K S)) < f(K D): the sizes, after it.
+7. f(K f(S + f(E - S))) < f(K f(S + D)): the far side from the corner and a size that was had from the two sides.
+
+On the 136 cases of the older icons, 19 of them with the third cover, the best of a wide search was 7 with ties of f(E - S) going to D (134); that one is scored too, as 8, but picked by search. A form counts only if it is right in every case that can be read in the half to learn from.
+
+**None of them holds, so the third cover stays out.** Xcode 27.2 drew both halves of `third.py`'s icons once, for macOS and the iPhone. In the half to learn from, 152 plain rectangles can be read on three groups of canvases, 435 cases in all: the iPhone's (147 cases, 18 with the third cover), macOS's of 824 and 412 (145, 33), and those of 208, 104 and 52 (143, 25). Cases each form gets right:
+
+| form | iPhone, of 147 | 824 and 412, of 145 | 208 and less, of 143 | all, of 435 |
+|---|---|---|---|---|
+| 1 | 99 | 111 | 104 | 314 |
+| 2 | 99 | 120 | 119 | 338 |
+| 3 | 99 | 93 | 93 | 285 |
+| 4 | 99 | 93 | 102 | 294 |
+| 5 | 96 | 110 | 103 | 309 |
+| 6 | 96 | 84 | 86 | 266 |
+| 7 | 108 | 128 | 127 | 363 |
+| 8 (by search) | 117 | 136 | 134 | 387 |
+
+Form 8, right in 134 of 136 older cases, fails in 48 of 435 new ones: it was right there by chance. It misses no rectangle that has the third cover, and nor do 1, 2, 5 and 7; what they get wrong are rectangles they say have it and don't. So the far side from the corner and the size lying beyond the one from the two sides looks necessary, and something else decides too. A search among pairs of such comparisons on these same cases reached 417 at best, and what it leaves is spread over every canvas; we don't use it.
+
+What else these icons show: the third cover comes in lone layers and in every group, and hardly in rounded rectangles: 1 of the 119 that can be read has it, where 25 of the plain ones with the same numbers do. So whatever decides isn't in the numbers of the bounds alone, or a rounded rectangle's are had in another way. The kept half hasn't been looked at for this; it is there for the next form.
+
+### The iPhone's sheet, and which lowest layers come last
+
+Read off as in the section on the corners: each layer drawn with its blocks in each of the four ways, the one nearest to Xcode's image counts where it is clearly nearest. Learned from: our 174 open iPhone icons and 484 open macOS ones, and of `third.py`'s first half its 15 sheets `P`, where the lowest layer is 445 to 645 pixels wide.
+
+**On the iPhone the coverage of a group's layers is on a sheet of 1,280 by 1,280**, with columns of 640, packed as the one of 1,024 that macOS has on all its canvases. Of the older icons 25 have layers above the lowest that can be read, 210: this sheet has the blocks right for 206, one of 1,024 for 119. The images of layers with a fill of their own stay on sheets of 1,024 there too; that was read before, on the iPhone's icons.
+
+**The lowest layer comes last where it takes less than about an eighth of the sheet, and by its height otherwise.** We had it by its width, from 384 texels. The sheets `P` are against that: at 824 pixels lowest layers of 359 to 382 texels are packed by their heights (41 of the 45 layers that tell, 1 says last), at 412 ones of 363 come last. What does separate all of them, on both sheets and all canvases, is the area. Layers above the lowest whose blocks differ between the two ways, by the lowest one's share of its sheet (canvases of 104 and more):
+
+| lowest layer's share | sheet | lowest layers | by its height | last | layers that tell |
+|---|---|---|---|---|---|
+| under 0.1 | 1,024 | 66 | 24 | **857** | 886 |
+| 0.1 to 0.1246 | 1,024 | 17 | 3 | **147** | 150 |
+| 0.1473 to 0.2 | 1,024 | 13 | **97** | 1 | 101 |
+| over 0.2 | 1,024 | 20 | **200** | 2 | 202 |
+| 0.102 and less | 1,280 | 3 | 2 | **7** | 10 |
+| 0.1478 to 0.2 | 1,280 | 10 | **111** | 2 | 115 |
+| over 0.2 | 1,280 | 13 | **119** | 2 | 122 |
+
+The bound is **between 0.1246 (363x360 on 1,024) and 0.1473 (393x393)**. No icon of ours has a lowest layer between; we take an eighth, 0.125. A lowest layer wider than half the sheet goes first, as every wide one does: of 641 and 646 on the iPhone, where 637 is still packed by its height. On 1,280 only three small ones tell, `K3` of both halves and one older icon.
+
+On the 15 sheets `P` the blocks are now right for 200 of 203 layers on the iPhone (82 before) and for 1,073 of 1,085 on macOS (1,033 before).
+
+Pixels off by more than a level with both, before and after, and how many icons got closer, stayed the same and got further off:
+
+| learned from | image | before | after | closer, same, further |
+|---|---|---|---|---|
+| sheets `P`, 15 | iPhone, Any | 2,157 | **1,145** | 15, 0, 0 |
+| | Dark | 2,180 | **1,156** | 15, 0, 0 |
+| | Tintable | 2,170 | **1,153** | 15, 0, 0 |
+| older icons, 130 | iPhone, Any | 183,548 | 183,495 | 5, 122, 3 |
+| | Dark | 173,299 | 173,247 | 4, 122, 4 |
+| | Tintable | 209,064 | 209,023 | 3, 122, 5 |
+| `corner.py`'s, 44 | iPhone, Any | 65,105 | 64,850 | 15, 26, 3 |
+| | Dark | 57,040 | 56,751 | 16, 26, 2 |
+| | Tintable | 48,266 | 47,967 | 15, 27, 2 |
+| all, 484 | macOS, 1,024 | 4,829 in the 8 that change | 4,579 | 6, 476, 2 |
+
+On macOS no image under 1,024 changes. Further off there: `U50112x03` by 5 pixels and `U20311x00` by 3. On the iPhone: `U50723x04` by 307 in Any and 296 in Dark, `U58427x58` by 13, `U58427x31` by 4 and 7, `U93181x11` by 6, `K0` of the first half by 3, `U58427x24` by 3 in Dark, `U20311x00` by 1; in Tintable the same ones and `U58427x38`, by no more. In `U50723x04` a layer 424 texels wide now starts elsewhere; drawn in each of the four ways it is 489 to 623 pixels from Xcode's, so none fits and something else is wrong with it.
+
+The rule was written and the hashes of our images of the kept sheets `P` (`third-drawn.tsv`) pushed before Xcode's were opened. The kept half's other sheets stay closed, for the third cover.
+
+**Untouched**: the 15 sheets `P` of the kept half, opened once after 7dc64ad1 was pushed. Pixels off by more than a level: iPhone, Any 19,261 to 18,269, Dark 19,493 to 18,487, Tintable 19,204 to 18,202, all 15 closer in each; macOS at 1,024 7,523 to 7,382 (2 closer, 13 the same), the smaller images the same. Blocks where Xcode's are: 195 of 200 layers on the iPhone (75 before), 1,031 of 1,042 on macOS (1,017 before). All lowest layers with more than one layer to tell are on the rule's side of the bound: 20 of 0.0027 to 0.0682 of the sheet last, 28 of 0.1488 to 0.2718 by their height. None lies between 0.1246 and 0.1473, so the range stays.
+
+Nearly all that is left in them is in `P07`, `P04` and `P05` on the iPhone (11,343, 3,993 and 1,706) and `P14` and `P04` on macOS (3,750 and 2,372), before as after. Their lowest layers are plain rectangles; whether it is the third cover hasn't been looked at, but the sums hint at it, so the lowest rectangles of these sheets aren't untouched for it any more.
+
+**To look at next.** Seven more lowest layers under an eighth have one layer to tell, and it speaks against the rule: it is the lowest itself. Where such a layer's own blocks can be read they start at its own corner in 13 of 16 here and in 44 of 69 of the icons learned from, where its place as the last one is right in 6 and 30. So it may not come last but not be on the sheet at all. That needs other icons than these to be tested on.
