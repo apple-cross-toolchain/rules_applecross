@@ -470,11 +470,12 @@ fn coverage_sheet(size: usize) -> i32 {
     if size == 1024 { 1280 } else { crate::sheet::SHEET }
 }
 
-/// Whether a group's lowest layer is large enough to be packed by its height, as the others; a smaller one comes last, whatever the canvas. The
-/// bound is on its area, and each sheet has its own: on 1,280 it is between 462x462 and 468x468, on 1,024 between 377x377 and 386x386. We take the
-/// middle of each; what the two have in common isn't known.
+/// Whether a group's lowest layer is large enough to be packed by its height, as the others; a smaller one comes last, whatever the canvas. Each
+/// sheet has its own bound. On the iPhone's it is on a layer's width and height together: of 462x462 texels one comes last, of 463x463 one doesn't,
+/// nor do ellipses of 381x558 and 561x379, which have less area than the first. (Their diagonals would do as well.) On 1,024 it is on its area,
+/// between 377x377 and 386x386, of which we take the middle; what the two have in common isn't known.
 fn lowest_in_order(b: &(i32, i32, usize, usize), sheet: i32) -> bool {
-    b.2 * b.3 >= if sheet == crate::sheet::SHEET { (377 * 377 + 386 * 386) / 2 } else { (462 * 462 + 468 * 468) / 2 }
+    if sheet == crate::sheet::SHEET { b.2 * b.3 >= (377 * 377 + 386 * 386) / 2 } else { b.2 + b.3 >= 925 }
 }
 
 /// Where the coverage of each of a group's layers (the lowest first, `boxes` their rasters) lies on the sheet they share, a layer's as
@@ -848,7 +849,9 @@ mod tests {
         let first = |w: usize, h: usize, size: usize| coverage_places(&[(200, 200, w, h), (300, 300, 28, 28)], &[false; 2], size)[1];
         assert_eq!([first(359, 437, 824), first(363, 360, 412), first(325, 496, 1024), first(446, 543, 1024)], [(361, 0), (0, 0), (0, 0), (448, 0)]);
         // circles of one icon and the next: on the larger sheet one of a smaller share of it is packed by its height
-        assert_eq!([first(377, 377, 824), first(386, 386, 824), first(462, 462, 1024), first(468, 468, 1024)], [(0, 0), (388, 0), (0, 0), (470, 0)]);
+        assert_eq!([first(377, 377, 824), first(386, 386, 824), first(462, 462, 1024), first(463, 463, 1024)], [(0, 0), (388, 0), (0, 0), (465, 0)]);
+        // nor is it a layer's area there: these ellipses have less than that circle of 462
+        assert_eq!([first(381, 558, 1024), first(561, 379, 1024)], [(383, 0), (563, 0)]);
         // a circle 307 texels wide moves the layer listed before it, but not where that one's two shapes fade as one over a shadow
         let moved = |apart: bool| coverage_places(&[(615, 245, 178, 178), (253, 285, 307, 307), (446, 406, 242, 282)], &[false, false, apart], 824)[2];
         assert_eq!([moved(false), moved(true)], [(309, 0), (0, 0)]);
