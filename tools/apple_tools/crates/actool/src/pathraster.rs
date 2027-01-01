@@ -1444,7 +1444,9 @@ pub fn svg_in_a_fill(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64)) -> Result
 fn read_svg(data: &[u8], at: &dyn Fn(f64, f64) -> (f64, f64), shapes: bool, one_fill: bool) -> Result<Vec<Polygon>, String> {
     let (tree, marks) = parse(data)?;
     let mut out = Vec::new();
-    collect(tree.root(), &Reading { at, shapes, one_fill, marks }, &[], 1.0, &mut out)?;
+    let size = tree.size();
+    let page = extent_of(&[vec![at(0.0, 0.0), at(size.width() as f64, size.height() as f64)]]);
+    collect(tree.root(), &Reading { at, page, shapes, one_fill, marks }, &[], 1.0, &mut out)?;
     Ok(out)
 }
 
@@ -1622,12 +1624,88 @@ fn clip_rings(clip: &usvg::ClipPath, group: usvg::Transform, at: &dyn Fn(f64, f6
     Ok((rings(p.data(), &map, false), p.fill().is_some_and(|f| f.rule() == usvg::FillRule::EvenOdd)))
 }
 
-/// Whether an SVG has a blend mode, which isn't measured enough to go without a warning.
-pub fn blended(data: &[u8]) -> bool {
-    fn of(group: &usvg::Group) -> bool {
-        group.blend_mode() != usvg::BlendMode::Normal || group.children().iter().any(|n| matches!(n, usvg::Node::Group(g) if of(g)))
+/// What a mask of plain black and white shapes leaves, as clips: what one white shape covers, without what each black one on it does.
+fn mask_rings(mask: &usvg::Mask, group: usvg::Transform, reading: &Reading) -> Result<Vec<(Vec<Vec<(f64, f64)>>, bool)>, String> {
+    const OTHER: &str = "an SVG mask of more than a white shape and black ones on it";
+    if mask.mask().is_some() || mask.kind() != usvg::MaskType::Luminance {
+        return Err(OTHER.into());
     }
-    parse(data).is_ok_and(|(tree, _)| of(tree.root()))
+    let (at, page) = (reading.at, reading.page);
+    let bounds = mask.rect();
+    let place = |(x, y): (f64, f64)| at(group.sx as f64 * x + group.kx as f64 * y + group.tx as f64, group.ky as f64 * x + group.sy as f64 * y + group.ty as f64);
+    let (x0, y0, x1, y1) = (bounds.left() as f64, bounds.top() as f64, bounds.right() as f64, bounds.bottom() as f64);
+    let mut out = vec![(vec![[(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(place).to_vec()], false)];
+    for (i, p) in plain_paths(mask.root()).ok_or(OTHER)?.into_iter().enumerate() {
+        let fill = p.fill().filter(|f| f.opacity().get() == 1.0 && p.stroke().is_none()).ok_or(OTHER)?;
+        let level = match fill.paint() {
+            usvg::Paint::Color(c) if c.red == c.green && c.green == c.blue => c.red,
+            _ => return Err(OTHER.into()),
+        };
+        let t = settled(group.pre_concat(p.abs_transform()));
+        let map = |q: usvg::tiny_skia_path::Point| {
+            let (x, y) = (q.x as f64, q.y as f64);
+            at(t.sx as f64 * x + t.kx as f64 * y + t.tx as f64, t.ky as f64 * x + t.sy as f64 * y + t.ty as f64)
+        };
+        let (rings, even_odd) = (rings(p.data(), &map, false), fill.rule() == usvg::FillRule::EvenOdd);
+        match (i, level) {
+            (0, 255) => out.push((rings, even_odd)),
+            (1.., 0) => out.push((all_but(rings, even_odd).ok_or("an SVG mask with a shape that lies over itself")?, true)),
+            _ => return Err(OTHER.into()),
+        }
+    }
+    // a white sheet and bounds that leave all of the page clip nothing
+    let whole = |c: &(Vec<Vec<(f64, f64)>>, bool)| upright_box(&c.0).is_some_and(|b| b.0 <= page.0 && b.1 <= page.1 && b.2 >= page.2 && b.3 >= page.3);
+    if out.len() == 1 {
+        return Err("an SVG mask that shows nothing".into());
+    }
+    out.retain(|c| !whole(c));
+    Ok(out)
+}
+
+/// The visible paths of a group, in order, where nothing but transforms stands between it and them.
+fn plain_paths(group: &usvg::Group) -> Option<Vec<&usvg::Path>> {
+    if group.opacity().get() != 1.0 || group.clip_path().is_some() || group.mask().is_some() || !group.filters().is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(g) => out.extend(plain_paths(g)?),
+            usvg::Node::Path(p) if !p.is_visible() => {}
+            usvg::Node::Path(p) => out.push(&**p),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Everything outside a shape, as rings that alternate: the shape's and one far around them. None where a shape that isn't read so lies over
+/// itself (looked at in 256 points across and down its box).
+fn all_but(mut rings: Vec<Vec<(f64, f64)>>, even_odd: bool) -> Option<Vec<Vec<(f64, f64)>>> {
+    const MANY: usize = 256;
+    let b = extent_of(&rings);
+    let point = |i: usize, from: f64, to: f64| from + (to - from) * (i as f64 + 0.5) / MANY as f64;
+    let same = |k: usize| {
+        let (x, y) = (point(k % MANY, b.0, b.2), point(k / MANY, b.1, b.3));
+        inside(&rings, x, y, false) == inside(&rings, x, y, true)
+    };
+    if !even_odd && !(0..MANY * MANY).all(same) {
+        return None;
+    }
+    let (near, far) = (-1e4, 2e4);
+    rings.push(vec![(near, near), (far, near), (far, far), (near, far)]);
+    Some(rings)
+}
+
+/// Whether an SVG has a mask, one usvg leaves out too, and whether it has a blend mode, which aren't measured enough to go without a warning.
+pub fn masked_or_blended(data: &[u8]) -> (bool, bool) {
+    fn of(group: &usvg::Group) -> (bool, bool) {
+        let own = (group.mask().is_some(), group.blend_mode() != usvg::BlendMode::Normal);
+        group.children().iter().filter_map(|n| if let usvg::Node::Group(g) = n { Some(of(g)) } else { None }).fold(own, |a, b| (a.0 || b.0, a.1 || b.1))
+    }
+    let named = std::str::from_utf8(data).is_ok_and(|t| ["<mask", "mask=", "mask:"].iter().any(|m| t.contains(m)));
+    let (mask, blend) = parse(data).map_or((false, false), |(tree, _)| of(tree.root()));
+    (mask || named, blend)
 }
 
 /// A path's own units to the canvas.
@@ -2062,6 +2140,8 @@ fn settled(t: usvg::Transform) -> usvg::Transform {
 struct Reading<'a> {
     /// The SVG's user units to the canvas.
     at: &'a dyn Fn(f64, f64) -> (f64, f64),
+    /// Its page there.
+    page: Box4,
     /// Read for `svg_shapes`.
     shapes: bool,
     /// Read for `svg_in_a_fill`.
@@ -2311,8 +2391,8 @@ fn alone(group: &usvg::Group) -> bool {
 
 fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, out: &mut Vec<Polygon>) -> Result<(), String> {
     // `mix-blend-mode` counts for nothing, as in catalogs
-    if group.mask().is_some() || !group.filters().is_empty() {
-        return Err("an SVG group with a mask or a filter".into());
+    if !group.filters().is_empty() {
+        return Err("an SVG group with a filter".into());
     }
     let opacity = match group.opacity().get() as f64 {
         1.0 => opacity,
@@ -2324,6 +2404,9 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
     let mut clips = clips.to_vec();
     if let Some(clip) = group.clip_path() {
         clips.push(clip_rings(clip, group.abs_transform(), at)?);
+    }
+    if let Some(mask) = group.mask() {
+        clips.extend(mask_rings(mask, group.abs_transform(), reading)?);
     }
     for node in group.children() {
         match node {
@@ -3381,14 +3464,31 @@ mod tests {
         assert!(row(thin).1[(20 * 40 + 21) * 8 + 6..][..2] != [0, 0]);
     }
 
-    /// A blend mode in an SVG counts for nothing.
+    /// A blend mode in an SVG counts for nothing, and a mask of a white shape and black ones on it is a clip; others aren't drawn.
     #[test]
-    fn svg_blend_modes() {
+    fn svg_masks_and_blend_modes() {
         let read = |body: &str| svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{body}</svg>"##).as_bytes(), &|x, y| (x, y));
         let drawn = |body: &str| draw(&read(body).unwrap(), (0, 0, 40, 40), (0, 0), Store::Halves);
         let shape = |more: &str| format!(r##"<rect x="2" y="2" width="20" height="20" fill="#333333"/><circle cx="20" cy="20" r="12.5" fill="#808080"{more}/>"##);
         assert_eq!(drawn(&shape(r#" style="mix-blend-mode:multiply""#)), drawn(&shape("")));
-        assert!(blended(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><g style="mix-blend-mode:hue"><path d="M1 1H8V8Z"/></g></svg>"#));
+        let masked = |inner: &str, more: &str| format!(r##"<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40"{more}>{inner}</mask><g mask="url(#m)"><rect x="4" y="4" width="30" height="30" fill="#808080"/></g>"##);
+        let (sheet, hole) = (r##"<rect width="40" height="40" fill="#fff"/>"##, r##"<path d="M10 10H20V20H10Z" fill="#000"/>"##);
+        let shapes = read(&masked(&format!("{sheet}{hole}"), "")).unwrap();
+        assert_eq!((shapes.len(), shapes[0].clips.len()), (1, 1));
+        let at = |image: &[f64], x: usize, y: usize| image[(y * 40 + x) * 4 + 3];
+        let image = drawn(&masked(&format!("{sheet}{hole}"), ""));
+        assert_eq!([(5, 5), (15, 15), (25, 15), (36, 15)].map(|(x, y)| at(&image, x, y)), [1.0, 0.0, 1.0, 0.0]);
+        let image = drawn(&masked(r##"<path d="M10 10H20V20H10Z" fill="#fff"/>"##, ""));
+        assert_eq!([(5, 5), (15, 15)].map(|(x, y)| at(&image, x, y)), [0.0, 1.0]);
+        // an outline drawn twice over itself isn't its own opposite by turns
+        let twice = r##"<path d="M10 10H20V20H10ZM10 10H20V20H10Z" fill="#000"/>"##;
+        // usvg leaves out what an empty mask hides
+        assert!(read(&masked("", "")).unwrap().is_empty());
+        for (inner, more) in [(hole, ""), (r##"<rect width="40" height="40" fill="#888"/>"##, ""), (&format!("{sheet}{twice}"), ""), (sheet, r#" mask-type="alpha""#)] {
+            assert!(read(&masked(inner, more)).is_err(), "{inner} {more}");
+        }
+        assert_eq!(masked_or_blended(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{}</svg>"##, masked(sheet, "")).as_bytes()), (true, false));
+        assert_eq!(masked_or_blended(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">{}</svg>"##, masked("", "")).as_bytes()), (true, false));
     }
 
     /// A path that is an upright rectangle has its ramp in the mask, not its area.

@@ -2237,7 +2237,7 @@ impl Document {
         for g in self.groups.iter().filter(|g| g.shown(appearance)) {
             let look = &g.looks[k];
             let shown: Vec<_> = g.layers.iter().filter(|l| !l.looks[k].hidden).collect();
-            let blended = self.images.iter().any(|i| i.svg && shown.iter().any(|l| l.image == i.file) && crate::pathraster::blended(&i.data));
+            let svgs: Vec<_> = self.images.iter().filter(|i| i.svg && shown.iter().any(|l| l.image == i.file)).map(|i| crate::pathraster::masked_or_blended(&i.data)).collect();
             let lit = shown.iter().any(|l| l.looks[k].glass);
             // the line along the edge, which a dark background has
             let line = match appearance {
@@ -2248,7 +2248,8 @@ impl Document {
             // none of the PNG layers measured that are larger than the icon and hide nothing leaves the line visible, as one of the icon's size does
             let hides = |i: &Image| i.opaque && i.width.max(i.height) > CANVAS as f64;
             let tests = [
-                (blended, "in an SVG layer with a blend mode in the SVG, by how much isn't known"),
+                (svgs.iter().any(|s| s.0), "in an SVG layer with a mask, by how much isn't known"),
+                (svgs.iter().any(|s| s.1), "in an SVG layer with a blend mode in the SVG, by how much isn't known"),
                 (look.shadow_kind != 0 && look.shadow_opacity < 0.0, "where a shadow's opacity is less than 0, by more than a level in up to 53,563 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
                 (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,330 of its 1,048,576 pixels and by up to 94 of 255 levels as far as measured"),
                 (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 35,079 of its 1,048,576 pixels and by up to 138 of 255 levels as far as measured"),
