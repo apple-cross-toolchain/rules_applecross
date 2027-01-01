@@ -3944,5 +3944,5 @@ How the pixels are made depends on the size:
 | 1,025 square | each pixel is a blend of two neighbours each way, at `i`·1025/1024, by eighths: the weights change at the 64th, 192nd and 320th row |
 | 2,400x1,600 | a wider filter, counted from the pixels' middles: fitted to one-pixel noise its weights are those of a Lanczos filter of three lobes |
 
-So there is a size near 1,024 and one between 2,048 and 2,400 from which on Xcode does it another way. Written down before the next run: `icon-strokes/sizes.py` has 28 pictures between 1,026 and 4,096 pixels to see where (its list is `sizes.tsv`), and `scale.swift` brings our own pictures to 1,024 by the public functions of CoreGraphics,
+So there is a size near 1,024 and one between 2,048 and 2,400 from which on Xcode does it another way. Written down before the next run: `icon-strokes/sizes.py` has 47 pictures between 1,025 and 4,096 pixels, odd and even, some not square and three grey, to see where and by which side (its list is `sizes.tsv`), and `scale.swift` brings our own pictures to 1,024 by the public functions of CoreGraphics,
 ImageIO and Accelerate, to see which of them does the same, and a row of noise of every width by two of them. Expected: ImageIO's thumbnail of at most 1,024 pixels does all of it. The pictures `H` of the last list stay closed until the rule is pushed.
