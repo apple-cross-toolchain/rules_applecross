@@ -4180,6 +4180,8 @@ It has two groups, and a rounded rectangle alone in the lower one. The rule says
 
 *How they are read.* Each rectangle is drawn by us with its edge covered once and twice, and it is whichever is closer to Xcode's in its own part of the image in Any. The four open ones choose the start; it has to explain all 80 of theirs. If one does, its name is pushed, and then the eight closed ones are opened once: it is right if all 160 are as it says. If none does, the eight stay closed.
 
+*What can't be read*, written down before Xcode draws either list. The script that reads them was tried on our own images of the 19 closed sheets of `apart.py`: of 380 rectangles it gives back 364 as the rule answers them, and for 16 our two drawings are the same in every pixel, 6 in `W1` and 10 in `W2`, whose sides all lie on whole pixels. Those 16 (and 8 of the 100 open ones, in `W0`) count as neither right nor wrong, so 364 decide there. In the sheets of `groups.py` the two drawings differ for all 240.
+
 ### Grey with opacity (2027-01-01)
 
 What the function returns of a grey PNG with opacity, or with a transparent colour, is ours in every pixel, but Xcode stored a grey one level darker in some. `GA`, 512 by 512 and so not made smaller, has each of the 65,536 pairs of grey and opacity four times: all of them as we store them, `round(grey * opacity / 255)`. So it comes with making the picture smaller. Of the 32,294 pairs of multiplied grey and opacity in `Pg1500` and `Pg1410` 2,080 are off, always by one level down, and each pair always the same.
