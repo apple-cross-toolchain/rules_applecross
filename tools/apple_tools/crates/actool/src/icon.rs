@@ -690,6 +690,8 @@ struct GlassGroup {
     blend: u32,
     /// How much its glass blurs what is below it.
     blur: Option<f64>,
+    /// The first pixel of its layers and the one after their last, across and down: they may lie off the canvas.
+    reach: [[i32; 2]; 2],
     /// Whether the 2x2 blocks its glass's mask is smoothed by begin at an odd pixel, across and down: at the corner of the glass, or at the
     /// margin around the icon, one pixel out, where the glass reaches the icon's edge.
     odd: [bool; 2],
@@ -2123,6 +2125,8 @@ impl Document {
             ([only], Some(corner)) if matches!(&only[..], [crate::pathraster::Polygon { picture: Some(_), .. }]) => *corner,
             _ => (x0 as usize, y0 as usize),
         };
+        let first = [0, 1].map(|i| boxes.iter().map(|b| [b.0, b.1][i]).min().unwrap_or(0));
+        let end = [0, 1].map(|i| boxes.iter().map(|b| [b.0 + b.2 as i32, b.1 + b.3 as i32][i]).max().unwrap_or(canvas as i32));
         Ok(Some(GlassGroup {
             origin: (x0 as usize, y0 as usize),
             rows,
@@ -2143,7 +2147,8 @@ impl Document {
             blend: look.blend,
             // no more than 1 is measured
             blur: (look.blur > 0.0 && !flat).then_some(look.blur.min(1.0) as f64),
-            odd: [boxes.iter().map(|b| b.0).min(), boxes.iter().map(|b| b.1).min()].map(|v| v.is_none_or(|v| v <= 0 || v % 2 == 1)),
+            reach: [first, end],
+            odd: first.map(|v| v <= 0 || v % 2 == 1),
             flat,
             specular: look.specular,
         }))
@@ -2204,7 +2209,7 @@ impl Document {
             let lit = shown.iter().any(|l| l.looks[k].glass);
             let tests = [
                 (look.shadow_kind != 0 && look.shadow_opacity < 0.0, "where a shadow's opacity is less than 0, by more than a level in up to 53,563 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
-                (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,355 of its 1,048,576 pixels and by up to 99 of 255 levels as far as measured"),
+                (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,330 of its 1,048,576 pixels and by up to 91 of 255 levels as far as measured"),
                 (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 35,079 of its 1,048,576 pixels and by up to 138 of 255 levels as far as measured"),
                 (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,497 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
                 (lit && look.blend == SOFT_LIGHT || shown.iter().any(|l| l.looks[k].glass && l.looks[k].blend == SOFT_LIGHT), "where a layer with glass, or its group, has the blend mode soft light, by more than a level in up to 15,533 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
@@ -2393,11 +2398,15 @@ impl Document {
                 backdrop: None,
                 margin: margin as usize,
             });
-            if let (Some(blur), odd, Some(g)) = (g.blur, g.odd, &mut glass) {
-                // the margin is the edge's own pixels again
+            if let (Some(blur), odd, reach, Some(g)) = (g.blur, g.odd, g.reach, &mut glass) {
+                // in the margin there is nothing but the fill
                 let on = |v: usize| v.clamp(1, size) - 1;
-                let below: Vec<[f64; 3]> = (0..(size + 2) * (size + 2)).map(|i| g.under(on(i % (size + 2)), on(i / (size + 2)))).collect();
-                g.backdrop = Some((std::rc::Rc::new(crate::derived::blurred_below(&below, size, corner, blur)), odd));
+                let below: Vec<[f64; 3]> = (0..(size + 2) * (size + 2)).map(|i| {
+                    let (x, y) = (i % (size + 2), i / (size + 2));
+                    let (u, v) = (on(x), on(y));
+                    if (u + 1, v + 1) == (x, y) { g.under(u, v) } else { g.fill(u, v) }
+                }).collect();
+                g.backdrop = Some((std::rc::Rc::new(crate::derived::blurred_below(&below, size, corner, blur, reach)), odd));
             }
         }
         let glass = glass.unwrap();

@@ -256,12 +256,14 @@ fn taps(sigma: f64) -> Vec<(usize, f64, f64)> {
     taps_of(sigma, (1.5 * sigma).ceil().min(4.0) as usize)
 }
 
-/// How many taps a Gaussian is given on each side: twice as many for twice the width, but for the widest.
+/// How many taps a pass over the image below a group is given on each side, each of two texels. Measured: one at a sigma of 0.52, two at 0.64 and
+/// 1.143, three at 1.28 and 1.92, four at 1.95 and 3.25, six at 3.84; the bounds are the middles of what lies between.
 fn pairs(sigma: f64) -> usize {
     match sigma {
-        s if s <= 0.875 => 2,
-        s if s <= 1.75 => 3,
-        s if s <= 3.5 => 4,
+        s if s <= 0.58 => 1,
+        s if s <= 1.2115 => 2,
+        s if s <= 1.935 => 3,
+        s if s <= 3.545 => 4,
         _ => 6,
     }
 }
@@ -537,56 +539,88 @@ pub fn group_field(shapes: &[Vec<Polygon>], size: usize, origins: &[(usize, usiz
 /// take, in texels: a wider one is of a smaller copy.
 const BACKDROP_SIGMA: f64 = 0.0625;
 const BACKDROP_PASS: f64 = 5.25;
-/// The most a copy is made smaller by in one step: one of 7.3 times was, those of 9.8 and 12.2 were made in two, by a half in the second.
+/// The most a copy is made smaller by in one step, a wider one in two, by a half in the second. On the iPhone a blur of 0.653, of 7.96 pixels to a
+/// texel, is made in one and 0.66 in two; on macOS 0.81 and 0.82.
 const BACKDROP_STEP: f64 = 8.0;
+/// How much the halving widens what it makes, as a variance in the smaller copy's texels: a quadratic B-spline's 3/4. The passes are that much narrower.
+const BACKDROP_HALVING: f64 = 0.75;
+/// How many texels to each side a pass is made for, however narrow: how far around the glass the copy goes, and what its weights are parts of.
+const BACKDROP_REACH: usize = 15;
 
 /// What a group's glass lets through of the image below it (`size` pixels a side, a pixel's margin of it on each): drawn into a smaller copy
-/// where the blur is wider than a pass, blurred across, then down, and read back through a quadratic B-spline. The copy's texels are counted
-/// from the corner of the whole image, `corner` pixels before the canvas's own.
-pub fn blurred_below(image: &[[f64; 3]], size: usize, corner: usize, blur: f64) -> Vec<[f64; 3]> {
+/// where the blur is wider than a pass, blurred across, then down, and read back through a quadratic B-spline.
+///
+/// The copy is of the part about the glass, whose first pixels and those after its last are in `glass` and may lie off the canvas: a pixel
+/// more on each side and `BACKDROP_REACH` texels, but no further than the margin, or that one pixel where the glass itself goes beyond it, on whole
+/// texels of the first step and one more. They are counted from the corner of the whole image, `corner` pixels before the canvas's own.
+pub fn blurred_below(image: &[[f64; 3]], size: usize, corner: usize, blur: f64, glass: [[i32; 2]; 2]) -> Vec<[f64; 3]> {
     let w = size + 2;
     let sigma = BACKDROP_SIGMA * size as f64 * blur;
     let wide = sigma / BACKDROP_PASS;
-    let small = wide > 1.0;
-    let n = if small { ((size + 2 * corner) as f64 / wide).ceil() as usize } else { w };
+    let (small, halved) = (wide > 1.0, wide > BACKDROP_STEP);
+    let halvings = if halved { 2 } else { 1 };
+    let (step, reach) = (wide / halvings as f64, (BACKDROP_REACH * halvings) as f64);
+    // the part's first texel and how many it has, across and down
+    let part: [(i64, usize); 2] = std::array::from_fn(|i| {
+        let at = |v: i32| (v + corner as i32) as f64 / step;
+        let first = (at(glass[0][i] - 1) - reach).max(at(glass[0][i].min(0) - 1)).floor() as i64 - 1;
+        let end = (at(glass[1][i] + 1) + reach).min(at(glass[1][i].max(size as i32) + 1)).ceil() as i64 + 1;
+        (first, ((end - first) as usize).div_ceil(halvings))
+    });
+    // both in a square as wide as the longer
+    let (n, lasts) = if small { (part[0].1.max(part[1].1), part.map(|p| p.1 - 1)) } else { (w, [w - 1; 2]) };
+    let from = part.map(|p| p.0 as f64 * step - corner as f64);
+    let margin = from.map(|v| v + 1.0);
     let mut tile = image.to_vec();
-    let margin = 1.0 - corner as f64;
-    if small && wide > BACKDROP_STEP {
-        tile = through_spline(&through_spline(&tile, w, 2 * n, margin, wide / 2.0), 2 * n, n, 0.0, 2.0);
+    if halved {
+        tile = through_spline(&through_spline(&tile, w, 2 * n, margin, step), 2 * n, n, [0.0; 2], 2.0);
     } else if small {
         tile = through_spline(&tile, w, n, margin, wide);
     }
-    let sigma = sigma.min(BACKDROP_PASS);
-    let taps = taps_of(sigma, pairs(sigma));
-    for step in [1, n] {
+    let sigma = if halved { (BACKDROP_PASS * BACKDROP_PASS - BACKDROP_HALVING).sqrt() } else { sigma.min(BACKDROP_PASS) };
+    let taps = whole_taps(sigma);
+    for (step, last) in [(1, lasts[0]), (n, lasts[1])] {
         tile = (0..n * n).map(|o| {
             let i = if step == 1 { o % n } else { o / n };
-            let (back, on) = (|k: usize| tile[o - k.min(i) * step], |k: usize| tile[o + k.min(n - 1 - i) * step]);
+            // the part's own ends are repeated
+            let on = |k: i64| tile[o - i * step + (i as i64 + k).clamp(0, last as i64) as usize * step];
             std::array::from_fn(|c| {
-                let tap = |a: f64, b: f64, t: f64| between([(a, 1.0 - t), (b, t)]);
-                h(taps.iter().map(|&(k, t, weight)| weight * (tap(back(k)[c], back(k + 1)[c], t) + tap(on(k)[c], on(k + 1)[c], t))).sum())
+                let tap = |k: i64, side: i64, t: f64| between([(on(side * k)[c], 1.0 - t), (on(side * (k + 1))[c], t)]);
+                h(taps.iter().map(|&(k, t, weight)| weight * (tap(k as i64, -1, t) + tap(k as i64, 1, t))).sum())
             })
         }).collect();
     }
     if small {
-        return through_spline(&tile, n, size, corner as f64 / wide, 1.0 / wide);
+        return through_spline(&tile, n, size, from.map(|v| -v / wide), 1.0 / wide);
     }
     (0..size * size).map(|i| tile[(i / size + 1) * w + i % size + 1]).collect()
 }
 
+/// The taps of a pass over the image below a group. Their weights are parts of what the Gaussian has on `BACKDROP_REACH` texels to each side, not of all
+/// of it, as the normals' are: 0.9975 of it at 5.12 texels, all of it in the narrow ones.
+fn whole_taps(sigma: f64) -> Vec<(usize, f64, f64)> {
+    let g = |k: i64| (-((k * k) as f64) / (2.0 * sigma * sigma)).exp() / (sigma * (2.0 * std::f64::consts::PI).sqrt());
+    let reach = BACKDROP_REACH as i64;
+    let whole: f64 = (-reach..=reach).map(g).sum();
+    let mut taps = taps_of(sigma, pairs(sigma));
+    taps.iter_mut().for_each(|t| t.2 = f(t.2 / whole));
+    taps[0].2 = taps[1..].iter().fold(0.5, |left, t| f(left - t.2));
+    taps
+}
+
 /// A square image of `n` texels a side drawn into one of `m`, whose corner lies at the first's `from` and whose texels are `by` of the first's
 /// apart, through a quadratic B-spline: three texels in two reads, as the shadow's.
-fn through_spline(tile: &[[f64; 3]], n: usize, m: usize, from: f64, by: f64) -> Vec<[f64; 3]> {
-    let place = |p: usize| {
+fn through_spline(tile: &[[f64; 3]], n: usize, m: usize, from: [f64; 2], by: f64) -> Vec<[f64; 3]> {
+    let place = |from: f64, p: usize| {
         let t = from + (p as f64 + 0.5) * by;
         let u = t - t.floor();
         let pair = h(1.0 - h(0.5 * u * u));
         (t.floor() as i64 - 1, ((0.75 - (u - 0.5) * (u - 0.5)) / pair * 256.0).round() / 256.0, pair)
     };
-    let places: Vec<_> = (0..m).map(place).collect();
+    let places: [Vec<_>; 2] = from.map(|from| (0..m).map(|p| place(from, p)).collect());
     let on = |v: i64| v.clamp(0, n as i64 - 1) as usize;
     (0..m * m).map(|o| {
-        let ((i, u, across), (j, v, down)) = (places[o % m], places[o / m]);
+        let ((i, u, across), (j, v, down)) = (places[0][o % m], places[1][o / m]);
         let read = |c: usize, right: i64, below: i64| {
             let (u, v) = (if right == 1 { 0.0 } else { u }, if below == 1 { 0.0 } else { v });
             let at = |k: i64, l: i64| tile[on(j + 2 * below + l) * n + on(i + 2 * right + k)][c];
@@ -944,16 +978,17 @@ mod tests {
     fn blurs_below() {
         let size = 256;
         let image = |of: &dyn Fn(usize) -> f64| (0..(size + 2) * (size + 2)).map(|i| [of(i % (size + 2)); 3]).collect::<Vec<_>>();
-        for (blur, want) in [(0.2, [0.79345703125, 0.5654296875, 0.4345703125, 0.126708984375]), (0.3, [0.77587890625, 0.54443359375, 0.45556640625, 0.165771484375]), (1.0, [0.84716796875, 0.513671875, 0.486328125, 0.1378173828125])] {
-            let plain = blurred_below(&image(&|_| 0.5), size, 0, blur);
-            let half = blurred_below(&image(&|x| if x < size / 2 + 1 { 1.0 } else { 0.0 }), size, 0, blur);
+        for (blur, want) in [(0.2, [0.79345703125, 0.5654296875, 0.4345703125, 0.126708984375]), (0.3, [0.775390625, 0.54443359375, 0.45556640625, 0.166015625]), (1.0, [0.8466796875, 0.513671875, 0.486328125, 0.1383056640625])] {
+            let all = [[0; 2], [size as i32; 2]];
+            let plain = blurred_below(&image(&|_| 0.5), size, 0, blur, all);
+            let half = blurred_below(&image(&|x| if x < size / 2 + 1 { 1.0 } else { 0.0 }), size, 0, blur, all);
             let row = |x: usize| half[size / 2 * size + x][0];
             assert!(plain.iter().all(|p| *p == [0.5; 3]));
             let wide = (size as f64 / 16.0 * blur) as usize;
             assert_eq!([size / 2 - wide, size / 2 - 1, size / 2, size / 2 + wide].map(row), want);
         }
         // how far a pass reaches, as Xcode's images show it: the texel each side's last tap ends in
-        assert_eq!([0.65, 1.2875, 1.625, 1.95, 2.575, 3.25, 3.8625, 5.25].map(|sigma| 2 * pairs(sigma) - 1), [3, 5, 5, 7, 7, 7, 11, 11]);
+        assert_eq!([0.52, 0.64, 1.143, 1.28, 1.92, 1.95, 3.25, 3.84, 5.25].map(|sigma| 2 * pairs(sigma) - 1), [1, 3, 3, 5, 5, 7, 7, 11, 11]);
     }
 
     /// The strength of a neutral shadow, in 1024ths of the canvas's white, beside a square of 600 pixels, as Xcode's image

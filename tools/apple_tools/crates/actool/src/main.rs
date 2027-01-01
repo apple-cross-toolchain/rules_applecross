@@ -1539,8 +1539,8 @@ fn say_mac_doubts(o: &Options, doc: &Path, document: &icon::Document) -> Result<
     Ok(())
 }
 
-/// The most seen in one image of each size, of 291 icons of our own.
-const MAC_DOUBT: &str = "along the edges of the shapes, in the shadows, in PNG layers and below glass that blurs, by more than a level in up to 4,141 pixels of the image of 1024 pixels a side, 3,274 of 512, 1,525 of 256, 970 of 128, 373 of 64, 214 of 32 and 13 of 16, and by up to all 255 levels as far as measured";
+/// The most seen in one image of each size, of our own icons but for one whose shadow has an opacity less than 0, which has a warning of its own.
+const MAC_DOUBT: &str = "along the edges of the shapes, in the shadows, in PNG layers and below glass that blurs, by more than a level in up to 11,897 pixels of the image of 1024 pixels a side, 5,752 of 512, 1,525 of 256, 2,520 of 128, 570 of 64, 214 of 32 and 13 of 16, and by up to all 255 levels as far as measured";
 
 /// An Icon Composer document, relaxed: its layers as Xcode compiles them,
 /// beside this actool's own renderings where Xcode writes its flattened
