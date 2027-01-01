@@ -4071,3 +4071,5 @@ The ten closed pictures `V` were opened once, after this rule and the hashes of 
 Every line exactly between two is taken as the rule says. The tenth, `V3968x292`, is off by one level in 10 pixels (456 before), all in row 37, which is such a line with two the same and a rest of 4: the case said above not to be known.
 
 *Looked at afterwards:* with half of the rest for each of the two that row is right in all its pixels; with all of it for the first or for the second 10 are wrong, with none 81. That is what the code does now. It is one row of one picture, so the warning stays until a picture that took no part shows it too.
+
+Eight more pictures ask just that (`between.py`, picked by seed out of 172 pairs of heights with such a row, all closed; our hashes in `rest-of-two-drawn.tsv`). If the first of the two took all of the rest, 9 to 53 pixels of each would be otherwise. They decide together: all eight right, and the warning goes; any that isn't, and it stays.
