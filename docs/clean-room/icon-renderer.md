@@ -3924,4 +3924,8 @@ What the first part shows, compiled by Xcode 27.2 (27B52) on macOS 27.0.1 (26A43
 - It takes the icon's fill with a fill of `automatic` (`S3`, `Y3`, `Eb`), a blend mode for all appearances (`E1`) or for Tintable (`E2`), `hidden` or `glass` given for Dark (`E4`, `E5`), with and without a blur, and whether the icon's fill is a colour, written as `system-light`, or given so beside an
   `automatic` one for Dark (`E6`, `E7`).
 
-With that the records of all 32 are Xcode's, and those of the surveyed document too, whose Dark image goes from 71,330 pixels off by more than a level to the figure below. Our records and images of `K`, the second part's 18 icons that mix these settings, are in `darkfill-drawn.tsv`, pushed before Xcode's were opened.
+With that the records of all 32 are Xcode's, and those of the surveyed document too, whose Dark image goes from 71,330 pixels off by more than a level to 866. Our records and images of `K`, the second part's 18 icons that mix these settings, are in `darkfill-drawn.tsv`, pushed before Xcode's were opened.
+
+**Untouched**: `K`, opened once after b9b431e9 was pushed. The records of all 18 icons are Xcode's, byte for byte; before this rule (at 8ff8d56d) those of 5 were. Pixels off by more than a level in their images, before and with the rule: Dark 1,118,353 to **1,701**, Any 3,923 and Tintable 1,586 as before. The pictures `H` stay closed.
+
+What is left in Dark is mostly along the outermost rows and columns of circles that take the icon's fill: there Xcode covers the pixels more than we do (`S0n`, the top row of a circle: up to 25 levels, 62 pixels). Without a fill the same circle is right. It may be what is open of rounded rectangles in a layer with a fill, which are covered once or twice.
