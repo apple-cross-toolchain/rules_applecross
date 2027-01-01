@@ -3610,3 +3610,20 @@ A plain rectangle's mask in the glass is its smoothed coverage times that of its
 7. f(K f(S + f(E - S))) < f(K f(S + D)): the far side from the corner and a size that was had from the two sides.
 
 On the 136 cases of the older icons, 19 of them with the third cover, the best of a wide search was 7 with ties of f(E - S) going to D (134); that one is scored too, as 8, but picked by search. A form counts only if it is right in every case that can be read in the half to learn from.
+
+**None of them holds, so the third cover stays out.** Xcode 27.2 drew both halves of `third.py`'s icons once, for macOS and the iPhone. In the half to learn from, 152 plain rectangles can be read on three groups of canvases, 435 cases in all: the iPhone's (147 cases, 18 with the third cover), macOS's of 824 and 412 (145, 33), and those of 208, 104 and 52 (143, 25). Cases each form gets right:
+
+| form | iPhone, of 147 | 824 and 412, of 145 | 208 and less, of 143 | all, of 435 |
+|---|---|---|---|---|
+| 1 | 99 | 111 | 104 | 314 |
+| 2 | 99 | 120 | 119 | 338 |
+| 3 | 99 | 93 | 93 | 285 |
+| 4 | 99 | 93 | 102 | 294 |
+| 5 | 96 | 110 | 103 | 309 |
+| 6 | 96 | 84 | 86 | 266 |
+| 7 | 108 | 128 | 127 | 363 |
+| 8 (by search) | 117 | 136 | 134 | 387 |
+
+Form 8, right in 134 of 136 older cases, fails in 48 of 435 new ones: it was right there by chance. It misses no rectangle that has the third cover, and nor do 1, 2, 5 and 7; what they get wrong are rectangles they say have it and don't. So the far side from the corner and the size lying beyond the one from the two sides looks necessary, and something else decides too. A search among pairs of such comparisons on these same cases reached 417 at best, and what it leaves is spread over every canvas; we don't use it.
+
+What else these icons show: the third cover comes in lone layers and in every group, and hardly in rounded rectangles: 1 of the 119 that can be read has it, where 25 of the plain ones with the same numbers do. So whatever decides isn't in the numbers of the bounds alone, or a rounded rectangle's are had in another way. The kept half hasn't been looked at for this; it is there for the next form.
