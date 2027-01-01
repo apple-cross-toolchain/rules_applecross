@@ -89,6 +89,8 @@ pub struct Polygon {
     pub outline: Option<Box4>,
     /// How far a path of one line goes across and down in the SVG's units, from its coordinates in double precision (`thinner`).
     pub way: Option<(f64, f64)>,
+    /// A filled `<rect>`'s radii in the SVG's units, as written: usvg has them in single precision, and as the difference of two places (`outgrows`).
+    pub radii: Option<(f64, f64)>,
     /// Where its layer's image lies on the sheet it shares with others (`sheet::places`): the sheet, and its corner there less that on the canvas.
     pub place: Option<(usize, i32, i32)>,
     /// The layer it is in and that layer's opacity, where that isn't 1 or the layer has a blend mode: the layer's shapes are drawn over one another first, in an image
@@ -605,7 +607,7 @@ impl Polygon {
     pub fn of_picture(picture: std::sync::Arc<Picture>, ink: Ink) -> Polygon {
         let (p, w, h) = (&picture, picture.width as f64 * picture.by, picture.height as f64 * picture.by);
         let (x0, y0, x1, y1) = (p.corner.0, p.corner.1, p.corner.0 + w, p.corner.1 + h);
-        Polygon { colour: [0.0; 3], rings: vec![vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: Some((picture, ink)) }
+        Polygon { colour: [0.0; 3], rings: vec![vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, radii: None, place: None, veil: None, blend: 0, picture: Some((picture, ink)) }
     }
 
     /// Whether it is an upright rectangle with square corners, filled.
@@ -663,19 +665,23 @@ impl Polygon {
     }
 
     /// Whether a rounded rectangle, unmoved and at its own size on the iPhone's canvas, reaches past its own bounds in a group whose first pixel
-    /// across is `from` (1,176 of our own, each way). Its corners' radii are kept as parts of its width and its height; where the two come back
-    /// different, it is drawn wider or narrower by what one is of the other and brought back by the reciprocal, all in single precision. `None` where it is
-    /// another shape, or moved or scaled, which isn't known.
-    pub fn outgrows(&self, from: f64) -> Option<bool> {
-        let Some(Primitive { inverse, shape: Shape::Box { corner: Some((rx, ry)), .. }, pen: None }) = &self.primitive else { return None };
-        if *inverse != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] || rx != ry || !self.is_rounded_rectangle() || !self.is_single() {
+    /// is `from` (1,494 of our own, each way). Its corners' radii are kept as parts of its width and its height; where the two come back
+    /// different, it is drawn wider or narrower by what one is of the other and brought back by the reciprocal. That and its far sides, counted
+    /// from that pixel, are rounded to single precision, and so are its near sides and its size, which its bounds are added up from. `None` where
+    /// it is another shape, or has two radii, or is moved or scaled, which isn't known.
+    pub fn outgrows(&self, from: (f64, f64)) -> Option<bool> {
+        use crate::glass::f;
+        let (rx, ry) = self.radii?;
+        if self.primitive.as_ref()?.inverse != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] || rx != ry || !self.is_rounded_rectangle() {
             return None;
         }
         let b = self.extent();
-        let (x, w, h, r) = (b.0 as f32, (b.2 - b.0) as f32, (b.3 - b.1) as f32, *rx as f32);
-        let narrower = (r / w * w) / (r / h * h);
-        let back = |v: f32| v * narrower * (1.0 / narrower);
-        Some(back(x) - from as f32 + back(w) > x - from as f32 + w)
+        let (w, h) = (b.2 - b.0, b.3 - b.1);
+        let narrower = f(f(f(rx / w) * w) / f(f(ry / h) * h));
+        let back = |v: f64| f(f(v * narrower) * f(1.0 / narrower));
+        let size = |near: f64, far: f64, from: f64| f(f(far - from) - f(near - from));
+        let past = |near: f64, size: f64, from: f64, bounds: (f64, f64)| f(near + size) > f(f(f(bounds.0) - from) + f(bounds.1));
+        Some(past(f(back(f(b.0)) - from.0), back(size(b.0, b.2, from.0)), from.0, (b.0, w)) || past(f(f(b.1) - from.1), size(b.1, b.3, from.1), from.1, (b.1, h)))
     }
 
     /// Whether it is a plain rectangle on whole pixels: its sides' coordinates are whole numbers.
@@ -1628,6 +1634,8 @@ struct Marks {
     outlines: HashMap<String, Box4>,
     /// How far each `<line>` and `<path>` of one line alone goes across and down, likewise.
     ways: HashMap<String, (f64, f64)>,
+    /// The radii of each `<rect>` with round corners, likewise.
+    radii: HashMap<String, (f64, f64)>,
     placed: HashSet<String>,
     /// The colours that stand for a Display P3 one, which usvg doesn't read and paints black, and that one.
     wide: HashMap<[u8; 3], [f64; 3]>,
@@ -1746,6 +1754,18 @@ fn exact_box(n: roxmltree::Node) -> Option<Box4> {
     Some((x - rx, y - ry, x + rx, y + ry))
 }
 
+/// The radii of a `<rect>` whose attributes are plain numbers: one that isn't given is as the other, and none is more than half its side.
+fn exact_radii(n: roxmltree::Node) -> Option<(f64, f64)> {
+    let b = exact_box(n).filter(|_| n.tag_name().name() == "rect")?;
+    let number = |name: &str| n.attribute(name).map(|v| v.trim().parse::<f64>().ok().filter(|v| *v > 0.0));
+    let (rx, ry) = match (number("rx"), number("ry")) {
+        (Some(x), Some(y)) => (x?, y?),
+        (Some(r), None) | (None, Some(r)) => (r?, r?),
+        (None, None) => return None,
+    };
+    Some((rx.min((b.2 - b.0) / 2.0), ry.min((b.3 - b.1) / 2.0)))
+}
+
 type Clips = [(Vec<Vec<(f64, f64)>>, bool)];
 
 /// The document, and the ids of its `<rect>`s (true), `<circle>`s and `<ellipse>`s, those without one given one: usvg makes a
@@ -1754,7 +1774,7 @@ type Clips = [(Vec<Vec<(f64, f64)>>, bool)];
 /// usvg places a gradient's box itself, and leaves a gradient in user space its id.
 fn parse(data: &[u8]) -> Result<(usvg::Tree, Marks), String> {
     let read = |data: &[u8]| usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| e.to_string());
-    let mut marks = Marks { shapes: HashMap::new(), outlines: HashMap::new(), ways: HashMap::new(), placed: HashSet::new(), wide: HashMap::new() };
+    let mut marks = Marks { shapes: HashMap::new(), outlines: HashMap::new(), ways: HashMap::new(), radii: HashMap::new(), placed: HashSet::new(), wide: HashMap::new() };
     let Ok(text) = std::str::from_utf8(data) else { return Ok((read(data)?, marks)) };
     // a Display P3 colour goes through usvg as an sRGB one that the SVG doesn't have
     let mut own = None;
@@ -1808,6 +1828,7 @@ fn parse(data: &[u8]) -> Result<(usvg::Tree, Marks), String> {
             continue;
         }
         if n.tag_name().name() != "path" {
+            marks.radii.extend(exact_radii(n).map(|r| (id.clone(), r)));
             marks.shapes.insert(id, (n.tag_name().name() == "rect", exact_box(n)));
             continue;
         }
@@ -2335,7 +2356,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     let reach = curved(path, &map);
                     let points = extent_of(&[path.points().iter().map(|p| map(*p)).collect()]);
                     let rings = if primitive.is_some() { fine } else { rings(path, &map, false) };
-                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None }
+                    Polygon { colour: [0.0; 3], rings, even_odd, gradient: None, opacity: 1.0, clips: clips.clone(), reach: Some(reach), points: Some(points), primitive, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, radii: None, place: None, veil: None, blend: 0, picture: None }
                 };
                 let even_odd = |f: &usvg::Fill| f.rule() == usvg::FillRule::EvenOdd;
                 // a stroke is drawn as the fill of its outline (tiny-skia's stroker, in user units), non-zero
@@ -2414,7 +2435,7 @@ fn collect(group: &usvg::Group, reading: &Reading, clips: &Clips, opacity: f64, 
                     }
                 };
                 if let Some(fill) = p.fill() {
-                    let own = |f: Polygon| Polygon { reach: upright(0.0).or_else(|| reading.marks.outlines.get(p.id()).and_then(|b| place(*b, 0.0))).or(f.reach), ..f };
+                    let own = |f: Polygon| Polygon { reach: upright(0.0).or_else(|| reading.marks.outlines.get(p.id()).and_then(|b| place(*b, 0.0))).or(f.reach), radii: reading.marks.radii.get(p.id()).copied(), ..f };
                     let (colour, gradient) = paint(fill.paint(), &reading.marks.wide, &about(p.data(), mark.is_some()))?;
                     // one that thin has no round corners (of 135 of our own, 120 are Xcode's to a level with square ones only, none with round ones only)
                     let square = mark.filter(|m| m.0 && is_thin(p.data().bounds(), &map)).map(|_| usvg::tiny_skia_path::PathBuilder::from_rect(p.data().bounds()));
@@ -2809,7 +2830,7 @@ pub(crate) mod probe {
 /// A filled shape in white, for tests.
 #[cfg(test)]
 pub fn filled(rings: Vec<Vec<(f64, f64)>>) -> Polygon {
-    Polygon { colour: [1.0; 3], rings, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None }
+    Polygon { colour: [1.0; 3], rings, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, radii: None, place: None, veil: None, blend: 0, picture: None }
 }
 
 #[cfg(test)]
@@ -2869,7 +2890,7 @@ mod tests {
     /// for a positive slope, above for a negative one.
     #[test]
     fn edge_rules() {
-        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None };
+        let tri = Polygon { colour: [1.0; 3], rings: vec![vec![(300.0, 0.0), (600.0, 600.0), (0.0, 600.0)]], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, radii: None, place: None, veil: None, blend: 0, picture: None };
         let out = raster(std::slice::from_ref(&tri), (0, 0, 600, 600), (0, 0));
         let at = |x: usize, y: usize| crate::colour::half_to_f64(u16::from_le_bytes([out[(y * 600 + x) * 8 + 6], out[(y * 600 + x) * 8 + 7]]));
         assert_eq!((at(299, 0), at(300, 0), at(299, 1), at(300, 1)), (0.25, 0.25, 0.75, 0.75));
@@ -2911,7 +2932,7 @@ mod tests {
     #[test]
     fn a_clipped_shape_s_blend() {
         let square = vec![vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]];
-        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None };
+        let shape = |grey, opacity, clips| Polygon { colour: [grey; 3], rings: square.clone(), even_odd: false, gradient: None, opacity, clips, reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, radii: None, place: None, veil: None, blend: 0, picture: None };
         let red = |clips, store| draw(&[shape(0.7, 1.0, vec![]), shape(0.1, 0.3, clips)], (0, 0, 4, 4), (0, 0), store)[(4 + 1) * 4];
         let clip = vec![(square.clone(), false)];
         assert_eq!((red(vec![], Store::Halves), red(clip.clone(), Store::Halves)), (0.5205078125, 0.52001953125));
@@ -3108,7 +3129,7 @@ mod tests {
             }
             r
         };
-        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None };
+        let p = |back, even_odd| Polygon { colour: [1.0; 3], rings: vec![square(1.0, 9.0, false), square(3.25, 6.75, back)], even_odd, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, radii: None, place: None, veil: None, blend: 0, picture: None };
         let part = |back, even_odd| covered(&p(back, even_odd).rings, even_odd, 3.0, 5.0);
         assert_eq!([part(true, false), part(false, true), part(true, true), part(false, false)], [0.25, 0.25, 0.25, 1.0]);
         let out = raster(&[p(true, false)], (0, 0, 10, 10), (0, 0));
@@ -3234,7 +3255,7 @@ mod tests {
     #[test]
     fn a_layer_fill_s_rectangle() {
         let square = vec![vec![(1.25, 1.0), (7.0, 1.0), (7.0, 9.0), (1.25, 9.0)]];
-        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None };
+        let plain = Polygon { colour: [1.0; 3], rings: square, even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, radii: None, place: None, veil: None, blend: 0, picture: None };
         let filled = Polygon { within: Some(Primitive::upright(plain.extent())), ..plain.clone() };
         let alpha = |p: &Polygon, x: usize| {
             let t = &raster(std::slice::from_ref(p), (0, 0, 10, 10), (0, 0))[(5 * 10 + x) * 8..];
@@ -3396,7 +3417,7 @@ mod tests {
     fn small_paths() {
         let corner = |w: f64, h: f64| {
             let ring = vec![(0.0, 0.0), (w - 2.5, 0.0), (w, 2.5), (w, h), (0.0, h)];
-            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, place: None, veil: None, blend: 0, picture: None };
+            let p = Polygon { colour: [1.0; 3], rings: vec![ring], even_odd: false, gradient: None, opacity: 1.0, clips: vec![], reach: None, points: None, primitive: None, within: None, cut: None, from: None, wide: None, past: false, even: false, faint: 1.0, about: None, outline: None, way: None, radii: None, place: None, veil: None, blend: 0, picture: None };
             let w = w as usize;
             // the edge crosses the row's pixels half way: a corner of one, then a corner of the next left
             let out = draw(&[p], (0, 0, w, 4), (0, 0), Store::Halves);
@@ -3696,28 +3717,47 @@ mod tests {
         assert!(![(766.0, 511.0, 25.0, 21.999), (829.005, 513.0, 40.0, 16.0), (700.0, 449.998, 26.004, 22.001), (133.002, 73.0, 25.005, 35.001)].iter().any(|r| crisp(r.0, r.1, r.2, r.3)));
     }
 
-    /// Rounded rectangles that reach past their own bounds or not, as Xcode's pictures have them: the near side, the width, the height, the
+    /// Rounded rectangles that reach past their own bounds or not, as Xcode's pictures have them: the near sides, the width, the height, the
     /// radius and their group's first pixel. The same one does in one group and not in another.
     #[test]
     fn rounded_rectangles_that_outgrow_themselves() {
-        for (x, w, h, r, from, want) in [
-            (38.25, 123.75, 189.75, 24.0, 38.0, true),
-            (42.25, 123.75, 189.75, 24.0, 38.0, false),
-            (41.25, 123.75, 189.75, 24.0, 41.0, true),
-            (45.25, 123.75, 189.75, 24.0, 41.0, false),
-            (46.75, 123.75, 189.75, 24.0, 43.0, true),
-            (90.25, 123.75, 189.75, 24.0, 2.0, false),
-            (133.25, 123.75, 189.75, 24.0, 133.0, true),
-            (793.75, 123.75, 189.75, 24.0, 7.0, true),
-            (308.25, 123.75, 189.75, 24.0, 2.0, false),
-            (44.25, 100.25, 182.0, 28.0, 44.0, false),
-            (44.25, 105.25, 182.0, 28.0, 44.0, true),
-            (779.25, 100.25, 182.0, 28.0, 44.0, false),
-            (779.25, 110.25, 182.0, 28.0, 44.0, false),
-            (779.25, 105.25, 182.0, 28.0, 44.0, true),
+        for (x, y, w, h, r, from, want) in [
+            (38.25, 6.75, 123.75, 189.75, 24.0, (38.0, 6.0), true),
+            (42.25, 6.75, 123.75, 189.75, 24.0, (38.0, 6.0), false),
+            (41.25, 6.75, 123.75, 189.75, 24.0, (41.0, 6.0), true),
+            (45.25, 6.75, 123.75, 189.75, 24.0, (41.0, 6.0), false),
+            (46.75, 6.75, 123.75, 189.75, 24.0, (43.0, 6.0), true),
+            (90.25, 6.75, 123.75, 189.75, 24.0, (2.0, 6.0), false),
+            (133.25, 6.75, 123.75, 189.75, 24.0, (133.0, 6.0), true),
+            (793.75, 6.75, 123.75, 189.75, 24.0, (7.0, 6.0), true),
+            (308.25, 6.75, 123.75, 189.75, 24.0, (2.0, 6.0), false),
+            (44.25, 6.75, 100.25, 182.0, 28.0, (44.0, 6.0), false),
+            (44.25, 6.75, 105.25, 182.0, 28.0, (44.0, 6.0), true),
+            (779.25, 6.75, 100.25, 182.0, 28.0, (44.0, 6.0), false),
+            (779.25, 6.75, 110.25, 182.0, 28.0, (44.0, 6.0), false),
+            (779.25, 6.75, 105.25, 182.0, 28.0, (44.0, 6.0), true),
+            (774.963, 619.272, 156.245, 169.068, 37.393, (8.0, 5.0), true),
+            (783.605, 822.177, 114.886, 152.071, 17.98, (8.0, 5.0), true),
+            (8.023, 207.215, 124.785, 166.054, 29.341, (8.0, 4.0), true),
+            (246.045, 214.828, 114.075, 151.848, 24.484, (26.0, 7.0), true),
+            (542.345, 210.322, 160.698, 166.983, 23.906, (26.0, 7.0), true),
+            (59.734, 616.469, 139.459, 177.246, 31.975, (26.0, 7.0), true),
+            (41.092, 823.578, 148.93, 154.501, 49.055, (26.0, 7.0), true),
+            (286.832, 823.217, 155.502, 168.45, 35.312, (26.0, 7.0), true),
+            (13.964, 7.782, 141.929, 169.538, 33.354, (11.0, 4.0), true),
+            (798.069, 210.644, 160.771, 173.211, 43.524, (11.0, 4.0), true),
+            (509.69, 410.856, 112.593, 186.497, 45.583, (11.0, 4.0), true),
+            (752.521, 208.314, 137.105, 155.9, 21.872, (8.0, 5.0), false),
+            (11.958, 417.575, 164.6, 170.432, 13.298, (8.0, 5.0), false),
+            (35.669, 7.033, 110.707, 188.454, 20.433, (26.0, 7.0), false),
+            (751.968, 11.349, 158.146, 186.064, 49.062, (26.0, 7.0), false),
+            (270.628, 415.326, 159.424, 181.714, 41.666, (26.0, 7.0), false),
+            (754.934, 617.661, 160.508, 176.368, 49.293, (26.0, 7.0), false),
+            (786.677, 4.458, 112.281, 163.955, 24.055, (11.0, 4.0), false),
+            (288.514, 212.041, 154.371, 153.505, 15.839, (11.0, 4.0), false),
         ] {
-            let of = |x: f64, at: &dyn Fn(f64, f64) -> (f64, f64)| svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect x="{x}" y="6.75" width="{w}" height="{h}" rx="{r}" fill="#fff"/></svg>"##).as_bytes(), at).unwrap().remove(0);
-            assert_eq!(of(x, &|x, y| (x, y)).outgrows(from), Some(want), "{x} {w}x{h} {r} from {from}");
+            let of = |x: f64, at: &dyn Fn(f64, f64) -> (f64, f64)| svg_polygons(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="#fff"/></svg>"##).as_bytes(), at).unwrap().remove(0);
+            assert_eq!(of(x, &|x, y| (x, y)).outgrows(from), Some(want), "{x} {y} {w}x{h} {r} from {from:?}");
             assert_eq!(of(x, &|x, y| (x * 0.8, y * 0.8)).outgrows(from), None);
         }
     }
