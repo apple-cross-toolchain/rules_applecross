@@ -4184,3 +4184,23 @@ The 197 older open icons with pictures took no part in finding it, but they were
 **The next closed icons** are the 30 of `past.py`. `line-past-2.tsv` has the hashes of our images by this rule and what it says of each, group by group; nothing of them is drawn by Xcode yet. They are read like this, by the measure the last ones lacked: in Dark, the pixels within 12 of the icon's edge that are off by more than a level and aren't off by more than a level in Any. Fewer than 1,000, and the line is right. The icons' shapes, scales and opacities can be off for reasons of their own, so the count in Any is given beside it.
 
 The 22 open ones of `past.py` come first. If they show that the rule is wrong, for hidden layers, ones of opacity 0 or ones off the icon, say, the new rule and new hashes are pushed before any of the 30 is opened, and the 30 count for that rule alone. All 30 right, and the warning goes for what they hold. Any that isn't, and it stays.
+
+### Masks and blend modes in a layer's SVG (2027-01-01)
+
+Until now a layer whose SVG has a `<mask>` or a `mix-blend-mode` left the whole icon without glass. Two of the survey's documents have one each, and they were 6.7 of the 11.0 million pixels those 78 icons are off by in all images, 5.9 of the 6.4 million that are off by more than a level. Their images, which were open, say this much:
+
+- **`mix-blend-mode` counts for nothing**, as in catalogs (see `actool.md`). Read so, pixels off in Any go from 862,575 to 19,906, and those off by more than a level from 749,915 to 4,139.
+- **A mask cuts the shape the glass is made from**, rims and shadow included, as a clip path does: a white sheet with a black shape in it leaves a hole. Read so, pixels off in the largest macOS image go from 523,083 (the mask left out) to 107,400, those by more than a level to 11,263. That is still three times as many as in the next of the 16 macOS documents (3,496), and by up to 97 levels where the others are off by 24 at most: along the edges of the stripes the mask cuts, which lie in a layer with a fill of its own. Clip paths in such layers are known to be off there by up to 106. `K` asks for that.
+
+One document each is no proof. The code reads a mask of one white shape and plain black ones on it, and leaves an icon with any other mask without glass as before; it warns of every mask and of every blend mode.
+
+**What is asked next** is in `masks.py`: 23 icons of our own, 8 to learn from and 15 kept closed (`masks.txt`), none of them drawn by Xcode yet. `masks-closed.tsv` has the hashes of our images of the closed ones with the code as it is now. The guesses, before anything is drawn:
+
+| sheets | what they ask | the guess |
+|---|---|---|
+| `M`, `N` | all 16 modes, on a path, a group and as an attribute | none shows |
+| `E`, `K`, `G`, `S` | holes and cuts off whole pixels, flat, in a fill of its own, with glass, on dashed lines | as clip paths |
+| `V` | greys, colours, opacity, `mask-type`, units, bounds, a mask in a mask, an empty one, one that isn't there | what SVG says: 0.2125, 0.7154 and 0.0721 of red, green and blue as they are written, times opacity |
+| `H` | a grey shape in the mask under glass | none |
+
+*How they are read.* Away from edges, more than two pixels from any outline of a shape or a mask, every pixel of `M`, `N`, `E`, `K` has to be Xcode's within a level; one patch that isn't, and the guess is wrong for it. Edges are counted apart. How far they may be off for the warning to go is written down after the open half and before the closed one is opened. If the open half changes a guess, the new rule and new hashes are pushed first. `V` and `H` have no images of ours to compare with yet: if the open ones give a rule, it is written and its hashes are pushed before `V1`, `V2` and `H1` are opened.
