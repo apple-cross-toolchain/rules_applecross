@@ -4155,6 +4155,19 @@ The code does the first three now. Of the 22 sheets 10 are closer, 12 the same a
 
 *For the next closed sheets* each rectangle is read that way, and one where the two drawings differ in fewer than 10 pixels is counted by itself, as not to be told.
 
+**The next list** (`apart.py`, 24 icons with 20 rectangles each, 5 to learn from and 19 closed; `apart.txt` has a hash over each icon's files). This time most are picked where rules that fit everything so far don't agree, as random ones rarely ask. The closed ones, and how many of their 20 tell two rules apart:
+
+| | what they ask | sheets | rectangles that tell |
+|---|---|---|---|
+| `D`, `DL` | three decimals, with one radius and with two: is the near side rounded before the group's pixel is taken off | 8 | 65 |
+| `E` | two radii, or one over half a side: this rule or the one before it | 3 | 29 |
+| `C` | a group that begins off the icon: does its start stop at the icon's corner | 2 | 16 |
+| `V` | layers with moves of their own: does the group's first pixel on the icon count | 2 | 10 |
+| `U` | ones that overhang their SVG's canvas: always twice | 2 | 17 |
+| `W` | all four sides on whole pixels: what the corners are then, which isn't known | 2 | none, 5 twice by the rule |
+
+Of the 380 closed ones the rule says 169 are covered twice. *What decides*, each kind by itself: every rectangle of a kind that can be told is as the rule says, and the warning goes for that kind, once `D` or `E`, whichever the numbers are, is right as well. One that isn't, and it stays for the kind. `W` decides nothing.
+
 The code does the first three now. **The closed half** of the list has sheets for them: four with two radii (`LR`), three moved and not scaled (`ZR0`, `ZR2`, `ZR4`) and seven with other shapes (`MR`).
 
 **The next list** (`outgrown.py`, 49 icons, 20 rectangles each): in the closed half six sheets of numbers with three decimals at random (`PR`) and four of those that this rule says are covered twice (`PT`; by it 26 of the 120 and 65 of the 80 are). Then, half to learn from and half closed, two different radii, layers and groups moved or scaled, and groups that begin with something else than such a rectangle. All 200 of `PR` and `PT` as the rule says, and the warning goes for a group of nothing but such rectangles, unmoved and unscaled, on the iPhone. Any that isn't, and it stays.
