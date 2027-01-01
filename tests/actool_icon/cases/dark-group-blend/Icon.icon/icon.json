@@ -1,0 +1,48 @@
+{
+ "fill": {
+  "linear-gradient": [
+   "srgb:0.95000,0.80000,0.60000,1.00000",
+   "srgb:0.50000,0.70000,0.95000,1.00000"
+  ]
+ },
+ "groups": [
+  {
+   "layers": [
+    {
+     "image-name": "g0l0.svg",
+     "name": "g0l0"
+    },
+    {
+     "image-name": "g0l1.svg",
+     "name": "g0l1"
+    }
+   ],
+   "name": "G0",
+   "shadow": {
+    "kind": "none",
+    "opacity": 0.5
+   },
+   "translucency": {
+    "enabled": false,
+    "value": 0
+   },
+   "specular": false,
+   "blur-material": 0.691,
+   "blend-mode-specializations": [
+    {
+     "value": "normal"
+    },
+    {
+     "appearance": "dark",
+     "value": "normal"
+    }
+   ]
+  }
+ ],
+ "supported-platforms": {
+  "circles": [
+   "watchOS"
+  ],
+  "squares": "shared"
+ }
+}

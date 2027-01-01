@@ -979,23 +979,23 @@ fn composition(t: &mut Vec<u8>) {
 }
 
 /// An image stored as `dmp2` (layout 12): an image set's or an image stack
-/// layer's. `payload` is from dmp2::encode.
-pub fn dmp2_image_csi(name: &str, width: u32, height: u32, scale: u32, payload: &[u8]) -> Vec<u8> {
-    dmp2_image_csi_flags(name, width, height, scale, 16, payload)
-}
-
-/// A `dmp2` image with CSI flags given: an image set's rendering intent
-/// (16 automatic, 8 template, 0 original).
-pub fn dmp2_image_csi_flags(name: &str, width: u32, height: u32, scale: u32, flags: u32, payload: &[u8]) -> Vec<u8> {
-    dmp2_pixels_csi(name, width, height, scale, flags, Pixels::Bgra, true, payload, None)
-}
-
-/// A `dmp2` image of any pixels, flags as for [`dmp2_image_csi_flags`];
-/// a resizable one has its slicing's layout and slices.
+/// layer's, its `payload` from dmp2::encode, with an image set's rendering
+/// intent as `flags` (16 automatic, 8 template, 0 original); a resizable one
+/// has its slicing's layout and slices.
 #[allow(clippy::too_many_arguments)]
 pub fn dmp2_pixels_csi(name: &str, width: u32, height: u32, scale: u32, flags: u32, pixels: Pixels, opaque: bool, payload: &[u8], slicing: Option<&Slicing>) -> Vec<u8> {
+    dmp2_csi(name, (width, height), (width, height), scale, flags, pixels, opaque, payload, slicing)
+}
+
+/// An icon's PNG layer, which can be smaller than its `file`, whose size its slice then keeps.
+pub fn dmp2_layer_csi(name: &str, size: (u32, u32), file: (u32, u32), pixels: Pixels, opaque: bool, payload: &[u8]) -> Vec<u8> {
+    dmp2_csi(name, size, file, 1, 16, pixels, opaque, payload, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dmp2_csi(name: &str, (width, height): (u32, u32), file: (u32, u32), scale: u32, flags: u32, pixels: Pixels, opaque: bool, payload: &[u8], slicing: Option<&Slicing>) -> Vec<u8> {
     let mut t = Vec::new();
-    slices_tlv(&mut t, width, height, slicing);
+    slices_tlv(&mut t, file.0, file.1, slicing);
     let mut metrics = Vec::new();
     for v in [1u32, 0, 0, 0, 0, width, height] {
         le32(&mut metrics, v);

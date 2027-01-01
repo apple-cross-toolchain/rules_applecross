@@ -386,8 +386,7 @@ impl Rgba {
 /// CoreGraphics' high-quality resampling, as actool uses it; see
 /// docs/clean-room/actool.md#resampling.
 pub fn resize(src: &Bgra, dw: usize, dh: usize) -> Bgra {
-    let wx = weights(src.width, dw);
-    let wy = weights(src.height, dh);
+    let (wx, wy) = (weights(src.width, dw, false), weights(src.height, dh, true));
     let mut mid = vec![0u8; dw * src.height * 4];
     for y in 0..src.height {
         let row = &src.data[y * src.width * 4..(y + 1) * src.width * 4];
@@ -430,17 +429,21 @@ fn lanczos2(x: f64) -> f64 {
     (a.sin() / a) * ((a / 2.0).sin() / (a / 2.0))
 }
 
-/// Per output pixel, (source index, 14-bit weight) pairs.
-fn weights(src: usize, dst: usize) -> Vec<Vec<(usize, i32)>> {
+/// Per output pixel, (source index, 14-bit weight) pairs. Where a row lies is the step added up, where a column does two steps
+/// added up for every two: it decides which of two equally near is taken whole (eight sizes of pictures by rows, three by columns).
+fn weights(src: usize, dst: usize, down: bool) -> Vec<Vec<(usize, i32)>> {
     if src == dst {
         return (0..dst).map(|i| vec![(i, 16384)]).collect();
     }
     let s = if dst > 1 { (src - 1) as f64 / (dst - 1) as f64 } else { 1.0 };
     let last = src as i64 - 1;
+    let mut added = 0.0;
     (0..dst)
         .map(|i| {
-            let c = i as f64 * s;
-            let nearest = (c + 0.5).floor() as i64;
+            let c = if down || i % 2 == 0 { added } else { added + s };
+            added += if down { s } else { (i % 2) as f64 * 2.0 * s };
+            // Of two equally near the first.
+            let nearest = (c - 0.5).ceil() as i64;
             let mut taps: Vec<(i64, f64)> = Vec::new();
             let lo = (c - 2.0 * s).floor() as i64;
             let hi = (c + 2.0 * s).ceil() as i64;

@@ -614,9 +614,18 @@ struct LayerLook {
     fill: Option<Fill>,
     /// Whether that fill was given for this appearance.
     fill_for_appearance: bool,
-    /// Whether its opacity was given for this appearance, whatever the value.
-    opacity_for_appearance: bool,
+    /// Whether its opacity or its blend mode was given for this appearance, whatever the value.
+    mixed_for_appearance: bool,
     position: Position,
+}
+
+impl LayerLook {
+    /// Whether the layer, if light, takes the icon's fill in dark: it doesn't when it is given a fill, an opacity or a blend mode for
+    /// dark, or its group one of the last two, whatever the values (probes that change one of them at a time; a fill of `automatic`,
+    /// glass, blurs, `hidden`, position and what is given for the other appearances don't count).
+    fn takes_icons_fill(&self, group: &GroupLook) -> bool {
+        !self.fill_for_appearance && !self.mixed_for_appearance && !group.mixed_for_appearance
+    }
 }
 
 struct Layer {
@@ -629,8 +638,8 @@ struct GroupLook {
     hidden: bool,
     blend: u32,
     opacity: f32,
-    /// Whether its opacity was given for this appearance, whatever the value.
-    opacity_for_appearance: bool,
+    /// Whether its opacity or its blend mode was given for this appearance, whatever the value.
+    mixed_for_appearance: bool,
     lighting: u32,
     blur: f32,
     specular: bool,
@@ -893,7 +902,7 @@ fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Grou
     let r = |k: &str| resolve(g, k, a, p).map(|r| r.value);
     let hidden = r("hidden")?.map(|v| as_bool(v, "hidden")).transpose()?.unwrap_or(false);
     let opacity = resolve(g, "opacity", a, p)?;
-    let opacity_for_appearance = opacity.for_appearance;
+    let mixed_for_appearance = opacity.for_appearance || resolve(g, "blend-mode", a, p)?.for_appearance;
     let opacity = opacity.value.map(share).transpose()?.unwrap_or(1.0);
     let lighting = match r("lighting")?.map(|v| v.as_str().ok_or("lighting should be a string")).transpose()? {
         None | Some("individual") => 2,
@@ -955,7 +964,7 @@ fn group_look(g: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Grou
             (kind, as_f32(o.get("opacity").ok_or("a shadow needs an opacity")?, "a shadow's opacity")?)
         }
     };
-    Ok(GroupLook { hidden, blend: blend_mode(g, a, p)?, opacity, opacity_for_appearance, lighting, blur, specular, specular_place, refractivity, translucency, shadow_kind, shadow_opacity, position: position(r("position")?)? })
+    Ok(GroupLook { hidden, blend: blend_mode(g, a, p)?, opacity, mixed_for_appearance, lighting, blur, specular, specular_place, refractivity, translucency, shadow_kind, shadow_opacity, position: position(r("position")?)? })
 }
 
 fn light_fill(l: &Map<String, Value>, p: Platform) -> Result<Option<Fill>, String> {
@@ -979,7 +988,7 @@ fn layer_look(l: &Map<String, Value>, a: Appearance, p: Platform) -> Result<Laye
         blend: blend_mode(l, a, p)?,
         hidden: r("hidden")?.map(|v| as_bool(v, "hidden")).transpose()?.unwrap_or(false),
         opacity: opacity.value.map(share).transpose()?.unwrap_or(1.0),
-        opacity_for_appearance: opacity.for_appearance,
+        mixed_for_appearance: opacity.for_appearance || resolve(l, "blend-mode", a, p)?.for_appearance,
         glass: r("glass")?.map(|v| as_bool(v, "glass")).transpose()?.unwrap_or(true),
         fill,
         fill_for_appearance,
@@ -1545,13 +1554,10 @@ impl Document {
                     // Hidden in this appearance, a layer keeps its fill.
                     let look = &l.looks[k];
                     refs[k] = match (*a, &look.fill) {
-                        // In dark, a light layer that isn't given a fill or
-                        // an opacity of its own for dark takes the
-                        // background's light fill, while Xcode chooses the
-                        // background's (twenty probes; the opacity, any
-                        // value, eight more: glass, position and other
-                        // appearances' opacity don't count).
-                        (Appearance::Dark, f) if !look.fill_for_appearance && !look.opacity_for_appearance && swaps => {
+                        // In dark, a light layer takes the background's
+                        // light fill, while Xcode chooses the
+                        // background's.
+                        (Appearance::Dark, f) if swaps && look.takes_icons_fill(&g.looks[k]) => {
                             // A PNG layer without a fill keeps its own (one
                             // of the holdout's documents); with one, it goes
                             // by the fill, as an SVG's does (another).
@@ -1600,17 +1606,17 @@ impl Document {
                 // alpha. Grey ones as GA8, opaque when every pixel is, as
                 // image sets' (two probes).
                 let img = crate::image::decode_png(&image.data)?;
-                let bgra = img.premultiplied_bgra();
-                let (w, h) = (img.width, img.height);
-                if img.is_gray() {
+                let (crate::image::Bgra { width: w, height: h, data: bgra }, gray) = (crate::thumbnail::stored(&image.data, &img, CANVAS as usize), img.is_gray());
+                let (size, file) = ((w as u32, h as u32), (img.width as u32, img.height as u32));
+                if gray {
                     let opaque = bgra.chunks_exact(4).all(|p| p[3] == 255);
                     let ga: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[0], p[3]]).collect();
                     let payload = dmp2::encode_gray(w, h, &ga, opaque).map_err(|e| format!("{}: {e}", image.file))?;
-                    car::dmp2_pixels_csi("image.png", w as u32, h as u32, 1, 16, car::Pixels::Gray, opaque, &payload, None)
+                    car::dmp2_layer_csi("image.png", size, file, car::Pixels::Gray, opaque, &payload)
                 } else {
                     let opaque = !crate::image::png_has_alpha(&image.data);
                     let payload = dmp2::encode(w, h, &bgra, opaque).map_err(|e| format!("{}: {e}", image.file))?;
-                    car::dmp2_image_csi("image.png", w as u32, h as u32, 1, &payload)
+                    car::dmp2_layer_csi("image.png", size, file, car::Pixels::Bgra, true, &payload)
                 }
             };
             renditions.push(Rendition { attrs: attrs(None, id, car::PART_IMAGE), csi });
@@ -1822,7 +1828,7 @@ impl Document {
                 let image = self.images.iter().find(|i| i.file == l.image).unwrap();
                 let mut layer = draw_image(image, rect(image.width, image.height, look.position, ll.position)?)?;
                 let fill = match (appearance, &ll.fill) {
-                    (Appearance::Dark, None) if image.svg && image.light && swaps && !ll.opacity_for_appearance => Some(&self.fill),
+                    (Appearance::Dark, None) if image.svg && image.light && swaps && ll.takes_icons_fill(look) => Some(&self.fill),
                     (_, f) => f.as_ref(),
                 };
                 if let Some(f) = fill {
@@ -1886,7 +1892,7 @@ impl Document {
             } else {
                 (image.width, image.height)
             };
-            // a PNG as it is drawn, and itself: one with more pixels than it has in the image drawn, whatever its layer's scale, is first resampled to those
+            // a PNG as it is drawn, from the file and not from the smaller one stored of a large one, and itself: one with more pixels than it has in the image drawn, whatever its layer's scale, is first resampled to those
             let pixels = if image.svg {
                 None
             } else {
@@ -1923,7 +1929,7 @@ impl Document {
             // a layer's own fill, or in dark for a light layer the icon's (`layered`), colours its shapes, opaque, an automatic
             // gradient eased over the layer's own rows; tintable draws the greys of a fill and of gradients' stops, and
             // `greys` makes the rest of the raster grey
-            let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance && !look.opacity_for_appearance;
+            let swapped = appearance == Appearance::Dark && swaps && ll.takes_icons_fill(look);
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             let borrowed = if light { self.light_fill_with_alpha(ll.fill.as_ref())? } else { None };
             let own_fill = if light { Some(borrowed.as_ref().unwrap_or(&self.fill)) } else { ll.fill.as_ref() };
@@ -2196,6 +2202,12 @@ impl Document {
     pub fn negative_shadow(&self, appearance: Appearance) -> bool {
         let k = Appearance::ALL.iter().position(|a| *a == appearance).unwrap();
         self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].shadow_kind != 0 && g.looks[k].shadow_opacity < 0.0)
+    }
+
+    /// The PNG layers wider or higher than the icon whose smaller form isn't measured, and what of it, for the warnings that say so.
+    pub fn smaller_doubts(&self) -> Vec<(&str, &'static str)> {
+        let doubt = |i: &Image| crate::thumbnail::doubt(&i.data, (i.width as usize, i.height as usize), CANVAS as usize);
+        self.images.iter().filter(|i| !i.svg).filter_map(|i| doubt(i).map(|d| (i.file.as_str(), d))).collect()
     }
 
     /// What isn't exact yet of pictures, blurs and blended shadows, for the warnings that say so: the most seen in one image that has it,
@@ -2729,6 +2741,41 @@ mod tests {
         assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["7,951", "16,298"], vec!["3,480"]]);
         assert_eq!(doubts(ramp, false, "neutral", "ramp"), [vec!["14,351"], vec!["14,351"]]);
         assert_eq!(doubts(r##"<rect width="9" height="9" fill="#3366CC"/>"##, true, "layer-color", "srgb"), [vec![], Vec::<&str>::new()]);
+    }
+
+    /// Which colours a light layer over a green icon has in the catalog, for light and for dark.
+    #[test]
+    fn light_layers_in_dark() {
+        let doc = std::env::temp_dir().join(format!("light-{}.icon", std::process::id()));
+        std::fs::create_dir_all(doc.join("Assets")).unwrap();
+        std::fs::write(doc.join("Assets/a.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><circle cx="400" cy="400" r="99" fill="#FFFFFF"/></svg>"##).unwrap();
+        let mut fills = |group: serde_json::Value, layer: serde_json::Value| {
+            let (mut g, mut l) = (group, layer);
+            (l["image-name"], l["name"], l["fill"]) = ("a.svg".into(), "a".into(), serde_json::json!({"solid": "srgb:0.95,0.95,1,1"}));
+            g["layers"] = serde_json::json!([l]);
+            std::fs::write(doc.join("icon.json"), serde_json::json!({"fill": {"solid": "srgb:0.5,0.9,0.6,1"}, "groups": [g], "supported-platforms": {"squares": "shared"}}).to_string()).unwrap();
+            let drawn = read(&doc, "Icon", Platform { mac: false }).unwrap().layered().unwrap();
+            // Color-1 is white, 2 the icon's, 3 and 4 dark's, 5 the layer's
+            [4, 1].map(|appearance| {
+                let of = |r: &&Rendition| r.attrs.contains(&(car::ATTR_PART, PART_ICON_GROUP)) && r.attrs.contains(&(car::ATTR_APPEARANCE, appearance));
+                let csi = &drawn.renditions.iter().find(of).unwrap().csi;
+                let at = csi.windows(6).position(|w| w == b"Color-").unwrap();
+                csi[at + 6] - b'0'
+            })
+        };
+        let dark = |key: &str, value: f64| serde_json::json!({key: [{"value": 1}, {"appearance": "dark", "value": value}]});
+        let mode = |appearance: &str| serde_json::json!({"blend-mode-specializations": [{"value": "normal"}, {"appearance": appearance, "value": "normal"}]});
+        let none = || serde_json::json!({});
+        assert_eq!(fills(none(), none()), [5, 2]);
+        assert_eq!(fills(serde_json::json!({"opacity": 0.5}), none()), [5, 2]);
+        for value in [0.42, 1.0] {
+            assert_eq!(fills(dark("opacity-specializations", value), none()), [5, 5]);
+            assert_eq!(fills(none(), dark("opacity-specializations", value)), [5, 5]);
+        }
+        assert_eq!((fills(mode("dark"), none()), fills(none(), mode("dark"))), ([5, 5], [5, 5]));
+        assert_eq!((fills(mode("tinted"), none()), fills(none(), mode("tinted"))), ([5, 2], [5, 2]));
+        assert_eq!(fills(serde_json::json!({"blur-material": 1}), serde_json::json!({"blend-mode": "multiply"})), [5, 2]);
+        std::fs::remove_dir_all(&doc).unwrap();
     }
 
     /// Each doubt about pictures, blurs, blended shadows and soft light is said where its setting is, and only there.
