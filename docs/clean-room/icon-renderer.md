@@ -3594,3 +3594,19 @@ Pixels off by more than a level in the macOS images of 420 icons of ours, learne
 - *Pictures*: some 700 pixels an icon at 1,024, 570 at 512 and 256. Along their edges and in their shadows; the rule for the edge's cover isn't known.
 - *Blurs*: at 1,024 four sheets with a blur of 1 and more (`V5` to `V8`) have 4,141 pixels each, the other 33 icons some 300. Where the number of taps changes isn't known between the widths measured, and at 32 nothing blurred is close.
 - *The last level at 16*, in one opaque value of fifteen.
+
+## A rectangle covered a third time, and the iPhone's sheet (2027-01-01)
+
+A plain rectangle's mask in the glass is its smoothed coverage times that of its bounds once more. In some layers of our older icons it is times that twice: with one more cover the five worst sheets go from 5,855 to 11,889 pixels off by more than a level to between 50 and 613. It is so in lowest layers and in lone ones, on all sides alike, and sizes a power of two apart agree, so it looks like single precision.
+
+**What is tried, written down before Xcode's images of `icon-strokes/third.py` are opened.** x and w are a rectangle's numbers on an axis, K the canvas's share of 1,024, f rounding to single precision, S = f(x), D = f(w), E = f(x + w). The far side can be had from the corner (E) or from the corner and the size (S + D); a third cover is what a clip to the one would leave on the other. Either axis is enough. The ways to compute it that we can think of:
+
+1. E < f(S + D), before the scale.
+2. f(K E) < f(K f(S + D)): each far side rounded, then scaled.
+3. f(K E) < f(f(K S) + f(K D)): corner and size scaled first.
+4. f(K (x + w)) < f(f(K x) + f(K w)): scaled before any rounding.
+5. f(E - S) < D: the sizes compared, before the scale.
+6. f(f(K E) - f(K S)) < f(K D): the sizes, after it.
+7. f(K f(S + f(E - S))) < f(K f(S + D)): the far side from the corner and a size that was had from the two sides.
+
+On the 136 cases of the older icons, 19 of them with the third cover, the best of a wide search was 7 with ties of f(E - S) going to D (134); that one is scored too, as 8, but picked by search. A form counts only if it is right in every case that can be read in the half to learn from.
