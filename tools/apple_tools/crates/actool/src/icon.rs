@@ -619,6 +619,15 @@ struct LayerLook {
     position: Position,
 }
 
+impl LayerLook {
+    /// Whether the layer, if light, takes the icon's fill in dark: it doesn't when it is given a fill or an opacity for dark, or its
+    /// group an opacity, whatever the values (probes that change one of them at a time; glass, position and what is given for the
+    /// other appearances don't count).
+    fn takes_icons_fill(&self, group: &GroupLook) -> bool {
+        !self.fill_for_appearance && !self.opacity_for_appearance && !group.opacity_for_appearance
+    }
+}
+
 struct Layer {
     image: String,
     looks: [LayerLook; 3],
@@ -1545,13 +1554,10 @@ impl Document {
                     // Hidden in this appearance, a layer keeps its fill.
                     let look = &l.looks[k];
                     refs[k] = match (*a, &look.fill) {
-                        // In dark, a light layer that isn't given a fill or
-                        // an opacity of its own for dark takes the
-                        // background's light fill, while Xcode chooses the
-                        // background's (twenty probes; the opacity, any
-                        // value, eight more: glass, position and other
-                        // appearances' opacity don't count).
-                        (Appearance::Dark, f) if !look.fill_for_appearance && !look.opacity_for_appearance && swaps => {
+                        // In dark, a light layer takes the background's
+                        // light fill, while Xcode chooses the
+                        // background's.
+                        (Appearance::Dark, f) if swaps && look.takes_icons_fill(&g.looks[k]) => {
                             // A PNG layer without a fill keeps its own (one
                             // of the holdout's documents); with one, it goes
                             // by the fill, as an SVG's does (another).
@@ -1822,7 +1828,7 @@ impl Document {
                 let image = self.images.iter().find(|i| i.file == l.image).unwrap();
                 let mut layer = draw_image(image, rect(image.width, image.height, look.position, ll.position)?)?;
                 let fill = match (appearance, &ll.fill) {
-                    (Appearance::Dark, None) if image.svg && image.light && swaps && !ll.opacity_for_appearance => Some(&self.fill),
+                    (Appearance::Dark, None) if image.svg && image.light && swaps && ll.takes_icons_fill(look) => Some(&self.fill),
                     (_, f) => f.as_ref(),
                 };
                 if let Some(f) = fill {
@@ -1923,7 +1929,7 @@ impl Document {
             // a layer's own fill, or in dark for a light layer the icon's (`layered`), colours its shapes, opaque, an automatic
             // gradient eased over the layer's own rows; tintable draws the greys of a fill and of gradients' stops, and
             // `greys` makes the rest of the raster grey
-            let swapped = appearance == Appearance::Dark && swaps && !ll.fill_for_appearance && !ll.opacity_for_appearance && !look.opacity_for_appearance;
+            let swapped = appearance == Appearance::Dark && swaps && ll.takes_icons_fill(look);
             let light = swapped && ll.fill.as_ref().map_or(Ok(image.light), Fill::is_light)?;
             let borrowed = if light { self.light_fill_with_alpha(ll.fill.as_ref())? } else { None };
             let own_fill = if light { Some(borrowed.as_ref().unwrap_or(&self.fill)) } else { ll.fill.as_ref() };
@@ -2729,6 +2735,37 @@ mod tests {
         assert_eq!(doubts(plain, true, "layer-color", "shadow"), [vec!["7,951", "16,298"], vec!["3,480"]]);
         assert_eq!(doubts(ramp, false, "neutral", "ramp"), [vec!["14,351"], vec!["14,351"]]);
         assert_eq!(doubts(r##"<rect width="9" height="9" fill="#3366CC"/>"##, true, "layer-color", "srgb"), [vec![], Vec::<&str>::new()]);
+    }
+
+    /// Which colours a light layer over a green icon has in the catalog, for light and for dark.
+    #[test]
+    fn light_layers_in_dark() {
+        let doc = std::env::temp_dir().join(format!("light-{}.icon", std::process::id()));
+        std::fs::create_dir_all(doc.join("Assets")).unwrap();
+        std::fs::write(doc.join("Assets/a.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><circle cx="400" cy="400" r="99" fill="#FFFFFF"/></svg>"##).unwrap();
+        let mut fills = |group: serde_json::Value, layer: serde_json::Value| {
+            let (mut g, mut l) = (group, layer);
+            (l["image-name"], l["name"], l["fill"]) = ("a.svg".into(), "a".into(), serde_json::json!({"solid": "srgb:0.95,0.95,1,1"}));
+            g["layers"] = serde_json::json!([l]);
+            std::fs::write(doc.join("icon.json"), serde_json::json!({"fill": {"solid": "srgb:0.5,0.9,0.6,1"}, "groups": [g], "supported-platforms": {"squares": "shared"}}).to_string()).unwrap();
+            let drawn = read(&doc, "Icon", Platform { mac: false }).unwrap().layered().unwrap();
+            // Color-1 is white, 2 the icon's, 3 and 4 dark's, 5 the layer's
+            [4, 1].map(|appearance| {
+                let of = |r: &&Rendition| r.attrs.contains(&(car::ATTR_PART, PART_ICON_GROUP)) && r.attrs.contains(&(car::ATTR_APPEARANCE, appearance));
+                let csi = &drawn.renditions.iter().find(of).unwrap().csi;
+                let at = csi.windows(6).position(|w| w == b"Color-").unwrap();
+                csi[at + 6] - b'0'
+            })
+        };
+        let dark = |key: &str, value: f64| serde_json::json!({key: [{"value": 1}, {"appearance": "dark", "value": value}]});
+        let none = || serde_json::json!({});
+        assert_eq!(fills(none(), none()), [5, 2]);
+        assert_eq!(fills(serde_json::json!({"opacity": 0.5}), none()), [5, 2]);
+        for value in [0.42, 1.0] {
+            assert_eq!(fills(dark("opacity-specializations", value), none()), [5, 5]);
+            assert_eq!(fills(none(), dark("opacity-specializations", value)), [5, 5]);
+        }
+        std::fs::remove_dir_all(&doc).unwrap();
     }
 
     /// Each doubt about pictures, blurs, blended shadows and soft light is said where its setting is, and only there.
