@@ -10,6 +10,7 @@ U  smaller than the icon and scaled past it; larger and scaled to the icon's siz
 G  larger, with glass, highlight or both
 K  the kind of file at 1,024 and at 1,025: grey, a palette, RGBA without a clear pixel, RGBA with one pixel of opacity 254
 N  two layers: one of each size, in either order, in one group and in two
+H  grey with opacity, larger than the icon: each kind of file that can hold it (grey with opacity, grey with a transparent colour, RGBA, a palette), and RGBA smaller than the icon
 
 W  odd widths. 27 where the 294 orders of steps that miss at most 6 of the 1,683 known sets of weights disagree the most, every third to learn from; 10 more at random, closed. Through CGImageSourceCreateThumbnailAtIndex (thumb-files.swift)
 OUT/args.f32: the numbers whose sine the weights of the known sets (line-sets.txt: width, its smaller one, place in 1/32) and of these widths take in those orders; OUT/turns.f32 the same before they are multiplied by pi (sines2.swift)"""
@@ -28,6 +29,15 @@ def rgba(w,h,R,last):
     rows=[bytearray(b'\0'+bytes(v for _ in range(w) for v in (R.randrange(256),R.randrange(256),R.randrange(256),255))) for _ in range(h)]
     rows[h//2][1+4*(w//2)+3]=last; c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
     return b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+c(b'sRGB',b'\0')+c(b'IDAT',zlib.compress(b''.join(rows),1))+c(b'IEND',b'')
+def faded(w,h,kind,R):
+    "grey noise with opacity as kind 4, 6, 3 (a palette) or 0 (a transparent colour)"
+    c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)); before=b''
+    if kind==4: rows=[R.randbytes(2*w) for _ in range(h)]
+    elif kind==6: rows=[b''.join(bytes((g,g,g,a)) for g,a in zip(R.randbytes(w),R.randbytes(w))) for _ in range(h)]
+    elif kind==3: rows=[R.randbytes(w) for _ in range(h)]; before=c(b'PLTE',b''.join(bytes((g,)*3) for g in R.randbytes(256)))+c(b'tRNS',R.randbytes(256))
+    else: rows=[bytes(R.choices((10,70,130,190,250),k=w)) for _ in range(h)]; before=c(b'tRNS',struct.pack('>H',190))
+    return b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,kind,0,0,0))+before+c(b'IDAT',zlib.compress(b''.join(b'\0'+q for q in rows),1))+c(b'IEND',b'')
+GREY={'first':{'H1':(1500,900,6),'H2':(1450,600,3),'H3':(900,700,6)},'second':{'H4':(1700,1200,4),'H5':(1350,500,0),'H6':(1600,1100,6),'H7':(1300,700,3)}}
 # name: width, height, position, glass, highlight
 ONE={'first':{'P1':(1024,1024,at(1,40,0),0,0),'P2':(1024,1024,at(1,0.25,0),0,0),'P3':(1024,1024,at(1,-30,-50),0,0),
  'Q1':(1024,1024,at(1.25),0,0),'Q2':(1024,1024,at(.9),0,0),'Q3':(1024,1024,at(1.001),0,0),
@@ -60,6 +70,9 @@ if __name__=='__main__':
             put(f'Ka{w}',[({},[(rgba(w,w,R,255),flat)])]); put(f'Kb{w}',[({},[(rgba(w,w,R,254),flat)])])
         s,l=(1024,1300) if half=='first' else (1024,1025)
         put('N1',[({},[(pic(s,s),flat),(pic(l,l),flat)])]); put('N2',[({},[(pic(l,l),flat),(pic(s,s),flat)])]); put('N3',[({},[(pic(s,s),flat)]),({},[(pic(l,l),flat)])]); put('N4',[({},[(pic(l,l),flat)]),({},[(pic(s,s),flat)])])
+    for half,seed in (('first',90105),('second',90106)):
+        R=random.Random(seed)
+        for n,(w,h,kind) in GREY[half].items(): icon(f'{o}/{half}/icons/{n}',[({},[(faded(w,h,kind,R),dict(FLAT))])],colour(.55,.85,.7)); I.append(f'{half} {n}')
     L=[]
     for half,seed in (('first',90103),('second',90104)):
         R=random.Random(seed); os.makedirs(f'{o}/{half}/png')

@@ -40,6 +40,9 @@ f305295f2199bbddba1b513579f468705cc8effe2f9f1a38bd65239b61179c15  first/icons/G1
 de9694ff495b4c9e372d2b453b388adc73ee8e34750dbdc9ee268b3f9755f5fd  first/icons/G2/Icon.icon/icon.json
 d1c18950a083c34a82e13553f18940f64e1c788be9eaefa6bc1e2d60de3ff4e6  first/icons/G3/Icon.icon/icon.json
 d1c18950a083c34a82e13553f18940f64e1c788be9eaefa6bc1e2d60de3ff4e6  first/icons/G4/Icon.icon/icon.json
+15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  first/icons/H1/Icon.icon/icon.json
+15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  first/icons/H2/Icon.icon/icon.json
+15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  first/icons/H3/Icon.icon/icon.json
 15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  first/icons/Ka1024/Icon.icon/icon.json
 15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  first/icons/Ka1025/Icon.icon/icon.json
 15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  first/icons/Kb1024/Icon.icon/icon.json
@@ -72,6 +75,10 @@ e6f2f5ad4b4a2f323f05c7762ef2eaea8e62e829b7ad016f2ed9c5d341106d98  first/icons/U2
 0bed8c5308e266e078274e795dd395698125c3f8603ef51fef07abc850219038  second/icons/G6/Icon.icon/icon.json
 fc2d9ae77115c52f0bdc4961f6625d73d0e98ca920fbf1477a9c1b40640ea97a  second/icons/G7/Icon.icon/icon.json
 a05cb3216bdd080baa95f57f3681537bfa6123799745b0fb12374559284255c9  second/icons/G8/Icon.icon/icon.json
+15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  second/icons/H4/Icon.icon/icon.json
+15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  second/icons/H5/Icon.icon/icon.json
+15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  second/icons/H6/Icon.icon/icon.json
+15b6b7288d271cb33ed176c8c4dae56ef192c70c646237ce53fe2e9e0911a802  second/icons/H7/Icon.icon/icon.json
 92fc2a2aa7d96296addaf09028d4fa83a68fa37b579a7878aa214a23d723d2e7  second/icons/Ka1024/Icon.icon/icon.json
 92fc2a2aa7d96296addaf09028d4fa83a68fa37b579a7878aa214a23d723d2e7  second/icons/Ka1100/Icon.icon/icon.json
 92fc2a2aa7d96296addaf09028d4fa83a68fa37b579a7878aa214a23d723d2e7  second/icons/Kb1024/Icon.icon/icon.json
@@ -101,6 +108,9 @@ cffb0b769d5f0951b6541017564f595b2fd23ce05aaabe1b7103564ea58a6629  first/icons/G1
 81a35e1f43b72578e5f992566c691657d12c0643d89a8c1cc93b0bd0d636e8e0  first/icons/G2/Icon.icon/Assets/g0l0.png
 b6060612f0743f3cb170e1862e027c5ba2fab93141cdb6c3baeb9678d51c2337  first/icons/G3/Icon.icon/Assets/g0l0.png
 710c3bb6d55d8efbc63d40300a06e240f8e3d7d1eaa555c46f75211d956503b9  first/icons/G4/Icon.icon/Assets/g0l0.png
+4af9d594060b2c6bfdf55bceada4a2769693e21a5912ad13fd940bc65104eed3  first/icons/H1/Icon.icon/Assets/g0l0.png
+f23684b899f45d46d7afc66b7de81f58c3f3db90c1419da563291734287f096b  first/icons/H2/Icon.icon/Assets/g0l0.png
+b4308f7e2e809653829384c4bd4e114b590afe101de1deebb798bfc86e538cda  first/icons/H3/Icon.icon/Assets/g0l0.png
 81cf360948c002c43d70fcfa281ca61d80a305606d556efcda20e8edcba97051  first/icons/Ka1024/Icon.icon/Assets/g0l0.png
 7796aabdd33970fdc77f263cada8bd4565f4a769f4977d3702689b632e8921f8  first/icons/Ka1025/Icon.icon/Assets/g0l0.png
 43446ce2442304a82d6ecb665bb42763232c3bfd617fb334eedf6acd00a51874  first/icons/Kb1024/Icon.icon/Assets/g0l0.png
@@ -137,6 +147,10 @@ ff6b85a812a4711bd656a39360a84c8f797c8c5b4c7a37b3c29140699f02fc0d  first/icons/S6
 3976d5170d1a8c32be1ee44db697776e66556a6ecf23fa51c18a119a28f77698  second/icons/G6/Icon.icon/Assets/g0l0.png
 3ea3d50dea2bc12302bf1a4e0e352c9d18379dcaaea0ef488c1296052bc096aa  second/icons/G7/Icon.icon/Assets/g0l0.png
 07ca1397c26163ac6eff449647addb036ea108325369b1ca7223500d64288caf  second/icons/G8/Icon.icon/Assets/g0l0.png
+19cc03c829d20a1e07af496c4969a882be5be8a8f8a3d68ff73819430da7c9ea  second/icons/H4/Icon.icon/Assets/g0l0.png
+106876fdd73e0a3240c97384faba035dc415c3162f707eb35482dd522f9193f9  second/icons/H5/Icon.icon/Assets/g0l0.png
+8a8a5a0cc6b1d06696372baa602627fcaa441111a15ed922acb2a0211cff6b4c  second/icons/H6/Icon.icon/Assets/g0l0.png
+2e4bd5501ff32e63bd171b04b35d88689aad0417ab564e31d21ce4b1476044d6  second/icons/H7/Icon.icon/Assets/g0l0.png
 456eb7b74406a26e6c9636a472f679eb289d3fb490677665b91cf8baeb496aac  second/icons/Ka1024/Icon.icon/Assets/g0l0.png
 0398f0e94419af86e481e72c084fce7099acb5a67bcb0a7d3620e874bdbfa9c1  second/icons/Ka1100/Icon.icon/Assets/g0l0.png
 d6c34b6b1b01bbb5b65a02d3a31190f773a426544d7d54343a64d64d0a735f08  second/icons/Kb1024/Icon.icon/Assets/g0l0.png
