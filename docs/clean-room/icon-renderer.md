@@ -4167,3 +4167,5 @@ The code does the first three now. Of the 22 sheets 10 are closer, 12 the same a
 | `W` | all four sides on whole pixels: what the corners are then, which isn't known | 2 | none, 5 twice by the rule |
 
 Of the 380 closed ones the rule says 169 are covered twice. *What decides*, each kind by itself: every rectangle of a kind that can be told is as the rule says, and the warning goes for that kind, once `D` or `E`, whichever the numbers are, is right as well. One that isn't, and it stays for the kind. `W` decides nothing.
+
+`apart-closed.tsv` has the hashes of our images of the 19 closed sheets by this rule, and its answer for each rectangle; nothing of them is drawn by Xcode yet. A rectangle is read as the closed ones before: in Any, only in the pixels where once and twice differ by more than a level, and the one that is nearer there is the answer; with fewer than ten such pixels it isn't told. The five open sheets come first. If they show a fault, the new rule, its hashes and its answers are pushed before any closed sheet is opened.
