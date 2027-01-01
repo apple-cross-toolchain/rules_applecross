@@ -4245,12 +4245,23 @@ Dark is as Any: 0 in the same nine.
 
 | | icons that change | closer | further | pixels in all 261 |
 |---|---|---|---|---|
-| Any | 41 | 40 | 1 | 2,970,042 to 729,342 |
-| Dark | 41 | 39 | 2 | 2,921,902 to 672,486 |
-| Tintable | 43 | 41 | 2 | 2,892,545 to 339,262 |
+| Any | 41 | 40 | 1 | 2,970,042 to 728,972 |
+| Dark | 41 | 39 | 2 | 2,921,902 to 672,154 |
+| Tintable | 43 | 41 | 1, and 1 the same | 2,892,545 to 339,349 |
 
-In none of them the largest difference grows. Further off are `U93181x13` (by 7 pixels of 9,283 in Any, 37 of 9,048 in Dark and 30 of 1,399 in Tintable), `U61507x11` (17 of 10,359 in Dark; in Any it is 18 closer) and `U94723x17` (3 of 2,029 in Tintable; it is closer in Any and Dark). The first two were looked at: a scaled see-through picture with glass and a fill lies in each, a few hundred pixels at its outline change, nearly all by a level, and about as many go right as wrong: 145 and 153 in `U93181x13` in Any, 135 and 119 in `U61507x11`. What else is off there hides which reading is right.
+In none of them the largest difference grows. Further off are `U93181x13` (by 7 pixels of 9,283 in Any, 37 of 9,048 in Dark and 30 of 1,399 in Tintable) and `U61507x11` (17 of 10,359 in Dark; in Any it is 18 closer). A scaled see-through picture with glass and a fill lies in each, a few hundred pixels at its outline change, nearly all by a level, and about as many go right as wrong: 145 and 153 in `U93181x13` in Any, 135 and 119 in `U61507x11`. What else is off there hides which reading is right.
 
 *With a fill* only the opacity of a picture is used. Read at the exact place instead, as for the glass's edge, 9 of the 13 open icons with such a layer are further off in Any, 3 closer (by 1, 6 and 16 pixels) and 1 the same; rounded to 8 bits on top, 12 are further off. So it is read as the colours are, until `F` says otherwise. Whether the texels of a see-through picture are whole levels once their opacity is multiplied in isn't told by the open ones: in Any four of eight icons are closer with it, by 54 to 450 pixels, and four further, by 2 to 19.
+
+**The Mac's.** There every picture is scaled, as the icon is smaller than its image. None of the Mac's icons had a part in finding the rule. 66 open ones of ours have a picture, and it changes all 330 of their images, five an icon. Two of the five are of 1,024 pixels, in 59 of the 66 icons off by the same numbers:
+
+| size | closer | further | the same | pixels that differ at all |
+|---|---|---|---|---|
+| 1,024 | 132 | 0 | 0 | 1,584,891 to 1,002,655 |
+| 512 | 62 | 3 | 1 | 364,103 to 282,476 |
+| 256 | 55 | 9 | 2 | 177,443 to 154,891 |
+| 198 | 57 | 5 | 4 | 97,997 to 91,080 |
+
+The 17 further off are so by 179 pixels at the most (`G8` at 256, of 27,650). In one image the largest difference grows, by a level (`G1` at 198). At the smaller sizes the file is made smaller first, and how that is done for the Mac is asked elsewhere.
 
 **Until the closed ones are opened the warnings stay as they are.**
