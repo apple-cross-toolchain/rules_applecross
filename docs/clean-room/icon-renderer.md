@@ -4225,6 +4225,17 @@ in a row whose top its lower end lies on to the nearest 256th of a pixel, and as
 
 668 pixels are left. Of the 3,285 places where the images of main and of this differ, Xcode's has this one's in 3,161, main's in 124 and another one nowhere. 188 are on the sides of upright rectangles, which another branch is about, and most others are near a step still (the reciprocal, and the curves' points).
 
+### Where the points count from, and halves
+
+Where the points count from doesn't show on the nine sheets, which have the same 668 pixels either way. It came from the icons of ours that are open and from a survey of icons we can't show here, whose counts alone we give.
+
+- **The corner.** The points count from where the image starts that Xcode first draws the path into, which isn't always ours:
+  a group's colours from the corner of all its shapes (the corner of each single path leaves 4,503 pixels on the nine sheets, the canvas's own 4,405);
+  a layer of several shapes with a fill of its own, drawn into an image of its own first, from a pixel further out than its shapes, as the quads of its curves already did: in 99 of the 174 open icons with such a layer
+  our drawings with and without that pixel differ, and of the 1,220 places Xcode's image has 1,066 as with it, 488 as without, 394 as with two;
+  and the glass's shape, the mask its field is made from, from the corner of each layer. One pixel of `P18`, 15 levels off with the corner of the group, and the surveyed icons of one layer show it: with the mask's own image's corner, which starts a pixel or
+  two off the canvas, two of them have 215 and 162 pixels off in Any, with the layer's 199 and 128.
+
 ### Closed sheets
 
 `icon-strokes/fills.py` makes 23 more icons, each after one way a path can come: straight sides (T), corners by a row's top and bottom (R), corners on the diamond (D), cubics (C), quadratics (Q), arcs (A), several layers on one

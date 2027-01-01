@@ -2017,11 +2017,13 @@ impl Document {
                 layer.iter_mut().for_each(|p| p.veil = Some((layers.len(), opacity)));
             }
             layer.iter_mut().for_each(|p| p.blend = ll.blend);
+            layer.iter_mut().chain(&mut tile).for_each(|p| p.layer = layers.len());
             layers.push(layer);
             tiles.push((tile, opacity, ll.blend));
             unlit.push(!ll.glass);
             filled.push(own_fill.is_some());
             shapes.push(within_canvas(match picture(&at, crate::pathraster::Ink::Own, false) { Some(p) => vec![p], None => crate::pathraster::svg_shapes(&all_filled, &at)? }, false));
+            shapes.last_mut().into_iter().flatten().for_each(|p| p.layer = layers.len() - 1);
             // the layer's outlines as drawn, shapes without paint among them: bounds are taken from these, as the field's shapes differ
             // from them in the last digit, which moves a side on a whole pixel by one
             outlines.push(match picture(&at, crate::pathraster::Ink::Own, false).map_or_else(|| crate::pathraster::svg_polygons(&all_filled, &at), |p| Ok(vec![p])) {
