@@ -1569,7 +1569,7 @@ fn document_icon(o: &Options, out_dir: &Path, platform: &str, name: &str, doc: &
     let layered = document.layered()?;
     let id = name_identifier(name);
     for (file, what) in document.smaller_doubts() {
-        in_doubt_unless(o.relax_vector, &format!("{}: {file}, which is larger than the icon, may be stored other than Xcode stores it {what}", doc.display()))?;
+        in_doubt_unless(o.relax_vector, &format!("{}: {file} may be stored other than Xcode stores it {what}", doc.display()))?;
     }
     // For macOS, the document's smallest flattened images (2x, no
     // appearance, translucent colour) are packed with the catalog's images

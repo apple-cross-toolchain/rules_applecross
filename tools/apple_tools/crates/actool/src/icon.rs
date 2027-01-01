@@ -1026,6 +1026,9 @@ fn image(doc: &Path, name: &str, file: &str) -> Result<Image, String> {
             if img.width * img.height <= crate::stack::PACKING_AREA {
                 return fail(format!("{file}: PNG layers small enough to pack are not supported by this actool"));
             }
+            if crate::thumbnail::vanishes((img.width, img.height), CANVAS as usize) {
+                return fail(format!("{file}: a PNG layer of {} by {} pixels is not supported by this actool: smaller, it would have no row or column left", img.width, img.height));
+            }
             Ok(Image { file: file.to_string(), facet, width: img.width as f64, height: img.height as f64, data, svg: false, light: false })
         }
         _ => fail(format!("{file}: only SVG and PNG layers are supported by this actool")),
@@ -2204,7 +2207,7 @@ impl Document {
         self.groups.iter().any(|g| g.shown(appearance) && g.looks[k].shadow_kind != 0 && g.looks[k].shadow_opacity < 0.0)
     }
 
-    /// The PNG layers wider or higher than the icon whose smaller form isn't measured, and what of it, for the warnings that say so.
+    /// The PNG layers that may be stored otherwise than Xcode stores them, and in what, for the warnings that say so.
     pub fn smaller_doubts(&self) -> Vec<(&str, &'static str)> {
         let doubt = |i: &Image| crate::thumbnail::doubt(&i.data, (i.width as usize, i.height as usize), CANVAS as usize);
         self.images.iter().filter(|i| !i.svg).filter_map(|i| doubt(i).map(|d| (i.file.as_str(), d))).collect()
@@ -2219,10 +2222,19 @@ impl Document {
             let look = &g.looks[k];
             let shown: Vec<_> = g.layers.iter().filter(|l| !l.looks[k].hidden).collect();
             let lit = shown.iter().any(|l| l.looks[k].glass);
+            // the line along the edge, which a dark background has
+            let line = match appearance {
+                Appearance::Light => !matches!(self.fill, Fill::Automatic(..)) && self.fill.is_dark_throughout().unwrap_or(true),
+                Appearance::Dark => true,
+                Appearance::Tinted => false,
+            };
+            // none of the PNG layers measured that are larger than the icon and hide nothing leaves the line visible, as one of the icon's size does
+            let hides = |i: &Image| !i.svg && i.width.max(i.height) > CANVAS as f64 && crate::image::decode_png(&i.data).is_ok_and(|p| p.data.chunks_exact(4).all(|t| t[3] == 255));
             let tests = [
                 (look.shadow_kind != 0 && look.shadow_opacity < 0.0, "where a shadow's opacity is less than 0, by more than a level in up to 53,563 of its 1,048,576 pixels and by up to 25 of 255 levels as far as measured"),
                 (look.blur > 0.0 && lit, "where a group's glass blurs what lies below it, by more than a level in up to 71,330 of its 1,048,576 pixels and by up to 94 of 255 levels as far as measured"),
                 (shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && !i.svg)), "along the edge and in the shadow of a PNG layer, by more than a level in up to 35,079 of its 1,048,576 pixels and by up to 138 of 255 levels as far as measured"),
+                (line && shown.iter().any(|l| self.images.iter().any(|i| i.file == l.image && hides(i))), "along the icon's edge, over a PNG layer larger than the icon and without transparency, by more than a level in up to 9,871 of its 1,048,576 pixels and by up to 37 of 255 levels as far as measured"),
                 (appearance != Appearance::Tinted && look.shadow_kind == 2 && shown.iter().any(|l| l.looks[k].blend != 0), "in the layer-colour shadow of a group with a blend mode on a layer, by more than a level in up to 11,497 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
                 (lit && look.blend == SOFT_LIGHT || shown.iter().any(|l| l.looks[k].glass && l.looks[k].blend == SOFT_LIGHT), "where a layer with glass, or its group, has the blend mode soft light, by more than a level in up to 15,533 of its 1,048,576 pixels and by up to 41 of 255 levels as far as measured"),
             ];
@@ -2811,6 +2823,30 @@ mod tests {
         assert_eq!(doubts(r#", "shadow": {"kind": "neutral", "opacity": 1.5}"#, "", "a.svg"), none);
         assert_eq!(doubts(r#", "shadow": {"kind": "neutral", "opacity": -0.5}"#, "", "a.svg"), ["where a shadow's opacity is less than 0"]);
         assert_eq!(doubts(r#", "opacity": 1.0"#, r#", "opacity": 0.0"#, "a.svg"), none);
+    }
+
+    /// A PNG layer without transparency and larger than the icon is warned of for the line along a dark icon's edge, and no other.
+    #[test]
+    fn doubts_of_the_line_under_a_picture() {
+        let doc = std::env::temp_dir().join(format!("line-{}.icon", std::process::id()));
+        std::fs::create_dir_all(doc.join("Assets")).unwrap();
+        let doubted = |width: u32, last: u8, fill: &str, appearance: Appearance| {
+            let mut encoder = png::Encoder::new(std::fs::File::create(doc.join("Assets/a.png")).unwrap(), width, 512);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut data = vec![255; width as usize * 512 * 4];
+            *data.last_mut().unwrap() = last;
+            encoder.write_header().unwrap().write_image_data(&data).unwrap();
+            std::fs::write(doc.join("icon.json"), format!(r#"{{"fill": {{"solid": "{fill}"}}, "groups": [{{"layers": [{{"image-name": "a.png", "name": "a"}}]}}], "supported-platforms": {{"squares": "shared"}}}}"#)).unwrap();
+            read(&doc, "Icon", Platform { mac: false }).unwrap().material_doubts(appearance).iter().any(|d| d.starts_with("along the icon's edge, over a PNG layer larger"))
+        };
+        let (light, dark) = ("srgb:0.9,0.9,0.9,1", "srgb:0.1,0.1,0.1,1");
+        assert!(doubted(1025, 255, light, Appearance::Dark));
+        assert!(!doubted(1024, 255, light, Appearance::Dark));
+        assert!(!doubted(1025, 254, light, Appearance::Dark));
+        assert!(doubted(1025, 255, dark, Appearance::Light));
+        assert!(!doubted(1025, 255, light, Appearance::Light));
+        assert!(!doubted(1025, 255, dark, Appearance::Tinted));
+        std::fs::remove_dir_all(&doc).unwrap();
     }
 
     /// A rounded rectangle is warned of where it is alone in a layer with a fill of its own, and only there.
