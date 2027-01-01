@@ -3627,3 +3627,44 @@ On the 136 cases of the older icons, 19 of them with the third cover, the best o
 Form 8, right in 134 of 136 older cases, fails in 48 of 435 new ones: it was right there by chance. It misses no rectangle that has the third cover, and nor do 1, 2, 5 and 7; what they get wrong are rectangles they say have it and don't. So the far side from the corner and the size lying beyond the one from the two sides looks necessary, and something else decides too. A search among pairs of such comparisons on these same cases reached 417 at best, and what it leaves is spread over every canvas; we don't use it.
 
 What else these icons show: the third cover comes in lone layers and in every group, and hardly in rounded rectangles: 1 of the 119 that can be read has it, where 25 of the plain ones with the same numbers do. So whatever decides isn't in the numbers of the bounds alone, or a rounded rectangle's are had in another way. The kept half hasn't been looked at for this; it is there for the next form.
+
+### The iPhone's sheet, and which lowest layers come last
+
+Read off as in the section on the corners: each layer drawn with its blocks in each of the four ways, the one nearest to Xcode's image counts where it is clearly nearest. Learned from: our 174 open iPhone icons and 484 open macOS ones, and of `third.py`'s first half its 15 sheets `P`, where the lowest layer is 445 to 645 pixels wide.
+
+**On the iPhone the coverage of a group's layers is on a sheet of 1,280 by 1,280**, with columns of 640, packed as the one of 1,024 that macOS has on all its canvases. Of the older icons 25 have layers above the lowest that can be read, 210: this sheet has the blocks right for 206, one of 1,024 for 119. The images of layers with a fill of their own stay on sheets of 1,024 there too; that was read before, on the iPhone's icons.
+
+**The lowest layer comes last where it takes less than about an eighth of the sheet, and by its height otherwise.** We had it by its width, from 384 texels. The sheets `P` are against that: at 824 pixels lowest layers of 359 to 382 texels are packed by their heights (41 of the 45 layers that tell, 1 says last), at 412 ones of 363 come last. What does separate all of them, on both sheets and all canvases, is the area. Layers above the lowest whose blocks differ between the two ways, by the lowest one's share of its sheet (canvases of 104 and more):
+
+| lowest layer's share | sheet | lowest layers | by its height | last | layers that tell |
+|---|---|---|---|---|---|
+| under 0.1 | 1,024 | 66 | 24 | **857** | 886 |
+| 0.1 to 0.1246 | 1,024 | 17 | 3 | **147** | 150 |
+| 0.1473 to 0.2 | 1,024 | 13 | **97** | 1 | 101 |
+| over 0.2 | 1,024 | 20 | **200** | 2 | 202 |
+| 0.102 and less | 1,280 | 3 | 2 | **7** | 10 |
+| 0.1478 to 0.2 | 1,280 | 10 | **111** | 2 | 115 |
+| over 0.2 | 1,280 | 13 | **119** | 2 | 122 |
+
+The bound is **between 0.1246 (363x360 on 1,024) and 0.1473 (393x393)**. No icon of ours has a lowest layer between; we take an eighth, 0.125. A lowest layer wider than half the sheet goes first, as every wide one does: of 641 and 646 on the iPhone, where 637 is still packed by its height. On 1,280 only three small ones tell, `K3` of both halves and one older icon.
+
+On the 15 sheets `P` the blocks are now right for 200 of 203 layers on the iPhone (82 before) and for 1,073 of 1,085 on macOS (1,033 before).
+
+Pixels off by more than a level with both, before and after, and how many icons got closer, stayed the same and got further off:
+
+| learned from | image | before | after | closer, same, further |
+|---|---|---|---|---|
+| sheets `P`, 15 | iPhone, Any | 2,157 | **1,145** | 15, 0, 0 |
+| | Dark | 2,180 | **1,156** | 15, 0, 0 |
+| | Tintable | 2,170 | **1,153** | 15, 0, 0 |
+| older icons, 130 | iPhone, Any | 183,548 | 183,495 | 5, 122, 3 |
+| | Dark | 173,299 | 173,247 | 4, 122, 4 |
+| | Tintable | 209,064 | 209,023 | 3, 122, 5 |
+| `corner.py`'s, 44 | iPhone, Any | 65,105 | 64,850 | 15, 26, 3 |
+| | Dark | 57,040 | 56,751 | 16, 26, 2 |
+| | Tintable | 48,266 | 47,967 | 15, 27, 2 |
+| all, 484 | macOS, 1,024 | 4,829 in the 8 that change | 4,579 | 6, 476, 2 |
+
+On macOS no image under 1,024 changes. Further off there: `U50112x03` by 5 pixels and `U20311x00` by 3. On the iPhone: `U50723x04` by 307 in Any and 296 in Dark, `U58427x58` by 13, `U58427x31` by 4 and 7, `U93181x11` by 6, `K0` of the first half by 3, `U58427x24` by 3 in Dark, `U20311x00` by 1; in Tintable the same ones and `U58427x38`, by no more. In `U50723x04` a layer 424 texels wide now starts elsewhere; drawn in each of the four ways it is 489 to 623 pixels from Xcode's, so none fits and something else is wrong with it.
+
+The rule was written and the hashes of our images of the kept sheets `P` (`third-drawn.tsv`) pushed before Xcode's were opened. The kept half's other sheets stay closed, for the third cover.
