@@ -4073,3 +4073,19 @@ Every line exactly between two is taken as the rule says. The tenth, `V3968x292`
 *Looked at afterwards:* with half of the rest for each of the two that row is right in all its pixels; with all of it for the first or for the second 10 are wrong, with none 81. That is what the code does now. It is one row of one picture, so the warning stays until a picture that took no part shows it too.
 
 Eight more pictures ask just that (`between.py`, picked by seed out of 172 pairs of heights with such a row, all closed; our hashes in `rest-of-two-drawn.tsv`). If the first of the two took all of the rest, 9 to 53 pixels of each would be otherwise. They decide together: all eight right, and the warning goes; any that isn't, and it stays.
+
+### Rounded rectangles alone in a layer with a fill of its own: once or twice (2027-01-01)
+
+Such a rectangle covers its edge once or twice, and until now the code went by whether its sides are numbers of single precision, with a warning. What decides is found for one that is neither moved nor scaled, on the iPhone.
+
+Learned from 68 sheets, 1,176 rectangles, 1,023 of them different with what decides: box by box the image nearer to Xcode's of one drawn once and one drawn twice, none unclear. 343 are covered twice. The code before this section has them all once.
+
+- *What gave it away.* Of 20 widths with everything else the same a few didn't do as their neighbours. They are just those whose radius, divided by the width and multiplied by it again in single precision, isn't itself. The heights with twice had been known to be those where the same with the height comes out higher. So the radii are kept as parts of the width and of the height, and the two can come back different.
+- *The rule.* In single precision, `rx = r / w * w`, `ry = r / h * h`, `q = rx / ry`. The near side and the width are each multiplied by `q` and then by `1 / q`, as if the corners were made round by a scale and that undone. Then, counted from the first whole pixel of all of the group's layers, the near side and the width so changed are added up. Where that lies past the sum of the near side and the width as they were, the rectangle is covered twice. It is as if it were masked by its own bounds where it isn't within them.
+- *It fits* all 1,176. With the same counted from the canvas's corner 65 are wrong, from the group's own side and not its pixel 4, with the product and the difference rounded once 21. The height never decides but by `ry`, and neither do the rows.
+
+Before it was found, 1.6 million short expressions had been tried by a program on 30 of these rectangles, and 400,000 more, compared with each other in pairs, on up to 737. None of them was right for all. The rule was then put together by hand from what the nearest ones had in common, on these very rectangles. So again only untouched pictures count.
+
+**Not known:** rectangles that are moved or scaled, with two different radii, and macOS's canvases (at 28 to 824 pixels the 81 that were looked at are all covered once, which the rule counted from their own pixel gets wrong for one design). They are drawn as before.
+
+**Kept closed for it:** the six sheets `KR` of `rounding.py` and the ten sheets `R` of `twenty.py`, 20 random rectangles each. A script had scored main's images of the ten against Xcode's when they were drawn; the numbers were not read, and nothing here was learned from them. The hashes of our images are in `outgrown-drawn.tsv`.
