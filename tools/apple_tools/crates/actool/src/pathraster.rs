@@ -1194,14 +1194,15 @@ impl Edges {
     }
 
     /// How much of the unit pixel whose corner is (x, y) on the canvas is right of an edge between the heights it spans there, summed over all of them by the way each
-    /// runs. An edge is the line x = m y + q, q from its first point; where it meets the pixel's top, m y is rounded before the rest is added, at its bottom it isn't.
+    /// runs. An edge is the line x = m y + q, q from its first point; where it meets the pixel's top, m y is rounded before the rest is added, at its bottom it isn't. One whose
+    /// lower end is on the pixel's top, to the nearest 256th, isn't counted there.
     fn covered(&self, even_odd: bool, x: f64, y: f64) -> f64 {
         let (x, y) = ((x - self.corner.0 as f64) as f32, (y - self.corner.1 as f64) as f32);
         let below = |u: f64| if u <= 0.0 { 0.0 } else if u >= 1.0 { u - 0.5 } else { u * u / 2.0 };
         let mut sum = 0.0;
         for (a, b) in self.rings.iter().flat_map(|r| Edges::sides(r)) {
             let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
-            if top == bottom || top >= y + 1.0 || bottom <= y {
+            if top == bottom || top >= y + 1.0 || on_256th(bottom as f64) <= y as f64 {
                 continue;
             }
             let (from, to) = (((top - y) as f64).max(0.0), ((bottom - y) as f64).min(1.0));
@@ -1214,6 +1215,19 @@ impl Edges {
             sum += (to - from - left).copysign((b.1 - a.1) as f64);
         }
         once(sum.abs(), even_odd)
+    }
+
+    /// The pixels (texture coordinates) right of a bit of an edge that isn't counted in their row, whose rings don't add up to a whole there.
+    fn uneven(&self, rect: (i32, i32, usize, usize), out: &mut HashSet<(usize, usize)>) {
+        let (ox, oy) = ((rect.0 - self.corner.0) as i64, (rect.1 - self.corner.1) as i64);
+        let right = self.rings.iter().flatten().fold(f32::MIN, |m, p| m.max(p.0)).ceil() as i64 - ox;
+        for (a, b) in self.rings.iter().flat_map(|r| Edges::sides(r)) {
+            let low = if a.1 > b.1 { a } else { b };
+            let y = low.1.floor() as i64 - oy;
+            if low.1 > low.1.floor() && on_256th(low.1 as f64) <= low.1.floor() as f64 && (0..rect.3 as i64).contains(&y) {
+                out.extend(((low.0.floor() as i64 - ox).max(0)..right.min(rect.2 as i64)).map(|x| (x as usize, y as usize)));
+            }
+        }
     }
 }
 
@@ -1422,7 +1436,9 @@ fn draw_on(out: &mut [f64], polys: &[Polygon], rect: (i32, i32, usize, usize), d
                 let points = p.points.filter(|_| own).unwrap_or_else(|| extent_of(rings));
                 let edges = edges.as_ref().filter(|_| own);
                 let edge = if small(points) {
-                    touched(rings, ox, oy, w, hh)
+                    let mut edge = touched(rings, ox, oy, w, hh);
+                    edges.inspect(|e| e.uneven(rect, &mut edge));
+                    edge
                 } else {
                     selected(rings, ox, oy, w, hh)
                 };
@@ -3797,6 +3813,24 @@ mod tests {
         let firsts: Vec<_> = svg_polygons(svg.as_bytes(), &|x, y| (x, y)).unwrap().iter().map(|p| match p.path.as_ref().unwrap()[0] { Piece::Move(a) => a.0, _ => 0.0 }).collect();
         // the second path of the two with one id is the one kept
         assert_eq!(firsts, [400.123456f32 as f64, 600.123456, 800.123456]);
+    }
+
+    /// An edge whose lower end is on a row's top, to the nearest 256th of a pixel, isn't counted in that row, whose pixels to its right then lack what it
+    /// covers there; one whose upper end is as near the row's bottom is.
+    #[test]
+    fn edges_count_by_rows() {
+        let part = |low: f64, x: f64, y: f64| Edges::new(&[Piece::Move((10.25, low)), Piece::Line((30.5, 4.0)), Piece::Line((40.0, 60.0)), Piece::Close], (0, 0)).covered(false, x, y);
+        // the two edges that meet there run down to it and on from it: without the first's bit its height is missing
+        assert!((part(20.0015, 25.0, 20.0) - (1.0 - 0.0015)).abs() < 1e-5);
+        assert!((part(20.0025, 25.0, 20.0) - 1.0).abs() < 1e-5);
+        assert!((part(20.9985, 25.0, 20.0) - 1.0).abs() < 1e-5);
+        let mut right = HashSet::new();
+        let edges = |low: f64| Edges::new(&[Piece::Move((10.25, low)), Piece::Line((30.5, 4.0)), Piece::Line((40.0, 60.0)), Piece::Close], (0, 0));
+        edges(20.0025).uneven((0, 0, 64, 64), &mut right);
+        edges(20.9985).uneven((0, 0, 64, 64), &mut right);
+        assert!(right.is_empty());
+        edges(20.0015).uneven((0, 0, 64, 64), &mut right);
+        assert_eq!(right, (10..40).map(|x| (x, 20)).collect());
     }
 
     /// A filled rectangle's sides go to the nearest 256th of a pixel: 0.341 to 87 of them, 0.342 to 88.

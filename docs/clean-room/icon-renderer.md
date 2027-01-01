@@ -4216,3 +4216,17 @@ comes out at 1, one it doesn't at 0. This is what came out (`Edges`):
 - a quadratic is done the same way without having been seen.
 
 1,061 pixels are left. A stroke's outline and a clip path's edges are as they were: these sheets have neither.
+
+### The rows an edge counts in
+
+Whole rows were left, off by less than a level from some pixel to the path's right side. Each starts at a corner or a chord's end a little below the row's top. An edge isn't counted
+in a row whose top its lower end lies on to the nearest 256th of a pixel, and as the path's other edges there are, everything to its right lacks that bit. Of the 20 rows where it shows, the
+12 with an edge's lower end less than 1/512 below the top lack it, and the 8 with an edge's upper end as little above the bottom don't; 13 more with a lower end 0.0023 to 0.0038 below the top don't either.
+
+668 pixels are left. Of the 3,285 places where the images of main and of this differ, Xcode's has this one's in 3,161, main's in 124 and another one nowhere. 188 are on the sides of upright rectangles, which another branch is about, and most others are near a step still (the reciprocal, and the curves' points).
+
+### Closed sheets
+
+`icon-strokes/fills.py` makes 23 more icons, each after one way a path can come: straight sides (T), corners by a row's top and bottom (R), corners on the diamond (D), cubics (C), quadratics (Q), arcs (A), several layers on one
+sheet (L), paths under an SVG's transforms (X), through clip paths (P) and dashed outlines (O). Ten are to learn from, thirteen (T1, T2, C1, C2, L1, L2 and one of the others) stay closed until the rule and the
+images it gives are written down: `fills-closed.tsv` has those of this state. What the images are to show, written before any is drawn: `fills.txt`.
