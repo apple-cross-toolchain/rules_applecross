@@ -45,7 +45,7 @@ pub fn doubt(bytes: &[u8], size: (usize, usize), side: usize) -> Option<&'static
     }
     let (from, to) = sizes((size.0 / by, rows(size.1, by)), to);
     if [(from.0, to.0), (from.1, to.1)].iter().any(|&(from, to)| !mixed(from, to) && rest_between_two(from, to)) {
-        return Some("by one level in one row or column: it lies exactly between two, and which of them takes what the rounded weights leave is not measured");
+        return Some("by one level in one row or column: it lies exactly between two, and that each of them takes half of what the rounded weights leave is known from a single row");
     }
     (size.0 % by != 0).then_some("by one level in some of its columns (8 of 42 such widths had it that were not learned from): the order in which Xcode computes its weights is not fully known")
 }
