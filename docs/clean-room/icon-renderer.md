@@ -4223,4 +4223,14 @@ Dark is as Any: 0 in the same nine.
 
 `read.py` asks for both (40 icons, 19 to learn from and 21 closed, `read.txt`): pictures all of whose columns lie at or a little past a tie, each with its own slope, so that the error can be read column by column; pictures of one colour for the corners; see-through ones; and ones made much smaller. Nothing of it is drawn yet. The 17 closed ones of random size and the 4 closed ones with ties are counted each by themselves.
 
+**The older open icons with pictures** (261, the twelve among them), by the pixels that differ at all:
+
+| | icons that change | closer | further | pixels in all 261 |
+|---|---|---|---|---|
+| Any | 39 | 38 | 1 | 2,970,042 to 732,261 |
+| Dark | 39 | 34 | 4, and 1 the same | 2,921,902 to 675,854 |
+| Tintable | 41 | 39 | 2 | 2,892,545 to 339,836 |
+
+Further off are `U93181x13` (by 62, 134 and 77 pixels), `U61507x04` (20 in Dark), `U94723x17` (19 in Dark, 22 in Tintable) and `U58427x59` (2 in Dark). In some others single pixels are off by more than before, by up to 28 levels for 6 in `P14`, and by 113 for 74 at a corner of `Q2` in Dark. Where looked at (`P14`, `U61507x04`) they are on the edge of see-through pictures with glass: the edge is where the opacity is a half, and a hair decides which pixel that is. Whether the texels of a see-through picture are whole levels once their opacity is multiplied in isn't told by these: in Any four of eight icons are closer with it, by 54 to 450 pixels, and four further, by 2 to 19.
+
 **Until the closed ones are opened the warnings stay as they are.**
